@@ -624,6 +624,53 @@ describe('the dirty-main hold', () => {
     expect((await ticket.done).status).toBe('merged');
   });
 
+  it('holds while main has an uncommitted planning edit to a file the branch also changes', async () => {
+    // git refuses that merge outright ("Your local changes … would be
+    // overwritten"); without the hold the item parked instead of waiting.
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    commitFile(a.worktreePath, 'PROJECT.md', DOC.replace('First step', 'First step → project/first.md'), 'link the spec');
+    writeFileSync(join(repo, 'PROJECT.md'), `${DOC}\n## Track: Gamma\n- [ ] Planned meanwhile\n`);
+    const head = git(repo, 'rev-parse', 'HEAD');
+
+    const ticket = queue.enqueueMerge(entry(a, ['f-aaaaaa']));
+    await waitFor(() => expect(getMerge(ticket.id)?.status).toBe('holding'));
+    expect(getMerge(ticket.id)?.detail ?? '').toMatch(/uncommitted edits to PROJECT\.md, which factory\/a also changes/);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+
+    git(repo, 'checkout', '--', 'PROJECT.md');
+    queue.kickMergeQueue(repo);
+    const outcome = await ticket.done;
+    expect(outcome.status).toBe('merged');
+    expect(git(repo, 'show', 'HEAD:PROJECT.md')).toContain('First step → project/first.md');
+  });
+
+  it('holds for an untracked planning file with a non-ASCII name that the branch adds', async () => {
+    // git status and git diff quote such a name differently unless both run raw (-z, quotePath=false).
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    commitFile(a.worktreePath, 'project/café.md', '# the branch’s spec\n', 'add the spec');
+    mkdirSync(join(repo, 'project'), { recursive: true });
+    writeFileSync(join(repo, 'project', 'café.md'), '# the user’s draft\n');
+
+    const ticket = queue.enqueueMerge(entry(a, ['f-aaaaaa']));
+    await waitFor(() => expect(getMerge(ticket.id)?.detail ?? '').toMatch(/uncommitted edits to project\/café\.md/));
+    rmSync(join(repo, 'project', 'café.md'));
+    queue.kickMergeQueue(repo);
+    expect((await ticket.done).status).toBe('merged');
+  });
+
+  it('a merge git refuses parks with git’s own words', async () => {
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    const hooks = join(repo, '.git', 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, 'pre-merge-commit'), '#!/bin/sh\necho "hook says no" >&2\nexit 1\n', { mode: 0o755 });
+    const head = git(repo, 'rev-parse', 'HEAD');
+
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status).toBe('parked');
+    expect(outcome.detail ?? '').toMatch(/nothing was merged\. git said: .*hook says no/s);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
   it('waits for a busy project lock instead of failing', async () => {
     const a = itemWorktree('a', 'a.ts', 'a\n');
     let release!: () => void;

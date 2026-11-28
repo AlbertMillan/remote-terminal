@@ -104,7 +104,12 @@ export async function gitStatusEntries(
 ): Promise<GitStatusEntry[] | null> {
   // By default git collapses a new directory to one `?? dir/` entry. Callers
   // that match individual files (attribution, Delete track, plan moves) need every file.
+  // core.quotePath=false: a non-ASCII name comes back as itself, not as a
+  // quoted C-escaped string the unquoting below leaves escaped, which no
+  // `git diff -z` path (or file on disk) would ever match.
   const out = await git(cwd, [
+    '-c',
+    'core.quotePath=false',
     'status',
     '--porcelain',
     ...(opts.allUntracked ? ['--untracked-files=all'] : []),

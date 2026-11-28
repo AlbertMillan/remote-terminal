@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch } from '../utils/git.js';
+import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch, runGit } from '../utils/git.js';
 import { getConfig } from '../config.js';
 import { runClaude } from '../agent/claude-run.js';
 import { sessionManager } from '../sessions/manager.js';
@@ -537,10 +537,17 @@ function setHolding(record: MergeRecord, reason: string): void {
  * nothing staged, the base checked out. Planning files (backlog edits on
  * main) and the session log don't hold it, as they don't refuse Land.
  */
-async function holdUntilClear(lane: Lane, record: MergeRecord, cwd: string, base: string, docRel: string): Promise<void> {
+async function holdUntilClear(
+  lane: Lane,
+  record: MergeRecord,
+  cwd: string,
+  base: string,
+  docRel: string,
+  branch?: string
+): Promise<void> {
   let held = false;
   for (;;) {
-    const reason = await holdReason(cwd, base, docRel);
+    const reason = await holdReason(cwd, base, docRel, branch);
     if (reason === null) break;
     if (!held) logger.info({ id: record.id, reason }, 'merge queue: holding');
     held = true;
@@ -550,7 +557,14 @@ async function holdUntilClear(lane: Lane, record: MergeRecord, cwd: string, base
   if (held) updateMerge(record.id, { status: 'running', detail: null });
 }
 
-export async function holdReason(cwd: string, base: string, docRel: string): Promise<string | null> {
+/**
+ * Why a merge into `base` at `cwd` must wait, or null. Uncommitted planning
+ * (PROJECT.md, specs, the session log) is normally fine, but with `branch`
+ * it is not when the branch changes that same file: git then refuses the
+ * merge ("Your local changes … would be overwritten") and the item would
+ * park instead of waiting for the user to commit their edit.
+ */
+export async function holdReason(cwd: string, base: string, docRel: string, branch?: string): Promise<string | null> {
   const off = await offBranch(cwd, base);
   if (off !== null) return `${cwd} has "${off}" checked out, not ${base}`;
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
@@ -559,6 +573,20 @@ export async function holdReason(cwd: string, base: string, docRel: string): Pro
   if (code.length > 0) return `${cwd} has uncommitted changes (${nameFiles(code)})`;
   const staged = entries.filter((e) => !e.untracked && e.staged !== ' ').map((e) => e.path);
   if (staged.length > 0) return `${cwd} has staged files (${nameFiles(staged)})`;
+  if (branch && entries.length > 0) {
+    // What the merge brings in: the branch's changes since the merge base.
+    // Unreadable (a missing branch) is left to the merge itself to report.
+    // -z: raw paths. Without it git quotes a non-ASCII name with C escapes,
+    // and it never matches the status entry's path.
+    const changed = await git(cwd, ['diff', '--name-only', '-z', '--no-renames', `${base}...${branch}`]);
+    if (changed !== null) {
+      const touched = new Set(changed.split('\0').filter(Boolean));
+      const clash = entries.map((e) => e.path).filter((p) => touched.has(p));
+      if (clash.length > 0) {
+        return `${cwd} has uncommitted edits to ${nameFiles(clash)}, which ${branch} also changes: commit or stash them`;
+      }
+    }
+  }
   return null;
 }
 
@@ -587,9 +615,12 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
   const track = findActiveTrackBranchByName(record.projectCwd, base);
   const mergeCwd = track ? track.worktreePath : record.projectCwd;
   const title = itemTitle(project, record);
+  // A track worktree's planning is committed before the merge
+  // (mergeIntoBase), so only main's can collide with the branch's.
+  const clashBranch = track ? undefined : record.branch;
 
   for (let round = 1; ; round++) {
-    await holdUntilClear(lane, record, mergeCwd, base, docRel);
+    await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch);
     // The item's worktree is its own: no lock while it updates and verifies.
     const updated = await updateItemBranch(record, base);
     const verified = await deps.verify(record.worktreePath);
@@ -599,7 +630,7 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
 
     const merged = await withLockRetry(lane, record, `merging ${record.branch}`, async () => {
       // Checked again under the lock: the user may have started editing.
-      const reason = await holdReason(mergeCwd, base, docRel);
+      const reason = await holdReason(mergeCwd, base, docRel, clashBranch);
       if (reason !== null) return { retry: 'hold' as const };
       const baseNow = (await git(mergeCwd, ['rev-parse', base]))?.trim();
       if (baseNow !== updated.baseSha) return { retry: 'moved' as const };
@@ -689,6 +720,9 @@ async function updateItemBranch(record: MergeRecord, base: string): Promise<{ me
   return { merged: true, baseSha };
 }
 
+/** How much of git's message a failed merge's park note keeps. */
+const GIT_SAID_MAX = 1200;
+
 /** The merge into the base, under the lock: trailers, sha, ticks, push. */
 async function mergeIntoBase(
   record: MergeRecord,
@@ -698,17 +732,23 @@ async function mergeIntoBase(
   // A track worktree's own uncommitted planning is committed first, as the
   // job merge stage does; holdReason has already ruled out code.
   if (intoTrack) await commitWorktreePlanning(mergeCwd, docRel, `chore: commit planning before merging "${title}"`);
-  const merged = await git(mergeCwd, [
+  const merged = await runGit(mergeCwd, [
     ...COMMIT_IDENTITY,
     'merge',
     '--no-ff',
     record.branch,
     ...multiFeatureMergeMessageArgs(title, { jobId: record.id, featureIds: record.featureIds }),
   ]);
-  if (merged === null) {
+  if (!merged.ok) {
     await git(mergeCwd, ['merge', '--abort']);
+    // git's own words name the cause (a local edit it won't overwrite, a
+    // hook, a lock file); without them the park says nothing usable.
+    // Its head, cut like verification output: the reason comes first, and a
+    // failing hook can print far more than a park note should hold.
+    const full = (merged.stderr || merged.stdout).trim();
+    const said = full.length > GIT_SAID_MAX ? `${full.slice(0, GIT_SAID_MAX)}…` : full;
     throw new ParkError(
-      `Merging ${record.branch} into ${record.baseBranch} failed in ${mergeCwd} although it was up to date; nothing was merged`
+      `Merging ${record.branch} into ${record.baseBranch} failed in ${mergeCwd}; nothing was merged${said ? `. git said: ${said}` : ''}`
     );
   }
   const mergeSha = (await git(mergeCwd, ['rev-parse', 'HEAD']))?.trim() ?? '';
