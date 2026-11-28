@@ -4,6 +4,7 @@ import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
 import { unitJobId } from './deps.js';
 import { getIntake } from './intake-store.js';
+import { attachmentsBlock } from './attachments.js';
 import {
   MOCKUP_PAGE,
   MOCKUP_REVISIONS_MAX,
@@ -51,10 +52,12 @@ function mockupPrompt(ctx: StepContext, dir: string, comment: string | null): st
   const intake = getIntake(ctx.unit.projectCwd, f.id);
   const reqs = intake?.requirements.length ? `\nRequirements from the request:\n${intake.requirements.map((r) => `- ${r}`).join('\n')}\n` : '';
   const spec = f.spec ? `Spec: ${f.spec} (read it first)` : 'Spec: none; the title and requirements are the brief';
+  // Also in a shaped spec; listed here too for a mockup built before (or without) one.
+  const images = attachmentsBlock(intake?.attachments ?? [], 'Images attached to the request (part of the brief: Read each one)');
   const asked = comment ? `\nThe user already looked at an earlier mockup and said:\n${comment}\n` : '';
   return `The user asked to see a mockup before item ${f.id} is built: "${f.title}".
 ${spec}
-${reqs}${asked}
+${reqs}${images}${asked}
 Build a clickable HTML mockup of the change so the user can approve it before any code is
 written. This repository (the current folder) is READ-ONLY for you: every edit here is reverted.
 

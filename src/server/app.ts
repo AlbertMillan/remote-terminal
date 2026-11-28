@@ -44,6 +44,8 @@ import { registerServerSettingsRoutes } from './server-settings.js';
 import { registerFactorySettingsRoutes } from './factory/review-settings.js';
 import { registerFactoryBoardRoutes } from './factory/board-routes.js';
 import { registerFactoryRoutes } from './factory/factory-routes.js';
+import { registerAttachmentRoutes, sweepAttachments } from './factory/attachments.js';
+import { referencedAttachments } from './factory/intake-store.js';
 import { registerFactorySessionRoutes } from './factory/session-routes.js';
 import { installSessionLiveness } from './factory/session-claims.js';
 import { stopFactory } from './factory/dispatcher.js';
@@ -88,6 +90,8 @@ export async function createApp(): Promise<FastifyInstance> {
   cleanupOrphanedForkFiles();
   // Uploads of deleted sessions, and any older than 30 days (sessions/uploads.ts).
   sweepUploads(new Set(getAllSessionsFromDb().map((s) => s.id)));
+  // Add work's images that no filed item names, once a day old (factory/attachments.ts).
+  sweepAttachments(referencedAttachments());
   // Retroactively log sessions that ended via crash/OS-shutdown (no-op if disabled)
   sweepUnloggedSessions();
   // Tracks branched before plans moved into track branches still have their
@@ -276,6 +280,8 @@ export async function createApp(): Promise<FastifyInstance> {
   registerFactoryBoardRoutes(app);
   // Add, send, status, answer, triage; /api/agent/factory/* authenticate like the routes below.
   registerFactoryRoutes(app);
+  // Images for Add work, uploaded before the add names them (factory/attachments.ts).
+  registerAttachmentRoutes(app);
   // Take over / Return to factory / Done: the board's and sessions' (`cr factory take|return|done`).
   registerFactorySessionRoutes(app);
   // Sessions that start sessions: loopback + per-session token, unlike the rest of /api/*.

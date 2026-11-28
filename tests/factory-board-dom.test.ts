@@ -226,7 +226,9 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      // A JSON body is parsed; a raw upload (a File) is kept as sent.
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : (init?.body ?? undefined);
+      calls.push({ url, method: init?.method ?? 'GET', body });
       return new Response(JSON.stringify(respond(url)), { status: 200 });
     })
   );
@@ -1067,6 +1069,91 @@ describe('Add work', () => {
     });
     expect(addModal().querySelector('.fb-intake')!.textContent).toContain('Android push retries on 503');
     expect(addModal().querySelector('.fb-intake')!.textContent).toContain('requirement: back off, no spam');
+  });
+
+  it('uploads attached images first, then names their ids in the add, and refuses a video', async () => {
+    responses['/api/factory/attachments'] = { id: '2026-11-28-abc/shot.png', name: 'shot.png' };
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+    const pick = (files: File[]) => {
+      const input = addModal().querySelector<HTMLInputElement>('[data-fb-files]')!;
+      Object.defineProperty(input, 'files', { value: files, configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    pick([new File([new Uint8Array(4)], 'clip.mp4', { type: 'video/mp4' })]);
+    expect(addModal().querySelector('.fb-notice.error')!.textContent).toMatch(/clip\.mp4 is not an image/);
+    pick([new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })]);
+    expect([...addModal().querySelectorAll('.fb-attach-name')].map((n) => n.textContent)).toEqual(['shot.png']);
+
+    addModal().querySelector<HTMLTextAreaElement>('textarea')!.value = 'this button is cut off';
+    await click('[data-fb="submit-add"]', addModal());
+    await flush();
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts.map((c) => c.url)).toEqual(['/api/factory/attachments?name=shot.png', '/api/factory/add']);
+    expect(posts[0].body).toBeInstanceOf(File);
+    expect(posts[1].body).toEqual({ cwd: CWD, text: 'this button is cut off', attachments: ['2026-11-28-abc/shot.png'] });
+    // Filed: the images go with the text.
+    expect(addModal().querySelectorAll('.fb-attach-item')).toHaveLength(0);
+  });
+
+  it('a retried Add names the images it already uploaded instead of sending them again', async () => {
+    responses['/api/factory/attachments'] = { id: '2026-11-28-abc/shot.png', name: 'shot.png' };
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+    const input = addModal().querySelector<HTMLInputElement>('[data-fb-files]')!;
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    addModal().querySelector<HTMLTextAreaElement>('textarea')!.value = 'fix it';
+
+    const add = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url) === '/api/factory/add' && calls.filter((c) => c.url === '/api/factory/add').length === 0
+        ? (calls.push({ url: String(url), method: 'POST', body: JSON.parse(String(init?.body)) }),
+          new Response(JSON.stringify({ error: 'intake failed' }), { status: 500 }))
+        : add(url, init)
+    );
+    await click('[data-fb="submit-add"]', addModal());
+    await flush();
+    expect(addModal().querySelector('.fb-notice.error')!.textContent).toBe('intake failed');
+    await click('[data-fb="submit-add"]', addModal());
+    await flush();
+
+    expect(calls.filter((c) => c.url.startsWith('/api/factory/attachments'))).toHaveLength(1);
+    const adds = calls.filter((c) => c.url === '/api/factory/add');
+    expect(adds.map((c) => (c.body as { attachments?: string[] }).attachments)).toEqual([['2026-11-28-abc/shot.png'], ['2026-11-28-abc/shot.png']]);
+  });
+
+  it('a paste with text in it stays a text paste', async () => {
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+    const textarea = addModal().querySelector<HTMLTextAreaElement>('textarea')!;
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    const file = new File([new Uint8Array(4)], 'cells.png', { type: 'image/png' });
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { types: ['text/plain', 'Files'], items: [{ kind: 'file', getAsFile: () => file }], files: [file] },
+    });
+    textarea.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(false);
+    expect(addModal().querySelectorAll('.fb-attach-item')).toHaveLength(0);
+  });
+
+  it('does not file when an image fails to upload', async () => {
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+    const input = addModal().querySelector<HTMLInputElement>('[data-fb-files]')!;
+    Object.defineProperty(input, 'files', { value: [new File([new Uint8Array(4)], 'shot.png', { type: 'image/png' })], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    addModal().querySelector<HTMLTextAreaElement>('textarea')!.value = 'fix it';
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ error: 'Not a PNG, JPEG, GIF or WebP image' }), { status: 415 }));
+    await click('[data-fb="submit-add"]', addModal());
+    await flush();
+    expect(calls.some((c) => c.url === '/api/factory/add')).toBe(false);
+    expect(addModal().querySelector('.fb-notice.error')!.textContent).toBe('shot.png not attached: Not a PNG, JPEG, GIF or WebP image');
+    expect(addModal().querySelectorAll('.fb-attach-item')).toHaveLength(1);
   });
 
   it('refuses empty text without calling the server', async () => {

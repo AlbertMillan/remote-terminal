@@ -1,5 +1,7 @@
 import { html, setHtml, type SafeHtml } from './html-utils.js';
 import { requestJson, failureMessage } from './api.js';
+import { AddAttachments, pastesText } from './factory-add-attachments.js';
+import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { isClaimAction, runClaimAction } from './factory-claims.js';
 import { formatTokens } from './format.js';
 import { MockupDrawer } from './factory-mockup.js';
@@ -179,6 +181,8 @@ export class FactoryBoardView {
   private notice: Notice | null = null;
   private report: FactoryReport | null = null;
   private addResult: AddResult | null = null;
+  /** Add work's images, kept in the browser until it files (factory-add-attachments.ts). */
+  private readonly attachments = new AddAttachments();
   private projects: { cwd: string; name: string }[] = [];
   private loading: Promise<void> | null = null;
   private reloadQueued = false;
@@ -229,6 +233,38 @@ export class FactoryBoardView {
   attach(): void {
     const root = document.getElementById('factory-board-view');
     root?.addEventListener('click', (event) => void this.onClick(event));
+    // Add work's images: the picker, a paste into the modal, a drop on it.
+    root?.addEventListener('change', (event) => {
+      const input = event.target as HTMLInputElement;
+      if (!input.matches?.('[data-fb-files]')) return;
+      this.attachImages(Array.from(input.files ?? []));
+      input.value = '';
+    });
+    root?.addEventListener('paste', (event) => {
+      if (!this.adding || !(event.target as HTMLElement).closest?.('#factory-add')) return;
+      // Text wins: Office copies a bitmap of the text beside it (pastesText).
+      if (pastesText(event.clipboardData)) return;
+      const files = filesFromTransfer(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      this.attachImages(files);
+    });
+    root?.addEventListener('dragover', (event) => {
+      if (!this.adding || !dragHasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      document.querySelector('#factory-add .fb-modal-box')?.classList.add('fb-dropping');
+    });
+    root?.addEventListener('dragleave', (event) => {
+      if (!(event.relatedTarget as HTMLElement | null)?.closest?.('#factory-add .fb-modal-box')) {
+        document.querySelector('#factory-add .fb-modal-box')?.classList.remove('fb-dropping');
+      }
+    });
+    root?.addEventListener('drop', (event) => {
+      if (!this.adding || !dragHasFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      document.querySelector('#factory-add .fb-modal-box')?.classList.remove('fb-dropping');
+      this.attachImages(filesFromTransfer(event.dataTransfer));
+    });
     // Leaving the page sends what still waits for its Undo window; keepalive lets it outlive the page.
     window.addEventListener('pagehide', () => void this.decisions.flush(true));
     // Crossing 640px switches between the desktop layout and the phone's tabs.
@@ -330,6 +366,13 @@ export class FactoryBoardView {
     this.adding = true;
     this.addResult = null;
     void this.loadProjects();
+  }
+
+  private attachImages(files: File[]): void {
+    if (this.busy || files.length === 0) return;
+    const refused = this.attachments.add(files);
+    this.notice = refused.length > 0 ? { text: `Not attached: ${refused.join('; ')}`, error: true } : null;
+    this.render();
   }
 
   private async loadProjects(): Promise<void> {
@@ -495,8 +538,15 @@ export class FactoryBoardView {
         this.notice = null;
         return this.render();
       case 'close-add':
+        // The images stay with the draft text: reopening the modal finds both.
         this.adding = false;
         this.notice = null;
+        return this.render();
+      case 'add-attach':
+        document.querySelector<HTMLInputElement>('#factory-add [data-fb-files]')?.click();
+        return;
+      case 'remove-attach':
+        this.attachments.remove(Number(el.dataset.index));
         return this.render();
       case 'dismiss-report':
         this.report = null;
@@ -651,13 +701,30 @@ export class FactoryBoardView {
         this.busy = true;
         this.notice = null;
         this.render();
-        const res = await this.post('/api/factory/add', { cwd, text, ...(track ? { track } : {}), ...(mockupFirst ? { mockupFirst } : {}) });
+        let attachments: string[] = [];
+        try {
+          attachments = await this.attachments.upload();
+        } catch (error) {
+          this.busy = false;
+          this.notice = { text: (error as Error).message, error: true };
+          return this.render();
+        }
+        const res = await this.post('/api/factory/add', {
+          cwd,
+          text,
+          ...(track ? { track } : {}),
+          ...(mockupFirst ? { mockupFirst } : {}),
+          ...(attachments.length ? { attachments } : {}),
+        });
         this.busy = false;
         if (res.ok) {
           this.addResult = readAddResult(res.data as Record<string, unknown>);
           this.drafts.delete('add:text');
+          this.attachments.clear();
           this.notice = { text: 'Filed into the Inbox', error: false };
         } else {
+          // 404: an uploaded image was swept before the add named it; the retry sends them again.
+          if (res.status === 404) this.attachments.forgetUploads();
           this.notice = { text: failureMessage(res, 'Add work failed'), error: true };
         }
         this.render();
@@ -901,6 +968,7 @@ export class FactoryBoardView {
       <label class="fb-label">What to do
         <textarea class="fb-textarea" rows="8" data-draft="add:text" placeholder="- fork loses the window title&#10;- android push should retry on 503, but don't spam">${this.drafts.get('add:text') ?? ''}</textarea>
       </label>
+      ${this.attachments.render(this.busy)}
       <label class="fb-check"><input type="checkbox" data-draft="add:mockup" ${this.drafts.get('add:mockup') === 'on' ? 'checked' : ''}> Mockup first <span class="fb-path">(approve a clickable mockup before it is built)</span></label>
       <div class="fb-acts"><button type="button" class="btn-primary" data-fb="submit-add" ${this.busy ? 'disabled' : ''}>${this.busy ? 'Filing…' : 'Add work'}</button></div>
       ${result && html`<h4>Intake filed</h4>${result.features.length > 0

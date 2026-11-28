@@ -162,6 +162,23 @@ describe('addWork', () => {
     expect(result.order).toEqual([]);
   });
 
+  it('records the attached images on every feature it files and shows them to intake', async () => {
+    const { saveAttachment } = await import('../src/server/factory/attachments.js');
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const shot = await saveAttachment(png, 'shot.png');
+    const { deps, asked } = model(JSON.stringify({ features: [{ title: 'Fix the button' }, { title: 'Fix the label' }] }));
+    const result = await intake.addWork({ project: project(), text: 'fix these two (see screenshot)', attachments: [shot.id] }, deps);
+
+    expect(asked[0]).toContain(`- ${shot.path}`);
+    for (const f of result.features) expect(getIntake(repo, f.featureId)?.attachments).toEqual([shot.path]);
+  });
+
+  it('refuses an attachment id that is not one before asking the model', async () => {
+    const { deps, asked } = model(JSON.stringify({ features: [{ title: 'x' }] }));
+    await expect(intake.addWork({ project: project(), text: 'fix it', attachments: ['../../etc/passwd'] }, deps)).rejects.toMatchObject({ status: 400 });
+    expect(asked).toEqual([]);
+  });
+
   it('keeps uncommitted edits of the working copy beside the new lines', async () => {
     writeFileSync(join(repo, 'PROJECT.md'), `${DOC}- [ ] \`f-bbbbbb\` Written by hand, not committed\n`);
     const { deps } = model(JSON.stringify({ features: [{ title: 'One thing' }] }));

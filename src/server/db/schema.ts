@@ -591,6 +591,13 @@ function runMigrations(database: Database.Database): void {
         CREATE INDEX IF NOT EXISTS idx_factory_session_claims_session ON factory_session_claims(session_id);
       `,
     },
+    {
+      // Images attached to Add work (factory/attachments.ts): a JSON array of
+      // absolute paths under <dataDir>/factory/attachments, the same on every
+      // feature one request filed. Shaping lists them in the spec.
+      name: '029_factory_intake_attachments',
+      sql: `ALTER TABLE factory_intake ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';`,
+    },
   ];
 
   const appliedMigrations = database

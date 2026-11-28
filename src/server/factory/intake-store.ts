@@ -1,5 +1,6 @@
 import { getDatabase } from '../db/schema.js';
 import { pathKey } from '../utils/paths.js';
+import { CLOSED_STATUSES } from './types.js';
 
 /**
  * What intake and shaping know about a loose item (`factory_intake`,
@@ -28,6 +29,8 @@ export interface IntakeRecord {
   mockupFirst: boolean;
   /** Free text that came with discovered work (what was seen, where). */
   detail: string | null;
+  /** Absolute paths of the images Add work attached (factory/attachments.ts). */
+  attachments: string[];
   /** The shaped spec's file; null until shaping wrote one. */
   specPath: string | null;
   /** Files shaping expects the item to touch; null until shaped. */
@@ -47,6 +50,7 @@ interface Row {
   requirements: string;
   mockup_first: number;
   detail: string | null;
+  attachments: string | null;
   spec_path: string | null;
   files: string | null;
   assumptions: string;
@@ -77,6 +81,7 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     requirements: strings(json<unknown>(row.requirements, [])),
     mockupFirst: row.mockup_first === 1,
     detail: row.detail,
+    attachments: strings(json<unknown>(row.attachments, [])),
     specPath: row.spec_path,
     files,
     assumptions: strings(json<unknown>(row.assumptions, [])),
@@ -95,6 +100,7 @@ export interface NewIntake {
   requirements?: string[];
   mockupFirst?: boolean;
   detail?: string | null;
+  attachments?: string[];
 }
 
 /** Record intake's view of an item. The item must exist (foreign key). */
@@ -102,8 +108,8 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
   const at = new Date(now).toISOString();
   getDatabase()
     .prepare(
-      `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, attachments, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       pathKey(input.projectCwd),
@@ -112,6 +118,7 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
       JSON.stringify(input.requirements ?? []),
       input.mockupFirst ? 1 : 0,
       input.detail ?? null,
+      JSON.stringify(input.attachments ?? []),
       at,
       at
     );
@@ -123,6 +130,27 @@ export function getIntake(projectCwd: string, featureId: string): IntakeRecord |
     .prepare('SELECT * FROM factory_intake WHERE project_key = ? AND feature_id = ?')
     .get(pathKey(projectCwd), featureId) as Row | undefined;
   return row ? toRecord(projectCwd, row) : null;
+}
+
+/** How long a finished (done or cancelled) item keeps its attachments: its spec still names them. */
+export const CLOSED_ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The attachment paths the boot sweep keeps (factory/attachments.ts): every
+ * open item's, and a finished one's until `CLOSED_ATTACHMENT_KEEP_MS` after it
+ * closed. Items are almost never deleted, so keeping every row's would keep
+ * every screenshot ever attached.
+ */
+export function referencedAttachments(now = Date.now()): string[] {
+  const closedSince = new Date(now - CLOSED_ATTACHMENT_KEEP_MS).toISOString();
+  const rows = getDatabase()
+    .prepare(
+      `SELECT i.attachments FROM factory_intake i
+       JOIN factory_items f ON f.project_key = i.project_key AND f.feature_id = i.feature_id
+       WHERE i.attachments != '[]' AND (f.status NOT IN (${CLOSED_STATUSES.map(() => '?').join(', ')}) OR f.updated_at >= ?)`
+    )
+    .all(...CLOSED_STATUSES, closedSince) as { attachments: string }[];
+  return rows.flatMap((r) => strings(json<unknown>(r.attachments, [])));
 }
 
 /** Every item of a project shaping has estimated files for, with those files. */

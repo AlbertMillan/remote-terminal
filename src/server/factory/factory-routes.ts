@@ -264,7 +264,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     try {
       const body = bodyOf(request.body);
       const project = boardProject(deps, body.cwd);
-      return await addWork({ project, text: body.text, track: body.track, mockupFirst: body.mockupFirst }, deps.intake);
+      return await addWork(
+        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments },
+        deps.intake
+      );
     } catch (error) {
       return sendError(reply, error);
     }
