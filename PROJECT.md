@@ -170,10 +170,6 @@ status: active
 - [x] `f-6emftr` P2 Phone layout — You / Flow / Done tabs, B's stage view as Flow, bottom sheet for the detail pane, full-screen Add work → project/factory-page-redesign.md
 - [x] `f-2plxcw` P3 Start now — `POST /api/factory/items/:id/start` claims a ready item for a free seat ahead of priority; button on Ready rows → project/factory-page-redesign.md
 
-## Track: Factory board: back to columns
-- [ ] P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
-- [ ] P2 Phone button tuning — at ≤640px header and drawer buttons 36px tall, Refresh as an icon, status chips on their own line → project/factory-board-columns.md
-
 ## Track: Factory track lanes
 - [ ] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
 - [ ] P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
