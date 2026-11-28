@@ -44,6 +44,11 @@ instruction looks the same as a healthy one.
    calls, identical commands repeated, total calls, wall time, ledger cost) are computed
    without a model, shown on their own, and handed to the judge as evidence.
 9. **Stage agents never see scores or rubrics**, or they optimise for the rubric.
+10. **One switch in Settings → Factory turns self-improvement on and off** ("Self-improvement",
+    config `scoring.enabled`, default **off**). Off: no `score` or `improve` run starts; one
+    already running finishes. Hard signals (decision 8) cost no model call and are always
+    computed; scores already stored stay visible. Read at each trigger, so a change takes
+    effect without a restart.
 
 ## Planned changes
 
@@ -79,6 +84,12 @@ instruction looks the same as a healthy one.
   fit, verbosity (draft, v1, a few bullets each).
 - Config block `scoring` (`enabled`, `judgeModel`, `calibrationModel`, `calibrationRate`,
   `rubricsDir`), off on isolated boots unless set in that boot's config.
+- Settings toggle (decision 10): `enabled` is read and written through the existing
+  `GET`/`PUT /api/factory/settings` (`factory/review-settings.ts`, same origin and Tailscale
+  checks, a non-boolean refused with 400) and shown as a "Self-improvement" switch in
+  Settings → Factory (`src/client/factory-setting.ts`, `index.html`) with one line saying it
+  grades finished runs with a model and costs tokens. The trigger checks it before tagging
+  any run.
 
 ### Phase 3 — Score trends (`f-5v56nr`)
 
@@ -117,6 +128,9 @@ instruction looks the same as a healthy one.
   rejects malformed JSON without writing a score; improver dedup.
 - Isolated boot (`project/QA.md`, Flow 3): run a factory item to `done`, confirm a `score`
   run appears in `agent_runs`, rows in `run_scores`, and its cost in the ledger.
+- Settings: with Self-improvement off, an item reaching `done` starts no `score` run but
+  still gets its hard signals; turning it on from Settings → Factory scores the next one
+  without a restart; the switch survives a reload.
 - Phase 2 gate: 20 real runs graded by hand; the judge must agree on pass/fail for at least
   16 before Phase 4 starts.
 - Phase 4: one improver pass on a project with seeded failing scores files ≤ 5 triage items,
