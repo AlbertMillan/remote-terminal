@@ -663,6 +663,8 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
 
   for (let round = 1; ; round++) {
     await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch, sessionHold);
+    // A lane's plan edits (a tick a session made in it) go before anything merges.
+    if (track && isLaneBranch(record.branch)) await dropLanePlanEdits(record, docRel);
     // The item's worktree is its own: no lock while it updates and verifies.
     const updated = await updateItemBranch(record, base);
     const verified = await deps.verify(record.worktreePath);
@@ -693,6 +695,36 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
     }
     return { mergeSha: merged.mergeSha, detail, land: null };
   }
+}
+
+/**
+ * Features are ticked at a lane's merge into its track, never in the lane
+ * (project/factory-track-lanes.md): two lanes' ticks in their own copies of the plan
+ * conflict at the second merge. The runner never ticks in a lane, but a session that
+ * took one over may have. So the lane branch's own changes to the plan doc are
+ * undone, in one commit, before it is brought up to date and merged; the merge then
+ * ticks its features in the track's copy.
+ */
+async function dropLanePlanEdits(record: MergeRecord, docRel: string): Promise<void> {
+  const wt = record.worktreePath;
+  const base = (await git(wt, ['merge-base', 'HEAD', record.baseBranch]))?.trim();
+  if (!base) return; // updateItemBranch reports a missing base.
+  const changed = await git(wt, ['diff', '--name-only', base, 'HEAD', '--', docRel]);
+  if (!changed?.trim()) return;
+  const restored = await git(wt, ['checkout', base, '--', docRel]);
+  if (restored === null) throw new ParkError(`Could not undo the lane's own edits to ${docRel} in ${wt}; the track's copy is the one that is ticked`);
+  const committed = await git(wt, [
+    ...COMMIT_IDENTITY,
+    'commit',
+    '-q',
+    '--no-verify',
+    '-m',
+    `chore: leave ${docRel} to the merge into the track`,
+    '--',
+    docRel,
+  ]);
+  if (committed === null) throw new ParkError(`Could not commit undoing the lane's edits to ${docRel} in ${wt}`);
+  logger.info({ id: record.id, branch: record.branch }, 'merge queue: dropped a lane branch\u2019s own plan edits');
 }
 
 /** Why a lane's merge waits for a terminal session in its track's worktree, or null. */

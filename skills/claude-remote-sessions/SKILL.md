@@ -365,7 +365,9 @@ node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --one-agent
   for a lane that needs another's feature merged first; then nothing is split
   automatically. `--one-agent` keeps the track whole. Features that share files
   in different lanes still merge, through the resolver; split only work that is
-  really independent.
+  really independent. If you take over a lane, never tick its features in
+  `PROJECT.md`: the merge into the track ticks them, and a lane's own edits to
+  the plan are dropped before it merges.
 - Prints `{queued, plan}`: what was queued, the branch, the review granularity
   in force, each feature's model and lane, and `plan.lanes`/`plan.split` (why it
   split or stayed whole).

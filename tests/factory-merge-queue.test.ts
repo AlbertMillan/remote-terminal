@@ -484,6 +484,31 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
     // Not done yet: the lane's features join the track's review unit, which lands the track.
     expect(factory.getItem(repo, 'f-aaaaaa')).toMatchObject({ status: 'open', lane: null, workflow: 'track-review' });
   });
+
+  it('drops the ticks two lanes made in their own plans, so both merge and the track ticks both', async () => {
+    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    queue.configureMergeQueue({ sessionsIn: () => [] });
+    const lanes = (['f-aaaaaa', 'f-bbbbbb'] as const).map((id, n) => {
+      factory.createItem({ projectCwd: repo, featureId: id, trackName: 'Alpha', workflow: 'track', lane: n + 1 });
+      const branch = `factory/lane-${n + 1}-alpha-${id}`;
+      const worktreePath = join(scratch, `lane-${n + 1}`);
+      git(repo, 'worktree', 'add', '-q', '-b', branch, worktreePath, track.branch);
+      commitFile(worktreePath, `lane${n + 1}.ts`, `lane ${n + 1}\n`, `lane ${n + 1} work`);
+      // What a session that took the lane over might do: tick its feature in the lane's plan.
+      const plan = text(join(worktreePath, 'PROJECT.md'));
+      commitFile(worktreePath, 'PROJECT.md', plan.replace(`- [ ] \`${id}\``, `- [x] \`${id}\``), `tick ${id} in the lane`);
+      return { id, branch, worktreePath };
+    });
+    const tickets = lanes.map((l) => queue.enqueueMerge({ ...entry(l, [l.id]), baseBranch: track.branch }));
+    for (const t of tickets) expect((await t.done).status).toBe('merged');
+    expect(resolved).toEqual([]);
+    const plan = git(track.worktreePath, 'show', 'HEAD:PROJECT.md');
+    expect(plan).toContain('- [x] `f-aaaaaa` First step');
+    expect(plan).toContain('- [x] `f-bbbbbb` Second step');
+    // The lanes' own plan commits were undone before they merged.
+    for (const l of lanes) expect(git(l.worktreePath, 'log', '-1', '--format=%s', l.branch)).toMatch(/^Merge |^chore: leave PROJECT.md/);
+    expect(existsSync(join(track.worktreePath, 'lane1.ts')) && existsSync(join(track.worktreePath, 'lane2.ts'))).toBe(true);
+  });
 });
 
 describe('a second Land of a queued track', () => {
