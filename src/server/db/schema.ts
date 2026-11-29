@@ -598,6 +598,13 @@ function runMigrations(database: Database.Database): void {
       name: '029_factory_intake_attachments',
       sql: `ALTER TABLE factory_intake ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';`,
     },
+    {
+      // Track lanes (project/factory-track-lanes.md): the lane a track item runs in,
+      // one agent per lane in its own worktree. NULL: the track runs whole, or the
+      // item is loose.
+      name: '030_factory_item_lane',
+      sql: `ALTER TABLE factory_items ADD COLUMN lane INTEGER;`,
+    },
   ];
 
   const appliedMigrations = database

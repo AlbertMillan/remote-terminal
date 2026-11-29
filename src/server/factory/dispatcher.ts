@@ -5,7 +5,8 @@ import { claimItem, getItem, listItems, readyItems, reclaimExpiredLeases, releas
 import type { FactoryItem } from './types.js';
 import { defaultEngineDeps, unitJobId, type EngineDeps } from './deps.js';
 import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
-import { getRunState, handedOffUnits, saveRunState, unitIdFor, unitKey } from './run-state.js';
+import { getRunState, handedOffUnits, saveRunState, unitIdOf, unitKey } from './run-state.js';
+import { strongestModel } from './lanes.js';
 import { runUnit, type RunEnd } from './runner.js';
 import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
 
@@ -18,8 +19,10 @@ const logger = createLogger('factory-dispatch');
  * user (review capacity), and no NEW units once the project's plan usage is
  * past its cap — running units always finish.
  *
- * A unit takes one seat: a loose item, or a whole track whose open items are
- * claimed together under one owner and worked by one agent.
+ * A unit takes one seat: a loose item, a whole track whose open items are
+ * claimed together under one owner and worked by one agent, or one lane of a
+ * track (its items sharing `lane`), claimed the same way. Seats one project
+ * may use also caps how many lanes of one track run at once.
  */
 
 export interface DispatchStatus {
@@ -50,7 +53,7 @@ export const DEFER_MS = 60_000;
 const BOOT_ID = randomUUID();
 const OWNER_PREFIX = `run:${BOOT_ID}:`;
 
-const groupKey = (item: FactoryItem) => unitKey(item.projectCwd, unitIdFor(item, isTrackWorkflow(item.workflow)));
+const groupKey = (item: FactoryItem) => unitKey(item.projectCwd, unitIdOf(item));
 
 export class Dispatcher {
   private readonly active = new Map<string, Active>();
@@ -243,7 +246,8 @@ export class Dispatcher {
       return { ok: false, error: blocked ? `${featureId} waits for work it depends on` : `${featureId} is not ready to start` };
     }
     const isTrack = isTrackWorkflow(item.workflow);
-    const lead = isTrack ? (ready.find((i) => i.trackName === item.trackName && isTrackWorkflow(i.workflow)) ?? item) : item;
+    const unitId = unitIdOf(item);
+    const lead = isTrack ? (ready.find((i) => unitIdOf(i) === unitId) ?? item) : item;
     const key = groupKey(lead);
 
     const paused = this.pausedReason();
@@ -268,14 +272,19 @@ export class Dispatcher {
     return { ok: true, key, featureIds: claimed.ids };
   }
 
-  /** Claim the item, and for a track every other open item of it, under one owner. */
+  /**
+   * Claim the item, and for a track every other open item of its unit, under one owner:
+   * the siblings that share the lead's lane (a lane), or the track's items with no lane
+   * (a whole track). Never another lane's: each lane is its own agent and seat.
+   */
   private claimUnit(lead: FactoryItem, owner: string, now: number): { owner: string; ids: string[] } | null {
     const claimant = { owner, kind: 'run' as const };
     if (!claimItem(lead.projectCwd, lead.featureId, claimant, now).ok) return null;
     const ids = [lead.featureId];
     if (isTrackWorkflow(lead.workflow)) {
+      const unitId = unitIdOf(lead);
       for (const sib of readyItems(lead.projectCwd)) {
-        if (sib.featureId === lead.featureId || sib.trackName !== lead.trackName || !isTrackWorkflow(sib.workflow)) continue;
+        if (sib.featureId === lead.featureId || unitIdOf(sib) !== unitId) continue;
         if (claimItem(sib.projectCwd, sib.featureId, claimant, now).ok) ids.push(sib.featureId);
       }
     }
@@ -284,19 +293,24 @@ export class Dispatcher {
 
   private launch(key: string, lead: FactoryItem, owner: string, featureIds: string[]): void {
     const isTrack = isTrackWorkflow(lead.workflow);
+    // A track or lane runs on the strongest model any of its features asked for.
+    const modelTier = isTrack
+      ? strongestModel(featureIds.map((id) => getItem(lead.projectCwd, id)?.modelTier))
+      : lead.modelTier;
     const ac = new AbortController();
     const done = runUnit(
       {
         ref: {
           projectCwd: lead.projectCwd,
-          unitId: unitIdFor(lead, isTrack),
+          unitId: unitIdOf(lead),
           trackName: lead.trackName,
           isTrack,
+          lane: lead.lane,
           featureIds,
         },
         workflow: lead.workflow,
         owner,
-        modelTier: lead.modelTier,
+        modelTier,
       },
       this.deps,
       { signal: ac.signal, limits: this.limits }
@@ -342,9 +356,8 @@ export function releaseParked(
   if (!item || item.status !== 'parked') throw new FactoryEngineError(`${featureId} is not parked`);
   const isTrack = isTrackWorkflow(item.workflow);
   clearParkedProgress(item, opts, deps);
-  const members = isTrack
-    ? listItems({ projectCwd, status: ['parked'] }).filter((i) => i.trackName === item.trackName && isTrackWorkflow(i.workflow))
-    : [item];
+  const unitId = unitIdOf(item);
+  const members = isTrack ? listItems({ projectCwd, status: ['parked'] }).filter((i) => unitIdOf(i) === unitId) : [item];
   for (const m of members) updateItem(projectCwd, m.featureId, { status: 'open' }, deps.now());
 }
 
@@ -359,7 +372,7 @@ export function clearParkedProgress(
   deps: Pick<EngineDeps, 'tokensUsed' | 'now'>
 ): void {
   const { projectCwd } = item;
-  const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
+  const unitId = unitIdOf(item);
   const state = getRunState(projectCwd, unitId);
   const template = templateFor(item.workflow);
   if (!state || !template) return;

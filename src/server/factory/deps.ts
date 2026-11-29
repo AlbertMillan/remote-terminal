@@ -50,6 +50,8 @@ export interface UnitRef {
   unitId: string;
   trackName: string;
   isTrack: boolean;
+  /** The track lane this unit is (project/factory-track-lanes.md); null or absent for a whole track or a loose item. */
+  lane?: number | null;
   /** The unit's features in PROJECT.md order (a loose item has one). */
   featureIds: string[];
 }

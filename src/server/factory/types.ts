@@ -63,6 +63,12 @@ export interface FactoryItem {
   modelTier: string | null;
   /** Overrides Settings → Factory's review granularity for this item's unit; null follows the setting. */
   reviewGranularity: ReviewGranularity | null;
+  /**
+   * The lane of its track this item runs in (project/factory-track-lanes.md): items
+   * sharing a lane are one unit, `lane:<track>:<n>`, worked by one agent in its own
+   * worktree. Null: a loose item, or a track that runs whole as `track:<name>`.
+   */
+  lane: number | null;
   claimOwner: string | null;
   claimKind: ClaimKind | null;
   leaseExpiresAt: string | null;

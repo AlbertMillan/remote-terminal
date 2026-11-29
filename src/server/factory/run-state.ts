@@ -1,13 +1,14 @@
 import { getDatabase } from '../db/schema.js';
 import { pathKey } from '../utils/paths.js';
 import { factoryEvents } from './events.js';
-import { emptyProgress, parseProgress, type Progress } from './templates.js';
+import { emptyProgress, isTrackWorkflow, parseProgress, type Progress } from './templates.js';
 
 /**
  * The engine's progress per unit of work (`factory_runs`, migration 024).
  *
  * A unit is what one agent run carries: a loose item, keyed by its feature id,
- * or a whole track, keyed `track:<name>`, whose items are all claimed together.
+ * a whole track, keyed `track:<name>`, whose items are all claimed together, or
+ * one lane of a track, keyed `lane:<track>:<n>` (project/factory-track-lanes.md).
  * The item store holds claims and the current step; this holds what a run
  * needs to RESUME — the worktree, the Claude session to `--resume`, every
  * step's outcome and loop count, the last commit — so a reclaimed or restarted
@@ -64,10 +65,61 @@ function toState(row: Row): RunState {
 }
 
 const TRACK_PREFIX = 'track:';
+const LANE_PREFIX = 'lane:';
 
-/** The unit an item belongs to: its own feature id, or its track for a track workflow. */
-export function unitIdFor(item: { featureId: string; trackName: string }, isTrack: boolean): string {
-  return isTrack ? `${TRACK_PREFIX}${item.trackName}` : item.featureId;
+/**
+ * The unit an item belongs to: its own feature id; for a track workflow, its lane
+ * (`lane:<track>:<n>`) when it has one, else its track (`track:<name>`).
+ */
+export function unitIdFor(item: { featureId: string; trackName: string; lane?: number | null }, isTrack: boolean): string {
+  if (!isTrack) return item.featureId;
+  return item.lane != null ? laneUnitId(item.trackName, item.lane) : `${TRACK_PREFIX}${item.trackName}`;
+}
+
+/** The unit of an item, by its own workflow. */
+export function unitIdOf(item: { featureId: string; trackName: string; workflow: string; lane?: number | null }): string {
+  return unitIdFor(item, isTrackWorkflow(item.workflow));
+}
+
+export function laneUnitId(trackName: string, lane: number): string {
+  return `${LANE_PREFIX}${trackName}:${lane}`;
+}
+
+export type ParsedUnitId =
+  | { kind: 'item'; featureId: string }
+  | { kind: 'track'; trackName: string }
+  | { kind: 'lane'; trackName: string; lane: number };
+
+/**
+ * What a unit id names; null for one that is none of the three. A track name may
+ * hold a colon, so a lane's number is read from after the LAST one.
+ */
+export function parseUnitId(unitId: string): ParsedUnitId | null {
+  if (unitId.startsWith(TRACK_PREFIX)) {
+    const trackName = unitId.slice(TRACK_PREFIX.length);
+    return trackName ? { kind: 'track', trackName } : null;
+  }
+  if (unitId.startsWith(LANE_PREFIX)) {
+    const rest = unitId.slice(LANE_PREFIX.length);
+    const at = rest.lastIndexOf(':');
+    const lane = Number(rest.slice(at + 1));
+    if (at <= 0 || !/^[1-9]\d*$/.test(rest.slice(at + 1)) || !Number.isSafeInteger(lane)) return null;
+    return { kind: 'lane', trackName: rest.slice(0, at), lane };
+  }
+  return /^f-[a-z0-9]+$/.test(unitId) ? { kind: 'item', featureId: unitId } : null;
+}
+
+/** The lane units of a track that have run state, by unit id. */
+export function laneRunStates(projectCwd: string, trackName: string): RunState[] {
+  // A prefix compare, not LIKE: a track name may hold % or _.
+  const prefix = `${LANE_PREFIX}${trackName}:`;
+  const rows = getDatabase()
+    .prepare('SELECT * FROM factory_runs WHERE project_key = ? AND substr(unit_id, 1, ?) = ?')
+    .all(pathKey(projectCwd), prefix.length, prefix) as Row[];
+  return rows.map(toState).filter((s) => {
+    const parsed = parseUnitId(s.unitId);
+    return parsed?.kind === 'lane' && parsed.trackName === trackName;
+  });
 }
 
 export function getRunState(projectCwd: string, unitId: string): RunState | null {

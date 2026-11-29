@@ -115,15 +115,17 @@ export function unitOf(projectCwd: string, featureId: string): UnitOf | null {
   const lead = getItem(projectCwd, featureId);
   if (!lead) return null;
   const isTrack = isTrackWorkflow(lead.workflow);
+  const unitId = unitIdFor(lead, isTrack);
+  // A track's unit is its items with no lane, or one lane's: never its other lanes.
   const items = isTrack
-    ? listItems({ projectCwd }).filter((i) => i.trackName === lead.trackName && isTrackWorkflow(i.workflow) && LIVE(i))
+    ? listItems({ projectCwd }).filter((i) => isTrackWorkflow(i.workflow) && unitIdFor(i, true) === unitId && LIVE(i))
     : LIVE(lead)
       ? [lead]
       : [];
-  return { lead, unitId: unitIdFor(lead, isTrack), isTrack, items, template: templateFor(lead.workflow) };
+  return { lead, unitId, isTrack, items, template: templateFor(lead.workflow) };
 }
 
-/** A track's unit by name: its first live item. */
+/** A track's unit by name: its first live item's (with lanes, the first lane's). */
 export function trackUnit(projectCwd: string, trackName: string): UnitOf | null {
   const first = listItems({ projectCwd }).find((i) => i.trackName === trackName && isTrackWorkflow(i.workflow) && LIVE(i));
   return first ? unitOf(projectCwd, first.featureId) : null;
@@ -316,6 +318,11 @@ export async function claimTrackForSession(
   try {
     const unit = trackUnit(projectCwd, trackName);
     if (!unit) return { claimed: [] };
+    // Lanes work in worktrees of their own, not in the track's: a session here holds
+    // their merges into the track (merge-queue.ts) rather than claiming one of them.
+    if (unit.lead.lane !== null) {
+      return { claimed: [], note: 'the track runs in lanes, each in its own worktree; their merges into the track wait while this session is open' };
+    }
     const state = getRunState(projectCwd, unit.unitId);
     if (state?.handedOffAt) return { claimed: [], note: 'the track is in the factory\'s merge queue; it was not claimed' };
     const holder = unitSessionHolder(unit);

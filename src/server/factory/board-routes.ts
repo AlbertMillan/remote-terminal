@@ -7,7 +7,7 @@ import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
 import { requeueMerge } from './merge-queue.js';
-import { getRunState, saveRunState, unitIdFor } from './run-state.js';
+import { getRunState, parseUnitId, saveRunState, unitIdFor } from './run-state.js';
 import { isTrackWorkflow } from './templates.js';
 import { getItem } from './store.js';
 import { readMockupState } from './mockup-files.js';
@@ -34,8 +34,8 @@ const MAX_NOTE = 8_000;
 
 const isText = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 
-/** Feature ids (store.ts) or a track unit, `track:<name>`. */
-const isUnitId = (v: unknown): v is string => isText(v, 300) && (/^f-[a-z0-9]+$/.test(v) || v.startsWith('track:'));
+/** Feature ids (store.ts), a track unit `track:<name>`, or a lane `lane:<track>:<n>`. */
+const isUnitId = (v: unknown): v is string => isText(v, 300) && parseUnitId(v) !== null;
 
 /**
  * A summary page's path, only if it is inside `<dataDir>/factory`. Checked
