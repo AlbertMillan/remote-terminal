@@ -212,7 +212,9 @@ export class FactoryBoardView {
   attach(): void {
     const root = document.getElementById('factory-board-view');
     root?.addEventListener('click', (event) => void this.onClick(event));
-    // Add work's images: the picker, a paste into its drawer, a drop on it.
+    // Add work's images: the picker, a paste into its drawer, a drop anywhere on the
+    // board while it is open. Not only on the drawer: the board stays visible beside
+    // it, and a drop the page doesn't take makes the browser navigate to the image.
     const adding = () => this.drawer?.kind === 'add';
     const addDrawer = () => document.getElementById('factory-drawer');
     root?.addEventListener('change', (event) => {

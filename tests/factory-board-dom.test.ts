@@ -458,6 +458,50 @@ describe('Add work', () => {
     expect(drawer().querySelectorAll('.fb-attach-item')).toHaveLength(0);
   });
 
+  it('attaches an image pasted or dropped into the Add work drawer, and keeps them across close and reopen', async () => {
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+    const transfer = (name: string) => {
+      const file = new File([new Uint8Array(4)], name, { type: 'image/png' });
+      return { types: ['Files'], items: [{ kind: 'file', getAsFile: () => file }], files: [file] };
+    };
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, 'clipboardData', { value: transfer('pasted.png') });
+    drawer().querySelector<HTMLTextAreaElement>('textarea')!.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+
+    const over = new Event('dragover', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(over, 'dataTransfer', { value: transfer('dropped.png') });
+    drawer().dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    expect(drawer().classList.contains('fb-dropping')).toBe(true);
+    const drop = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(drop, 'dataTransfer', { value: transfer('dropped.png') });
+    drawer().dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(drawer().classList.contains('fb-dropping')).toBe(false);
+    expect([...drawer().querySelectorAll('.fb-attach-name')].map((n) => n.textContent)).toEqual(['pasted.png', 'dropped.png']);
+
+    await click('[data-fb="remove-attach"][data-index="0"]', drawer());
+    expect([...drawer().querySelectorAll('.fb-attach-name')].map((n) => n.textContent)).toEqual(['dropped.png']);
+    await click('[data-fb="close"]', drawer());
+    await view.show(undefined, true);
+    await flush();
+    expect([...drawer().querySelectorAll('.fb-attach-name')].map((n) => n.textContent)).toEqual(['dropped.png']);
+  });
+
+  it('does not take a pasted image once Add work is closed', async () => {
+    await view.show(undefined, true);
+    await flush();
+    await click('[data-fb="close"]', drawer());
+    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    const file = new File([new Uint8Array(4)], 'x.png', { type: 'image/png' });
+    Object.defineProperty(paste, 'clipboardData', { value: { types: ['Files'], items: [{ kind: 'file', getAsFile: () => file }], files: [file] } });
+    document.getElementById('factory-board-body')!.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(false);
+  });
+
   it('does not file when an image fails to upload', async () => {
     await view.show(undefined, true);
     await flush();
