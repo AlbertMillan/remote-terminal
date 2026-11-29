@@ -173,3 +173,12 @@ status: active
 ## Track: Factory board: back to columns
 - [x] P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
 - [x] P2 Phone button tuning — at ≤640px header and drawer buttons 36px tall, Refresh as an icon, status chips on their own line → project/factory-board-columns.md
+
+## Track: Factory track lanes
+- [x] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
+- [x] P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
+- [x] P1 Lane worktrees and merges — each lane branches from the track branch and merges back through the queue; ticks at that merge; track worktree merge-only while lanes run → project/factory-track-lanes.md
+- [x] P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md
+- [x] P2 Track review after the last lane — combined diff reviewed under the review mode, then Land as usual → project/factory-track-lanes.md
+- [x] P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
+- [x] P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
