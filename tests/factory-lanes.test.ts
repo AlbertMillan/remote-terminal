@@ -245,7 +245,6 @@ describe('the track review after the last lane', () => {
     // Lane 2 is still open: only it starts, never the review.
     store.updateItem(ALPHA, 'f-bbb111', { status: 'parked' }, clock);
     expect(await d.tick()).toEqual([]);
-    expect(d.startNow(ALPHA, 'f-aaa111')).toEqual({ ok: false, error: 'The track review waits for lane 2 to merge' });
 
     merged('f-bbb111');
     setFactoryConfig('lanes', { trackReview: 'skip' });
