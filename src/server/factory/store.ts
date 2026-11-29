@@ -44,6 +44,7 @@ interface ItemRow {
   priority: number;
   model_tier: string | null;
   review_granularity: string | null;
+  lane: number | null;
   claim_owner: string | null;
   claim_kind: string | null;
   lease_expires_at: string | null;
@@ -73,6 +74,7 @@ function toItem(row: ItemRow): FactoryItem {
     priority: row.priority,
     modelTier: row.model_tier,
     reviewGranularity: isGranularity(row.review_granularity) ? row.review_granularity : null,
+    lane: row.lane ?? null,
     claimOwner: row.claim_owner,
     claimKind: (row.claim_kind as ClaimKind | null) ?? null,
     leaseExpiresAt: row.lease_expires_at,
@@ -101,6 +103,13 @@ const FEATURE_ID = /^f-[a-z0-9]+$/;
 
 function checkFeatureId(id: string): void {
   if (!FEATURE_ID.test(id)) throw new FactoryStoreError(`Not a feature id: ${JSON.stringify(id)}`);
+}
+
+// A lane number names one agent's share of a track: 1, 2, …
+function checkLane(lane: number | null): void {
+  if (lane !== null && !(Number.isInteger(lane) && lane >= 1)) {
+    throw new FactoryStoreError(`Not a lane: ${JSON.stringify(lane)}`);
+  }
 }
 
 // Priorities order the ready queue, so a NaN or fractional one would sort it wrongly.
@@ -167,6 +176,8 @@ export interface CreateItemInput {
   priority?: number;
   modelTier?: string | null;
   reviewGranularity?: ReviewGranularity | null;
+  /** The track lane it runs in; null or absent runs the track whole. */
+  lane?: number | null;
   /** `triage` files discovered work that never runs until accepted; `open` otherwise. */
   status?: 'open' | 'triage';
 }
@@ -186,6 +197,7 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
   checkFeatureId(input.featureId);
   if (input.priority !== undefined) checkPriority(input.priority);
   if (input.reviewGranularity !== undefined) checkGranularity(input.reviewGranularity);
+  if (input.lane !== undefined) checkLane(input.lane);
   const key = pathKey(input.projectCwd);
   if (getRow(key, input.featureId)) {
     throw new FactoryStoreError(`${input.featureId} is already a factory item`);
@@ -195,8 +207,8 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
     .prepare(
       `INSERT INTO factory_items
          (project_key, project_cwd, feature_id, track_name, workflow, step, status,
-          priority, model_tier, review_granularity, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          priority, model_tier, review_granularity, lane, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       key,
@@ -209,6 +221,7 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
       input.priority ?? DEFAULT_PRIORITY,
       input.modelTier ?? null,
       input.reviewGranularity ?? null,
+      input.lane ?? null,
       at,
       at
     );
@@ -257,6 +270,7 @@ export interface ItemPatch {
   priority?: number;
   modelTier?: string | null;
   reviewGranularity?: ReviewGranularity | null;
+  lane?: number | null;
 }
 
 const COLUMN_OF: Record<keyof ItemPatch, string> = {
@@ -267,6 +281,7 @@ const COLUMN_OF: Record<keyof ItemPatch, string> = {
   priority: 'priority',
   modelTier: 'model_tier',
   reviewGranularity: 'review_granularity',
+  lane: 'lane',
 };
 
 /**
@@ -295,6 +310,7 @@ export function updateItem(
   }
   if (patch.priority !== undefined) checkPriority(patch.priority);
   if (patch.reviewGranularity !== undefined) checkGranularity(patch.reviewGranularity);
+  if (patch.lane !== undefined) checkLane(patch.lane);
   const sets = entries.map((k) => `${COLUMN_OF[k]} = ?`);
   const values: (string | number | null)[] = entries.map((k) => patch[k] as string | number | null);
   if (patch.status !== undefined) {

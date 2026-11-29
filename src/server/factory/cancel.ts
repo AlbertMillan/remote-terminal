@@ -22,8 +22,9 @@ const logger = createLogger('factory-cancel');
  *  3. the run is aborted and AWAITED: on Windows `git worktree remove` fails
  *     against files a dying `claude` still holds open;
  *  4. a parked merge entry is dropped (Retry merge would land cancelled work);
- *  5. a loose item's worktree and branch are torn down under removeWorktree's
- *     rules. A track's worktree is the track's (Land or Delete retires it).
+ *  5. a loose item's or a lane's worktree and branch are torn down under
+ *     removeWorktree's rules. A track's worktree is the track's (Land or Delete
+ *     retires it).
  *
  * The PROJECT.md line stays unticked: ticking is the merge's job.
  */
@@ -51,7 +52,7 @@ export interface CancelResult {
   stoppedRun: boolean;
   /** A parked merge entry was dropped. */
   mergeDropped: boolean;
-  /** The loose item's worktree folder is gone (always false for a track). */
+  /** The loose item's or lane's worktree folder is gone (always false for a whole track). */
   worktreeRemoved: boolean;
   branchDeleted: boolean;
   /** Why the worktree is still on disk, when its teardown left a link behind. */
@@ -113,14 +114,16 @@ export async function cancelUnit(projectCwd: string, featureId: string, deps: Ca
   let mergeDropped = false;
   if (merge?.status === 'parked') mergeDropped = deleteParkedMerge(merge.id);
 
-  // 5. A loose item's own worktree goes; a track's stays.
+  // 5. A loose item's or a lane's own worktree goes; a whole track's stays.
   let worktreeRemoved = false;
   let branchDeleted = false;
   let note: string | null = null;
-  if (!unit.isTrack) {
-    const path = state?.worktreePath ?? worktreePathFor(`factory-${featureId}`);
+  const isLane = unit.isTrack && unit.lead.lane !== null;
+  if (!unit.isTrack || isLane) {
+    // A lane that never started has no worktree to find; a loose item's folder is named by its id.
+    const path = state?.worktreePath ?? (isLane ? null : worktreePathFor(`factory-${featureId}`));
     const branch = state?.branch ?? null;
-    if (existsSync(path) || branch) {
+    if (path && (existsSync(path) || branch)) {
       const torn = await deps.teardown(projectCwd, featureId, { path, branch });
       worktreeRemoved = torn.removed;
       branchDeleted = torn.branchDeleted;

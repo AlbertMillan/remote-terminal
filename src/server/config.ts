@@ -89,7 +89,7 @@ export interface Config {
    * Settings → Factory, as written: read through `factoryReviewSettings()`
    * (factory/review-settings.ts), which fills defaults and drops bad values.
    */
-  factory?: { review?: Record<string, unknown> };
+  factory?: { review?: Record<string, unknown>; limits?: Record<string, unknown>; lanes?: Record<string, unknown> };
 }
 
 export interface AccountConfig {
@@ -318,18 +318,24 @@ function patchConfigFile(edit: (onDisk: Record<string, unknown>) => Record<strin
 }
 
 /**
- * Replace the keys given in `factory.review` (Settings → Factory), on disk and in the
- * running config. Values are the caller's to check (factory/review-settings.ts).
+ * Replace the keys given in one section of `factory` (Settings → Factory: `review`,
+ * `limits` or `lanes`), on disk and in the running config. Values are the caller's
+ * to check (factory/review-settings.ts, factory/limits.ts).
  */
-export function setFactoryReviewConfig(patch: Record<string, unknown>): void {
+export function setFactoryConfig(section: 'review' | 'limits' | 'lanes', patch: Record<string, unknown>): void {
   const merge = (factory: unknown) => {
     const f = isPlainObject(factory) ? factory : {};
-    const review = isPlainObject(f.review) ? f.review : {};
-    return { ...f, review: { ...review, ...patch } };
+    const current = isPlainObject(f[section]) ? f[section] : {};
+    return { ...f, [section]: { ...current, ...patch } };
   };
   patchConfigFile((onDisk) => ({ ...onDisk, factory: merge(onDisk.factory) }));
   currentConfig = { ...currentConfig, factory: merge(currentConfig.factory) as Config['factory'] };
-  logger.info({ path: getConfigPath(), ...patch }, 'Saved factory settings');
+  logger.info({ path: getConfigPath(), section, ...patch }, 'Saved factory settings');
+}
+
+/** `factory.review` (Settings → Factory's review keys); see setFactoryConfig. */
+export function setFactoryReviewConfig(patch: Record<string, unknown>): void {
+  setFactoryConfig('review', patch);
 }
 
 export function getConfig(): Config {

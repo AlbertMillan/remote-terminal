@@ -14,7 +14,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] <<'EOF'
  *   <free-form work>
  *   EOF
- *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]...
+ *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
  *   node "$CLAUDE_REMOTE_CLI" factory status
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
@@ -23,7 +23,11 @@
  * session's project: `add` files loose work into the Inbox (`--from` files it
  * as work discovered on those items, into triage); `send` hands a planned
  * track (this worktree's when none is named) to the factory with optional
- * review granularity and per-feature models; `status` prints its state.
+ * review granularity and per-feature models, split into lanes that run in
+ * parallel when groups of its features have no link (project/factory-track-lanes.md):
+ * each `--lane` declares one lane (its features in order, one agent) and
+ * `--after <waiting>=<waited-on>` a wait across lanes, so the automatic split
+ * does not run; `--one-agent` keeps the track whole; `status` prints its state.
  * `take` stops the factory's agent on a unit and opens a new session in its
  * worktree that continues its conversation (not from a started session);
  * `return` gives the unit this session (or one it started) holds back to the
@@ -66,7 +70,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup]  (the work, free-form, on stdin)
-  node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]...
+  node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
   node "$CLAUDE_REMOTE_CLI" factory status
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
@@ -78,8 +82,10 @@ const REVIEWS = ['track', 'feature'];
 const CLAIM_SUBS = ['take', 'return', 'done', 'cancel'];
 
 /**
- * `factory <sub> [flags]`. `--from` and `--model` repeat; `--model` takes
- * `<feature-id>=<model>` and collects into a map. `--mockup` takes no value.
+ * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
+ * `--model` takes `<feature-id>=<model>` and collects into a map, `--lane` a
+ * comma-separated list of feature ids (one lane each time), `--after`
+ * `<waiting>=<waited-on>`. `--mockup` and `--one-agent` take no value.
  */
 export function parseFactoryArgs(argv) {
   const [sub, ...rest] = argv;
@@ -89,12 +95,24 @@ export function parseFactoryArgs(argv) {
       flags.mockup = true;
       continue;
     }
-    const m = /^--(track|from|review|model)(?:=(.*))?$/.exec(rest[i]);
+    if (rest[i] === '--one-agent') {
+      flags.oneAgent = true;
+      continue;
+    }
+    const m = /^--(track|from|review|model|lane|after)(?:=(.*))?$/.exec(rest[i]);
     if (!m) throw new UsageError(`unknown argument: ${rest[i]}`);
     const value = m[2] !== undefined ? m[2] : rest[++i];
     if (value === undefined) throw new UsageError(`--${m[1]} needs a value`);
     if (m[1] === 'from') {
       flags.from = [...(flags.from ?? []), ...value.split(',').map((v) => v.trim()).filter(Boolean)];
+    } else if (m[1] === 'lane') {
+      const ids = value.split(',').map((v) => v.trim()).filter(Boolean);
+      if (ids.length === 0) throw new UsageError('--lane takes a comma-separated list of feature ids');
+      flags.lanes = [...(flags.lanes ?? []), ids];
+    } else if (m[1] === 'after') {
+      const eq = value.indexOf('=');
+      if (eq <= 0 || eq === value.length - 1) throw new UsageError('--after takes <waiting-feature-id>=<waited-on-feature-id>');
+      flags.after = [...(flags.after ?? []), [value.slice(0, eq).trim(), value.slice(eq + 1).trim()]];
     } else if (m[1] === 'model') {
       const eq = value.indexOf('=');
       if (eq <= 0 || eq === value.length - 1) throw new UsageError('--model takes <feature-id>=<model>');
@@ -109,10 +127,11 @@ export function parseFactoryArgs(argv) {
 /** The request for a `factory` subcommand, or a usage error. */
 async function factoryRequest(argv, stdin, headers) {
   const { sub, flags } = parseFactoryArgs(argv);
-  const allowed = { add: ['track', 'from', 'mockup'], send: ['track', 'review', 'models'], status: [] }[sub];
+  const allowed = { add: ['track', 'from', 'mockup'], send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'], status: [] }[sub];
   if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs add, send or status');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
-  if (extra) throw new UsageError(`factory ${sub} does not take --${extra === 'models' ? 'model' : extra}`);
+  const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
+  if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
   if (flags.track !== undefined && !flags.track.trim()) throw new UsageError('--track needs a track name');
   const post = (body) => ({
     method: 'POST',
@@ -128,6 +147,11 @@ async function factoryRequest(argv, stdin, headers) {
     if (flags.track !== undefined) body.track = flags.track;
     if (flags.review !== undefined) body.review = flags.review;
     if (flags.models !== undefined) body.models = flags.models;
+    if (flags.after !== undefined && flags.lanes === undefined) throw new UsageError('--after orders declared lanes: give the --lane flags too');
+    if (flags.oneAgent && flags.lanes !== undefined) throw new UsageError('--one-agent and --lane do not go together');
+    if (flags.lanes !== undefined) body.lanes = flags.lanes;
+    if (flags.after !== undefined) body.after = flags.after;
+    if (flags.oneAgent) body.oneAgent = true;
     return { path: '/api/agent/factory/send', request: post(body) };
   }
   // add: the work on stdin, like start's prompt, and checked before any request.

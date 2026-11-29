@@ -344,6 +344,8 @@ user asks to send work to the factory, or to file work for it.
 ```bash
 node "$CLAUDE_REMOTE_CLI" factory send --track "Split view"
 node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --review feature --model f-ab12cd=opus
+node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --lane f-ab12cd,f-cd34ef --lane f-ef56gh --after f-ef56gh=f-ab12cd
+node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --one-agent
 ```
 
 - No `--track`: the track whose worktree this session is in.
@@ -353,8 +355,22 @@ node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --review feature --m
 - The server creates the track's branch if it has none, and commits the
   worktree's planning files. Uncommitted code in the worktree is refused (409):
   commit it first. A track already in the factory is refused too.
+- **Lanes.** By default the server splits the track into lanes, one agent each
+  in its own worktree, running in parallel, whenever two or more groups of its
+  open features have no link (shared spec, one spec naming the other or "after"
+  it, or both specs naming the same file; a feature with no spec stays with the
+  rest). You planned the track, so you know its links best: declare the lanes
+  with one `--lane <id>,<id>…` per lane (every open feature in exactly one; each
+  lane works its features in that order) and `--after <waiting>=<waited-on>`
+  for a lane that needs another's feature merged first; then nothing is split
+  automatically. `--one-agent` keeps the track whole. Features that share files
+  in different lanes still merge, through the resolver; split only work that is
+  really independent. If you take over a lane, never tick its features in
+  `PROJECT.md`: the merge into the track ticks them, and a lane's own edits to
+  the plan are dropped before it merges.
 - Prints `{queued, plan}`: what was queued, the branch, the review granularity
-  in force and each feature's model.
+  in force, each feature's model and lane, and `plan.lanes`/`plan.split` (why it
+  split or stayed whole).
 
 **File loose work** (free-form text on stdin; sentences or bullets, several
 asks mixed):

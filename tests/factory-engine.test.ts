@@ -499,6 +499,21 @@ describe('dispatcher limits', () => {
     await d.stop();
   });
 
+  it('reads the limits again on every pass, and lowering one stops no running unit', async () => {
+    for (const id of ['f-a00001', 'f-a00002', 'f-a00003']) loose(id);
+    let limits = { ...DEFAULT_FACTORY_LIMITS, seatsPerProject: 1 };
+    const f = fake({ hold: true });
+    const d = new Dispatcher(f.deps, () => limits);
+    expect(await d.tick()).toHaveLength(1);
+    expect(await d.tick()).toHaveLength(0);
+    limits = { ...limits, seatsPerProject: 3 };
+    expect(await d.tick()).toHaveLength(2);
+    limits = { ...limits, seatsPerProject: 1, seats: 1 };
+    expect(await d.tick()).toHaveLength(0);
+    expect(store.listItems({ status: ['in_progress'] })).toHaveLength(3);
+    await d.stop();
+  });
+
   it('counts a dead run still holding its lease as a seat until it expires', async () => {
     loose('f-a00001');
     loose('f-a00002');

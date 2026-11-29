@@ -5,7 +5,7 @@ import { git } from '../utils/git.js';
 import { createLogger } from '../utils/logger.js';
 import { loadReviewCriteria } from './review-criteria.js';
 import { unitJobId, type UnitFeature } from './deps.js';
-import { factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
+import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
 import { registerStepHandler, stepHandler, type StepContext, type StepResult } from './steps.js';
 import { getItem } from './store.js';
 import { mockupReference } from './mockup-files.js';
@@ -495,7 +495,22 @@ async function nextFeature(ctx: StepContext): Promise<StepResult> {
   return { outcome: DONE };
 }
 
+/**
+ * The review of a laned track once every lane merged (TRACK_REVIEW_TEMPLATE): the
+ * combined diff against the track's base, by Settings → Factory's "Review the whole
+ * track after its lanes merge". `agent` is the reviewer under the review mode in force
+ * (so with the agent deciding it reaches you only on an escalation), `me` waits for
+ * you, `skip` approves at once and the track goes to Land.
+ */
+async function trackReview(ctx: StepContext): Promise<StepResult> {
+  const mode = factoryLaneSettings().trackReview;
+  if (mode === 'skip') return { outcome: 'approved' };
+  if (mode === 'me') return { park: 'review: the whole track, now that its lanes have merged, waits for you (Settings → Factory)' };
+  return review(ctx);
+}
+
 registerStepHandler('review', review);
+registerStepHandler('track-review', trackReview);
 registerStepHandler('review-fix', reviewFix);
 registerStepHandler('track-features-reviewed', trackFeaturesReviewed);
 registerStepHandler('next-feature', nextFeature);

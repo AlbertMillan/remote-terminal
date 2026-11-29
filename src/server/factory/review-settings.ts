@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { getConfig, setFactoryReviewConfig } from '../config.js';
+import { getConfig, setFactoryConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
-import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
+import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
@@ -11,9 +11,10 @@ const logger = createLogger('factory-settings');
 
 /**
  * Settings → Factory (project/code-factory.md, "The review gate is an agent by
- * default, configurable"). Kept in the server's config (`factory.review`), like
- * Settings → Sessions, and read on every review, so a change applies to the
- * next unit reviewed without a restart.
+ * default, configurable"; project/factory-track-lanes.md for limits and lanes).
+ * Kept in the server's config (`factory.review`, `factory.limits`,
+ * `factory.lanes`), like Settings → Sessions, and read on every use, so a change
+ * applies to the next review or dispatch pass without a restart.
  */
 
 /** Who decides a unit's review: the reviewer agent, the agent with escalation rules, or the user. */
@@ -55,6 +56,29 @@ export const DEFAULT_REVIEW_SETTINGS: FactoryReviewSettings = {
   granularity: 'track',
 };
 
+/**
+ * How a track sent to the factory is split (project/factory-track-lanes.md):
+ * `auto` splits unlinked feature groups into lanes on send, `never` keeps every
+ * track one agent.
+ */
+export type SplitLanes = 'auto' | 'never';
+export const SPLIT_MODES: readonly SplitLanes[] = ['auto', 'never'];
+
+/**
+ * The review of a whole track once its lanes have merged: `agent` follows the
+ * review mode above (so with the reviewer agent it reaches you only on an
+ * escalation), `me` waits for you, `skip` goes straight to Land.
+ */
+export type TrackReviewMode = 'agent' | 'me' | 'skip';
+export const TRACK_REVIEW_MODES: readonly TrackReviewMode[] = ['agent', 'me', 'skip'];
+
+export interface FactoryLaneSettings {
+  split: SplitLanes;
+  trackReview: TrackReviewMode;
+}
+
+export const DEFAULT_LANE_SETTINGS: FactoryLaneSettings = { split: 'auto', trackReview: 'agent' };
+
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const isLines = (v: unknown): v is number =>
@@ -80,7 +104,59 @@ export function factoryReviewSettings(raw: unknown = getConfig().factory?.review
   };
 }
 
-/** A checked patch, or why the body is refused. Every key is checked before any is kept. */
+/** The lane settings in force (config `factory.lanes`), bad values replaced by their defaults. */
+export function factoryLaneSettings(raw: unknown = getConfig().factory?.lanes): FactoryLaneSettings {
+  const d = DEFAULT_LANE_SETTINGS;
+  const r = isObject(raw) ? raw : {};
+  return {
+    split: (SPLIT_MODES as readonly unknown[]).includes(r.split) ? (r.split as SplitLanes) : d.split,
+    trackReview: (TRACK_REVIEW_MODES as readonly unknown[]).includes(r.trackReview) ? (r.trackReview as TrackReviewMode) : d.trackReview,
+  };
+}
+
+export interface SettingsPatch {
+  review: Partial<FactoryReviewSettings>;
+  limits: Partial<FactoryLimits>;
+  lanes: Partial<FactoryLaneSettings>;
+}
+
+/**
+ * A checked patch of every Settings → Factory key (review keys at the top level,
+ * `limits`, `split`, `trackReview`), or why the body is refused. Every key is
+ * checked before any is kept, so a refused body changes nothing.
+ */
+export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
+  if (!isObject(body)) return { error: 'Send a JSON object' };
+  const { limits, split, trackReview, ...rest } = body;
+  const patch: SettingsPatch = { review: {}, limits: {}, lanes: {} };
+  if (Object.keys(rest).length > 0) {
+    const review = checkReviewPatch(rest);
+    if ('error' in review) return review;
+    patch.review = review.patch;
+  }
+  if (limits !== undefined) {
+    const checked = checkLimitsPatch(limits);
+    if ('error' in checked) return checked;
+    patch.limits = checked.patch;
+  }
+  if (split !== undefined) {
+    if (!(SPLIT_MODES as readonly unknown[]).includes(split)) return { error: `split must be one of ${SPLIT_MODES.join(', ')}` };
+    patch.lanes.split = split as SplitLanes;
+  }
+  if (trackReview !== undefined) {
+    if (!(TRACK_REVIEW_MODES as readonly unknown[]).includes(trackReview)) {
+      return { error: `trackReview must be one of ${TRACK_REVIEW_MODES.join(', ')}` };
+    }
+    patch.lanes.trackReview = trackReview as TrackReviewMode;
+  }
+  const count = Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length;
+  if (count === 0) {
+    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split or trackReview' };
+  }
+  return { patch };
+}
+
+/** A checked patch of the review keys, or why the body is refused. Every key is checked before any is kept. */
 export function checkReviewPatch(body: unknown): { patch: Partial<FactoryReviewSettings> } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
   const patch: Partial<FactoryReviewSettings> = {};
@@ -115,11 +191,13 @@ export function checkReviewPatch(body: unknown): { patch: Partial<FactoryReviewS
   return { patch };
 }
 
-export interface FactorySettingsView extends FactoryReviewSettings {
+export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneSettings {
   largeDiffRange: { min: number; max: number };
   fixLoopMax: number;
-  /** The engine's dispatch limits (limits.ts), shown read-only. */
+  /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
+  /** What each limit may be set to. */
+  limitRanges: Record<keyof FactoryLimits, { min: number; max: number }>;
 }
 
 export interface FactorySettingsDeps {
@@ -130,9 +208,11 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
   const verify = deps.verify ?? verifyTailscaleConnection;
   const view = (): FactorySettingsView => ({
     ...factoryReviewSettings(),
+    ...factoryLaneSettings(),
     largeDiffRange: { ...LARGE_DIFF_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
-    limits: { ...DEFAULT_FACTORY_LIMITS },
+    limits: factoryLimits(),
+    limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],
   });
 
   app.get('/api/factory/settings', async () => view());
@@ -146,10 +226,13 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     if (!(await verify(extractIpFromRequest(request)))) {
       return reply.status(403).send({ error: 'Not authorized' });
     }
-    const checked = checkReviewPatch(request.body ?? {});
+    const checked = checkSettingsPatch(request.body ?? {});
     if ('error' in checked) return reply.status(400).send({ error: checked.error });
     try {
-      setFactoryReviewConfig(checked.patch as Record<string, unknown>);
+      const { review, limits, lanes } = checked.patch;
+      if (Object.keys(review).length > 0) setFactoryConfig('review', review as Record<string, unknown>);
+      if (Object.keys(limits).length > 0) setFactoryConfig('limits', limits as Record<string, unknown>);
+      if (Object.keys(lanes).length > 0) setFactoryConfig('lanes', lanes as Record<string, unknown>);
     } catch (error) {
       logger.error({ error: error instanceof Error ? error.message : String(error) }, 'could not save the factory settings');
       // Generic: the message can name the config path and quote part of the file.

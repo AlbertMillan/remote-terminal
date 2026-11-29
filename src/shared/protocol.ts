@@ -112,7 +112,7 @@ export interface FactoryUnitSummary {
   key: string;
   projectCwd: string;
   projectName: string;
-  /** The feature id of a loose item, `track:<name>` for a track. */
+  /** The feature id of a loose item, `track:<name>` for a track, `lane:<track>:<n>` for one lane of it. */
   unitId: string;
   isTrack: boolean;
   trackName: string;
@@ -147,6 +147,32 @@ export interface FactoryUnitSummary {
   updatedAt: string;
   /** A terminal session holds it (Take over, or a session started on its track); null otherwise. */
   claim: FactoryUnitClaim | null;
+  /** The lane of its track this unit is (project/factory-track-lanes.md); null for a whole track or a loose item. */
+  lane: number | null;
+  /** How its track was sent: split into lanes or kept one agent, and why; null for a loose item. */
+  split: FactoryTrackSplit | null;
+}
+
+/**
+ * Why a track runs as it does: `split` (groups with no link, one lane each),
+ * `declared` (the planning session's --lane flags), `linked` (every feature linked
+ * to another), `one-agent` (sent that way), `never` (Settings: never split),
+ * `by-hand` (split in the board's drawer while in Ready).
+ */
+export type FactorySplitReason = 'split' | 'declared' | 'linked' | 'one-agent' | 'never' | 'by-hand';
+
+export interface FactoryTrackSplit {
+  reason: FactorySplitReason;
+  /** Lanes it was sent in; 0 when it runs whole. */
+  lanes: number;
+}
+
+/** Why two of a track's features were kept in one lane (factory/lanes.ts). */
+export interface FactoryLaneLink {
+  kind: 'spec' | 'names' | 'after' | 'file' | 'no-spec';
+  from: string;
+  to: string;
+  detail: string;
 }
 
 /**
@@ -238,6 +264,8 @@ export interface FactoryUnitDetail {
   branch: string | null;
   baseBranch: string | null;
   lastCommit: string | null;
+  /** The links that kept features of its track together when it was sent (an automatic split). */
+  links: FactoryLaneLink[];
 }
 
 export interface FactoryBoardUnit extends FactoryUnitSummary {

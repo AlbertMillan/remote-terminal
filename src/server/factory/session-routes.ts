@@ -22,6 +22,7 @@ import {
   releaseSessionClaim,
   takeOver,
   trackUnit,
+  unitOf,
   type TakeoverDeps,
 } from './takeover.js';
 import { isTrackWorkflow } from './templates.js';
@@ -176,10 +177,10 @@ function heldBy(deps: SessionRouteDeps, caller: AgentCaller, target: unknown): {
   throw new ClaimError(409, 'This session holds no factory work');
 }
 
-// A track's items are one unit: holding any of them answers for the track.
-function unitHas(held: { trackName: string; workflow: string }, featureId: string, projectCwd: string): boolean {
+// A track's (or a lane's) items are one unit: holding any of them answers for the unit.
+function unitHas(held: { featureId: string; workflow: string }, featureId: string, projectCwd: string): boolean {
   if (!isTrackWorkflow(held.workflow)) return false;
-  const unit = trackUnit(projectCwd, held.trackName);
+  const unit = unitOf(projectCwd, held.featureId);
   return !!unit?.items.some((i) => i.featureId === featureId);
 }
 

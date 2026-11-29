@@ -738,18 +738,26 @@ export class ProjectWorkspace {
     if (data) this.flash(data.detail);
   }
 
-  /** ▶: the track's open features to the factory, Settings defaults, nothing overridden. */
-  async sendToFactory(cwd: string, track: string): Promise<void> {
+  /**
+   * ▶: the track's open features to the factory, Settings defaults, nothing overridden;
+   * split into lanes when groups of them have no link. `oneAgent` keeps it whole.
+   */
+  async sendToFactory(cwd: string, track: string, oneAgent = false): Promise<void> {
     this.flash(`Sending "${track}" to the factory…`, 0);
-    const data = await this.trackRequest<{ queued: string[]; plan: { branch: string; review: string } }>(
-      '/api/factory/send',
-      { cwd, track }
-    );
+    const data = await this.trackRequest<{
+      queued: string[];
+      plan: { branch: string; review: string; lanes?: { lane: number; featureIds: string[] }[]; atOnce?: number };
+    }>('/api/factory/send', { cwd, track, ...(oneAgent ? { oneAgent: true } : {}) });
     await this.reload();
     if (data) {
       const n = data.queued.length;
+      const lanes = data.plan.lanes ?? [];
+      const shape =
+        lanes.length > 1
+          ? ` in ${lanes.length} lanes (${data.plan.atOnce ?? lanes.length} run at once)`
+          : '';
       this.flash(
-        `"${track}": ${n} feature${n === 1 ? '' : 's'} queued in the factory on ${data.plan.branch}, reviewed per ${data.plan.review}.`
+        `"${track}": ${n} feature${n === 1 ? '' : 's'} queued in the factory${shape} on ${data.plan.branch}, reviewed per ${data.plan.review}.`
       );
     }
   }
@@ -972,10 +980,23 @@ export class ProjectWorkspace {
         return;
       }
 
+      const factoryMore = target.closest('.pw-track-factory-more') as HTMLElement | null;
+      if (factoryMore) {
+        const menu = factoryMore.nextElementSibling as HTMLElement | null;
+        if (menu) {
+          menu.hidden = !menu.hidden;
+          factoryMore.setAttribute('aria-expanded', String(!menu.hidden));
+        }
+        return;
+      }
+
       const trackFactory = target.closest('.pw-track-factory') as HTMLElement | null;
       if (trackFactory) {
-        // ▶ always means "the factory, with my Settings defaults": no dialog.
-        void this.sendToFactory(trackFactory.dataset.cwd || '', trackFactory.dataset.track || '');
+        // ▶ always means "the factory, with my Settings defaults": no dialog. The ▾ menu
+        // adds "Send as one agent", which skips splitting into lanes for this send.
+        const menu = trackFactory.closest('.pw-factory-menu') as HTMLElement | null;
+        if (menu) menu.hidden = true;
+        void this.sendToFactory(trackFactory.dataset.cwd || '', trackFactory.dataset.track || '', trackFactory.dataset.oneAgent === '1');
         return;
       }
 

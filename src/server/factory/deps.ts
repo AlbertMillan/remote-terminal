@@ -20,6 +20,7 @@ import { installDependencies, needsInstall } from '../projects/project-deps.js';
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
+import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
 
@@ -50,6 +51,8 @@ export interface UnitRef {
   unitId: string;
   trackName: string;
   isTrack: boolean;
+  /** The track lane this unit is (project/factory-track-lanes.md); null or absent for a whole track or a loose item. */
+  lane?: number | null;
   /** The unit's features in PROJECT.md order (a loose item has one). */
   featureIds: string[];
 }
@@ -61,7 +64,10 @@ export type FactoryEvent =
 
 export interface EngineDeps {
   runClaude: typeof runClaude;
-  /** The unit's worktree: created for a loose item, the track's own for a track. Throws when there is none. */
+  /**
+   * The unit's worktree: created for a loose item and for a lane (from the track
+   * branch), the track's own for a whole track. Throws when there is none.
+   */
   prepareWorktree(unit: UnitRef, title: string, signal: AbortSignal): Promise<UnitWorktree>;
   /** Paths git reports changed or untracked in the folder (ignored files excluded). */
   dirtyFiles(worktreePath: string): Promise<string[]>;
@@ -190,7 +196,19 @@ export function defaultEngineDeps(): EngineDeps {
 
     async prepareWorktree(unit, title, signal) {
       let worktree: UnitWorktree;
-      if (unit.isTrack) {
+      if (unit.isTrack && unit.lane != null) {
+        // A lane works in its own worktree branched from the track branch, and merges
+        // back into it through the merge queue: no agent writes in the track worktree
+        // while lanes run (project/factory-track-lanes.md).
+        const track = getActiveTrackBranch(unit.projectCwd, unit.trackName);
+        if (!track) throw new Error(`Track "${unit.trackName}" has no branch yet; branch it before sending it to the factory`);
+        const created = await createWorktree(unit.projectCwd, unit.unitId, title, {
+          path: worktreePathFor(laneFolderName(unit.lane, laneKeyFeature(unit.featureIds))),
+          branch: laneBranchName(unit.trackName, unit.lane, laneKeyFeature(unit.featureIds)),
+          base: track.branch,
+        });
+        worktree = { path: created.path, branch: created.branch, baseBranch: track.branch };
+      } else if (unit.isTrack) {
         const track = getActiveTrackBranch(unit.projectCwd, unit.trackName);
         if (!track) throw new Error(`Track "${unit.trackName}" has no branch yet; branch it before sending it to the factory`);
         if (!existsSync(track.worktreePath)) await reattachIfMissing(registryProject(unit.projectCwd), track);

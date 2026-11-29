@@ -92,6 +92,40 @@ costs below are what the flags are for.
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
   finished work in hand.
 
+## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
+
+- **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
+  shared spec, one spec naming the other by id, headline or spec path, "after" the
+  other's headline, both specs naming the same file outside `PROJECT.md`/`CLAUDE.md`)
+  share a lane in plan order; each group with no link to another is its own lane. A
+  feature with no readable spec counts as linked to all: nothing shows it independent,
+  and splitting a hidden chain costs a resolver run or a broken lane. One group is one
+  agent (`lane` stays null). Plain text matching, never a model call, so ▶ stays
+  instant and free. Done features are not in the input, so a link to finished work
+  never ties anything.
+- Keeping a track whole: `oneAgent` (▾ *Send as one agent*, `--one-agent`), or
+  Settings → *Split into lanes: Never*. A session's `--lane` flags declare the lanes
+  (every open feature in exactly one) and `--after` adds cross-lane `blocks` edges;
+  then nothing is split automatically.
+- **Track review.** A lane's merge does not close its items: the queue
+  (`handLaneToTrackReview`) moves them to the track's review unit (`track:<name>`,
+  workflow `track-review`, lane null), and the dispatcher claims that unit only once
+  `lanesLeft()` is empty. It verifies and reviews the combined diff in the track
+  worktree under Settings → *Review the whole track after its lanes merge* (reviewer
+  agent under the review mode, me, or skip), then hands off as a `track` entry, which
+  lands and marks them done. Released or reclaimed, those items stay the review unit:
+  they never become lanes again, so a release cannot rerun a lane.
+- **On the board** (`src/client/factory-lanes.ts`): lane cards read "Lane n/m" and say how
+  the track was sent (`split` on the unit, kept on the track unit's state as the
+  `split` note by send.ts), the drawer lists the links. *Split by hand* is offered only
+  while every unit of the track is in Ready and unstarted; `POST /api/factory/tracks/lanes`
+  (`relaneTrack`) checks that again, renumbers lanes in plan order, deletes held items
+  (their lines stay unticked), drops `blocks` edges now inside one lane (a blocked
+  sibling would be left out of its lane's claim and never run) and turns cross-lane
+  `names`/`after` links into `blocks` edges, so a lane that uses another's work waits.
+- A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
+  a lane left handed off from an earlier send is never claimed again otherwise.
+
 ## Usage accounting
 
 Token and cost figures come only from Claude Code's own transcripts, into a ledger
@@ -109,6 +143,14 @@ work). Cancel never deletes ledger rows; writes outside `usage/` call
 - A loose item runs in `factory-<featureId>` under `~/.claude-remote/worktrees/`, branch
   `factory/<slug>-<featureId>`; an item of a branched track starts from and merges into
   that track's branch. A track runs in its track worktree.
+- A track **lane** (`project/factory-track-lanes.md`) runs in its own worktree,
+  `factory-lane-<n>-<smallest feature id>`, branch `factory/lane-<n>-<track slug>-<that id>` (never reused: the queue is idempotent per branch), made from the
+  track branch, and merges back as an `item` entry into the track worktree. Nothing
+  writes in the track worktree while lanes run, so the queue never holds on another
+  agent's edits; it does hold a lane's merge while a terminal session is open there
+  (`laneSessionHold`). A lane ticks nothing in its own `PROJECT.md`: two lanes' ticks
+  would conflict at their merges, so the merge ticks them in the track's copy. A
+  cancelled lane's worktree is torn down like a loose item's.
 - Non-git projects are `git init`ed (`ensureGitRepo`) and never pushed; Plastic
   workspaces are refused.
 - Each worktree installs its own dependencies from its lockfile (checked on every run:

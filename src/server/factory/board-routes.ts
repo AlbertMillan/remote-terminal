@@ -7,10 +7,11 @@ import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
 import { requeueMerge } from './merge-queue.js';
-import { getRunState, saveRunState, unitIdFor } from './run-state.js';
+import { getMerge } from './merge-queue-store.js';
+import { tearDownWhenMerged } from './factory-boot.js';
+import { getRunState, parseUnitId, saveRunState, unitIdFor } from './run-state.js';
 import { isTrackWorkflow } from './templates.js';
 import { getItem } from './store.js';
-import { DEFAULT_FACTORY_LIMITS } from './limits.js';
 import { readMockupState } from './mockup-files.js';
 import { registerMockupRoutes } from './mockup-routes.js';
 
@@ -35,8 +36,8 @@ const MAX_NOTE = 8_000;
 
 const isText = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 
-/** Feature ids (store.ts) or a track unit, `track:<name>`. */
-const isUnitId = (v: unknown): v is string => isText(v, 300) && (/^f-[a-z0-9]+$/.test(v) || v.startsWith('track:'));
+/** Feature ids (store.ts), a track unit `track:<name>`, or a lane `lane:<track>:<n>`. */
+const isUnitId = (v: unknown): v is string => isText(v, 300) && parseUnitId(v) !== null;
 
 /**
  * A summary page's path, only if it is inside `<dataDir>/factory`. Checked
@@ -57,7 +58,7 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { cwd?: string } }>('/api/factory/board', async (request, reply) => {
     const cwd = request.query.cwd;
     if (cwd !== undefined && !isText(cwd)) return reply.status(400).send({ error: 'cwd must be a folder path' });
-    return buildFactoryBoard({ projectCwd: cwd, dispatch: getDispatcher()?.status() ?? null, limits: DEFAULT_FACTORY_LIMITS });
+    return buildFactoryBoard({ projectCwd: cwd, dispatch: getDispatcher()?.status() ?? null });
   });
 
   app.get<{ Querystring: { since?: string; cwd?: string } }>('/api/factory/report', async (request, reply) => {
@@ -170,6 +171,9 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
     const ticket = requeueMerge(id);
     if (!ticket) return reply.status(409).send({ error: 'That merge entry is not parked' });
+    // Merged at last: an item's or a lane's worktree goes, as after a first-time merge.
+    const record = getMerge(id);
+    if (record) tearDownWhenMerged(record, ticket);
     // Its outcome arrives through the feed (`done` never rejects); nobody waits on it here.
     return { ok: true, position: ticket.position };
   });

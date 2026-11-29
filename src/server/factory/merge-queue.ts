@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
-import { pathKey } from '../utils/paths.js';
+import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch, runGit } from '../utils/git.js';
 import { getConfig } from '../config.js';
 import { runClaude } from '../agent/claude-run.js';
@@ -39,6 +39,8 @@ import { readQaDoc } from '../qa/qa-doc.js';
 import { readProjectDoc } from '../projects/project-store.js';
 import { runCommand } from '../qa/run-command.js';
 import { getItem, updateItem } from './store.js';
+import { isLaneBranch } from './lanes.js';
+import { TRACK_REVIEW_TEMPLATE } from './templates.js';
 import {
   getMerge,
   insertMerge,
@@ -81,7 +83,9 @@ const logger = createLogger('merge-queue');
  * Kinds:
  *  - `item`: a factory item's branch and worktree, merged into `baseBranch`
  *    where it is checked out (the project for main, the track's worktree for
- *    a track branch). Always re-verified.
+ *    a track branch). Always re-verified. A track lane's merge
+ *    (project/factory-track-lanes.md) is one too, and also holds while a
+ *    terminal session is open in the track worktree.
  *  - `track`: a track the factory ran, landed through Land after Update from
  *    main (with the resolver) and verification; its features ticked on main.
  *  - `session-land`: a session's or the board's Land. Every Land rule stays
@@ -148,6 +152,10 @@ export interface MergeQueueDeps {
   project(cwd: string): RegistryProject;
   /** Report a resumed Land's result (resumeMergeQueues): its requester is gone. Never throws. */
   notifyLand(payload: LandNotificationPayload): void;
+  /** Names of the terminal sessions running in a folder (or below it). */
+  sessionsIn(path: string): string[];
+  /** Ask the factory's dispatcher for a pass now (a lane merged). Never throws. */
+  wakeDispatch(): void;
   /** How often a holding entry re-checks the checkout. */
   holdPollMs: number;
   /** How long to wait before retrying a busy project lock. */
@@ -183,6 +191,11 @@ const defaultDeps: MergeQueueDeps = {
     } catch (error) {
       logger.warn({ error }, 'merge queue: could not send a land result');
     }
+  },
+  sessionsIn: (path) => sessionsInWorktree(sessionManager.getRunningSessions(), path).map((s) => s.name || s.id),
+  // The dispatcher imports the queue's modules; reached lazily, so neither loads the other at start.
+  wakeDispatch: () => {
+    void import('./dispatcher.js').then((m) => m.getDispatcher()?.tick()).catch(() => undefined);
   },
   holdPollMs: 15_000,
   busyRetryMs: 5_000,
@@ -495,7 +508,8 @@ async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutco
     const done =
       record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
-    setItems(record, 'done');
+    if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
+    else setItems(record, 'done');
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
     return { id: record.id, status: 'merged', mergeSha: done.mergeSha, detail: done.detail, conflict: null, error: null, land: done.land };
   } catch (error) {
@@ -528,6 +542,30 @@ function setItems(record: MergeRecord, status: 'done' | 'parked'): void {
   }
 }
 
+/**
+ * A lane merged into its track branch (its features ticked there): its items join
+ * the track's review unit (`track:<name>`, the track-review workflow, no lane) rather
+ * than closing, and the dispatcher claims that unit once no lane of the track is left.
+ * Then the whole track is reviewed and lands; Land marks them done.
+ */
+function handLaneToTrackReview(record: MergeRecord): void {
+  for (const featureId of record.featureIds) {
+    try {
+      const item = getItem(record.projectCwd, featureId);
+      if (!item) continue;
+      if (item.lane === null) {
+        updateItem(record.projectCwd, featureId, { status: 'done' });
+        continue;
+      }
+      updateItem(record.projectCwd, featureId, { status: 'open', lane: null, workflow: TRACK_REVIEW_TEMPLATE.name, step: null });
+    } catch (error) {
+      logger.warn({ featureId, error: (error as Error).message }, 'merge queue: could not hand the lane to the track review');
+    }
+  }
+  // The last lane in: start the review now, not at the next dispatch pass.
+  deps.wakeDispatch();
+}
+
 function setHolding(record: MergeRecord, reason: string): void {
   updateMerge(record.id, { status: 'holding', detail: reason });
 }
@@ -543,11 +581,12 @@ async function holdUntilClear(
   cwd: string,
   base: string,
   docRel: string,
-  branch?: string
+  branch?: string,
+  extra: () => string | null = () => null
 ): Promise<void> {
   let held = false;
   for (;;) {
-    const reason = await holdReason(cwd, base, docRel, branch);
+    const reason = extra() ?? (await holdReason(cwd, base, docRel, branch));
     if (reason === null) break;
     if (!held) logger.info({ id: record.id, reason }, 'merge queue: holding');
     held = true;
@@ -618,9 +657,14 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
   // A track worktree's planning is committed before the merge
   // (mergeIntoBase), so only main's can collide with the branch's.
   const clashBranch = track ? undefined : record.branch;
+  // A lane merges into a track worktree no agent writes in, but a session open there
+  // may: the merge waits for it to close, as a session holding a track holds its siblings.
+  const sessionHold = () => (track && isLaneBranch(record.branch) ? laneSessionHold(track.worktreePath) : null);
 
   for (let round = 1; ; round++) {
-    await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch);
+    await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch, sessionHold);
+    // A lane's plan edits (a tick a session made in it) go before anything merges.
+    if (track && isLaneBranch(record.branch)) await dropLanePlanEdits(record, docRel);
     // The item's worktree is its own: no lock while it updates and verifies.
     const updated = await updateItemBranch(record, base);
     const verified = await deps.verify(record.worktreePath);
@@ -630,7 +674,7 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
 
     const merged = await withLockRetry(lane, record, `merging ${record.branch}`, async () => {
       // Checked again under the lock: the user may have started editing.
-      const reason = await holdReason(mergeCwd, base, docRel, clashBranch);
+      const reason = sessionHold() ?? (await holdReason(mergeCwd, base, docRel, clashBranch));
       if (reason !== null) return { retry: 'hold' as const };
       const baseNow = (await git(mergeCwd, ['rev-parse', base]))?.trim();
       if (baseNow !== updated.baseSha) return { retry: 'moved' as const };
@@ -651,6 +695,47 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
     }
     return { mergeSha: merged.mergeSha, detail, land: null };
   }
+}
+
+/**
+ * Features are ticked at a lane's merge into its track, never in the lane
+ * (project/factory-track-lanes.md): two lanes' ticks in their own copies of the plan
+ * conflict at the second merge. The runner never ticks in a lane, but a session that
+ * took one over may have. So the lane branch's own changes to the plan doc are
+ * undone, in one commit, before it is brought up to date and merged; the merge then
+ * ticks its features in the track's copy.
+ */
+async function dropLanePlanEdits(record: MergeRecord, docRel: string): Promise<void> {
+  const wt = record.worktreePath;
+  // Uncommitted work is not this function's to touch: updateItemBranch parks on it.
+  const dirty = await gitStatusEntries(wt, { allUntracked: true });
+  if (dirty === null || dirty.length > 0) return;
+  const base = (await git(wt, ['merge-base', 'HEAD', record.baseBranch]))?.trim();
+  if (!base) return; // updateItemBranch reports a missing base.
+  const changed = await git(wt, ['diff', '--name-only', base, 'HEAD', '--', docRel]);
+  if (!changed?.trim()) return;
+  const restored = await git(wt, ['checkout', base, '--', docRel]);
+  if (restored === null) throw new ParkError(`Could not undo the lane's own edits to ${docRel} in ${wt}; the track's copy is the one that is ticked`);
+  const committed = await git(wt, [
+    ...COMMIT_IDENTITY,
+    'commit',
+    '-q',
+    '--no-verify',
+    '-m',
+    `chore: leave ${docRel} to the merge into the track`,
+    '--',
+    docRel,
+  ]);
+  if (committed === null) throw new ParkError(`Could not commit undoing the lane's edits to ${docRel} in ${wt}`);
+  logger.info({ id: record.id, branch: record.branch }, 'merge queue: dropped a lane branch\u2019s own plan edits');
+}
+
+/** Why a lane's merge waits for a terminal session in its track's worktree, or null. */
+function laneSessionHold(trackWorktree: string): string | null {
+  const names = deps.sessionsIn(trackWorktree);
+  if (names.length === 0) return null;
+  const shown = names.slice(0, 3).map((n) => `"${n}"`).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+  return `a terminal session (${shown}) is open in the track worktree ${trackWorktree}; close it so the lane can merge`;
 }
 
 function itemTitle(project: RegistryProject, record: MergeRecord): string {

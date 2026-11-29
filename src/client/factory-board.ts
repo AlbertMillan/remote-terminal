@@ -6,6 +6,16 @@ import { isClaimAction, renderClaimActions, runClaimAction } from './factory-cla
 import { formatTokens, shortAge } from './format.js';
 import { cardKind, cardStatus, progressStrip } from './factory-overlay.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
+import {
+  assignmentOf,
+  canSplitByHand,
+  initialDraft,
+  laneLabel,
+  renderSplitEditor,
+  renderSplitVerdict,
+  splitLine,
+  type LaneDraft,
+} from './factory-lanes.js';
 import type {
   FactoryBoard,
   FactoryBoardUnit,
@@ -48,8 +58,11 @@ const COLUMNS: { id: FactoryColumn; label: string }[] = [
 /** When this browser last opened the board: the morning report counts from here. */
 export const LAST_OPENED_KEY = 'factoryBoardLastOpened';
 
+/** A unit drawer's view; `lanes` is Split by hand (factory-lanes.ts). */
+type UnitView = 'main' | 'summary' | 'diff' | 'changes' | 'cancel' | 'lanes';
+
 type Drawer =
-  | { kind: 'unit'; key: string; view: 'main' | 'summary' | 'diff' | 'changes' | 'cancel' }
+  | { kind: 'unit'; key: string; view: UnitView }
   | { kind: 'merge'; id: string }
   | { kind: 'add' };
 
@@ -172,6 +185,8 @@ export class FactoryBoardView {
   private summariesLoading = new Set<string>();
   private diffs = new Map<string, { stat: string; patch: string; truncated: boolean }>();
   private drafts = new Map<string, string>();
+  /** Split by hand's lane per feature, by `<project>|<track>`, while its editor is open. */
+  private laneDrafts = new Map<string, LaneDraft>();
   private busy = false;
   private notice: Notice | null = null;
   private report: FactoryReport | null = null;
@@ -219,6 +234,17 @@ export class FactoryBoardView {
     const addDrawer = () => document.getElementById('factory-drawer');
     root?.addEventListener('change', (event) => {
       const input = event.target as HTMLInputElement;
+      // Split by hand: a feature moved to another lane, or held; the warnings follow.
+      const laneFor = (input as HTMLElement).dataset?.laneFor;
+      if (laneFor) {
+        const u = this.drawer?.kind === 'unit' ? this.unit(this.drawer.key) : undefined;
+        const draft = u ? this.laneDrafts.get(`${u.projectCwd}|${u.trackName}`) : undefined;
+        if (draft) {
+          draft[laneFor] = input.value;
+          this.render();
+        }
+        return;
+      }
       if (!input.matches?.('[data-fb-files]')) return;
       this.attachImages(Array.from(input.files ?? []));
       input.value = '';
@@ -431,9 +457,12 @@ export class FactoryBoardView {
         return this.load();
       case 'view':
         if (drawer?.kind === 'unit') {
-          drawer.view = (el.dataset.view as 'main' | 'summary' | 'diff' | 'changes' | 'cancel') ?? 'main';
+          drawer.view = (el.dataset.view as UnitView) ?? 'main';
           if (drawer.view === 'summary' && unit) void this.loadSummary(unit);
           if (drawer.view === 'diff' && unit) void this.loadDiff(unit);
+          if (drawer.view === 'lanes' && unit && this.data) {
+            this.laneDrafts.set(`${unit.projectCwd}|${unit.trackName}`, initialDraft(this.data.units, unit));
+          }
         }
         return this.render();
       case 'approve':
@@ -489,6 +518,20 @@ export class FactoryBoardView {
         const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss';
         const label = verb === 'accept' ? 'Accepted into the factory' : verb === 'backlog' ? 'Moved to the backlog' : 'Dismissed';
         return this.act(label, () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb }));
+      }
+      case 'apply-lanes': {
+        if (!unit) return;
+        const draft = this.laneDrafts.get(`${unit.projectCwd}|${unit.trackName}`);
+        if (!draft) return;
+        return this.act(
+          `Split "${unit.trackName}" as you set it`,
+          () => this.post('/api/factory/tracks/lanes', { cwd: unit.projectCwd, track: unit.trackName, assignment: assignmentOf(draft) }),
+          () => {
+            this.laneDrafts.delete(`${unit.projectCwd}|${unit.trackName}`);
+            // The unit's key changes with its lane: the drawer closes on the new board.
+            this.drawer = null;
+          }
+        );
       }
       case 'cancel-unit':
         if (!unit || !featureId) return;
@@ -695,10 +738,11 @@ export class FactoryBoardView {
   private renderCard(u: FactoryBoardUnit): SafeHtml {
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
     return html`<button type="button" class="fb-card ${cardKind(u)}${u.stalled ? ' stalled' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
-      <span class="fb-card-top"><span class="fo-id">${u.isTrack ? 'Track' : u.unitId}</span><span class="fb-proj">${u.projectName}</span></span>
+      <span class="fb-card-top"><span class="fo-id">${laneLabel(u)}</span><span class="fb-proj">${u.projectName}</span></span>
       <span class="fb-title">${u.title}</span>
       ${progressStrip(u, 'fo-prog wide')}
       <span class="fb-sub">${cardStatus(u)}</span>
+      ${splitLine(u) && html`<span class="fb-lanes-of${u.lane !== null && u.lane !== undefined ? '' : ' one'}">${splitLine(u)}</span>`}
       ${u.tokens > 0 && html`<span class="fb-tokens">${formatTokens(u.tokens)} tokens</span>`}
     </button>`;
   }
@@ -748,12 +792,13 @@ export class FactoryBoardView {
     return html`${close}${this.renderUnit(u, d.view)}${notice}`;
   }
 
-  private renderUnit(u: FactoryBoardUnit, view: 'main' | 'summary' | 'diff' | 'changes' | 'cancel'): SafeHtml {
-    const head = html`<span class="fb-path">${u.isTrack ? 'Track' : u.unitId} · ${u.projectName}</span>
+  private renderUnit(u: FactoryBoardUnit, view: UnitView): SafeHtml {
+    const isLane = u.lane !== null && u.lane !== undefined;
+    const head = html`<span class="fb-path">${isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : u.unitId} · ${u.projectName}</span>
       <h3>${u.title}</h3>
       <div class="fb-chips">
         <span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'needs you' : u.column}</span>
-        ${u.isTrack && html`<span class="fb-chip b">1 agent${u.modelTier ? ` · ${u.modelTier}` : ''}</span>`}
+        ${u.isTrack && html`<span class="fb-chip b">1 agent${isLane ? ', own worktree' : ''}${u.modelTier ? ` · ${u.modelTier}` : ''}</span>`}
         ${!u.isTrack && u.modelTier && html`<span class="fb-chip">${u.modelTier}</span>`}
         ${u.reviewer && html`<span class="fb-chip v">${u.reviewer === 'agent' ? 'reviewer agent checking' : 'review: you'}</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
@@ -781,19 +826,29 @@ export class FactoryBoardView {
         </div>`;
     }
 
+    if (view === 'lanes') {
+      const draft = this.laneDrafts.get(`${u.projectCwd}|${u.trackName}`);
+      if (!draft || !this.data || !canSplitByHand(this.data.units, u)) {
+        return html`${head}<p class="fb-path">It has started, so it can no longer be split by hand.</p>
+          <div class="fb-acts">${this.viewButton('main', 'Back')}</div>`;
+      }
+      return html`${head}${renderSplitEditor(this.data.units, u, draft, this.busy)}`;
+    }
+
     if (view === 'cancel') {
-      return html`${head}<h4>Cancel this ${u.isTrack ? 'track' : 'item'}?</h4>
+      const what = isLane ? 'lane' : u.isTrack ? 'track' : 'item';
+      return html`${head}<h4>Cancel this ${what}?</h4>
         <p>${u.status === 'in_progress' ? 'Its agent is stopped first. ' : ''}${u.isTrack ? 'Its features leave' : 'It leaves'} the factory,
-        and ${u.isTrack ? 'their lines stay' : 'its line stays'} unticked in PROJECT.md. ${u.isTrack
+        and ${u.isTrack ? 'their lines stay' : 'its line stays'} unticked in PROJECT.md. ${u.isTrack && !isLane
           ? 'The track keeps its worktree and branch, with every commit made so far.'
           : 'Its worktree and branch are removed, with any work in them.'}${u.mergeStatus === 'parked' ? ' Its parked merge is dropped.' : ''}</p>
         <div class="fb-acts">
-          <button type="button" class="btn-primary" data-fb="cancel-unit" ${this.busy ? 'disabled' : ''}>Cancel ${u.isTrack ? 'track' : 'item'}</button>
+          <button type="button" class="btn-primary" data-fb="cancel-unit" ${this.busy ? 'disabled' : ''}>Cancel ${what}</button>
           ${this.viewButton('main', 'Keep it')}
         </div>`;
     }
 
-    const parts: SafeHtml[] = [head];
+    const parts: SafeHtml[] = [head, renderSplitVerdict(u)];
     if (u.triage) {
       parts.push(html`<p>An agent filed this while working on something else. Accept it into the factory, move it to the backlog, or dismiss it.</p>
         <div class="fb-acts">
@@ -830,7 +885,7 @@ export class FactoryBoardView {
     }
 
     if (u.features.length > 0) {
-      parts.push(html`<h4>Features, in order, one worktree</h4>
+      parts.push(html`<h4>${isLane ? 'This lane, in order, its own worktree' : 'Features, in order, one worktree'}</h4>
         <ul class="fb-features">${u.features.map(
           (f) => html`<li class="${f.state}"><span class="fb-mark">${f.state === 'done' ? '✓' : f.state === 'now' ? '…' : '○'}</span> ${f.state === 'now' ? html`<b>${f.title}</b> <span class="fb-path">(now)</span>` : f.title}</li>`
         )}</ul>`);
@@ -847,7 +902,8 @@ export class FactoryBoardView {
     const extra: SafeHtml[] = [];
     if (u.detail.hasSummary && !(u.column === 'review' && u.needsYou)) extra.push(this.viewButton('summary', 'Summary page'));
     if (u.detail.worktreePath && !u.needsYou) extra.push(this.viewButton('diff', 'Open diff'));
-    if (cancellable(u)) extra.push(this.viewButton('cancel', u.isTrack ? 'Cancel track' : 'Cancel item'));
+    if (this.data && canSplitByHand(this.data.units, u)) extra.push(this.viewButton('lanes', 'Split by hand…'));
+    if (cancellable(u)) extra.push(this.viewButton('cancel', isLane ? 'Cancel lane' : u.isTrack ? 'Cancel track' : 'Cancel item'));
     if (extra.length > 0) parts.push(html`<div class="fb-acts">${extra}</div>`);
     return joinHtml(parts);
   }
@@ -915,7 +971,7 @@ export class FactoryBoardView {
         : html`<p class="fb-path">Nothing was filed.</p>`}`}`;
   }
 
-  private viewButton(view: 'main' | 'summary' | 'diff' | 'changes' | 'cancel', label: string): SafeHtml {
+  private viewButton(view: UnitView, label: string): SafeHtml {
     return html`<button type="button" class="btn-secondary" data-fb="view" data-view="${view}">${label}</button>`;
   }
 }

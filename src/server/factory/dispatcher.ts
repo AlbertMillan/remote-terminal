@@ -4,21 +4,26 @@ import { pathKey } from '../utils/paths.js';
 import { claimItem, getItem, listItems, readyItems, reclaimExpiredLeases, releaseClaim, updateItem } from './store.js';
 import type { FactoryItem } from './types.js';
 import { defaultEngineDeps, unitJobId, type EngineDeps } from './deps.js';
-import { DEFAULT_FACTORY_LIMITS, planCapReason, type FactoryLimits } from './limits.js';
-import { getRunState, handedOffUnits, saveRunState, unitIdFor, unitKey } from './run-state.js';
+import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
+import { getRunState, handedOffUnits, saveRunState, unitIdOf, unitKey } from './run-state.js';
+import { strongestModel } from './lanes.js';
 import { runUnit, type RunEnd } from './runner.js';
-import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import { lanesLeft } from './track-work.js';
 
 const logger = createLogger('factory-dispatch');
 
 /**
- * Claims ready work and starts runs, under the limits in limits.ts:
+ * Claims ready work and starts runs, under the limits in limits.ts (Settings →
+ * Factory, read again on every pass so a change applies without a restart):
  * seats overall and per project, a pause while too many units wait for the
  * user (review capacity), and no NEW units once the project's plan usage is
  * past its cap — running units always finish.
  *
- * A unit takes one seat: a loose item, or a whole track whose open items are
- * claimed together under one owner and worked by one agent.
+ * A unit takes one seat: a loose item, a whole track whose open items are
+ * claimed together under one owner and worked by one agent, or one lane of a
+ * track (its items sharing `lane`), claimed the same way. Seats one project
+ * may use also caps how many lanes of one track run at once.
  */
 
 export interface DispatchStatus {
@@ -46,7 +51,7 @@ export const DEFER_MS = 60_000;
 const BOOT_ID = randomUUID();
 const OWNER_PREFIX = `run:${BOOT_ID}:`;
 
-const groupKey = (item: FactoryItem) => unitKey(item.projectCwd, unitIdFor(item, isTrackWorkflow(item.workflow)));
+const groupKey = (item: FactoryItem) => unitKey(item.projectCwd, unitIdOf(item));
 
 export class Dispatcher {
   private readonly active = new Map<string, Active>();
@@ -56,10 +61,22 @@ export class Dispatcher {
   private ticking: Promise<string[]> | null = null;
   private last: DispatchStatus = { paused: null, capped: {}, running: 0 };
 
+  /** The limits of the pass in flight (or the last one): read once per pass, so one pass never mixes two. */
+  private limits: FactoryLimits;
+  private readonly readLimits: () => FactoryLimits;
+
+  /**
+   * `limits`: fixed values (tests), or where to read them; Settings → Factory's by default.
+   * Re-read at the start of every pass and every Start now. Lowering one never stops a
+   * running unit: it only holds back the next claim.
+   */
   constructor(
     private readonly deps: EngineDeps = defaultEngineDeps(),
-    private readonly limits: FactoryLimits = DEFAULT_FACTORY_LIMITS
-  ) {}
+    limits: FactoryLimits | (() => FactoryLimits) = () => factoryLimits()
+  ) {
+    this.readLimits = typeof limits === 'function' ? limits : () => limits;
+    this.limits = this.readLimits();
+  }
 
   status(): DispatchStatus {
     return { ...this.last, capped: { ...this.last.capped }, running: this.active.size };
@@ -137,6 +154,7 @@ export class Dispatcher {
   }
 
   private dispatch(): string[] {
+    this.limits = this.readLimits();
     const now = this.deps.now();
     const reclaimed = reclaimExpiredLeases(now);
     if (reclaimed.length > 0) {
@@ -167,10 +185,16 @@ export class Dispatcher {
     const started: string[] = [];
     const capOf = new Map<string, string | null>();
 
+    const waitsForLanes = new Map<string, boolean>();
     for (const item of readyItems()) {
       if (total >= this.limits.seats) break;
       const key = groupKey(item);
       if (handedOff.has(key) || this.active.has(key) || sessionHeld.has(key)) continue;
+      // A laned track's review starts once its last lane has merged into the track.
+      if (isTrackReviewWorkflow(item.workflow)) {
+        if (!waitsForLanes.has(key)) waitsForLanes.set(key, lanesLeft(item.projectCwd, item.trackName).length > 0);
+        if (waitsForLanes.get(key)) continue;
+      }
       if ((this.notBefore.get(key) ?? 0) > now) continue;
       const pk = pathKey(item.projectCwd);
       if ((perProject.get(pk) ?? 0) >= this.limits.seatsPerProject) continue;
@@ -195,12 +219,15 @@ export class Dispatcher {
 
   /** Claim the item, and for a track every other open item of it, under one owner. */
   private claimUnit(lead: FactoryItem, owner: string, now: number): { owner: string; ids: string[] } | null {
+    // A track's unit is the siblings that share the lead's lane (a lane), or its items
+    // with no lane (a whole track): never another lane's, each lane being its own agent and seat.
     const claimant = { owner, kind: 'run' as const };
     if (!claimItem(lead.projectCwd, lead.featureId, claimant, now).ok) return null;
     const ids = [lead.featureId];
     if (isTrackWorkflow(lead.workflow)) {
+      const unitId = unitIdOf(lead);
       for (const sib of readyItems(lead.projectCwd)) {
-        if (sib.featureId === lead.featureId || sib.trackName !== lead.trackName || !isTrackWorkflow(sib.workflow)) continue;
+        if (sib.featureId === lead.featureId || unitIdOf(sib) !== unitId) continue;
         if (claimItem(sib.projectCwd, sib.featureId, claimant, now).ok) ids.push(sib.featureId);
       }
     }
@@ -209,19 +236,24 @@ export class Dispatcher {
 
   private launch(key: string, lead: FactoryItem, owner: string, featureIds: string[]): void {
     const isTrack = isTrackWorkflow(lead.workflow);
+    // A track or lane runs on the strongest model any of its features asked for.
+    const modelTier = isTrack
+      ? strongestModel(featureIds.map((id) => getItem(lead.projectCwd, id)?.modelTier))
+      : lead.modelTier;
     const ac = new AbortController();
     const done = runUnit(
       {
         ref: {
           projectCwd: lead.projectCwd,
-          unitId: unitIdFor(lead, isTrack),
+          unitId: unitIdOf(lead),
           trackName: lead.trackName,
           isTrack,
+          lane: lead.lane,
           featureIds,
         },
         workflow: lead.workflow,
         owner,
-        modelTier: lead.modelTier,
+        modelTier,
       },
       this.deps,
       { signal: ac.signal, limits: this.limits }
@@ -267,9 +299,8 @@ export function releaseParked(
   if (!item || item.status !== 'parked') throw new FactoryEngineError(`${featureId} is not parked`);
   const isTrack = isTrackWorkflow(item.workflow);
   clearParkedProgress(item, opts, deps);
-  const members = isTrack
-    ? listItems({ projectCwd, status: ['parked'] }).filter((i) => i.trackName === item.trackName && isTrackWorkflow(i.workflow))
-    : [item];
+  const unitId = unitIdOf(item);
+  const members = isTrack ? listItems({ projectCwd, status: ['parked'] }).filter((i) => unitIdOf(i) === unitId) : [item];
   for (const m of members) updateItem(projectCwd, m.featureId, { status: 'open' }, deps.now());
 }
 
@@ -284,7 +315,7 @@ export function clearParkedProgress(
   deps: Pick<EngineDeps, 'tokensUsed' | 'now'>
 ): void {
   const { projectCwd } = item;
-  const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
+  const unitId = unitIdOf(item);
   const state = getRunState(projectCwd, unitId);
   const template = templateFor(item.workflow);
   if (!state || !template) return;
@@ -302,7 +333,7 @@ export function clearParkedProgress(
 
 let dispatcher: Dispatcher | null = null;
 
-export function startFactory(deps?: EngineDeps, limits?: FactoryLimits): Dispatcher {
+export function startFactory(deps?: EngineDeps, limits?: FactoryLimits | (() => FactoryLimits)): Dispatcher {
   if (!dispatcher) {
     dispatcher = new Dispatcher(deps, limits);
     dispatcher.start();

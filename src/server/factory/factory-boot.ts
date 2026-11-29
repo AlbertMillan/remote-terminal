@@ -35,20 +35,29 @@ export const defaultSinkDeps: SinkDeps = {
     }),
 };
 
+/**
+ * Tear an item's (or a lane's) worktree down once this ticket merges. Both the first
+ * enqueue and a Retry merge of a parked entry call it: only the first used to, so a
+ * merge that parked and then went through left its worktree and branch until the
+ * next boot's sweep.
+ */
+export function tearDownWhenMerged(entry: MergeEntry, ticket: MergeTicket, deps: Pick<SinkDeps, 'teardown'> = defaultSinkDeps): void {
+  if (entry.kind !== 'item') return;
+  void ticket.done
+    .then(async (outcome: MergeOutcome) => {
+      if (outcome.status !== 'merged') return;
+      const result = await deps.teardown(entry);
+      logger.info({ branch: entry.branch, path: entry.worktreePath, ...result }, 'factory: merged item worktree torn down');
+    })
+    .catch((error: unknown) => {
+      logger.warn({ branch: entry.branch, error: (error as Error).message }, 'factory: item worktree teardown failed');
+    });
+}
+
 export function factoryMergeSink(deps: SinkDeps = defaultSinkDeps): MergeSink {
   return {
     enqueue(entry) {
-      const ticket = deps.enqueue(entry);
-      if (entry.kind !== 'item') return;
-      void ticket.done
-        .then(async (outcome: MergeOutcome) => {
-          if (outcome.status !== 'merged') return;
-          const result = await deps.teardown(entry);
-          logger.info({ branch: entry.branch, path: entry.worktreePath, ...result }, 'factory: merged item worktree torn down');
-        })
-        .catch((error: unknown) => {
-          logger.warn({ branch: entry.branch, error: (error as Error).message }, 'factory: item worktree teardown failed');
-        });
+      tearDownWhenMerged(entry, deps.enqueue(entry), deps);
     },
   };
 }

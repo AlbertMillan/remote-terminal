@@ -109,7 +109,9 @@ registerStepHandler('implement', async (ctx) => {
 
 /**
  * A track run as one agent: its features in plan order, in one conversation,
- * each committed on its own with its tick in the worktree's PROJECT.md. A
+ * each committed on its own with its tick in the worktree's PROJECT.md (a lane
+ * leaves the tick to its merge into the track: two lanes' ticks in their own
+ * copies of PROJECT.md would conflict there). A
  * resumed run skips the features already committed, and for one already built
  * (agent finished, commit not made) only ticks and commits. The tick and the
  * commit are idempotent, so a run that died between them redoes them safely.
@@ -125,7 +127,7 @@ registerStepHandler('track-features', async (ctx) => {
     }
     // May throw ProjectBusyError (the lock is never waited on): the runner steps
     // the unit aside, and the retry lands here again without re-running the agent.
-    await ctx.deps.tickFeature(ctx.unit.projectCwd, ctx.worktree.path, f.id);
+    if (ctx.unit.lane == null) await ctx.deps.tickFeature(ctx.unit.projectCwd, ctx.worktree.path, f.id);
     await ctx.commit(f.title, f.id);
     ctx.progress.featuresBuilt = ctx.progress.featuresBuilt.filter((id) => id !== f.id);
     ctx.progress.featuresDone.push(f.id);
@@ -138,7 +140,13 @@ async function buildFeature(ctx: StepContext, f: UnitFeature): Promise<void> {
   const all = ctx.features;
   const first = ctx.progress.featuresDone.length === 0;
   const plan = all.map((x) => `- ${x.id} ${x.title}${ctx.progress.featuresDone.includes(x.id) ? ' (done)' : ''}`).join('\n');
-  const intro = `You are working the track "${ctx.unit.trackName}" in this worktree, one feature at a time,
+  const where =
+    ctx.unit.lane != null
+      ? `lane ${ctx.unit.lane} of the track "${ctx.unit.trackName}" in this worktree (the track's other lanes run
+in parallel in worktrees of their own and merge into the track separately; do not edit PROJECT.md,
+the factory ticks each feature when this lane merges into the track), one feature at a time,`
+      : `the track "${ctx.unit.trackName}" in this worktree, one feature at a time,`;
+  const intro = `You are working ${where}
 in this order:
 ${plan}
 
@@ -262,10 +270,12 @@ Base it on \`git diff ${ctx.worktree.baseBranch}...HEAD\` and what you did. Do n
 
 // 'review', 'review-fix', 'track-features-reviewed' and 'next-feature': review-step.ts.
 
+// A lane merges into its track branch as an `item` entry (the queue merges it in the
+// track worktree, re-verifies and ticks its features there); a whole track lands.
 registerStepHandler('merge', async (ctx) => ({
   handoff: {
     projectCwd: ctx.unit.projectCwd,
-    kind: ctx.unit.isTrack ? 'track' : 'item',
+    kind: ctx.unit.isTrack && ctx.unit.lane == null ? 'track' : 'item',
     branch: ctx.worktree.branch,
     worktreePath: ctx.worktree.path,
     baseBranch: ctx.worktree.baseBranch,
