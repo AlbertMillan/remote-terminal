@@ -4864,6 +4864,24 @@ body {
   .factory-toast { max-width: calc(100% - 24px); top: auto; bottom: 14px; }
   .fb-columns { padding: 6px 12px 16px; }
   .fb-report { margin: 8px 12px 12px; }
+  /* The header wraps; the titles box dissolves so the status chips can take
+     their own line under the title and buttons (one element, not a copy). */
+  .factory-board-view .project-log-header { flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 14px; }
+  .factory-board-view .project-log-titles { display: contents; }
+  /* Clear the fixed .mobile-menu-btn (12px + 42px), which otherwise covers the title. */
+  .factory-board-view .project-log-header h2 { flex: 1 1 auto; min-width: 0; padding-left: 48px; }
+  .factory-board-view .fb-status { flex-basis: 100%; order: 3; margin-top: 0; }
+  .factory-board-view .project-log-actions { display: flex; gap: 6px; }
+  /* Header and drawer buttons sized for a phone, not the desktop 12px × 24px. */
+  .factory-board-view .project-log-header :is(.btn-secondary, .btn-primary),
+  .fb-drawer :is(.btn-secondary, .btn-primary) {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 36px; padding: 6px 12px; font-size: 13px; border-radius: 8px;
+  }
+  /* Refresh as a ↻ icon: the label hides, the button keeps aria-label="Refresh". */
+  .factory-board-view .project-log-header .fb-refresh { width: 36px; padding: 6px 0; font-size: 16px; line-height: 1; }
+  .fb-refresh .fb-refresh-label { display: none; }
+  .fb-refresh::before { content: '\21BB'; }
 }
 
 /* Settings: the placement radios only mean something while the panel is on. */
