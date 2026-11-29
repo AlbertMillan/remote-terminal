@@ -138,7 +138,11 @@ describe('/api/factory/send (▶ and the board)', () => {
     const res = await post('/api/factory/send', { cwd: project, track: 'Alpha' });
     expect(res.statusCode).toBe(200);
     expect(res.json().queued).toEqual(['f-bbbbbb', 'f-cccccc']);
-    expect(getRunState(project, 'track:Alpha')).toBeNull();
+    // Started over: only how it was sent is kept, for the board.
+    const fresh = getRunState(project, 'track:Alpha');
+    expect(fresh?.handedOffAt).toBeNull();
+    expect(fresh?.progress.outcomes).toEqual({});
+    expect(JSON.parse(fresh?.progress.notes.split ?? '{}')).toEqual({ reason: 'linked', lanes: 0, links: expect.any(Array) });
     expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-bbbbbb', 'f-cccccc']);
   });
 

@@ -4,6 +4,27 @@
  * and merge back into the track's branch.
  */
 
+/** `progress.notes` key on a track unit's state: how it was sent (send.ts), read by the board. */
+export const SPLIT_NOTE = 'split';
+
+/** A track's split note, parsed; null when absent or unreadable. */
+export function parseSplitNote(raw: string | undefined): { reason: string; lanes: number; links: LaneLink[] } | null {
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw) as { reason?: unknown; lanes?: unknown; links?: unknown };
+    if (typeof j.reason !== 'string' || typeof j.lanes !== 'number') return null;
+    const links = Array.isArray(j.links)
+      ? j.links.filter(
+          (l): l is LaneLink =>
+            !!l && typeof l === 'object' && ['kind', 'from', 'to', 'detail'].every((k) => typeof (l as Record<string, unknown>)[k] === 'string')
+        )
+      : [];
+    return { reason: j.reason, lanes: j.lanes, links };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Every lane's branch starts with this (`factory/lane-<n>-<track slug>`), which is
  * how the merge queue tells a lane's merge into its track from a loose item's.

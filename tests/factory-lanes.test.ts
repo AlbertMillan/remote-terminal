@@ -26,6 +26,7 @@ const { unitOf } = await import('../src/server/factory/takeover.js');
 const { strongestModel } = await import('../src/server/factory/lanes.js');
 const { cancelUnit } = await import('../src/server/factory/cancel.js');
 const { setFactoryConfig } = await import('../src/server/config.js');
+const { buildFactoryBoard } = await import('../src/server/factory/board.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type UnitRef = import('../src/server/factory/deps.js').UnitRef;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -277,6 +278,22 @@ describe('the track review after the last lane', () => {
     } finally {
       setFactoryConfig('lanes', { trackReview: 'agent' });
     }
+  });
+});
+
+describe('lanes on the board read model', () => {
+  it('each lane is its own card with its lane number, the split of its track and its links', () => {
+    laneItem('f-aaa111', 1);
+    laneItem('f-bbb111', 2);
+    const st = runState.ensureRunState(ALPHA, 'track:Accounts');
+    st.progress.notes.split = JSON.stringify({ reason: 'split', lanes: 2, links: [{ kind: 'file', from: 'f-x', to: 'f-y', detail: 'a.ts' }] });
+    runState.saveRunState(ALPHA, 'track:Accounts', { progress: st.progress });
+    const units = buildFactoryBoard({ projectCwd: ALPHA, now: clock }).units;
+    expect(units.map((u) => [u.unitId, u.lane, u.split]).sort()).toEqual([
+      ['lane:Accounts:1', 1, { reason: 'split', lanes: 2 }],
+      ['lane:Accounts:2', 2, { reason: 'split', lanes: 2 }],
+    ]);
+    expect(units[0].detail.links).toEqual([{ kind: 'file', from: 'f-x', to: 'f-y', detail: 'a.ts' }]);
   });
 });
 

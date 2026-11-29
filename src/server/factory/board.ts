@@ -20,6 +20,7 @@ import type {
   FactoryUnitDetail,
   FactoryUnitStatus,
   FactoryUnitSummary,
+  FactorySplitReason,
 } from '../../shared/protocol.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
@@ -27,6 +28,7 @@ import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { lanesLeft } from './track-work.js';
+import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
@@ -459,6 +461,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const features = trackFeatures(group, titles, state, status);
   const stalled = stallOf(group, column, status, waitsFor, state, ctx);
   const mergeLive = column === 'merging' || column === 'done' ? merge : null;
+  // How the track was sent, kept on its track unit's state (send.ts).
+  const trackState = isTrack ? (unitId.startsWith('track:') ? state : getRunState(projectCwd, `track:${lead.trackName}`)) : null;
+  const splitNote = parseSplitNote(trackState?.progress.notes[SPLIT_NOTE]);
 
   let reason: string | null = null;
   if (status === 'parked' && state?.parkReason) reason = truncate(state.parkReason);
@@ -498,6 +503,8 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     heartbeatAt: items.map((i) => i.heartbeatAt).filter((t): t is string => !!t).sort().pop() ?? null,
     updatedAt,
     claim: claimOf(items),
+    lane: isTrack ? lead.lane : null,
+    split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
   };
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
@@ -508,6 +515,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     branch: state?.branch ?? null,
     baseBranch: state?.baseBranch ?? null,
     lastCommit: state?.lastCommit ?? null,
+    links: splitNote?.links ?? [],
   };
   return { ...unit, detail };
 }

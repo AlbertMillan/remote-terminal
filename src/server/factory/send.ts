@@ -14,7 +14,8 @@ import { factoryLaneSettings, factoryReviewSettings } from './review-settings.js
 import { groupLanes, type LaneFeature, type LaneLink } from './lanes.js';
 import { factoryLimits } from './limits.js';
 import { MODEL_TIERS } from './shape-step.js';
-import { deleteRunState, laneRunStates, unitIdFor } from './run-state.js';
+import { deleteRunState, ensureRunState, laneRunStates, saveRunState, unitIdFor } from './run-state.js';
+import { SPLIT_NOTE } from './lanes.js';
 import { addDependency, createItem, deleteItem, getItem, listItems } from './store.js';
 import { isTrackWorkflow, TRACK_TEMPLATE } from './templates.js';
 import { CLOSED_STATUSES, DEFAULT_PRIORITY, REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
@@ -310,6 +311,11 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
     if (queued.includes(from) && queued.includes(to)) addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks' });
   }
   const lanes: SentLane[] = groups.length > 1 ? groups.map((featureIds, n) => ({ lane: n + 1, featureIds })) : [];
+  // Why it runs as it does, for the board's cards and drawer: kept on the track unit's state.
+  const trackUnit = unitIdFor({ featureId: '', trackName }, true);
+  const state = ensureRunState(project.cwd, trackUnit);
+  state.progress.notes[SPLIT_NOTE] = JSON.stringify({ reason: split, lanes: lanes.length, links });
+  saveRunState(project.cwd, trackUnit, { progress: state.progress });
   logger.info({ cwd: project.cwd, track: trackName, queued, review, split, lanes: lanes.length }, 'factory: track sent');
   void getDispatcher()?.tick();
 

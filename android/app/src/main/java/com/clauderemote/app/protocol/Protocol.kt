@@ -56,7 +56,7 @@ data class SortOrder(val id: String, val sortOrder: Int)
 @Serializable
 data class FactoryFeatureProgress(val id: String, val title: String, val state: String)
 
-/** One unit of factory work (shared/protocol.ts FactoryUnitSummary): a loose item or a whole track. */
+/** One unit of factory work (shared/protocol.ts FactoryUnitSummary): a loose item, a whole track, or one lane of a track. */
 @Serializable
 data class FactoryUnitSummary(
     val key: String,
@@ -88,7 +88,15 @@ data class FactoryUnitSummary(
     val updatedAt: String,
     /** A terminal session holds it (Take over, or started on its track); null otherwise. */
     val claim: FactoryUnitClaim? = null,
+    /** The lane of its track this unit is; null for a whole track or a loose item. */
+    val lane: Int? = null,
+    /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
+    val split: FactoryTrackSplit? = null,
 )
+
+/** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent or never; `lanes` 0 when whole. */
+@Serializable
+data class FactoryTrackSplit(val reason: String, val lanes: Int)
 
 /** A terminal session's hold on a factory unit; `live` false means paused, still claimed. */
 @Serializable
