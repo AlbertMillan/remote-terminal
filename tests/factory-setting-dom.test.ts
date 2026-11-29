@@ -25,7 +25,7 @@ const VIEW = {
   granularity: 'track',
   largeDiffRange: { min: 50, max: 100000 },
   fixLoopMax: 2,
-  limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60 },
+  limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60, mergeVerifyTimeoutMinutes: 5, intakeTimeoutMinutes: 2 },
   limitRanges: {
     seats: { min: 1, max: 20 },
     seatsPerProject: { min: 1, max: 20 },
@@ -34,6 +34,8 @@ const VIEW = {
     weeklyCapPct: { min: 1, max: 100 },
     runawayTokens: { min: 100000, max: 1000000000 },
     stepTimeoutMinutes: { min: 0, max: 1440 },
+    mergeVerifyTimeoutMinutes: { min: 0, max: 1440 },
+    intakeTimeoutMinutes: { min: 1, max: 60 },
   },
   split: 'auto',
   trackReview: 'agent',

@@ -14,6 +14,7 @@ import { addPlanLines, INBOX_TRACK, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem } from './store.js';
 import { ITEM_TEMPLATE } from './templates.js';
 import { DEFAULT_PRIORITY } from './types.js';
+import { factoryIntakeTimeoutMs } from './limits.js';
 
 const logger = createLogger('factory-intake');
 
@@ -148,7 +149,7 @@ export const defaultIntakeDeps: IntakeDeps = {
     const result = await runClaude(intakeDir(), prompt, [], {
       allowedTools: ['Read'],
       model: INTAKE_MODEL,
-      timeoutMs: 120_000,
+      timeoutMs: factoryIntakeTimeoutMs(),
       failOnDenial: false,
       laneKey: `intake:${projectCwd}`,
       tag: { projectCwd, kind: 'factory', jobId: unitJobId(projectCwd, 'intake'), stage: 'intake' },

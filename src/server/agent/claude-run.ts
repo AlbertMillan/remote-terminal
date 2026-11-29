@@ -76,6 +76,28 @@ function laneFor(key: string): Lane {
   return lane;
 }
 
+/** Runs one lane may have going at once (Settings → Sessions, `projectLog.maxConcurrent`). */
+function laneDepth(): number {
+  return Math.max(1, getConfig().projectLog.maxConcurrent);
+}
+
+/**
+ * Start a lane's queued runs while it has room. Read against the depth in force
+ * now, not when they queued, so a raised limit starts every run it makes room
+ * for rather than one per finished run.
+ */
+function fill(laneKey: string, lane: Lane): void {
+  while (lane.pending.length > 0 && lane.active < laneDepth()) lane.pending.shift()!();
+  // An idle lane is dropped so a long-lived server does not accumulate one per
+  // project it has ever touched.
+  if (lane.active === 0 && lane.pending.length === 0 && lanes.get(laneKey) === lane) lanes.delete(laneKey);
+}
+
+/** Start the queued runs a raised `projectLog.maxConcurrent` now has room for. */
+export function refillLanes(): void {
+  for (const [key, lane] of [...lanes]) fill(key, lane);
+}
+
 export function runQueued<T>(task: () => Promise<T>, laneKey = DEFAULT_LANE): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const lane = laneFor(laneKey);
@@ -85,18 +107,11 @@ export function runQueued<T>(task: () => Promise<T>, laneKey = DEFAULT_LANE): Pr
         .then(resolve, reject)
         .finally(() => {
           lane.active--;
-          const next = lane.pending.shift();
-          if (next) next();
-          // An idle lane is dropped so a long-lived server does not accumulate
-          // one per project it has ever touched.
-          else if (lane.active === 0 && lane.pending.length === 0) lanes.delete(laneKey);
+          fill(laneKey, lane);
         });
     };
-    if (lane.active < Math.max(1, getConfig().projectLog.maxConcurrent)) {
-      start();
-    } else {
-      lane.pending.push(start);
-    }
+    lane.pending.push(start);
+    fill(laneKey, lane);
   });
 }
 

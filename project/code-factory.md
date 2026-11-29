@@ -106,6 +106,8 @@ editable; revisit after a week of ledger data):
 | Spending cap | No new items once the 5-hour window passes 80% or the weekly 90% (plan-usage readings); running items finish |
 | Runaway guard | Park an item and notify once it passes 3M tokens |
 | Step timeout | Kill one agent run (a step, or the merge resolver) after 60 min; 0 = no time limit (`factory.limits.stepTimeoutMinutes`) |
+| Merge verify timeout | Kill each declared verify command the merge queue runs after 5 min, failing the merge; 0 = no time limit (`factory.limits.mergeVerifyTimeoutMinutes`) |
+| Intake timeout | Kill the intake run after 2 min, 1–60 (`factory.limits.intakeTimeoutMinutes`) |
 | Lease | Renewed every 60s, expires after 5 min without a heartbeat |
 | Stall alert | A ready item unclaimed for 30 min while a seat is free |
 

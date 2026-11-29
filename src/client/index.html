@@ -538,6 +538,13 @@
               <input type="number" id="setting-max-per-parent" step="1" disabled>
             </div>
             <div class="setting-item">
+              <label for="setting-max-concurrent-runs">
+                Agent runs at once per project
+                <div class="setting-description">Code factory steps one project may run at once; units past this wait in a queue, whatever Settings → Factory allows per project. Session-log writes share one such queue across every project.</div>
+              </label>
+              <input type="number" id="setting-max-concurrent-runs" step="1" disabled>
+            </div>
+            <div class="setting-item">
               <input type="checkbox" id="setting-cross-account-messaging" disabled>
               <label for="setting-cross-account-messaging">
                 Cross-account messaging
@@ -652,6 +659,20 @@
                 <div class="setting-description">Each step of a unit, and a merge conflict resolver. 0 means no time limit; the token limit above still applies. A change applies from the next run.</div>
               </label>
               <input type="number" id="setting-factory-step-timeout" data-limit="stepTimeoutMinutes" step="5" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-merge-verify-timeout">
+                Stop a verify command before a merge after this many minutes
+                <div class="setting-description">Each of the project's declared verify commands, run by the merge queue before it merges. A command that times out fails the merge. 0 means no time limit.</div>
+              </label>
+              <input type="number" id="setting-factory-merge-verify-timeout" data-limit="mergeVerifyTimeoutMinutes" step="5" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-intake-timeout">
+                Stop turning a request into features after this many minutes
+                <div class="setting-description">The intake run that reads a request sent to the factory and splits it into features.</div>
+              </label>
+              <input type="number" id="setting-factory-intake-timeout" data-limit="intakeTimeoutMinutes" step="1" disabled>
             </div>
           </div>
           <div class="settings-section">

@@ -7,10 +7,12 @@ import {
   type FlagKey,
   MAX_SESSIONS_RANGE,
   MAX_PER_PARENT_RANGE,
+  MAX_CONCURRENT_RANGE,
   type LimitKey,
   type ServerSettingsPatch,
 } from './config.js';
 import { countActiveSessions } from './db/queries.js';
+import { refillLanes } from './agent/claude-run.js';
 import { createLogger } from './utils/logger.js';
 import { isAllowedWebSocketOrigin } from './websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from './auth/tailscale.js';
@@ -37,6 +39,9 @@ export function registerServerSettingsRoutes(app: FastifyInstance, deps: ServerS
     // Live started sessions one session may have (docs/session-orchestration.md).
     maxPerParent: getConfig().agentSessions.maxPerParent,
     maxPerParentRange: MAX_PER_PARENT_RANGE,
+    // `claude -p` runs at once per queue lane: a project's factory steps, session logs.
+    maxConcurrent: getConfig().projectLog.maxConcurrent,
+    maxConcurrentRange: MAX_CONCURRENT_RANGE,
     // Copy every login's live Claude entries into the others' (sessions/registry-mirror.ts).
     crossAccountMessaging: getConfig().sessions.crossAccountMessaging === true,
   });
@@ -81,6 +86,8 @@ export function registerServerSettingsRoutes(app: FastifyInstance, deps: ServerS
 
     try {
       setServerSettings(patch);
+      // A raised run limit starts the runs already queued, not only the next ones.
+      if (patch.maxConcurrent !== undefined) refillLanes();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error({ error: message }, 'could not save the session limits');

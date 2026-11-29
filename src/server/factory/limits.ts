@@ -33,6 +33,15 @@ export interface FactoryLimits {
    * starts, so a change applies to the next run, never one already running.
    */
   stepTimeoutMinutes: number;
+  /**
+   * Kill each declared verify command the merge queue runs before a merge
+   * (QA.md's and PROJECT.md's `verify:`) after this many minutes; 0 means no
+   * time limit. A timed-out command fails the merge, so a suite slower than
+   * this never merges.
+   */
+  mergeVerifyTimeoutMinutes: number;
+  /** Kill the intake run that turns a request into features after this many minutes. */
+  intakeTimeoutMinutes: number;
 }
 
 export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
@@ -43,6 +52,8 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
   weeklyCapPct: 90,
   runawayTokens: 3_000_000,
   stepTimeoutMinutes: 60,
+  mergeVerifyTimeoutMinutes: 5,
+  intakeTimeoutMinutes: 2,
 };
 
 /** The range each limit may be set to: what Settings → Factory refuses outside of. */
@@ -54,6 +65,9 @@ export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: numbe
   weeklyCapPct: { min: 1, max: 100 },
   runawayTokens: { min: 100_000, max: 1_000_000_000 },
   stepTimeoutMinutes: { min: 0, max: 1440 },
+  mergeVerifyTimeoutMinutes: { min: 0, max: 1440 },
+  // No 0: a run with no limit that never answers holds the request open for good.
+  intakeTimeoutMinutes: { min: 1, max: 60 },
 };
 
 export const LIMIT_KEYS = Object.keys(DEFAULT_FACTORY_LIMITS) as (keyof FactoryLimits)[];
@@ -77,6 +91,16 @@ export function factoryLimits(raw: unknown = getConfig().factory?.limits): Facto
 /** The step timeout in force, in ms for `runClaude`'s `timeoutMs`; 0 means no time limit. */
 export function factoryStepTimeoutMs(limits: FactoryLimits = factoryLimits()): number {
   return limits.stepTimeoutMinutes * 60_000;
+}
+
+/** The merge queue's verify-command timeout in force, in ms; 0 means no time limit. */
+export function factoryMergeVerifyTimeoutMs(limits: FactoryLimits = factoryLimits()): number {
+  return limits.mergeVerifyTimeoutMinutes * 60_000;
+}
+
+/** The intake run's timeout in force, in ms (never 0). */
+export function factoryIntakeTimeoutMs(limits: FactoryLimits = factoryLimits()): number {
+  return limits.intakeTimeoutMinutes * 60_000;
 }
 
 /** A checked partial patch of the limits, or why it is refused. Every key is checked before any is kept. */

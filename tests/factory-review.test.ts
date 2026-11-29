@@ -521,6 +521,10 @@ describe('Settings → Factory', () => {
     [{ limits: { stepTimeoutMinutes: -1 } }],
     [{ limits: { stepTimeoutMinutes: 1441 } }],
     [{ limits: { stepTimeoutMinutes: 2.5 } }],
+    [{ limits: { mergeVerifyTimeoutMinutes: -1 } }],
+    [{ limits: { mergeVerifyTimeoutMinutes: 1441 } }],
+    [{ limits: { intakeTimeoutMinutes: 0 } }],
+    [{ limits: { intakeTimeoutMinutes: 61 } }],
     [{ limits: { madeUp: 3 } }],
     [{ limits: 3 }],
     [{ split: 'sometimes' }],
@@ -573,6 +577,20 @@ describe('Settings → Factory', () => {
     expect((await put({ limits: { stepTimeoutMinutes: 0 } })).statusCode).toBe(200);
     loadConfig();
     expect(limitsMod.factoryStepTimeoutMs()).toBe(0);
+  });
+
+  it('sets the merge verify and intake timeouts, read by the next run', async () => {
+    expect(limitsMod.factoryMergeVerifyTimeoutMs()).toBe(5 * 60_000);
+    expect(limitsMod.factoryIntakeTimeoutMs()).toBe(2 * 60_000);
+    const res = await put({ limits: { mergeVerifyTimeoutMinutes: 30, intakeTimeoutMinutes: 10 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().limitRanges.mergeVerifyTimeoutMinutes).toEqual({ min: 0, max: 1440 });
+    expect(res.json().limitRanges.intakeTimeoutMinutes).toEqual({ min: 1, max: 60 });
+    expect(limitsMod.factoryMergeVerifyTimeoutMs()).toBe(30 * 60_000);
+    expect(limitsMod.factoryIntakeTimeoutMs()).toBe(10 * 60_000);
+    expect((await put({ limits: { mergeVerifyTimeoutMinutes: 0 } })).statusCode).toBe(200);
+    loadConfig();
+    expect(limitsMod.factoryMergeVerifyTimeoutMs()).toBe(0);
   });
 
   it('hand-edited bad limits and lane settings fall back to their defaults', () => {

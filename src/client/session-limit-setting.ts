@@ -15,6 +15,9 @@ interface ServerSettingsView {
   /** Live started sessions one session may have (agentSessions.maxPerParent). */
   maxPerParent: number;
   maxPerParentRange: { min: number; max: number };
+  /** Headless `claude -p` runs at once per project (projectLog.maxConcurrent). */
+  maxConcurrent?: number;
+  maxConcurrentRange?: { min: number; max: number };
   /** Sessions on every login can message each other (sessions.crossAccountMessaging). */
   crossAccountMessaging?: boolean;
 }
@@ -27,10 +30,10 @@ const FLAGS: { key: FlagKey; inputId: string }[] = [
 ];
 
 /** The server's limit keys (LIMIT_SETTINGS in src/server/config.ts). */
-type LimitKey = 'maxSessions' | 'maxPerParent';
+type LimitKey = 'maxSessions' | 'maxPerParent' | 'maxConcurrent';
 
 /** Where a limit's range sits in the server's answer. */
-type RangeOf = (v: ServerSettingsView) => { min: number; max: number };
+type RangeOf = (v: ServerSettingsView) => { min: number; max: number } | undefined;
 
 /** A limit, the id of its field, and where its range sits in the server's answer. */
 interface LimitField {
@@ -43,6 +46,7 @@ interface LimitField {
 const LIMITS: LimitField[] = [
   { key: 'maxSessions', inputId: 'setting-max-sessions', range: (v) => v.range },
   { key: 'maxPerParent', inputId: 'setting-max-per-parent', range: (v) => v.maxPerParentRange },
+  { key: 'maxConcurrent', inputId: 'setting-max-concurrent-runs', range: (v) => v.maxConcurrentRange },
 ];
 
 /** Longest a load or save may take, or a hung request would leave Save disabled for good. */
@@ -106,12 +110,13 @@ export class SessionLimitSetting {
       this.saved = body;
       for (const { key, input, range } of fields) {
         // An older server without this limit: leave its field disabled and empty.
-        if (typeof body[key] !== 'number' || !range(body)) {
+        const limits = range(body);
+        if (typeof body[key] !== 'number' || !limits) {
           input.value = '';
           continue;
         }
-        input.min = String(range(body).min);
-        input.max = String(range(body).max);
+        input.min = String(limits.min);
+        input.max = String(limits.max);
         input.value = String(body[key]);
         input.disabled = false;
       }

@@ -53,7 +53,11 @@ export interface Config {
     fileName: string; // per-project log file, at repo root
     editPlanFiles: boolean; // also tick completed checkboxes in plan/design docs
     planGlobs: string[]; // globs used to locate plan/design docs
-    maxConcurrent: number; // max simultaneous `claude -p` generation runs
+    // `claude -p` runs at once in one queue lane (agent/claude-run.ts): each project's
+    // factory steps, and the session-log runs. Settings → Sessions edits it
+    // (LIMIT_SETTINGS); below Settings → Factory's units per project, units sit claimed
+    // but queued behind each other.
+    maxConcurrent: number;
     timeoutMs: number; // kill a generation run after this long
     minTurnsToLog: number; // tiebreaker floor on transcript user-turns
     claudeCommand: string; // executable used for headless generation
@@ -153,6 +157,7 @@ export function loadConfig(): Config {
       }
       currentConfig.sessions = checkedSection('sessions', currentConfig.sessions, configPath);
       currentConfig.agentSessions = checkedSection('agentSessions', currentConfig.agentSessions, configPath);
+      currentConfig.projectLog = checkedSection('projectLog', currentConfig.projectLog, configPath);
       logger.info({ path: configPath }, 'Loaded configuration');
     } catch (error) {
       logger.error({ error, path: configPath }, 'Failed to load config, using defaults');
@@ -191,6 +196,7 @@ export const LIMIT_SETTINGS = {
     loadMin: 0,
     label: 'The started-session limit',
   },
+  maxConcurrent: { section: 'projectLog', range: { min: 1, max: 20 }, loadMin: 1, label: 'Agent runs at once per project' },
 } as const;
 
 export type LimitKey = keyof typeof LIMIT_SETTINGS;
@@ -211,11 +217,12 @@ export type ServerSettingsPatch = Partial<Record<LimitKey, number>> & Partial<Re
 
 export const MAX_SESSIONS_RANGE = LIMIT_SETTINGS.maxSessions.range;
 export const MAX_PER_PARENT_RANGE = LIMIT_SETTINGS.maxPerParent.range;
+export const MAX_CONCURRENT_RANGE = LIMIT_SETTINGS.maxConcurrent.range;
 
 const LIMIT_KEYS = Object.keys(LIMIT_SETTINGS) as LimitKey[];
 const FLAG_KEYS = Object.keys(FLAG_SETTINGS) as FlagKey[];
 
-function sectionOf(key: LimitKey | FlagKey): 'sessions' | 'agentSessions' {
+function sectionOf(key: LimitKey | FlagKey): LimitSection {
   return key in LIMIT_SETTINGS ? LIMIT_SETTINGS[key as LimitKey].section : FLAG_SETTINGS[key as FlagKey].section;
 }
 

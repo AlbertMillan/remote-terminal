@@ -54,8 +54,13 @@ costs below are what the flags are for.
   merge resolver has its own (`merge:<project>`) because it must not wait behind the
   project's other runs while its entry holds the merge slot; intake has one too. Runs
   with no lane (session-log generator, migration) share the default lane on purpose:
-  background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`.
-  Covered by `tests/run-queue.test.ts`.
+  background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`
+  (Settings → Sessions, *Agent runs at once per project*; default 1). It is a second cap
+  under `seatsPerProject`: the dispatcher claims up to that many units in a project, but
+  their steps then run only this many at a time, the rest claimed and queued (the step
+  timeout counts from spawn, not from queueing). A queued run starts against the depth in
+  force when a slot frees, and a raise from Settings calls `refillLanes()`, so it starts
+  every run it makes room for. Covered by `tests/run-queue.test.ts`.
 - **`spawned_at` vs `started_at`.** `started_at` is admission; `spawned_at` is when the
   process actually began. The gap is queue wait, and reporting it as execution made work
   behind another run look hung. The step timeout is armed at spawn, so queue time never
@@ -93,6 +98,12 @@ costs below are what the flags are for.
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
   finished work in hand. It replaced the hidden `jobs.stageTimeoutMs` (20 min), which
   still killed long implement steps; with no time limit `runawayTokens` is the brake.
+  Two more sit beside it: the merge queue's verify commands use
+  `mergeVerifyTimeoutMinutes` (default 5, 0 = none; `factoryMergeVerifyTimeoutMs()`),
+  passed to `qa/run-command.ts`, whose own 5 min stays the default for other callers; a
+  timed-out command fails the merge, so a suite slower than it never merges. Intake uses
+  `intakeTimeoutMinutes` (default 2, 1–60, no 0: an intake that never answers would hold
+  the request open).
 
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 

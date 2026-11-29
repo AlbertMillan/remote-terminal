@@ -160,10 +160,15 @@ function runCommand(
       finish(false, '\n[aborted]');
     };
     opts.signal.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      void killTree(child);
-      finish(false, `\n[timed out after ${Math.round(opts.timeoutMs / 1000)}s]`);
-    }, opts.timeoutMs);
+    // 0 is Settings → Factory's "no time limit": a 0 ms timer would kill the
+    // command the moment it spawned and fail every verify step.
+    const timer =
+      opts.timeoutMs > 0
+        ? setTimeout(() => {
+            void killTree(child);
+            finish(false, `\n[timed out after ${Math.round(opts.timeoutMs / 1000)}s]`);
+          }, opts.timeoutMs)
+        : undefined;
     child.on('error', (err) => finish(false, `\n${err.message}`));
     child.on('close', (code) => finish(code === 0));
   });

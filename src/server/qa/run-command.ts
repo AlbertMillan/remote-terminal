@@ -20,7 +20,10 @@ export interface QaCheck {
   detail: string | null;
 }
 
-/** Per-command timeout; a hung test run must not hold the queue open. */
+/**
+ * Per-command timeout when the caller names none; a hung test run must not hold
+ * the queue open. The merge queue passes Settings → Factory's own instead.
+ */
 const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 1200;
 
@@ -30,11 +33,12 @@ function tail(text: string, limit = MAX_OUTPUT_CHARS): string {
 }
 
 /** Run one command in `cwd`. A non-zero exit is a failure, full stop: this half does not interpret. */
-export async function runCommand(cwd: string, command: string): Promise<QaCheck> {
+export async function runCommand(cwd: string, command: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<QaCheck> {
   try {
     const { stdout, stderr } = await execAsync(command, {
       cwd,
-      timeout: COMMAND_TIMEOUT_MS,
+      // exec reads 0 as "no time limit", as Settings → Factory means it.
+      timeout: Math.max(0, timeoutMs),
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -47,7 +51,7 @@ export async function runCommand(cwd: string, command: string): Promise<QaCheck>
     return {
       name: command,
       status: 'failed',
-      detail: e.killed ? `Timed out after ${COMMAND_TIMEOUT_MS / 1000}s` : output,
+      detail: e.killed ? `Timed out after ${Math.round(timeoutMs / 1000)}s` : output,
     };
   }
 }

@@ -3,7 +3,7 @@ import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch, runGit } from '../utils/git.js';
-import { factoryStepTimeoutMs } from './limits.js';
+import { factoryMergeVerifyTimeoutMs, factoryStepTimeoutMs } from './limits.js';
 import { runClaude } from '../agent/claude-run.js';
 import { sessionManager } from '../sessions/manager.js';
 import { broadcastLandResult, removeWorktreeSessions } from '../websocket/connections.js';
@@ -1099,8 +1099,10 @@ async function verifyDeclaredChecks(cwd: string): Promise<VerifyResult> {
   const verify = readProjectDoc({ cwd }).doc.frontmatter.verify;
   const commands = [...new Set([...(qa?.commands ?? []), ...verify])];
   if (commands.length === 0) return { ok: true, detail: 'no verify commands declared' };
+  // Read once per verify, so a change applies from the next merge.
+  const timeoutMs = factoryMergeVerifyTimeoutMs();
   for (const command of commands) {
-    const check = await runCommand(cwd, command);
+    const check = await runCommand(cwd, command, timeoutMs);
     if (check.status !== 'passed') return { ok: false, detail: `${command}: ${check.detail ?? check.status}` };
   }
   return { ok: true, detail: `${commands.length} command${commands.length === 1 ? '' : 's'} passed` };

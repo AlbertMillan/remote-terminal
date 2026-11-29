@@ -48,6 +48,8 @@ describe('session limit setting', () => {
       counted: 4,
       maxPerParent: 5,
       maxPerParentRange: { min: 0, max: 20 },
+      maxConcurrent: 1,
+      maxConcurrentRange: { min: 1, max: 20 },
       crossAccountMessaging: false,
     });
   });
@@ -167,6 +169,41 @@ describe('started-session limit setting', () => {
   it('rejects a body with neither limit', async () => {
     loadConfig();
     expect((await putBody(await appWith(), {})).statusCode).toBe(400);
+  });
+});
+
+describe('agent runs per project setting (projectLog.maxConcurrent)', () => {
+  function putBody(app: Awaited<ReturnType<typeof appWith>>, payload: Record<string, unknown>) {
+    return app.inject({ method: 'PUT', url: '/api/server/settings', headers: SAME_ORIGIN, payload });
+  }
+
+  it('applies at once, survives a reload and keeps the rest of projectLog', async () => {
+    writeFileSync(configPath, JSON.stringify({ projectLog: { enabled: true, claudeCommand: 'claude.exe' } }));
+    loadConfig();
+    const res = await putBody(await appWith(), { maxConcurrent: 4 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().maxConcurrent).toBe(4);
+    expect(getConfig().projectLog.maxConcurrent).toBe(4);
+    expect(getConfig().projectLog.timeoutMs).toBe(180000);
+    expect(JSON.parse(readFileSync(configPath, 'utf-8'))).toEqual({
+      projectLog: { enabled: true, claudeCommand: 'claude.exe', maxConcurrent: 4 },
+    });
+    expect(loadConfig().projectLog.maxConcurrent).toBe(4);
+  });
+
+  it.each([0, 21, 1.5, '3', null])('rejects %s', async (value) => {
+    loadConfig();
+    const res = await putBody(await appWith(), { maxConcurrent: value });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/Agent runs at once per project/);
+    expect(existsSync(configPath)).toBe(false);
+  });
+
+  it.each(['abc', 0, 2.5, null])('falls back to the default for a loaded %s', (value) => {
+    writeFileSync(configPath, JSON.stringify({ projectLog: { enabled: true, maxConcurrent: value } }));
+    const loaded = loadConfig().projectLog;
+    expect(loaded.maxConcurrent).toBe(1);
+    expect(loaded.enabled).toBe(true);
   });
 });
 

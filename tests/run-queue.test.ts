@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { runQueued, activeRunCount } from '../src/server/agent/claude-run.js';
+import { runQueued, activeRunCount, refillLanes } from '../src/server/agent/claude-run.js';
+import { getConfig } from '../src/server/config.js';
 
 /**
  * How agent runs take their turn: per project lane (claude-run.ts), so one
@@ -83,6 +84,29 @@ describe('run lanes', () => {
     await a;
     second.release();
     await b;
+  });
+
+  it('runs up to projectLog.maxConcurrent in one lane, and a raised limit starts the queued runs', async () => {
+    const cfg = getConfig().projectLog;
+    const before = cfg.maxConcurrent;
+    try {
+      cfg.maxConcurrent = 2;
+      const g = [gate(), gate(), gate(), gate()];
+      const runs = g.map((x) => runQueued(x.task, 'project-depth'));
+      await settle();
+      expect(g.map((x) => x.started())).toEqual([true, true, false, false]);
+
+      // Raised while two wait: both start now, not one per finished run.
+      cfg.maxConcurrent = 4;
+      refillLanes();
+      await settle();
+      expect(g.map((x) => x.started())).toEqual([true, true, true, true]);
+
+      for (const x of g) x.release();
+      await Promise.all(runs);
+    } finally {
+      cfg.maxConcurrent = before;
+    }
   });
 
   it('releases the lane when a run throws', async () => {
