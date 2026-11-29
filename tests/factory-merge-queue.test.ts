@@ -481,6 +481,8 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
     expect(git(track.worktreePath, 'show', 'HEAD:PROJECT.md')).toContain('- [x] `f-aaaaaa` First step');
     expect(git(repo, 'show', 'main:PROJECT.md')).not.toContain('- [x] `f-aaaaaa`');
     expect(existsSync(join(track.worktreePath, 'lane.ts'))).toBe(true);
+    // Not done yet: the lane's features join the track's review unit, which lands the track.
+    expect(factory.getItem(repo, 'f-aaaaaa')).toMatchObject({ status: 'open', lane: null, workflow: 'track-review' });
   });
 });
 

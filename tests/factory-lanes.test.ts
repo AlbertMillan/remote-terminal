@@ -25,6 +25,7 @@ const { trackFactoryWork } = await import('../src/server/factory/track-work.js')
 const { unitOf } = await import('../src/server/factory/takeover.js');
 const { strongestModel } = await import('../src/server/factory/lanes.js');
 const { cancelUnit } = await import('../src/server/factory/cancel.js');
+const { setFactoryConfig } = await import('../src/server/config.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type UnitRef = import('../src/server/factory/deps.js').UnitRef;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -225,6 +226,57 @@ describe('runner: a lane', () => {
       },
     ]);
     expect(f.ticks).toEqual([]);
+  });
+});
+
+describe('the track review after the last lane', () => {
+  /** A lane that merged: what the merge queue makes of its items (handLaneToTrackReview). */
+  function merged(featureId: string) {
+    store.updateItem(ALPHA, featureId, { status: 'open', lane: null, workflow: 'track-review', step: null }, clock);
+  }
+
+  it('waits while any lane is still to merge, then reviews the whole track and lands it', async () => {
+    laneItem('f-aaa111', 1);
+    laneItem('f-bbb111', 2);
+    merged('f-aaa111');
+    const f = holding({ hold: false });
+    const d = new Dispatcher(f.deps);
+    // Lane 2 is still open: only it starts, never the review.
+    store.updateItem(ALPHA, 'f-bbb111', { status: 'parked' }, clock);
+    expect(await d.tick()).toEqual([]);
+    expect(d.startNow(ALPHA, 'f-aaa111')).toEqual({ ok: false, error: 'The track review waits for lane 2 to merge' });
+
+    merged('f-bbb111');
+    setFactoryConfig('lanes', { trackReview: 'skip' });
+    try {
+      const started = await d.tick();
+      await d.idle();
+      expect(started).toEqual([runState.unitKey(ALPHA, 'track:Accounts')]);
+    } finally {
+      setFactoryConfig('lanes', { trackReview: 'agent' });
+    }
+    // Ran in the track worktree, as a whole track: checked, review skipped, then Land.
+    expect(f.prepared.at(-1)).toMatchObject({ unitId: 'track:Accounts', isTrack: true, lane: null, featureIds: ['f-aaa111', 'f-bbb111'] });
+    expect(f.enqueued).toEqual([expect.objectContaining({ kind: 'track', trackName: 'Accounts', featureIds: ['f-aaa111', 'f-bbb111'] })]);
+  });
+
+  it('"Me" parks the whole track at review for you', async () => {
+    laneItem('f-aaa111', 1);
+    merged('f-aaa111');
+    setFactoryConfig('lanes', { trackReview: 'me' });
+    try {
+      const f = holding({ hold: false });
+      const d = new Dispatcher(f.deps);
+      await d.tick();
+      await d.idle();
+      expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'review' });
+      expect(runState.getRunState(ALPHA, 'track:Accounts')?.parkReason).toMatch(/whole track/);
+      // Released, it stays the track's review unit: never a lane again.
+      releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+      expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'open', lane: null, workflow: 'track-review' });
+    } finally {
+      setFactoryConfig('lanes', { trackReview: 'agent' });
+    }
   });
 });
 

@@ -40,6 +40,7 @@ import { readProjectDoc } from '../projects/project-store.js';
 import { runCommand } from '../qa/run-command.js';
 import { getItem, updateItem } from './store.js';
 import { isLaneBranch } from './lanes.js';
+import { TRACK_REVIEW_TEMPLATE } from './templates.js';
 import {
   getMerge,
   insertMerge,
@@ -501,7 +502,8 @@ async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutco
     const done =
       record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
-    setItems(record, 'done');
+    if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
+    else setItems(record, 'done');
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
     return { id: record.id, status: 'merged', mergeSha: done.mergeSha, detail: done.detail, conflict: null, error: null, land: done.land };
   } catch (error) {
@@ -530,6 +532,28 @@ function setItems(record: MergeRecord, status: 'done' | 'parked'): void {
       if (getItem(record.projectCwd, featureId)) updateItem(record.projectCwd, featureId, { status });
     } catch (error) {
       logger.warn({ featureId, error: (error as Error).message }, 'merge queue: could not update the item');
+    }
+  }
+}
+
+/**
+ * A lane merged into its track branch (its features ticked there): its items join
+ * the track's review unit (`track:<name>`, the track-review workflow, no lane) rather
+ * than closing, and the dispatcher claims that unit once no lane of the track is left.
+ * Then the whole track is reviewed and lands; Land marks them done.
+ */
+function handLaneToTrackReview(record: MergeRecord): void {
+  for (const featureId of record.featureIds) {
+    try {
+      const item = getItem(record.projectCwd, featureId);
+      if (!item) continue;
+      if (item.lane === null) {
+        updateItem(record.projectCwd, featureId, { status: 'done' });
+        continue;
+      }
+      updateItem(record.projectCwd, featureId, { status: 'open', lane: null, workflow: TRACK_REVIEW_TEMPLATE.name, step: null });
+    } catch (error) {
+      logger.warn({ featureId, error: (error as Error).message }, 'merge queue: could not hand the lane to the track review');
     }
   }
 }

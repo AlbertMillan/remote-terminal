@@ -1,5 +1,19 @@
 import { listMerges } from './merge-queue-store.js';
 import { listItems } from './store.js';
+import { CLOSED_STATUSES } from './types.js';
+
+/**
+ * The lanes of a track still to merge into its branch (project/factory-track-lanes.md):
+ * the lane numbers with an item not yet closed and not yet handed to the track review.
+ * The track's review unit waits until this is empty.
+ */
+export function lanesLeft(projectCwd: string, trackName: string): number[] {
+  const lanes = new Set<number>();
+  for (const i of listItems({ projectCwd })) {
+    if (i.trackName === trackName && i.lane !== null && i.workflow === 'track' && !CLOSED_STATUSES.includes(i.status)) lanes.add(i.lane);
+  }
+  return [...lanes].sort((a, b) => a - b);
+}
 
 /**
  * A track's factory work that Land and Update of that track must wait for

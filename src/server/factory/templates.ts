@@ -223,6 +223,23 @@ export const TRACK_TEMPLATE: WorkflowTemplate = {
   ],
 };
 
+/**
+ * A track whose lanes have all merged into its branch (project/factory-track-lanes.md):
+ * each lane was reviewed without seeing the others, so the combined diff is checked
+ * and reviewed once more in the track worktree, then lands as a whole track does.
+ * `review` is the track-review handler, which follows Settings → Factory's "Review
+ * the whole track after its lanes merge" (reviewer agent, me, or skip).
+ */
+export const TRACK_REVIEW_TEMPLATE: WorkflowTemplate = {
+  name: 'track-review',
+  steps: [
+    { id: 'verify', handler: 'verify', needs: [] },
+    { id: 'review', handler: 'track-review', needs: ['verify'] },
+    REVIEW_FIX_STEP,
+    { id: 'merge', handler: 'merge', needs: ['review-fix'] },
+  ],
+};
+
 const TEMPLATES = new Map<string, WorkflowTemplate>();
 
 export function registerTemplate(t: WorkflowTemplate): void {
@@ -232,15 +249,23 @@ export function registerTemplate(t: WorkflowTemplate): void {
 
 registerTemplate(ITEM_TEMPLATE);
 registerTemplate(TRACK_TEMPLATE);
+registerTemplate(TRACK_REVIEW_TEMPLATE);
 
 /** The template an item's `workflow` names, or null for one this server does not know. */
 export function templateFor(workflow: string): WorkflowTemplate | null {
   return TEMPLATES.get(workflow) ?? null;
 }
 
-/** Whether a workflow runs a whole track as one unit rather than one item. */
+/**
+ * Whether a workflow runs a track (or one lane of it) as one unit rather than one
+ * item: the track's own, and the review a laned track gets once its lanes merged.
+ */
 export function isTrackWorkflow(workflow: string): boolean {
-  return workflow === TRACK_TEMPLATE.name;
+  return workflow === TRACK_TEMPLATE.name || workflow === TRACK_REVIEW_TEMPLATE.name;
+}
+
+export function isTrackReviewWorkflow(workflow: string): boolean {
+  return workflow === TRACK_REVIEW_TEMPLATE.name;
 }
 
 export type NextStep =

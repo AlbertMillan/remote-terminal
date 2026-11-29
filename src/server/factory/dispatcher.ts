@@ -8,7 +8,8 @@ import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
 import { getRunState, handedOffUnits, saveRunState, unitIdOf, unitKey } from './run-state.js';
 import { strongestModel } from './lanes.js';
 import { runUnit, type RunEnd } from './runner.js';
-import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import { lanesLeft } from './track-work.js';
 
 const logger = createLogger('factory-dispatch');
 
@@ -178,10 +179,16 @@ export class Dispatcher {
     const started: string[] = [];
     const capOf = new Map<string, string | null>();
 
+    const waitsForLanes = new Map<string, boolean>();
     for (const item of readyItems()) {
       if (total >= this.limits.seats) break;
       const key = groupKey(item);
       if (handedOff.has(key) || this.active.has(key) || sessionHeld.has(key)) continue;
+      // A laned track's review starts once its last lane has merged into the track.
+      if (isTrackReviewWorkflow(item.workflow)) {
+        if (!waitsForLanes.has(key)) waitsForLanes.set(key, lanesLeft(item.projectCwd, item.trackName).length > 0);
+        if (waitsForLanes.get(key)) continue;
+      }
       if ((this.notBefore.get(key) ?? 0) > now) continue;
       const pk = pathKey(item.projectCwd);
       if ((perProject.get(pk) ?? 0) >= this.limits.seatsPerProject) continue;
@@ -250,6 +257,10 @@ export class Dispatcher {
     const lead = isTrack ? (ready.find((i) => unitIdOf(i) === unitId) ?? item) : item;
     const key = groupKey(lead);
 
+    if (isTrackReviewWorkflow(lead.workflow)) {
+      const left = lanesLeft(projectCwd, lead.trackName);
+      if (left.length > 0) return { ok: false, error: `The track review waits for lane${left.length === 1 ? '' : 's'} ${left.join(', ')} to merge` };
+    }
     const paused = this.pausedReason();
     if (paused) return { ok: false, error: `Dispatch is paused: ${paused}` };
     const { total, perProject, sessionHeld } = this.seatsHeld();

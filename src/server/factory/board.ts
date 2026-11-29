@@ -25,7 +25,8 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
-import { isTrackWorkflow } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
+import { lanesLeft } from './track-work.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
@@ -387,7 +388,8 @@ function trackFeatures(
   const ordered = [...titles.keys()].filter((id) => ids.has(id));
   for (const i of group.items) if (!ordered.includes(i.featureId)) ordered.push(i.featureId);
   const done = new Set(state?.progress.featuresDone ?? []);
-  for (const i of group.items) if (i.status === 'done') done.add(i.featureId);
+  // A laned track's review unit holds features whose lanes already merged them.
+  for (const i of group.items) if (i.status === 'done' || isTrackReviewWorkflow(i.workflow)) done.add(i.featureId);
   const pending = state?.progress.notes['review-feature'];
   const current =
     status === 'in_progress' || status === 'parked' ? (pending && !done.has(pending) ? pending : ordered.find((id) => !done.has(id))) : undefined;
@@ -415,6 +417,9 @@ function stallOf(
     return null;
   }
   if (status !== 'open' || column !== 'ready' || waitsFor.length > 0 || state?.handedOffAt) return null;
+  // A laned track's review is not stalled while a lane is still to merge.
+  const lead = group.items[0];
+  if (isTrackReviewWorkflow(lead.workflow) && lanesLeft(group.projectCwd, lead.trackName).length > 0) return null;
   const since = Math.max(...group.items.map((i) => Date.parse(i.updatedAt)));
   if (now - since < READY_STALL_MS) return null;
   const pk = pathKey(group.projectCwd);
@@ -459,6 +464,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   if (status === 'parked' && state?.parkReason) reason = truncate(state.parkReason);
   else if (mergeLive && mergeLive.status !== 'merged') reason = truncate(mergeLive.detail);
   if (!reason && waitsFor.length > 0) reason = `waits for ${waitsFor.join(', ')}`;
+  if (!reason && status === 'open' && isTrackReviewWorkflow(lead.workflow)) {
+    const left = lanesLeft(projectCwd, lead.trackName);
+    reason = left.length > 0 ? `track review: waits for lane${left.length === 1 ? '' : 's'} ${left.join(', ')} to merge` : 'track review: waits for a seat';
+  }
   if (!reason && triage) reason = 'filed by an agent: accept, backlog or dismiss';
 
   const updatedAt = [state?.updatedAt, ...items.map((i) => i.updatedAt)].filter((t): t is string => !!t).sort().pop() as string;

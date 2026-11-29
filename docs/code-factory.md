@@ -107,6 +107,14 @@ costs below are what the flags are for.
   Settings → *Split into lanes: Never*. A session's `--lane` flags declare the lanes
   (every open feature in exactly one) and `--after` adds cross-lane `blocks` edges;
   then nothing is split automatically.
+- **Track review.** A lane's merge does not close its items: the queue
+  (`handLaneToTrackReview`) moves them to the track's review unit (`track:<name>`,
+  workflow `track-review`, lane null), and the dispatcher claims that unit only once
+  `lanesLeft()` is empty. It verifies and reviews the combined diff in the track
+  worktree under Settings → *Review the whole track after its lanes merge* (reviewer
+  agent under the review mode, me, or skip), then hands off as a `track` entry, which
+  lands and marks them done. Released or reclaimed, those items stay the review unit:
+  they never become lanes again, so a release cannot rerun a lane.
 - A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
   a lane left handed off from an earlier send is never claimed again otherwise.
 
