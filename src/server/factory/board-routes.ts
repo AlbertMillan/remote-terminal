@@ -10,7 +10,6 @@ import { requeueMerge } from './merge-queue.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
 import { isTrackWorkflow } from './templates.js';
 import { getItem } from './store.js';
-import { DEFAULT_FACTORY_LIMITS } from './limits.js';
 import { readMockupState } from './mockup-files.js';
 import { registerMockupRoutes } from './mockup-routes.js';
 
@@ -57,7 +56,7 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { cwd?: string } }>('/api/factory/board', async (request, reply) => {
     const cwd = request.query.cwd;
     if (cwd !== undefined && !isText(cwd)) return reply.status(400).send({ error: 'cwd must be a folder path' });
-    return buildFactoryBoard({ projectCwd: cwd, dispatch: getDispatcher()?.status() ?? null, limits: DEFAULT_FACTORY_LIMITS });
+    return buildFactoryBoard({ projectCwd: cwd, dispatch: getDispatcher()?.status() ?? null });
   });
 
   app.get<{ Querystring: { since?: string; cwd?: string } }>('/api/factory/report', async (request, reply) => {

@@ -23,6 +23,7 @@ const { runUnit } = await import('../src/server/factory/runner.js');
 const runState = await import('../src/server/factory/run-state.js');
 const review = await import('../src/server/factory/review-step.js');
 const settingsMod = await import('../src/server/factory/review-settings.js');
+const limitsMod = await import('../src/server/factory/limits.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -513,6 +514,16 @@ describe('Settings → Factory', () => {
     [{ rules: { sensitivePaths: 'yes' } }],
     [{ rules: { madeUp: true } }],
     [{}],
+    [{ limits: { seats: 0 } }],
+    [{ limits: { seatsPerProject: 1.5 } }],
+    [{ limits: { fiveHourCapPct: 101 } }],
+    [{ limits: { runawayTokens: 10 } }],
+    [{ limits: { madeUp: 3 } }],
+    [{ limits: 3 }],
+    [{ split: 'sometimes' }],
+    [{ trackReview: 'robot' }],
+    // Every key is checked before any is kept.
+    [{ mode: 'me', limits: { seats: 0 } }],
   ])('refuses %j and changes nothing', async (body) => {
     const res = await put(body);
     expect(res.statusCode).toBe(400);
@@ -529,6 +540,32 @@ describe('Settings → Factory', () => {
     });
     expect(denied.statusCode).toBe(403);
     expect(settingsMod.factoryReviewSettings().mode).toBe('agent-escalate');
+  });
+
+  it('saves the limits and lane settings, each section on its own', async () => {
+    const res = await put({ limits: { seats: 5, seatsPerProject: 1 }, split: 'never', trackReview: 'me' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      split: 'never',
+      trackReview: 'me',
+      limits: { seats: 5, seatsPerProject: 1, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3_000_000 },
+      limitRanges: { seats: { min: 1, max: 20 } },
+    });
+    expect(limitsMod.factoryLimits()).toMatchObject({ seats: 5, seatsPerProject: 1 });
+    loadConfig();
+    expect(limitsMod.factoryLimits()).toMatchObject({ seats: 5, seatsPerProject: 1 });
+    const onDisk = JSON.parse(readFileSync(configPath, 'utf-8'));
+    expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
+    expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
+    expect(onDisk.factory.review).toBeUndefined();
+  });
+
+  it('hand-edited bad limits and lane settings fall back to their defaults', () => {
+    expect(limitsMod.factoryLimits({ seats: -1, seatsPerProject: 'two', weeklyCapPct: 50 })).toEqual({
+      ...limitsMod.DEFAULT_FACTORY_LIMITS,
+      weeklyCapPct: 50,
+    });
+    expect(settingsMod.factoryLaneSettings({ split: 1, trackReview: 'x' })).toEqual(settingsMod.DEFAULT_LANE_SETTINGS);
   });
 
   it('a hand-edited bad value falls back to its default', () => {

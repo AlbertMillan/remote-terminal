@@ -2,8 +2,9 @@ import { requestJson } from './api.js';
 
 /**
  * Settings → Factory: who decides a unit's review, the escalation rules, the review
- * granularity, and the engine's limits (read-only). Kept in the server's config like the
- * session limits (session-limit-setting.ts); see src/server/factory/review-settings.ts.
+ * granularity, the engine's dispatch limits, and how tracks split into lanes. Kept in the
+ * server's config like the session limits (session-limit-setting.ts); see
+ * src/server/factory/review-settings.ts and limits.ts.
  */
 
 type ReviewMode = 'agent' | 'agent-escalate' | 'me';
@@ -19,6 +20,9 @@ interface FactorySettingsView {
   largeDiffRange: { min: number; max: number };
   fixLoopMax: number;
   limits: Record<string, number>;
+  limitRanges: Record<string, { min: number; max: number }>;
+  split: 'auto' | 'never';
+  trackReview: 'agent' | 'me' | 'skip';
 }
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -29,15 +33,6 @@ const RULES: { key: RuleKey; inputId: string }[] = [
   { key: 'newDependency', inputId: 'setting-factory-rule-new-dependency' },
 ];
 
-/** How each engine limit is shown; one the server adds later is listed under its key. */
-const LIMIT_LABELS: Record<string, (n: number) => string> = {
-  seats: (n) => `Seats: ${n} across all projects`,
-  seatsPerProject: (n) => `At most ${n} per project`,
-  pauseWhenParked: (n) => `Pause dispatch when ${n} wait for you`,
-  fiveHourCapPct: (n) => `No new items past ${n}% of the 5-hour window`,
-  weeklyCapPct: (n) => `No new items past ${n}% of the weekly window`,
-  runawayTokens: (n) => `Park an item past ${n.toLocaleString('en-US')} tokens`,
-};
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -52,6 +47,13 @@ export class FactorySetting {
 
   private modeRadios = () => this.radios('factory-review-mode');
   private granularityRadios = () => this.radios('factory-review-granularity');
+  private splitRadios = () => this.radios('factory-split');
+  private trackReviewRadios = () => this.radios('factory-track-review');
+
+  /** One number input per limit, keyed by its `data-limit`. */
+  private limitInputs(): HTMLInputElement[] {
+    return [...document.querySelectorAll<HTMLInputElement>('input[data-limit]')];
+  }
 
   private rules(): { key: RuleKey; input: HTMLInputElement }[] {
     return RULES.flatMap(({ key, inputId }) => {
@@ -64,7 +66,15 @@ export class FactorySetting {
 
   private all(): HTMLInputElement[] {
     const lines = this.lines();
-    return [...this.modeRadios(), ...this.granularityRadios(), ...this.rules().map((r) => r.input), ...(lines ? [lines] : [])];
+    return [
+      ...this.modeRadios(),
+      ...this.granularityRadios(),
+      ...this.splitRadios(),
+      ...this.trackReviewRadios(),
+      ...this.rules().map((r) => r.input),
+      ...(lines ? [lines] : []),
+      ...this.limitInputs(),
+    ];
   }
 
   private setStatus(text: string): void {
@@ -83,16 +93,37 @@ export class FactorySetting {
     if (lines) lines.disabled = !on;
   }
 
-  private showLimits(view: FactorySettingsView | null): void {
-    const list = document.getElementById('setting-factory-limits');
-    if (!list) return;
-    list.replaceChildren(
-      ...Object.entries(view?.limits ?? {}).map(([key, value]) => {
-        const li = document.createElement('li');
-        li.textContent = LIMIT_LABELS[key]?.(value) ?? `${key}: ${value}`;
-        return li;
-      })
-    );
+  private showLimits(view: FactorySettingsView): void {
+    for (const input of this.limitInputs()) {
+      const key = input.dataset.limit as string;
+      const range = view.limitRanges?.[key];
+      if (range) {
+        input.min = String(range.min);
+        input.max = String(range.max);
+      }
+      if (typeof view.limits?.[key] === 'number') input.value = String(view.limits[key]);
+      input.disabled = false;
+    }
+    this.updateSeatsNote();
+  }
+
+  /** A per-project number above the total is shown as capped by it. */
+  updateSeatsNote(): void {
+    const note = document.getElementById('setting-factory-seats-capped');
+    if (!note) return;
+    const total = Number((document.getElementById('setting-factory-seats-total') as HTMLInputElement | null)?.value);
+    const project = Number((document.getElementById('setting-factory-seats-project') as HTMLInputElement | null)?.value);
+    note.textContent =
+      Number.isFinite(total) && Number.isFinite(project) && project > total
+        ? `Higher than the ${total} seats in total, so a project still gets at most ${total}.`
+        : '';
+  }
+
+  private checkRadios(radios: HTMLInputElement[], value: string): void {
+    for (const r of radios) {
+      r.checked = r.value === value;
+      r.disabled = false;
+    }
   }
 
   /** Called when the Settings modal opens. The fields stay disabled until the server answers. */
@@ -111,14 +142,10 @@ export class FactorySetting {
       const body = (await response.json()) as FactorySettingsView;
       if (id !== this.loadId) return;
       this.saved = body;
-      for (const r of this.modeRadios()) {
-        r.checked = r.value === body.mode;
-        r.disabled = false;
-      }
-      for (const r of this.granularityRadios()) {
-        r.checked = r.value === body.granularity;
-        r.disabled = false;
-      }
+      this.checkRadios(this.modeRadios(), body.mode);
+      this.checkRadios(this.granularityRadios(), body.granularity);
+      this.checkRadios(this.splitRadios(), body.split);
+      this.checkRadios(this.trackReviewRadios(), body.trackReview);
       for (const { key, input } of this.rules()) input.checked = body.rules?.[key] === true;
       const lines = this.lines();
       if (lines) {
@@ -132,7 +159,6 @@ export class FactorySetting {
       this.updateRulesEnabled();
     } catch {
       if (id !== this.loadId) return;
-      this.showLimits(null);
       this.setStatus('Could not read the factory settings from the server.');
     }
   }
@@ -155,6 +181,18 @@ export class FactorySetting {
     if (mode && mode !== saved.mode) changes.mode = mode;
     const granularity = this.granularityRadios().find((r) => r.checked)?.value;
     if (granularity && granularity !== saved.granularity) changes.granularity = granularity;
+    const split = this.splitRadios().find((r) => r.checked)?.value;
+    if (split && split !== saved.split) changes.split = split;
+    const trackReview = this.trackReviewRadios().find((r) => r.checked)?.value;
+    if (trackReview && trackReview !== saved.trackReview) changes.trackReview = trackReview;
+    const limits: Record<string, number | null> = {};
+    for (const input of this.limitInputs()) {
+      const key = input.dataset.limit as string;
+      const raw = input.value.trim();
+      // An empty or fractional field reaches the server's check, whose message names the range.
+      if (raw === '' || Number(raw) !== saved.limits?.[key]) limits[key] = raw === '' ? null : Number(raw);
+    }
+    if (Object.keys(limits).length > 0) changes.limits = limits;
     const rules: Partial<Record<RuleKey, boolean>> = {};
     for (const { key, input } of this.rules()) {
       if (input.checked !== (saved.rules?.[key] === true)) rules[key] = input.checked;

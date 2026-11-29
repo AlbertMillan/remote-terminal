@@ -71,6 +71,9 @@ export class SettingsModal {
     for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="factory-review-mode"]')) {
       radio.addEventListener('change', () => this.factory.updateRulesEnabled());
     }
+    for (const id of ['setting-factory-seats-total', 'setting-factory-seats-project']) {
+      document.getElementById(id)?.addEventListener('input', () => this.factory.updateSeatsNote());
+    }
     const panels = document.getElementById('settings-panels');
     panels?.addEventListener('input', () => this.refreshDirty());
     panels?.addEventListener('change', () => this.refreshDirty());

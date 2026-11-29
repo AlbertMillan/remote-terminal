@@ -1,14 +1,18 @@
+import { getConfig } from '../config.js';
 import type { PlanUsageSnapshot, WindowReading } from '../usage/plan-limits.js';
 
 /**
  * The factory's dispatch limits (project/code-factory.md, the defaults table).
- * Parallelism is capped by review capacity and plan usage, not CPU. These are
- * the Settings → Factory defaults; the panel itself is f-o5veqv.
+ * Parallelism is capped by review capacity and plan usage, not CPU. Every one
+ * is a global setting (Settings → Factory, config `factory.limits`), with no
+ * per-project values; the constants below are the defaults. The dispatcher
+ * reads them on every pass, so a change applies without a restart, and
+ * lowering one never stops a unit already running.
  */
 export interface FactoryLimits {
   /** Units running at once, across every project (they share one plan's limits). */
   seats: number;
-  /** Units running at once in one project. */
+  /** Units running at once in one project; also how many lanes of one track run at once. */
   seatsPerProject: number;
   /** Stop dispatching while this many units wait for the user. */
   pauseWhenParked: number;
@@ -31,6 +35,50 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
   weeklyCapPct: 90,
   runawayTokens: 3_000_000,
 };
+
+/** The range each limit may be set to: what Settings → Factory refuses outside of. */
+export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: number }> = {
+  seats: { min: 1, max: 20 },
+  seatsPerProject: { min: 1, max: 20 },
+  pauseWhenParked: { min: 1, max: 50 },
+  fiveHourCapPct: { min: 1, max: 100 },
+  weeklyCapPct: { min: 1, max: 100 },
+  runawayTokens: { min: 100_000, max: 1_000_000_000 },
+};
+
+export const LIMIT_KEYS = Object.keys(DEFAULT_FACTORY_LIMITS) as (keyof FactoryLimits)[];
+
+const inRange = (key: keyof FactoryLimits, v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= LIMIT_RANGES[key].min && v <= LIMIT_RANGES[key].max;
+
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The limits in force: config.json's `factory.limits`, each missing or unusable
+ * value (a hand-edited typo) replaced by its default rather than failing dispatch.
+ */
+export function factoryLimits(raw: unknown = getConfig().factory?.limits): FactoryLimits {
+  const r = isObject(raw) ? raw : {};
+  const out = { ...DEFAULT_FACTORY_LIMITS };
+  for (const key of LIMIT_KEYS) if (inRange(key, r[key])) out[key] = r[key];
+  return out;
+}
+
+/** A checked partial patch of the limits, or why it is refused. Every key is checked before any is kept. */
+export function checkLimitsPatch(body: unknown): { patch: Partial<FactoryLimits> } | { error: string } {
+  if (!isObject(body)) return { error: 'limits must be an object' };
+  const patch: Partial<FactoryLimits> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (!(LIMIT_KEYS as string[]).includes(key)) return { error: `Unknown limit ${key}` };
+    const k = key as keyof FactoryLimits;
+    if (!inRange(k, value)) {
+      const { min, max } = LIMIT_RANGES[k];
+      return { error: `${key} must be a whole number from ${min} to ${max}` };
+    }
+    patch[k] = value;
+  }
+  return { patch };
+}
 
 /** A window's reading that still applies: one whose reset has passed says nothing about now. */
 function live(w: WindowReading | null, now: number): WindowReading | null {

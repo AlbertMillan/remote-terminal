@@ -618,9 +618,64 @@
             </div>
             <div class="settings-panel-note">A track sent with its own granularity keeps it.</div>
           </div>
+          <div class="settings-section" id="setting-factory-seats">
+            <div class="settings-section-title">Seats</div>
+            <div class="settings-panel-note">A seat is one agent run; every seat draws on the same plan's limits. These apply to every project alike. Lowering a number never stops a running unit; it only holds back new ones.</div>
+            <div class="setting-item">
+              <label for="setting-factory-seats-total">Seats in total</label>
+              <input type="number" id="setting-factory-seats-total" data-limit="seats" step="1" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-seats-project">
+                Seats one project may use
+                <div class="setting-description">Also how many lanes of one track run at once. <span id="setting-factory-seats-capped"></span></div>
+              </label>
+              <input type="number" id="setting-factory-seats-project" data-limit="seatsPerProject" step="1" disabled>
+            </div>
+          </div>
           <div class="settings-section">
-            <div class="settings-section-title">Engine limits</div>
-            <ul id="setting-factory-limits" class="setting-description"></ul>
+            <div class="settings-section-title">Dispatch limits</div>
+            <div class="settings-panel-note">When the factory stops starting new units. Running units always finish.</div>
+            <div class="setting-item">
+              <label for="setting-factory-pause">Pause dispatch while this many units wait for you</label>
+              <input type="number" id="setting-factory-pause" data-limit="pauseWhenParked" step="1" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-five-hour">No new units past this % of the 5-hour window</label>
+              <input type="number" id="setting-factory-five-hour" data-limit="fiveHourCapPct" step="1" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-weekly">
+                No new units past this % of the weekly window
+                <div class="setting-description">Both read the plan usage chip's figures for the project's account.</div>
+              </label>
+              <input type="number" id="setting-factory-weekly" data-limit="weeklyCapPct" step="1" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-runaway">
+                Park a unit once it has used this many tokens
+                <div class="setting-description">Counted from the usage ledger: input, output and cache writes.</div>
+              </label>
+              <input type="number" id="setting-factory-runaway" data-limit="runawayTokens" step="100000" disabled>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">Splitting tracks</div>
+            <div class="setting-item">
+              <div class="setting-radios">
+                <label><input type="radio" name="factory-split" value="auto" disabled> Split into lanes automatically, when 2 or more groups of features have no link</label>
+                <label><input type="radio" name="factory-split" value="never" disabled> Never: one agent per track</label>
+              </div>
+            </div>
+            <div class="settings-panel-note">No approval step: lanes go straight to the queue. A track sent from a session with its own <code>--lane</code> flags is never re-split.</div>
+            <div class="settings-section-title">Review the whole track after its lanes merge</div>
+            <div class="setting-item">
+              <div class="setting-radios">
+                <label><input type="radio" name="factory-track-review" value="agent" disabled> Reviewer agent, following the review mode above</label>
+                <label><input type="radio" name="factory-track-review" value="me" disabled> Me</label>
+                <label><input type="radio" name="factory-track-review" value="skip" disabled> Skip it: straight to Land</label>
+              </div>
+            </div>
           </div>
           <div id="setting-factory-status" class="setting-error" role="status" aria-live="polite"></div>
         </div>

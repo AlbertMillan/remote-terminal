@@ -4,7 +4,7 @@ import { pathKey } from '../utils/paths.js';
 import { claimItem, getItem, listItems, readyItems, reclaimExpiredLeases, releaseClaim, updateItem } from './store.js';
 import type { FactoryItem } from './types.js';
 import { defaultEngineDeps, unitJobId, type EngineDeps } from './deps.js';
-import { DEFAULT_FACTORY_LIMITS, planCapReason, type FactoryLimits } from './limits.js';
+import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
 import { getRunState, handedOffUnits, saveRunState, unitIdFor, unitKey } from './run-state.js';
 import { runUnit, type RunEnd } from './runner.js';
 import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
@@ -12,7 +12,8 @@ import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
 const logger = createLogger('factory-dispatch');
 
 /**
- * Claims ready work and starts runs, under the limits in limits.ts:
+ * Claims ready work and starts runs, under the limits in limits.ts (Settings →
+ * Factory, read again on every pass so a change applies without a restart):
  * seats overall and per project, a pause while too many units wait for the
  * user (review capacity), and no NEW units once the project's plan usage is
  * past its cap — running units always finish.
@@ -59,10 +60,22 @@ export class Dispatcher {
   private ticking: Promise<string[]> | null = null;
   private last: DispatchStatus = { paused: null, capped: {}, running: 0 };
 
+  /** The limits of the pass in flight (or the last one): read once per pass, so one pass never mixes two. */
+  private limits: FactoryLimits;
+  private readonly readLimits: () => FactoryLimits;
+
+  /**
+   * `limits`: fixed values (tests), or where to read them; Settings → Factory's by default.
+   * Re-read at the start of every pass and every Start now. Lowering one never stops a
+   * running unit: it only holds back the next claim.
+   */
   constructor(
     private readonly deps: EngineDeps = defaultEngineDeps(),
-    private readonly limits: FactoryLimits = DEFAULT_FACTORY_LIMITS
-  ) {}
+    limits: FactoryLimits | (() => FactoryLimits) = () => factoryLimits()
+  ) {
+    this.readLimits = typeof limits === 'function' ? limits : () => limits;
+    this.limits = this.readLimits();
+  }
 
   status(): DispatchStatus {
     return { ...this.last, capped: { ...this.last.capped }, running: this.active.size };
@@ -140,6 +153,7 @@ export class Dispatcher {
   }
 
   private dispatch(): string[] {
+    this.limits = this.readLimits();
     const now = this.deps.now();
     const reclaimed = reclaimExpiredLeases(now);
     if (reclaimed.length > 0) {
@@ -219,6 +233,7 @@ export class Dispatcher {
    * so the two can never interleave between the seat count and the claim.
    */
   startNow(projectCwd: string, featureId: string): StartNowResult {
+    this.limits = this.readLimits();
     const now = this.deps.now();
     const item = getItem(projectCwd, featureId);
     if (!item) return { ok: false, error: `${featureId} is not a factory item` };
@@ -362,7 +377,7 @@ export function clearParkedProgress(
 
 let dispatcher: Dispatcher | null = null;
 
-export function startFactory(deps?: EngineDeps, limits?: FactoryLimits): Dispatcher {
+export function startFactory(deps?: EngineDeps, limits?: FactoryLimits | (() => FactoryLimits)): Dispatcher {
   if (!dispatcher) {
     dispatcher = new Dispatcher(deps, limits);
     dispatcher.start();

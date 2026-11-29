@@ -26,7 +26,7 @@ import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
 import { isTrackWorkflow } from './templates.js';
-import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
+import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
@@ -538,7 +538,7 @@ function dispatchState(dispatch: DispatchStatus | null, limits: FactoryLimits): 
 function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   const now = opts.now ?? Date.now();
   const since = opts.since ?? startOfToday(now);
-  const limits = opts.limits ?? DEFAULT_FACTORY_LIMITS;
+  const limits = opts.limits ?? factoryLimits();
   const filter = opts.projectCwd !== undefined ? { projectCwd: opts.projectCwd } : {};
 
   // `triage`: discovered work waiting to be accepted (triage.ts), shown in intake.

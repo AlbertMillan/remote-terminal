@@ -171,7 +171,7 @@ status: active
 - [x] `f-2plxcw` P3 Start now — `POST /api/factory/items/:id/start` claims a ready item for a free seat ahead of priority; button on Ready rows → project/factory-page-redesign.md
 
 ## Track: Factory track lanes
-- [ ] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
+- [x] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
 - [ ] P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
 - [ ] P1 Lane worktrees and merges — each lane branches from the track branch and merges back through the queue; ticks at that merge; track worktree merge-only while lanes run → project/factory-track-lanes.md
 - [ ] P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md

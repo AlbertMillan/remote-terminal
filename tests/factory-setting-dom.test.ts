@@ -26,6 +26,16 @@ const VIEW = {
   largeDiffRange: { min: 50, max: 100000 },
   fixLoopMax: 2,
   limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000 },
+  limitRanges: {
+    seats: { min: 1, max: 20 },
+    seatsPerProject: { min: 1, max: 20 },
+    pauseWhenParked: { min: 1, max: 50 },
+    fiveHourCapPct: { min: 1, max: 100 },
+    weeklyCapPct: { min: 1, max: 100 },
+    runawayTokens: { min: 100000, max: 1000000000 },
+  },
+  split: 'auto',
+  trackReview: 'agent',
 };
 
 const el = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -47,9 +57,43 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-rule-new-dependency').checked).toBe(false);
     expect(el('setting-factory-large-diff').value).toBe('600');
     expect(el('setting-factory-rule-sensitive').disabled).toBe(false);
-    const limits = [...el<HTMLElement>('setting-factory-limits').querySelectorAll('li')].map((li) => li.textContent);
-    expect(limits).toContain('Seats: 3 across all projects');
-    expect(limits).toContain('Park an item past 3,000,000 tokens');
+    expect(el('setting-factory-seats-total').value).toBe('3');
+    expect(el('setting-factory-seats-total').max).toBe('20');
+    expect(el('setting-factory-seats-project').value).toBe('2');
+    expect(el('setting-factory-runaway').value).toBe('3000000');
+    expect(el('setting-factory-runaway').disabled).toBe(false);
+    expect(radio('factory-split', 'auto').checked).toBe(true);
+    expect(radio('factory-track-review', 'agent').checked).toBe(true);
+  });
+
+  it('says when seats per project exceed the total', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(VIEW)));
+    const setting = new FactorySetting();
+    await setting.refresh();
+    expect(el<HTMLElement>('setting-factory-seats-capped').textContent).toBe('');
+    el('setting-factory-seats-project').value = '5';
+    setting.updateSeatsNote();
+    expect(el<HTMLElement>('setting-factory-seats-capped').textContent).toContain('at most 3');
+  });
+
+  it('saves changed limits and lane settings', async () => {
+    const puts: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'PUT') return json(VIEW);
+        puts.push(JSON.parse(String(init.body)));
+        return json(VIEW);
+      })
+    );
+    const setting = new FactorySetting();
+    await setting.refresh();
+    el('setting-factory-seats-project').value = '1';
+    el('setting-factory-pause').value = '';
+    radio('factory-split', 'never').checked = true;
+    radio('factory-track-review', 'skip').checked = true;
+    expect(await setting.save()).toBe(true);
+    expect(puts).toEqual([{ split: 'never', trackReview: 'skip', limits: { seatsPerProject: 1, pauseWhenParked: null } }]);
   });
 
   it('greys out the rules outside "agent, escalate when risky"', async () => {
