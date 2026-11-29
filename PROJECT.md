@@ -171,7 +171,7 @@ status: active
 - [x] `f-2plxcw` P3 Start now — `POST /api/factory/items/:id/start` claims a ready item for a free seat ahead of priority; button on Ready rows → project/factory-page-redesign.md
 
 ## Track: Factory board: back to columns
-- [ ] P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
+- [x] P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
 - [ ] P2 Phone button tuning — at ≤640px header and drawer buttons 36px tall, Refresh as an icon, status chips on their own line → project/factory-board-columns.md
 
 ## Track: Factory track lanes
