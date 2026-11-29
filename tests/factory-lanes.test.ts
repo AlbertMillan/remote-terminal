@@ -24,6 +24,7 @@ const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js
 const { trackFactoryWork } = await import('../src/server/factory/track-work.js');
 const { unitOf } = await import('../src/server/factory/takeover.js');
 const { strongestModel } = await import('../src/server/factory/lanes.js');
+const { cancelUnit } = await import('../src/server/factory/cancel.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type UnitRef = import('../src/server/factory/deps.js').UnitRef;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -43,18 +44,25 @@ beforeEach(() => {
   getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges');
 });
 
-/** Fake deps whose every agent run waits until aborted, so a started unit holds its seat. */
-function holding() {
+/** Fake deps whose every agent run waits until aborted (`hold`), so a started unit holds its seat. */
+function holding(opts: { hold?: boolean } = { hold: true }) {
+  const ticks: string[] = [];
+  const enqueued: unknown[] = [];
+  const prompts: string[] = [];
   const prepared: UnitRef[] = [];
   const models: (string | undefined)[] = [];
   const deps: EngineDeps = {
-    runClaude: vi.fn(async (_cwd: string, _prompt: string, _globs: string[], o: RunOptions = {}) => {
+    runClaude: vi.fn(async (_cwd: string, prompt: string, _globs: string[], o: RunOptions = {}) => {
       models.push(o.model);
-      await new Promise((_, reject) => {
-        if (o.signal?.aborted) reject(new RunAbortedError());
-        o.signal?.addEventListener('abort', () => reject(new RunAbortedError()), { once: true });
-      });
-      return { isError: false, result: '', permissionDenials: 0, sessionId: 's' };
+      prompts.push(prompt);
+      if (opts.hold) {
+        await new Promise((_, reject) => {
+          if (o.signal?.aborted) reject(new RunAbortedError());
+          o.signal?.addEventListener('abort', () => reject(new RunAbortedError()), { once: true });
+        });
+      }
+      const result = o.tag?.stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : 'done';
+      return { isError: false, result, permissionDenials: 0, sessionId: 's' };
     }) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => {
       prepared.push(unit);
@@ -66,17 +74,19 @@ function holding() {
     features: (_cwd, ids) => ids.map((id) => ({ id, title: `Title ${id}`, spec: null })),
     verifyCommands: () => [],
     runCommand: async () => ({ ok: true, output: '' }),
-    tickFeature: async () => undefined,
+    tickFeature: async (_cwd, _wt, id) => {
+      ticks.push(id);
+    },
     tokensUsed: () => 0,
     lastSessionOf: () => null,
     writeSummary: () => 'summary.md',
     planUsage: () => null,
-    mergeSink: () => ({ enqueue: () => undefined }),
+    mergeSink: () => ({ enqueue: (e) => enqueued.push(e) }),
     notify: () => undefined,
     stepTimeoutMs: () => 60_000,
     now: () => clock,
   };
-  return { deps, prepared, models };
+  return { deps, prepared, models, ticks, enqueued, prompts };
 }
 
 function laneItem(featureId: string, lane: number | null, opts: { track?: string; modelTier?: string } = {}) {
@@ -185,6 +195,59 @@ describe('dispatcher: claims by lane', () => {
     const unit = unitOf(ALPHA, 'f-aaa222');
     expect(unit?.unitId).toBe('lane:Accounts:1');
     expect(unit?.items.map((i) => i.featureId)).toEqual(['f-aaa111', 'f-aaa222']);
+  });
+});
+
+describe('runner: a lane', () => {
+  it('ticks nothing in its own worktree and merges into the track branch as an item', async () => {
+    laneItem('f-aaa111', 2);
+    laneItem('f-aaa222', 2);
+    const f = holding({ hold: false });
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'review' });
+    expect(f.ticks).toEqual([]);
+    expect(f.prompts[0]).toMatch(/lane 2 of the track "Accounts"/);
+
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.enqueued).toEqual([
+      {
+        projectCwd: ALPHA,
+        kind: 'item',
+        branch: 'factory/lane:Accounts:2',
+        worktreePath: 'C:\\wt\\lane:Accounts:2',
+        baseBranch: 'track/x',
+        featureIds: ['f-aaa111', 'f-aaa222'],
+        trackName: 'Accounts',
+      },
+    ]);
+    expect(f.ticks).toEqual([]);
+  });
+});
+
+describe('cancelling a lane', () => {
+  it('tears down a lane’s own worktree and branch, and leaves the other lanes alone', async () => {
+    laneItem('f-aaa111', 1);
+    laneItem('f-bbb111', 2);
+    runState.ensureRunState(ALPHA, 'lane:Accounts:1');
+    runState.saveRunState(ALPHA, 'lane:Accounts:1', { worktreePath: '/wt/lane-1', branch: 'factory/lane-1-accounts' });
+    const torn: unknown[] = [];
+    const result = await cancelUnit(ALPHA, 'f-aaa111', {
+      stopUnit: async () => false,
+      teardown: async (_cwd, _id, opts) => {
+        torn.push(opts);
+        return { removed: true, branchDeleted: true, linksLeft: [] } as never;
+      },
+      sessionName: () => null,
+      now: () => clock,
+    });
+    expect(result).toMatchObject({ unitId: 'lane:Accounts:1', featureIds: ['f-aaa111'], worktreeRemoved: true });
+    expect(torn).toEqual([{ path: '/wt/lane-1', branch: 'factory/lane-1-accounts' }]);
+    expect(runState.getRunState(ALPHA, 'lane:Accounts:1')).toBeNull();
+    expect(store.getItem(ALPHA, 'f-bbb111')?.status).toBe('open');
   });
 });
 

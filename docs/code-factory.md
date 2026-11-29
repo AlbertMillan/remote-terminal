@@ -109,6 +109,14 @@ work). Cancel never deletes ledger rows; writes outside `usage/` call
 - A loose item runs in `factory-<featureId>` under `~/.claude-remote/worktrees/`, branch
   `factory/<slug>-<featureId>`; an item of a branched track starts from and merges into
   that track's branch. A track runs in its track worktree.
+- A track **lane** (`project/factory-track-lanes.md`) runs in its own worktree,
+  `factory-lane-<n>-<track id 8>`, branch `factory/lane-<n>-<track slug>`, made from the
+  track branch, and merges back as an `item` entry into the track worktree. Nothing
+  writes in the track worktree while lanes run, so the queue never holds on another
+  agent's edits; it does hold a lane's merge while a terminal session is open there
+  (`laneSessionHold`). A lane ticks nothing in its own `PROJECT.md`: two lanes' ticks
+  would conflict at their merges, so the merge ticks them in the track's copy. A
+  cancelled lane's worktree is torn down like a loose item's.
 - Non-git projects are `git init`ed (`ensureGitRepo`) and never pushed; Plastic
   workspaces are refused.
 - Each worktree installs its own dependencies from its lockfile (checked on every run:

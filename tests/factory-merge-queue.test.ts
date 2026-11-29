@@ -458,6 +458,32 @@ describe('after the merge', () => {
   });
 });
 
+describe('a track lane (project/factory-track-lanes.md)', () => {
+  it('merges into the track branch in the track worktree, ticks there, and holds while a session is open there', async () => {
+    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track', lane: 1 });
+    const branch = 'factory/lane-1-alpha';
+    const worktreePath = join(scratch, 'lane-1');
+    git(repo, 'worktree', 'add', '-q', '-b', branch, worktreePath, track.branch);
+    commitFile(worktreePath, 'lane.ts', 'lane one\n', 'lane 1 work');
+
+    let sessions = ['planner'];
+    queue.configureMergeQueue({ sessionsIn: (path) => (path === track.worktreePath ? sessions : []) });
+    const ticket = queue.enqueueMerge({ ...entry({ branch, worktreePath }, ['f-aaaaaa']), baseBranch: track.branch });
+    await waitFor(() => expect(getMerge(ticket.id)?.status).toBe('holding'));
+    expect(getMerge(ticket.id)?.detail).toContain('a terminal session ("planner") is open in the track worktree');
+    sessions = [];
+    queue.kickMergeQueue(repo);
+    const outcome = await ticket.done;
+    expect(outcome.status).toBe('merged');
+    expect(outcome.detail).toContain(`into the track branch ${track.branch}`);
+    // Ticked in the track's own copy of the plan, never in the lane worktree or on main.
+    expect(git(track.worktreePath, 'show', 'HEAD:PROJECT.md')).toContain('- [x] `f-aaaaaa` First step');
+    expect(git(repo, 'show', 'main:PROJECT.md')).not.toContain('- [x] `f-aaaaaa`');
+    expect(existsSync(join(track.worktreePath, 'lane.ts'))).toBe(true);
+  });
+});
+
 describe('a second Land of a queued track', () => {
   it('is refused (409) instead of queueing a Land that can only fail', async () => {
     await ensureTrackBranch({ cwd: repo }, 'Alpha');
