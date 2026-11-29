@@ -707,6 +707,9 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
  */
 async function dropLanePlanEdits(record: MergeRecord, docRel: string): Promise<void> {
   const wt = record.worktreePath;
+  // Uncommitted work is not this function's to touch: updateItemBranch parks on it.
+  const dirty = await gitStatusEntries(wt, { allUntracked: true });
+  if (dirty === null || dirty.length > 0) return;
   const base = (await git(wt, ['merge-base', 'HEAD', record.baseBranch]))?.trim();
   if (!base) return; // updateItemBranch reports a missing base.
   const changed = await git(wt, ['diff', '--name-only', base, 'HEAD', '--', docRel]);

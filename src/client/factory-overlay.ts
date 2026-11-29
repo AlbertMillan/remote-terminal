@@ -292,7 +292,7 @@ export class FactoryOverlay {
               title="Open ${unit.title} on the board">
         <span class="jo-card-top">
           <span class="jo-project">${unit.projectName}</span>
-          <span class="fo-id">${unit.isTrack ? 'track' : unit.unitId}</span>
+          <span class="fo-id">${unit.isTrack ? (unit.lane != null ? `lane ${unit.lane}/${unit.split?.lanes || '?'}` : 'track') : unit.unitId}</span>
         </span>
         <span class="jo-title">${unit.title}</span>
         <span class="fo-meta">${progressStrip(unit)}<span>${cardStatus(unit)}</span></span>
