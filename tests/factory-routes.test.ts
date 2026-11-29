@@ -46,6 +46,8 @@ let asked: string[];
 let reply: string;
 let branched: string[];
 let dirty: string[] | null;
+/** Spec texts the send reads, by path. */
+let specs: Record<string, string>;
 
 const TOKENS: Record<string, string> = { 'tok-main': 'sess-main', 'tok-wt': 'sess-wt', 'tok-lost': 'sess-lost' };
 
@@ -59,6 +61,7 @@ function deps(): FactoryRouteDeps {
         return { branch: 'track/alpha-1234', worktreePath: wt } as never;
       },
       commitPlanning: async () => dirty,
+      readSpec: (_wt, spec) => specs[spec] ?? null,
     },
     findProject: (cwd) => (cwd === project ? { cwd: project } : null),
     projectForCwd: (cwd) => (isInside(project, cwd) ? { cwd: project } : isInside(other, cwd) ? { cwd: other } : null),
@@ -90,6 +93,7 @@ beforeEach(async () => {
   reply = JSON.stringify({ features: [{ title: 'Loose thing', requirements: ['one'], mockupFirst: true }] });
   branched = [];
   dirty = null;
+  specs = {};
   app = Fastify();
   registerFactoryRoutes(app, deps());
   await app.ready();
@@ -162,6 +166,80 @@ describe('/api/factory/send (▶ and the board)', () => {
     const res = await post('/api/factory/send', { cwd: project, track: 'Alpha' });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toContain('src/half-done.ts');
+    expect(store.listItems({ projectCwd: project })).toEqual([]);
+  });
+});
+
+describe('/api/factory/send: lanes (project/factory-track-lanes.md)', () => {
+  const LANES_DOC = `## Track: Lanes
+- [x] \`f-dddddd\` The old part → project/old.md
+- [ ] \`f-eeeeee\` Warn before a login ends → project/warn.md
+- [ ] \`f-ffffff\` Rename the folder → project/rename.md
+- [ ] \`f-gggggg\` Move the chip → project/chip.md
+`;
+  beforeEach(() => {
+    writeFileSync(join(project, 'PROJECT.md'), `${DOC}\n${LANES_DOC}`);
+    specs = {
+      'project/warn.md': 'Touch `src/client/plan-usage-chip.ts`. Do it after the old part.',
+      'project/rename.md': 'Rewrite `scripts/rewrite.mjs`.',
+      'project/chip.md': 'Also changes `src/client/plan-usage-chip.ts`.',
+    };
+  });
+
+  it('splits unlinked groups into lanes with no approval step, linked features in one lane', async () => {
+    const res = await post('/api/factory/send', { cwd: project, track: 'Lanes' });
+    expect(res.statusCode).toBe(200);
+    const plan = res.json().plan;
+    expect(plan).toMatchObject({
+      split: 'split',
+      lanes: [
+        { lane: 1, featureIds: ['f-eeeeee', 'f-gggggg'] },
+        { lane: 2, featureIds: ['f-ffffff'] },
+      ],
+      atOnce: 2,
+    });
+    expect(plan.links).toEqual([{ kind: 'file', from: 'f-eeeeee', to: 'f-gggggg', detail: 'src/client/plan-usage-chip.ts' }]);
+    const lanes = Object.fromEntries(store.listItems({ projectCwd: project }).map((i) => [i.featureId, i.lane]));
+    expect(lanes).toEqual({ 'f-eeeeee': 1, 'f-ffffff': 2, 'f-gggggg': 1 });
+    // Every one is ready at once: Ready waits only for a seat.
+    expect(store.readyItems(project)).toHaveLength(3);
+  });
+
+  it('keeps the track whole when sent as one agent', async () => {
+    const one = await post('/api/factory/send', { cwd: project, track: 'Lanes', oneAgent: true });
+    expect(one.json().plan).toMatchObject({ split: 'one-agent', lanes: [] });
+    expect(store.listItems({ projectCwd: project }).every((i) => i.lane === null)).toBe(true);
+  });
+
+  it('takes declared lanes and cross-lane waits as they are', async () => {
+    const res = await post('/api/factory/send', {
+      cwd: project,
+      track: 'Lanes',
+      lanes: [['f-ffffff', 'f-eeeeee'], ['f-gggggg']],
+      after: [['f-gggggg', 'f-eeeeee']],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().plan).toMatchObject({ split: 'declared', lanes: [{ lane: 1, featureIds: ['f-ffffff', 'f-eeeeee'] }, { lane: 2 }] });
+    expect(store.listDependencies(project).map((d) => [d.fromFeature, d.toFeature, d.type])).toEqual([['f-gggggg', 'f-eeeeee', 'blocks']]);
+    expect(store.readyItems(project).map((i) => i.featureId).sort()).toEqual(['f-eeeeee', 'f-ffffff']);
+  });
+
+  it('refuses declared lanes that do not cover the open features exactly', async () => {
+    const cases: unknown[] = [
+      { lanes: [['f-eeeeee'], ['f-ffffff']] },
+      { lanes: [['f-eeeeee', 'f-ffffff', 'f-gggggg'], ['f-eeeeee']] },
+      { lanes: [['f-dddddd', 'f-eeeeee', 'f-ffffff', 'f-gggggg']] },
+      { lanes: [[]] },
+      { lanes: 'f-eeeeee' },
+      { after: [['f-gggggg', 'f-eeeeee']] },
+      { lanes: [['f-eeeeee', 'f-gggggg'], ['f-ffffff']], after: [['f-gggggg', 'f-eeeeee']] },
+      { lanes: [['f-eeeeee', 'f-gggggg'], ['f-ffffff']], oneAgent: true },
+      { oneAgent: 'yes' },
+    ];
+    for (const extra of cases) {
+      const res = await post('/api/factory/send', { cwd: project, track: 'Lanes', ...(extra as object) });
+      expect(res.statusCode, JSON.stringify(extra)).toBe(400);
+    }
     expect(store.listItems({ projectCwd: project })).toEqual([]);
   });
 });

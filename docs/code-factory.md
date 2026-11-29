@@ -92,6 +92,24 @@ costs below are what the flags are for.
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
   finished work in hand.
 
+## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
+
+- **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
+  shared spec, one spec naming the other by id, headline or spec path, "after" the
+  other's headline, both specs naming the same file outside `PROJECT.md`/`CLAUDE.md`)
+  share a lane in plan order; each group with no link to another is its own lane. A
+  feature with no readable spec counts as linked to all: nothing shows it independent,
+  and splitting a hidden chain costs a resolver run or a broken lane. One group is one
+  agent (`lane` stays null). Plain text matching, never a model call, so ▶ stays
+  instant and free. Done features are not in the input, so a link to finished work
+  never ties anything.
+- Keeping a track whole: `oneAgent` (▾ *Send as one agent*, `--one-agent`), or
+  Settings → *Split into lanes: Never*. A session's `--lane` flags declare the lanes
+  (every open feature in exactly one) and `--after` adds cross-lane `blocks` edges;
+  then nothing is split automatically.
+- A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
+  a lane left handed off from an earlier send is never claimed again otherwise.
+
 ## Usage accounting
 
 Token and cost figures come only from Claude Code's own transcripts, into a ledger

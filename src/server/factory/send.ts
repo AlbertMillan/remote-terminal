@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { readProjectPlan } from '../projects/project-plan.js';
@@ -8,10 +10,12 @@ import { commitWorktreePlanning, docRelOf, nameFiles } from '../projects/track-p
 import { withProjectLock } from '../projects/project-lock.js';
 import { getDispatcher } from './dispatcher.js';
 import { INBOX_TRACK } from './plan-lines.js';
-import { factoryReviewSettings } from './review-settings.js';
+import { factoryLaneSettings, factoryReviewSettings } from './review-settings.js';
+import { groupLanes, type LaneFeature, type LaneLink } from './lanes.js';
+import { factoryLimits } from './limits.js';
 import { MODEL_TIERS } from './shape-step.js';
-import { deleteRunState, unitIdFor } from './run-state.js';
-import { createItem, deleteItem, getItem, listItems } from './store.js';
+import { deleteRunState, laneRunStates, unitIdFor } from './run-state.js';
+import { addDependency, createItem, deleteItem, getItem, listItems } from './store.js';
 import { isTrackWorkflow, TRACK_TEMPLATE } from './templates.js';
 import { CLOSED_STATUSES, DEFAULT_PRIORITY, REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
@@ -27,6 +31,12 @@ const logger = createLogger('factory-send');
  * ▶ on a Workspace track sends with nothing overridden (Settings defaults); a
  * session that planned the track may override the review granularity and the
  * model per feature.
+ *
+ * Lanes (project/factory-track-lanes.md): unless the send asks for one agent
+ * (`oneAgent`, ▾ Send as one agent) or Settings says Never, the open features are
+ * split into lanes whenever two or more groups of them have no link (lanes.ts),
+ * with no approval step. A planning session may declare the lanes itself
+ * (`lanes`, with cross-lane `after` edges), and then the automatic split does not run.
  */
 
 export class SendError extends Error {
@@ -44,6 +54,12 @@ export interface SendInput {
   track: unknown;
   review?: unknown;
   models?: unknown;
+  /** Declared lanes: each a list of open feature ids, worked in that order by one agent. */
+  lanes?: unknown;
+  /** Cross-lane waits, `[waiting, waitedOn]` pairs: a `blocks` edge each. Only with `lanes`. */
+  after?: unknown;
+  /** Keep the track one agent for this send. */
+  oneAgent?: unknown;
 }
 
 export interface SentFeature {
@@ -52,6 +68,26 @@ export interface SentFeature {
   model: string | null;
   /** `queued` now, or already in the factory from an earlier send. */
   state: 'queued' | 'already queued';
+  /** The lane it runs in, null when the track runs whole. */
+  lane: number | null;
+}
+
+/** How the send decided the track's shape. */
+export type SplitReason =
+  /** Two or more groups of features with no link: one lane each. */
+  | 'split'
+  /** The planning session declared the lanes (`--lane`). */
+  | 'declared'
+  /** Every feature is linked to another (or there is only one). */
+  | 'linked'
+  /** Sent as one agent (`--one-agent`, ▾ Send as one agent). */
+  | 'one-agent'
+  /** Settings → Factory: Split into lanes: Never. */
+  | 'never';
+
+export interface SentLane {
+  lane: number;
+  featureIds: string[];
 }
 
 export interface SendPlan {
@@ -62,6 +98,13 @@ export interface SendPlan {
   review: ReviewGranularity;
   reviewOverridden: boolean;
   features: SentFeature[];
+  /** The lanes, in order; empty when the track runs whole. */
+  lanes: SentLane[];
+  split: SplitReason;
+  /** The links found between open features (an automatic split only). */
+  links: LaneLink[];
+  /** Lanes that may run at once: Settings → Factory's seats one project may use. */
+  atOnce: number;
 }
 
 export interface SendResult {
@@ -73,12 +116,68 @@ export interface SendDeps {
   ensureTrackBranch(project: RegistryProject, track: string): Promise<TrackBranch>;
   /** Commit the worktree's planning files; the code paths still uncommitted, or null when clean. */
   commitPlanning(worktreePath: string, docRel: string, message: string): Promise<string[] | null>;
+  /** A spec's text by its project-relative path, read in the track's worktree; null when unreadable. */
+  readSpec(worktreePath: string, spec: string): string | null;
 }
 
 export const defaultSendDeps: SendDeps = {
   ensureTrackBranch,
   commitPlanning: commitWorktreePlanning,
+  readSpec: (worktreePath, spec) => {
+    // A spec link is a project-relative path from the plan: one that is absolute or
+    // climbs out is not read (checked before any filesystem call, as a UNC path would
+    // reach out to its host).
+    if (spec.split(/[\\/]/).includes('..') || /^([a-zA-Z]:|[\\/])/.test(spec)) return null;
+    try {
+      return readFileSync(join(worktreePath, spec), 'utf-8');
+    } catch {
+      return null;
+    }
+  },
 };
+
+const FEATURE_ID = /^f-[a-z0-9]+$/;
+
+/** The declared lanes and waits, checked against the open features; every refusal is a 400. */
+function checkDeclared(lanes: unknown, after: unknown, open: string[]): { lanes: string[][]; after: [string, string][] } | null {
+  if (lanes === undefined || lanes === null) {
+    if (after !== undefined && after !== null) throw new SendError(400, 'after needs lanes: it orders one declared lane after another');
+    return null;
+  }
+  if (!Array.isArray(lanes) || lanes.length === 0) throw new SendError(400, 'lanes must be a list of lanes, each a list of feature ids');
+  const openSet = new Set(open);
+  const laneOf = new Map<string, number>();
+  const out: string[][] = [];
+  lanes.forEach((lane, n) => {
+    if (!Array.isArray(lane) || lane.length === 0) throw new SendError(400, `lane ${n + 1} must list at least one feature id`);
+    for (const id of lane) {
+      if (typeof id !== 'string' || !FEATURE_ID.test(id)) throw new SendError(400, `lane ${n + 1}: ${JSON.stringify(id)} is not a feature id`);
+      if (!openSet.has(id)) throw new SendError(400, `${id} is not an open feature of this track`);
+      if (laneOf.has(id)) throw new SendError(400, `${id} is in more than one lane`);
+      laneOf.set(id, n);
+    }
+    out.push([...(lane as string[])]);
+  });
+  const missing = open.filter((id) => !laneOf.has(id));
+  if (missing.length > 0) {
+    throw new SendError(400, `Every open feature goes in a lane; ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} in none`);
+  }
+  const edges: [string, string][] = [];
+  if (after !== undefined && after !== null) {
+    const shape = 'after must be a list of [waiting, waited-on] feature id pairs';
+    if (!Array.isArray(after)) throw new SendError(400, shape);
+    for (const pair of after) {
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((x) => typeof x === 'string')) throw new SendError(400, shape);
+      const [from, to] = pair as [string, string];
+      for (const id of [from, to]) if (!laneOf.has(id)) throw new SendError(400, `after: ${id} is in no lane of this send`);
+      if (laneOf.get(from) === laneOf.get(to)) {
+        throw new SendError(400, `after: ${from} and ${to} share a lane, which already works them in order`);
+      }
+      edges.push([from, to]);
+    }
+  }
+  return { lanes: out, after: edges };
+}
 
 // A model alias or a full model id; claude-run passes nothing else to the shell anyway.
 const MODEL = /^claude-[a-z0-9.-]+$/;
@@ -114,6 +213,12 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   const open = featuresOf(track).filter((f) => f.status !== 'done' && f.id);
   if (open.length === 0) throw new SendError(400, `"${trackName}" has no open features to send`);
   const models = checkModels(input.models, new Set(open.map((f) => f.id)));
+  if (input.oneAgent !== undefined && input.oneAgent !== null && typeof input.oneAgent !== 'boolean') {
+    throw new SendError(400, 'oneAgent must be true or false');
+  }
+  const oneAgent = input.oneAgent === true;
+  const declared = checkDeclared(input.lanes, input.after, open.map((f) => f.id));
+  if (oneAgent && declared) throw new SendError(400, 'Send either lanes or one agent, not both');
 
   // One unit per track at a time. Features sent beside a unit still in the
   // factory would be outside its claimed set and its progress (featuresDone);
@@ -150,6 +255,38 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   // a merged unit stays handed off (dispatch never claims it again) and any
   // other resumes a finished walk, releasing its claims without doing the work.
   deleteRunState(project.cwd, unitIdFor({ featureId: '', trackName }, true));
+  for (const s of laneRunStates(project.cwd, trackName)) deleteRunState(project.cwd, s.unitId);
+
+  // The shape: declared lanes, one agent, or the automatic split over the features
+  // this send queues (spec text read in the worktree, where the track's plan lives).
+  const freshIds = fresh.map((f) => f.id);
+  let groups: string[][];
+  let split: SplitReason;
+  let links: LaneLink[] = [];
+  if (declared) {
+    groups = declared.lanes.map((l) => l.filter((id) => freshIds.includes(id))).filter((l) => l.length > 0);
+    split = 'declared';
+  } else if (oneAgent) {
+    groups = [freshIds];
+    split = 'one-agent';
+  } else if (factoryLaneSettings().split === 'never') {
+    groups = [freshIds];
+    split = 'never';
+  } else {
+    const laneFeatures: LaneFeature[] = fresh.map((f) => ({
+      id: f.id,
+      title: f.title,
+      spec: f.spec,
+      specText: f.spec ? deps.readSpec(branch.worktreePath, f.spec) : null,
+    }));
+    const found = groupLanes(laneFeatures);
+    groups = found.groups;
+    links = found.links;
+    split = groups.length > 1 ? 'split' : 'linked';
+  }
+  // One group is one agent: the track runs whole, as before lanes.
+  const laneOf = new Map<string, number | null>();
+  groups.forEach((g, n) => g.forEach((id) => laneOf.set(id, groups.length > 1 ? n + 1 : null)));
 
   const queued: string[] = [];
   for (const f of fresh) {
@@ -164,10 +301,16 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
       priority: f.priority && f.priority >= 1 ? f.priority : DEFAULT_PRIORITY,
       modelTier: models[f.id] ?? null,
       reviewGranularity: review,
+      lane: laneOf.get(f.id) ?? null,
     });
     queued.push(f.id);
   }
-  logger.info({ cwd: project.cwd, track: trackName, queued, review }, 'factory: track sent');
+  // A declared wait across lanes: the waiting lane is claimed once the other's feature is done.
+  for (const [from, to] of declared?.after ?? []) {
+    if (queued.includes(from) && queued.includes(to)) addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks' });
+  }
+  const lanes: SentLane[] = groups.length > 1 ? groups.map((featureIds, n) => ({ lane: n + 1, featureIds })) : [];
+  logger.info({ cwd: project.cwd, track: trackName, queued, review, split, lanes: lanes.length }, 'factory: track sent');
   void getDispatcher()?.tick();
 
   return {
@@ -183,7 +326,12 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
         title: f.title,
         model: queued.includes(f.id) ? (models[f.id] ?? null) : (getItem(project.cwd, f.id)?.modelTier ?? null),
         state: queued.includes(f.id) ? 'queued' : 'already queued',
+        lane: queued.includes(f.id) ? (laneOf.get(f.id) ?? null) : (getItem(project.cwd, f.id)?.lane ?? null),
       })),
+      lanes,
+      split,
+      links,
+      atOnce: Math.min(lanes.length || 1, factoryLimits().seatsPerProject),
     },
   };
 }

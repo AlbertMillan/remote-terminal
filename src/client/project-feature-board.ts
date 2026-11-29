@@ -232,8 +232,16 @@ export function renderTrackActions(
   const send =
     name === 'Inbox'
       ? ''
-      : html`<button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}"
-               title="Send this track's open features to the factory with your Settings → Factory defaults">▶</button>`;
+      : html`<span class="pw-factory-split"
+          ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}"
+               title="Send this track's open features to the factory with your Settings → Factory defaults: unlinked groups of features run as parallel lanes">▶</button
+          ><button class="pw-track-factory-more" aria-haspopup="true" aria-expanded="false" aria-label="More ways to send"
+               title="More ways to send">▾</button
+          ><span class="pw-factory-menu" hidden
+            ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}">Send<small>Same as ▶: splits into lanes when features have no link</small></button
+            ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}" data-one-agent="1">Send as one agent<small>Skips splitting for this send</small></button
+          ></span
+        ></span>`;
   return html`
     <span class="pw-track-actions">
       ${badge}

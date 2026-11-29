@@ -87,6 +87,27 @@ describe('factory send', () => {
     expect(bodyOf(res.fetchImpl)).toEqual({ track: 'X', review: 'feature', models: { 'f-aaaaaa': 'opus', 'f-bbbbbb': 'haiku' } });
   });
 
+  it('sends each --lane as one lane, --after as waits across lanes, and --one-agent', async () => {
+    const res = await run(['factory', 'send', '--lane', 'f-aaaaaa,f-bbbbbb', '--lane=f-cccccc', '--after', 'f-cccccc=f-aaaaaa']);
+    expect(bodyOf(res.fetchImpl)).toEqual({ lanes: [['f-aaaaaa', 'f-bbbbbb'], ['f-cccccc']], after: [['f-cccccc', 'f-aaaaaa']] });
+    const one = await run(['factory', 'send', '--one-agent']);
+    expect(bodyOf(one.fetchImpl)).toEqual({ oneAgent: true });
+  });
+
+  it('refuses lanes it cannot send before any request', async () => {
+    for (const argv of [
+      ['factory', 'send', '--lane', ','],
+      ['factory', 'send', '--after', 'f-aaaaaa=f-bbbbbb'],
+      ['factory', 'send', '--lane', 'f-aaaaaa', '--after', 'f-aaaaaa'],
+      ['factory', 'send', '--lane', 'f-aaaaaa', '--one-agent'],
+      ['factory', 'add', '--one-agent'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses a bad --review or --model before any request', async () => {
     for (const argv of [
       ['factory', 'send', '--review', 'sometimes'],

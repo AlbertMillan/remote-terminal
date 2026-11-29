@@ -277,7 +277,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     try {
       const body = bodyOf(request.body);
       const project = boardProject(deps, body.cwd);
-      return await sendTrack({ project, track: body.track, review: body.review, models: body.models }, deps.send);
+      return await sendTrack({ project, track: body.track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
     } catch (error) {
       return sendError(reply, error);
     }
@@ -342,7 +342,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       // No track named: the one whose worktree this session is in.
       const track = body.track ?? deps.trackOfFolder(session.cwd);
       if (track === null) throw new FactoryRouteError(400, 'Name the track: this session is not in a track worktree');
-      return await sendTrack({ project, track, review: body.review, models: body.models }, deps.send);
+      return await sendTrack({ project, track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
     } catch (error) {
       return sendError(reply, error);
     }

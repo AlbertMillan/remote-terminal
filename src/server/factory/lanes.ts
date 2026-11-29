@@ -52,3 +52,148 @@ export function strongestModel(models: (string | null | undefined)[]): string | 
   }
   return best;
 }
+
+// ---------------------------------------------------------------------------
+// Splitting a track on send: which open features are linked, and the groups.
+
+/** An open feature of the track being sent, with its spec's text when it links one. */
+export interface LaneFeature {
+  id: string;
+  title: string;
+  /** Spec path relative to the project, when the line links one. */
+  spec: string | null;
+  /** The spec's text; null when there is none or it could not be read. */
+  specText: string | null;
+}
+
+export type LinkKind = 'spec' | 'names' | 'after' | 'file' | 'no-spec';
+
+/** Why two features go in one lane. `from` is the feature whose spec says so (`spec`: either). */
+export interface LaneLink {
+  kind: LinkKind;
+  from: string;
+  to: string;
+  /** The shared spec, the name or phrase found, or the shared file. */
+  detail: string;
+}
+
+/**
+ * Files nearly every spec names, which say nothing about two features touching
+ * the same code: the plan, the instructions, the QA contract.
+ */
+const COMMON_FILES = new Set(['project.md', 'claude.md', 'readme.md', 'project/qa.md', 'session-log.md']);
+
+const FILE = /(?:^|[\s`'"([])((?:~\/|\.{1,2}\/)?[A-Za-z0-9_.@~-]*(?:\/[A-Za-z0-9_.@-]+)*\.(?:ts|tsx|js|mjs|cjs|json|md|kt|kts|css|html|bat|vbs|ps1|sh|sql|yml|yaml|toml|py))(?=$|[\s`'"),.;:\]])/g;
+
+/** The files a spec names, as written (a path or a bare name), lower-cased; the common ones left out. */
+export function namedFiles(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(FILE)) {
+    const file = m[1].replace(/^\.\//, '').toLowerCase();
+    if (!file || file.startsWith('.') && !file.includes('/') && file.split('.').length < 3) continue;
+    if (!COMMON_FILES.has(file)) out.add(file);
+  }
+  return out;
+}
+
+/** The part of a feature title before its dash-separated detail ("Warn before a login ends — …"). */
+export function headline(title: string): string {
+  return title.split(/\s+[—–]\s+|\s+-\s+/)[0].replace(/[`*_]/g, '').trim();
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ');
+
+/** A headline specific enough to count as naming its feature: two words and eight letters at least. */
+const nameable = (h: string) => h.split(' ').filter(Boolean).length >= 2 && h.length >= 8;
+
+/**
+ * Every link between the open features (project/factory-track-lanes.md):
+ *  - `spec`: both lines link the same spec file;
+ *  - `names`: one's spec names the other by id or by its title's headline;
+ *  - `after`: one's spec says "after <the other's headline, or its first words>";
+ *  - `file`: both specs name the same file.
+ *  - `no-spec`: one of them has no spec to read, so nothing shows it is independent;
+ *    it stays with the others rather than risk splitting a chain.
+ * Only open features are given, so a link to work already done never counts.
+ * Plain text matching, no model call: sending stays instant and free.
+ */
+export function findLinks(open: LaneFeature[]): LaneLink[] {
+  const links: LaneLink[] = [];
+  const files = new Map(open.map((f) => [f.id, f.specText ? namedFiles(f.specText) : new Set<string>()]));
+  for (let i = 0; i < open.length; i++) {
+    for (let j = i + 1; j < open.length; j++) {
+      const a = open[i];
+      const b = open[j];
+      if (!a.specText || !b.specText) {
+        const lone = !a.specText ? a : b;
+        links.push({ kind: 'no-spec', from: lone.id, to: lone === a ? b.id : a.id, detail: `${lone.id} has no spec to read` });
+        continue;
+      }
+      if (a.spec && b.spec && norm(a.spec) === norm(b.spec)) {
+        links.push({ kind: 'spec', from: a.id, to: b.id, detail: a.spec });
+        continue;
+      }
+      const named = nameLink(a, b) ?? nameLink(b, a);
+      if (named) {
+        links.push(named);
+        continue;
+      }
+      const shared = [...(files.get(a.id) ?? [])].filter((x) => files.get(b.id)?.has(x));
+      // A spec naming the other's spec file is the same as naming the feature.
+      if (shared.length > 0) links.push({ kind: 'file', from: a.id, to: b.id, detail: shared.slice(0, 3).join(', ') });
+    }
+  }
+  return links;
+}
+
+/** How `from`'s spec names `to`, if it does. */
+function nameLink(from: LaneFeature, to: LaneFeature): LaneLink | null {
+  if (!from.specText) return null;
+  const text = norm(from.specText);
+  // Ids are `f-` + base36, so nothing in one needs escaping.
+  if (new RegExp(`(^|[^a-z0-9-])${to.id}($|[^a-z0-9])`).test(text)) return { kind: 'names', from: from.id, to: to.id, detail: to.id };
+  if (to.spec && text.includes(norm(to.spec))) return { kind: 'names', from: from.id, to: to.id, detail: to.spec };
+  const h = norm(headline(to.title));
+  if (nameable(h) && text.includes(h)) return { kind: 'names', from: from.id, to: to.id, detail: `"${headline(to.title)}"` };
+  // "after the hard signals", "after Judge and rubrics": the phrase opens with the headline's first two words.
+  const firstTwo = h.split(' ').slice(0, 2).join(' ');
+  if (firstTwo.split(' ').length === 2 && firstTwo.length >= 6) {
+    for (const m of text.matchAll(/\bafter\s+(?:the\s+|a\s+|an\s+)?([^.;:\n]{3,80})/g)) {
+      if (m[1].startsWith(firstTwo)) return { kind: 'after', from: from.id, to: to.id, detail: `after ${m[1].slice(0, 40).trim()}` };
+    }
+  }
+  return null;
+}
+
+export interface LaneSplit {
+  /** The groups in plan order, each its features in plan order; one group means no split. */
+  groups: string[][];
+  links: LaneLink[];
+}
+
+/**
+ * Group the open features (given in plan order) into lanes: linked features share
+ * one, in plan order, and each group with no link to any other is its own. Lanes are
+ * numbered by their first feature's place in the plan.
+ */
+export function groupLanes(open: LaneFeature[]): LaneSplit {
+  const links = findLinks(open);
+  const parent = new Map(open.map((f) => [f.id, f.id]));
+  const root = (id: string): string => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r) as string;
+    parent.set(id, r);
+    return r;
+  };
+  for (const l of links) {
+    const a = root(l.from);
+    const b = root(l.to);
+    if (a !== b) parent.set(b, a);
+  }
+  const groups = new Map<string, string[]>();
+  for (const f of open) {
+    const r = root(f.id);
+    groups.set(r, [...(groups.get(r) ?? []), f.id]);
+  }
+  return { groups: [...groups.values()], links };
+}

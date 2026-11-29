@@ -174,7 +174,7 @@ status: active
 - [x] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
 - [x] P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
 - [x] P1 Lane worktrees and merges — each lane branches from the track branch and merges back through the queue; ticks at that merge; track worktree merge-only while lanes run → project/factory-track-lanes.md
-- [ ] P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md
+- [x] P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md
 - [ ] P2 Track review after the last lane — combined diff reviewed under the review mode, then Land as usual → project/factory-track-lanes.md
 - [ ] P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
 - [ ] P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
