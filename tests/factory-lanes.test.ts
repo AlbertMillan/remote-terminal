@@ -22,8 +22,8 @@ const { RunAbortedError } = await import('../src/server/agent/claude-run.js');
 const { Dispatcher, releaseParked } = await import('../src/server/factory/dispatcher.js');
 const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 const { trackFactoryWork } = await import('../src/server/factory/track-work.js');
-const { unitOf } = await import('../src/server/factory/takeover.js');
-const { strongestModel } = await import('../src/server/factory/lanes.js');
+const { unitOf, takeOver } = await import('../src/server/factory/takeover.js');
+const { strongestModel, laneBranchName, laneFolderName, laneKeyFeature } = await import('../src/server/factory/lanes.js');
 const { cancelUnit } = await import('../src/server/factory/cancel.js');
 const { setFactoryConfig } = await import('../src/server/config.js');
 const { buildFactoryBoard } = await import('../src/server/factory/board.js');
@@ -297,6 +297,20 @@ describe('lanes on the board read model', () => {
   });
 });
 
+describe('a lane’s worktree', () => {
+  it('is named from its smallest feature id, so a later send never reuses a merged lane’s branch', () => {
+    expect(laneKeyFeature(['f-zzz999', 'f-bbb111'])).toBe('f-bbb111');
+    expect(laneBranchName('Claude accounts', 1, 'f-bbb111')).toBe('factory/lane-1-claude-accounts-f-bbb111');
+    expect(laneFolderName(1, 'f-bbb111')).toBe('factory-lane-1-f-bbb111');
+  });
+
+  it('cannot be taken over before its first run: the track worktree is never a lane’s', async () => {
+    laneItem('f-aaa111', 1);
+    const deps = { trackWorktree: () => ({ path: '/wt/track', branch: 'track/x', baseBranch: 'main' }) } as never;
+    await expect(takeOver({ projectCwd: ALPHA, featureId: 'f-aaa111' }, deps)).rejects.toThrow(/has not started yet/);
+  });
+});
+
 describe('cancelling a lane', () => {
   it('tears down a lane’s own worktree and branch, and leaves the other lanes alone', async () => {
     laneItem('f-aaa111', 1);
@@ -321,11 +335,22 @@ describe('cancelling a lane', () => {
 });
 
 describe('Land and Update wait for every lane', () => {
-  it('names each lane an agent is running', () => {
+  it('names each lane an agent is running, and each lane still to merge', () => {
     laneItem('f-aaa111', 1);
     laneItem('f-bbb111', 2);
-    expect(trackFactoryWork(ALPHA, 'Accounts')).toEqual([]);
+    expect(trackFactoryWork(ALPHA, 'Accounts')).toEqual([
+      'lane 1 (f-aaa111), not yet merged into the track',
+      'lane 2 (f-bbb111), not yet merged into the track',
+    ]);
     expect(store.claimItem(ALPHA, 'f-bbb111', { owner: 'run:x:1', kind: 'run' }, clock).ok).toBe(true);
-    expect(trackFactoryWork(ALPHA, 'Accounts')).toEqual(['f-bbb111 (an agent is running its first step)']);
+    store.updateItem(ALPHA, 'f-aaa111', { status: 'parked' }, clock);
+    expect(trackFactoryWork(ALPHA, 'Accounts')).toEqual([
+      'f-bbb111 (an agent is running its first step)',
+      'lane 1 (f-aaa111), not yet merged into the track',
+    ]);
+    // Merged into the track (now the review unit's) or cancelled: nothing left to wait for.
+    store.updateItem(ALPHA, 'f-aaa111', { status: 'open', lane: null, workflow: 'track-review' }, clock);
+    store.updateItem(ALPHA, 'f-bbb111', { status: 'cancelled' }, clock);
+    expect(trackFactoryWork(ALPHA, 'Accounts')).toEqual([]);
   });
 });

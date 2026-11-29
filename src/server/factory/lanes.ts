@@ -38,14 +38,25 @@ const slug = (text: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'track';
 
+/**
+ * What names a lane's branch and folder: its smallest feature id. Stable for the lane's
+ * life (its features never change; a reclaim may lead with another one), and never
+ * reused: a feature whose lane merged is ticked, so it is not sent again. A name
+ * from the lane number and track alone would repeat on the next send, and the merge
+ * queue, idempotent per branch, would answer the new lane with the old merge's ticket.
+ */
+export function laneKeyFeature(featureIds: string[]): string {
+  return [...featureIds].sort()[0] ?? 'lane';
+}
+
 /** A lane's branch, made from its track branch. */
-export function laneBranchName(trackName: string, lane: number): string {
-  return `${LANE_BRANCH_PREFIX}${lane}-${slug(trackName)}`;
+export function laneBranchName(trackName: string, lane: number, keyFeature: string): string {
+  return `${LANE_BRANCH_PREFIX}${lane}-${slug(trackName)}-${keyFeature}`;
 }
 
 /** A lane's worktree folder name: short, as git refuses paths past ~210 chars on Windows. */
-export function laneFolderName(trackBranchId: string, lane: number): string {
-  return `factory-lane-${lane}-${trackBranchId.slice(0, 8)}`;
+export function laneFolderName(lane: number, keyFeature: string): string {
+  return `factory-lane-${lane}-${keyFeature}`;
 }
 
 export function isLaneBranch(branch: string): boolean {

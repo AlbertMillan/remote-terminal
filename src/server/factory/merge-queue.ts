@@ -154,6 +154,8 @@ export interface MergeQueueDeps {
   notifyLand(payload: LandNotificationPayload): void;
   /** Names of the terminal sessions running in a folder (or below it). */
   sessionsIn(path: string): string[];
+  /** Ask the factory's dispatcher for a pass now (a lane merged). Never throws. */
+  wakeDispatch(): void;
   /** How often a holding entry re-checks the checkout. */
   holdPollMs: number;
   /** How long to wait before retrying a busy project lock. */
@@ -191,6 +193,10 @@ const defaultDeps: MergeQueueDeps = {
     }
   },
   sessionsIn: (path) => sessionsInWorktree(sessionManager.getRunningSessions(), path).map((s) => s.name || s.id),
+  // The dispatcher imports the queue's modules; reached lazily, so neither loads the other at start.
+  wakeDispatch: () => {
+    void import('./dispatcher.js').then((m) => m.getDispatcher()?.tick()).catch(() => undefined);
+  },
   holdPollMs: 15_000,
   busyRetryMs: 5_000,
   maxRounds: 3,
@@ -556,6 +562,8 @@ function handLaneToTrackReview(record: MergeRecord): void {
       logger.warn({ featureId, error: (error as Error).message }, 'merge queue: could not hand the lane to the track review');
     }
   }
+  // The last lane in: start the review now, not at the next dispatch pass.
+  deps.wakeDispatch();
 }
 
 function setHolding(record: MergeRecord, reason: string): void {

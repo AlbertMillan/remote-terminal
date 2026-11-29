@@ -20,7 +20,7 @@ import { installDependencies, needsInstall } from '../projects/project-deps.js';
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
-import { laneBranchName, laneFolderName } from './lanes.js';
+import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
 
@@ -203,8 +203,8 @@ export function defaultEngineDeps(): EngineDeps {
         const track = getActiveTrackBranch(unit.projectCwd, unit.trackName);
         if (!track) throw new Error(`Track "${unit.trackName}" has no branch yet; branch it before sending it to the factory`);
         const created = await createWorktree(unit.projectCwd, unit.unitId, title, {
-          path: worktreePathFor(laneFolderName(track.id, unit.lane)),
-          branch: laneBranchName(unit.trackName, unit.lane),
+          path: worktreePathFor(laneFolderName(unit.lane, laneKeyFeature(unit.featureIds))),
+          branch: laneBranchName(unit.trackName, unit.lane, laneKeyFeature(unit.featureIds)),
           base: track.branch,
         });
         worktree = { path: created.path, branch: created.branch, baseBranch: track.branch };

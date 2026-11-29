@@ -142,7 +142,9 @@ export function unitSessionHolder(unit: UnitOf): string | null {
 
 function worktreeOf(unit: UnitOf, state: RunState | null, deps: TakeoverDeps): { path: string; branch: string | null; baseBranch: string | null } | null {
   if (state?.worktreePath) return { path: state.worktreePath, branch: state.branch, baseBranch: state.baseBranch };
-  if (unit.isTrack) {
+  // A lane works in a worktree of its own, made at its first run: before that it has
+  // none, and the track's is never one (nothing writes there while lanes run).
+  if (unit.isTrack && unit.lead.lane === null) {
     const t = deps.trackWorktree(unit.lead.projectCwd, unit.lead.trackName);
     if (t) return { path: t.path, branch: t.branch, baseBranch: t.baseBranch };
   }

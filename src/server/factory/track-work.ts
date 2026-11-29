@@ -22,9 +22,14 @@ export function lanesLeft(projectCwd: string, trackName: string): number[] {
  * either merges and tears down a worktree an agent is still writing in, or
  * races the queue's own merge into the track.
  *
+ * Also any lane of the track not yet merged into it (project/factory-track-lanes.md),
+ * running or not: a lane waiting for a seat or parked is part of the track still
+ * to come, and landing without it leaves it to branch from and merge into a track
+ * branch that is gone.
+ *
  * Doesn't block: a unit a terminal session holds (Land closes the worktree's
- * sessions after every refusal), a parked or closed unit, and `ownMerge`, the
- * queue's own entry whose Land or update is the one asking.
+ * sessions after every refusal), a parked or closed whole-track unit, and
+ * `ownMerge`, the queue's own entry whose Land or update is the one asking.
  *
  * Returns one line per blocker, naming it and what it is doing; empty when
  * nothing blocks. Reads only the factory's leaf stores, so projects/ can call it.
@@ -37,6 +42,12 @@ export function trackFactoryWork(projectCwd: string, trackName: string, ownMerge
     if (i.status === 'in_progress' && i.claimKind === 'run') {
       out.push(`${i.featureId} (an agent is running ${i.step ?? 'its first step'})`);
     }
+  }
+  const running = new Set(items.filter((i) => i.status === 'in_progress' && i.claimKind === 'run').map((i) => i.featureId));
+  for (const lane of lanesLeft(projectCwd, trackName)) {
+    const ids = items.filter((i) => i.lane === lane && i.workflow === 'track' && !CLOSED_STATUSES.includes(i.status)).map((i) => i.featureId);
+    if (ids.every((id) => running.has(id))) continue;
+    out.push(`lane ${lane} (${ids.join(', ')}), not yet merged into the track`);
   }
   for (const m of listMerges(projectCwd, ['queued', 'holding', 'running'])) {
     if (m.id === ownMerge || m.kind === 'session-land') continue;
