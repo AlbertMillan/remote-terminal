@@ -7,6 +7,8 @@ import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
 import { requeueMerge } from './merge-queue.js';
+import { getMerge } from './merge-queue-store.js';
+import { tearDownWhenMerged } from './factory-boot.js';
 import { getRunState, parseUnitId, saveRunState, unitIdFor } from './run-state.js';
 import { isTrackWorkflow } from './templates.js';
 import { getItem } from './store.js';
@@ -169,6 +171,9 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
     const ticket = requeueMerge(id);
     if (!ticket) return reply.status(409).send({ error: 'That merge entry is not parked' });
+    // Merged at last: an item's or a lane's worktree goes, as after a first-time merge.
+    const record = getMerge(id);
+    if (record) tearDownWhenMerged(record, ticket);
     // Its outcome arrives through the feed (`done` never rejects); nobody waits on it here.
     return { ok: true, position: ticket.position };
   });

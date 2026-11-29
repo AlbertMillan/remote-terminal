@@ -143,7 +143,8 @@ async function buildFeature(ctx: StepContext, f: UnitFeature): Promise<void> {
   const where =
     ctx.unit.lane != null
       ? `lane ${ctx.unit.lane} of the track "${ctx.unit.trackName}" in this worktree (the track's other lanes run
-in parallel in worktrees of their own and merge into the track separately), one feature at a time,`
+in parallel in worktrees of their own and merge into the track separately; do not edit PROJECT.md,
+the factory ticks each feature when this lane merges into the track), one feature at a time,`
       : `the track "${ctx.unit.trackName}" in this worktree, one feature at a time,`;
   const intro = `You are working ${where}
 in this order:

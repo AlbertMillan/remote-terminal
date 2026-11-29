@@ -97,6 +97,14 @@ describe('the factory merge sink', () => {
     }
   });
 
+  it('tears a worktree down when a Retry merge of a parked entry goes through', async () => {
+    const f = fakeSink('merged');
+    const retried = f.deps.enqueue(entry('item', 'C:\\wt\\lane-1', 'factory/lane-1-t-f-aaaaaa'));
+    boot.tearDownWhenMerged(entry('item', 'C:\\wt\\lane-1', 'factory/lane-1-t-f-aaaaaa'), retried, f.deps);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(f.tornDown.map((e) => e.branch)).toEqual(['factory/lane-1-t-f-aaaaaa']);
+  });
+
   it('sweeps, at boot, merged items whose worktree is still there, and nothing else', async () => {
     const left = mkdtempSync(join(tmpdir(), 'cr-factory-boot-left-'));
     const parkedDir = mkdtempSync(join(tmpdir(), 'cr-factory-boot-parked-'));
