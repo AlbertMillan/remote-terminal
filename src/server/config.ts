@@ -62,15 +62,6 @@ export interface Config {
     // plenty, and these are the most frequent headless runs there are.
     model: string;
   };
-  jobs: {
-    // Kill a pipeline stage's `claude -p` run after this long.
-    //
-    // Deliberately NOT projectLog.timeoutMs, which the stages used to borrow. That
-    // budget sizes the session-log generator — one transcript in, one entry out. A
-    // stage reads a whole repo and authors a spec, an implementation or a review, and
-    // under the 180s log budget was being killed with finished work in hand.
-    stageTimeoutMs: number;
-  };
   agentSessions: {
     // Sessions one main session may have started and still live, through the
     // agent-sessions API (docs/session-orchestration.md). Checked before
@@ -133,9 +124,6 @@ const defaultConfig: Config = {
     minTurnsToLog: 2,
     claudeCommand: 'claude',
     model: 'sonnet',
-  },
-  jobs: {
-    stageTimeoutMs: 1_200_000, // 20 minutes
   },
   agentSessions: {
     maxPerParent: 5,

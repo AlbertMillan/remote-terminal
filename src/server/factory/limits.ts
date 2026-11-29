@@ -25,6 +25,14 @@ export interface FactoryLimits {
    * cache writes and cache reads together, from the usage ledger).
    */
   runawayTokens: number;
+  /**
+   * Kill one step's `claude -p` run (and the merge resolver's) after this many
+   * minutes; 0 means no time limit, leaving `runawayTokens` as the brake.
+   * Deliberately NOT projectLog.timeoutMs (180 s, the session-log budget):
+   * borrowed, it killed steps with finished work in hand. Read when each run
+   * starts, so a change applies to the next run, never one already running.
+   */
+  stepTimeoutMinutes: number;
 }
 
 export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
@@ -34,6 +42,7 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
   fiveHourCapPct: 80,
   weeklyCapPct: 90,
   runawayTokens: 3_000_000,
+  stepTimeoutMinutes: 60,
 };
 
 /** The range each limit may be set to: what Settings → Factory refuses outside of. */
@@ -44,6 +53,7 @@ export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: numbe
   fiveHourCapPct: { min: 1, max: 100 },
   weeklyCapPct: { min: 1, max: 100 },
   runawayTokens: { min: 100_000, max: 1_000_000_000 },
+  stepTimeoutMinutes: { min: 0, max: 1440 },
 };
 
 export const LIMIT_KEYS = Object.keys(DEFAULT_FACTORY_LIMITS) as (keyof FactoryLimits)[];
@@ -62,6 +72,11 @@ export function factoryLimits(raw: unknown = getConfig().factory?.limits): Facto
   const out = { ...DEFAULT_FACTORY_LIMITS };
   for (const key of LIMIT_KEYS) if (inRange(key, r[key])) out[key] = r[key];
   return out;
+}
+
+/** The step timeout in force, in ms for `runClaude`'s `timeoutMs`; 0 means no time limit. */
+export function factoryStepTimeoutMs(limits: FactoryLimits = factoryLimits()): number {
+  return limits.stepTimeoutMinutes * 60_000;
 }
 
 /** A checked partial patch of the limits, or why it is refused. Every key is checked before any is kept. */

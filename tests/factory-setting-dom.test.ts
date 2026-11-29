@@ -25,7 +25,7 @@ const VIEW = {
   granularity: 'track',
   largeDiffRange: { min: 50, max: 100000 },
   fixLoopMax: 2,
-  limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000 },
+  limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60 },
   limitRanges: {
     seats: { min: 1, max: 20 },
     seatsPerProject: { min: 1, max: 20 },
@@ -33,6 +33,7 @@ const VIEW = {
     fiveHourCapPct: { min: 1, max: 100 },
     weeklyCapPct: { min: 1, max: 100 },
     runawayTokens: { min: 100000, max: 1000000000 },
+    stepTimeoutMinutes: { min: 0, max: 1440 },
   },
   split: 'auto',
   trackReview: 'agent',
@@ -62,6 +63,8 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-seats-project').value).toBe('2');
     expect(el('setting-factory-runaway').value).toBe('3000000');
     expect(el('setting-factory-runaway').disabled).toBe(false);
+    expect(el('setting-factory-step-timeout').value).toBe('60');
+    expect(el('setting-factory-step-timeout').min).toBe('0');
     expect(radio('factory-split', 'auto').checked).toBe(true);
     expect(radio('factory-track-review', 'agent').checked).toBe(true);
   });
@@ -90,10 +93,13 @@ describe('FactorySetting', () => {
     await setting.refresh();
     el('setting-factory-seats-project').value = '1';
     el('setting-factory-pause').value = '';
+    el('setting-factory-step-timeout').value = '0';
     radio('factory-split', 'never').checked = true;
     radio('factory-track-review', 'skip').checked = true;
     expect(await setting.save()).toBe(true);
-    expect(puts).toEqual([{ split: 'never', trackReview: 'skip', limits: { seatsPerProject: 1, pauseWhenParked: null } }]);
+    expect(puts).toEqual([
+      { split: 'never', trackReview: 'skip', limits: { seatsPerProject: 1, pauseWhenParked: null, stepTimeoutMinutes: 0 } },
+    ]);
   });
 
   it('greys out the rules outside "agent, escalate when risky"', async () => {

@@ -518,6 +518,9 @@ describe('Settings → Factory', () => {
     [{ limits: { seatsPerProject: 1.5 } }],
     [{ limits: { fiveHourCapPct: 101 } }],
     [{ limits: { runawayTokens: 10 } }],
+    [{ limits: { stepTimeoutMinutes: -1 } }],
+    [{ limits: { stepTimeoutMinutes: 1441 } }],
+    [{ limits: { stepTimeoutMinutes: 2.5 } }],
     [{ limits: { madeUp: 3 } }],
     [{ limits: 3 }],
     [{ split: 'sometimes' }],
@@ -558,6 +561,18 @@ describe('Settings → Factory', () => {
     expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
     expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
     expect(onDisk.factory.review).toBeUndefined();
+  });
+
+  it('sets the step timeout, 0 being no time limit, read by the next run', async () => {
+    expect(limitsMod.factoryStepTimeoutMs()).toBe(limitsMod.DEFAULT_FACTORY_LIMITS.stepTimeoutMinutes * 60_000);
+    const res = await put({ limits: { stepTimeoutMinutes: 90 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().limits.stepTimeoutMinutes).toBe(90);
+    expect(res.json().limitRanges.stepTimeoutMinutes).toEqual({ min: 0, max: 1440 });
+    expect(limitsMod.factoryStepTimeoutMs()).toBe(90 * 60_000);
+    expect((await put({ limits: { stepTimeoutMinutes: 0 } })).statusCode).toBe(200);
+    loadConfig();
+    expect(limitsMod.factoryStepTimeoutMs()).toBe(0);
   });
 
   it('hand-edited bad limits and lane settings fall back to their defaults', () => {

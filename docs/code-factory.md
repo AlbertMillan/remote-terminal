@@ -87,10 +87,12 @@ costs below are what the flags are for.
 - **Measured prompt decomposition** in this repo: ~29k harness (system prompt, tool
   definitions, global CLAUDE.md) + this repo's `CLAUDE.md` + ~1.4k git/env, re-read on
   every turn. `CLAUDE.md`'s size is a per-turn tax on every run.
-- **Timeouts.** Steps use `jobs.stageTimeoutMs` (20 min; the setting kept its name, read
-  by `factory/deps.ts` `stepTimeoutMs` and the merge resolver), **not**
+- **Timeouts.** Steps and the merge resolver use Settings → Factory's step timeout
+  (`factory.limits.stepTimeoutMinutes`, default 60, 0 = no time limit; read through
+  `factoryStepTimeoutMs()` in `factory/limits.ts` when each run starts), **not**
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
-  finished work in hand.
+  finished work in hand. It replaced the hidden `jobs.stageTimeoutMs` (20 min), which
+  still killed long implement steps; with no time limit `runawayTokens` is the brake.
 
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 

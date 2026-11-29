@@ -177,7 +177,7 @@ export function parseClaudeResult(stdout: string): ClaudeRunResult {
 export interface SpawnOptions {
   /** Tools the run may use. Defaults to the read + scoped-write set. */
   allowedTools?: string[];
-  /** Override the run timeout; defaults to projectLog.timeoutMs. */
+  /** Override the run timeout; defaults to projectLog.timeoutMs. 0 means no time limit. */
   timeoutMs?: number;
   /**
    * Called once the process actually starts, which is NOT when the run was
@@ -400,10 +400,15 @@ export function spawnClaude(
     };
     options.signal?.addEventListener('abort', onAbort, { once: true });
 
-    const timer = setTimeout(() => {
-      killTree(child);
-      finish(() => reject(new Error(`run timed out after ${formatDuration(timeoutMs)}`)));
-    }, timeoutMs);
+    // 0 (or less) is "no time limit" (Settings → Factory's step timeout): a 0 ms
+    // timer would kill the run the moment it spawned.
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            killTree(child);
+            finish(() => reject(new Error(`run timed out after ${formatDuration(timeoutMs)}`)));
+          }, timeoutMs)
+        : undefined;
 
     child.stdout?.on('data', (d) => {
       stdout += String(d);

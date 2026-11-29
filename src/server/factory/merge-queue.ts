@@ -3,7 +3,7 @@ import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch, runGit } from '../utils/git.js';
-import { getConfig } from '../config.js';
+import { factoryStepTimeoutMs } from './limits.js';
 import { runClaude } from '../agent/claude-run.js';
 import { sessionManager } from '../sessions/manager.js';
 import { broadcastLandResult, removeWorktreeSessions } from '../websocket/connections.js';
@@ -1072,7 +1072,7 @@ RULES
 - End with one final line: "RESOLVED" or "UNRESOLVED: <reason>".`;
   const result = await runClaude(conflict.cwd, prompt, conflict.paths, {
     allowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write'],
-    timeoutMs: getConfig().jobs.stageTimeoutMs,
+    timeoutMs: factoryStepTimeoutMs(),
     failOnDenial: false,
     // Factory work, told apart from the engine's own runs by its stage.
     tag: { projectCwd: ctx.projectCwd, kind: 'factory', jobId: ctx.entryId, stage: 'merge-resolve' },

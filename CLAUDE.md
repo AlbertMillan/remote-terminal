@@ -127,7 +127,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - **Cancel** (`cancel.ts`): refusals → mark `cancelled` → abort and **await** the run →
   drop a parked merge → tear down a loose item's worktree. Marking first keeps the run from
   reopening the items; awaiting keeps `git worktree remove` off a dying process's files.
-- Factory steps use `jobs.stageTimeoutMs`, not `projectLog.timeoutMs`.
+- Factory steps and the resolver time out by `factoryStepTimeoutMs()` (Settings → Factory;
+  0 = none, so `runClaude` sets no timer), never `projectLog.timeoutMs`, which kills them.
 - Usage comes only from the transcript ledger (`src/server/usage/`), keyed by `message.id`,
   never the `claude -p` envelope. Every `runClaude` passes a `tag`, recorded in
   `agent_runs` **before** the spawn. Nothing deletes ledger or `agent_runs` rows; writes

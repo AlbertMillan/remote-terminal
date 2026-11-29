@@ -213,6 +213,22 @@ describe('closing the window', () => {
     await expect(pending).rejects.toBeInstanceOf(RunAbortedError);
     expect(rows()[0].ended_at).not.toBeNull();
   });
+
+  it('times a run out, and a timeout of 0 never does', async () => {
+    spawned.hang = true;
+    await expect(runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, timeoutMs: 20 })).rejects.toThrow(/timed out/);
+
+    // 0 is Settings → Factory's "no time limit": a 0 ms timer would kill it at once.
+    const controller = new AbortController();
+    let settled = false;
+    const pending = runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, timeoutMs: 0, signal: controller.signal });
+    void pending.catch(() => {}).finally(() => (settled = true));
+    await vi.waitFor(() => expect(spawned.args).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settled).toBe(false);
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(RunAbortedError);
+  });
 });
 
 describe('parseClaudeResult', () => {

@@ -645,6 +645,16 @@
             </div>
           </div>
           <div class="settings-section">
+            <div class="settings-section-title">Run time</div>
+            <div class="setting-item">
+              <label for="setting-factory-step-timeout">
+                Stop an agent run after this many minutes
+                <div class="setting-description">Each step of a unit, and a merge conflict resolver. 0 means no time limit; the token limit above still applies. A change applies from the next run.</div>
+              </label>
+              <input type="number" id="setting-factory-step-timeout" data-limit="stepTimeoutMinutes" step="5" disabled>
+            </div>
+          </div>
+          <div class="settings-section">
             <div class="settings-section-title">Splitting tracks</div>
             <div class="setting-item">
               <div class="setting-radios">

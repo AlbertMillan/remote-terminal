@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getConfig } from '../config.js';
+import { factoryStepTimeoutMs } from './limits.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { git, gitStatusEntries } from '../utils/git.js';
@@ -311,7 +312,7 @@ export function defaultEngineDeps(): EngineDeps {
       logger.info({ ...event }, `factory: ${event.kind}`);
     },
 
-    stepTimeoutMs: () => getConfig().jobs.stageTimeoutMs,
+    stepTimeoutMs: () => factoryStepTimeoutMs(),
     now: () => Date.now(),
   };
 }
