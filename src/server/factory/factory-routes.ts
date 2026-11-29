@@ -17,7 +17,7 @@ import { addWork, defaultIntakeDeps, IntakeError, type IntakeDeps } from './inta
 import { getIntake, updateIntake, type ShapeQuestion } from './intake-store.js';
 import { listMerges, type MergeStatus } from './merge-queue-store.js';
 import { getRunState, unitIdFor } from './run-state.js';
-import { defaultSendDeps, sendTrack, SendError, type SendDeps } from './send.js';
+import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackWorkflow } from './templates.js';
 import { triageItem, TriageError } from './triage.js';
@@ -278,6 +278,16 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const body = bodyOf(request.body);
       const project = boardProject(deps, body.cwd);
       return await sendTrack({ project, track: body.track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // Split a track by hand while it is still in Ready (the board's drawer).
+  app.post<{ Body?: unknown }>('/api/factory/tracks/lanes', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      return relaneTrack({ project: boardProject(deps, body.cwd), track: body.track, assignment: body.assignment });
     } catch (error) {
       return sendError(reply, error);
     }

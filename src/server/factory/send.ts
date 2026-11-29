@@ -14,9 +14,9 @@ import { factoryLaneSettings, factoryReviewSettings } from './review-settings.js
 import { groupLanes, type LaneFeature, type LaneLink } from './lanes.js';
 import { factoryLimits } from './limits.js';
 import { MODEL_TIERS } from './shape-step.js';
-import { deleteRunState, ensureRunState, laneRunStates, saveRunState, unitIdFor } from './run-state.js';
-import { SPLIT_NOTE } from './lanes.js';
-import { addDependency, createItem, deleteItem, getItem, listItems } from './store.js';
+import { deleteRunState, ensureRunState, getRunState, laneRunStates, saveRunState, unitIdFor } from './run-state.js';
+import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
+import { addDependency, createItem, deleteItem, getItem, listDependencies, listItems, removeDependency, updateItem } from './store.js';
 import { isTrackWorkflow, TRACK_TEMPLATE } from './templates.js';
 import { CLOSED_STATUSES, DEFAULT_PRIORITY, REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
@@ -83,6 +83,8 @@ export type SplitReason =
   | 'linked'
   /** Sent as one agent (`--one-agent`, ▾ Send as one agent). */
   | 'one-agent'
+  /** Split by hand in the board's drawer while it was still in Ready. */
+  | 'by-hand'
   /** Settings → Factory: Split into lanes: Never. */
   | 'never';
 
@@ -340,4 +342,103 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
       atOnce: Math.min(lanes.length || 1, factoryLimits().seatsPerProject),
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Splitting by hand (the board's drawer, project/factory-track-lanes.md).
+
+export interface RelaneInput {
+  project: RegistryProject;
+  track: unknown;
+  /** Every live feature of the track: a lane number, or `hold` to take it out of this send. */
+  assignment: unknown;
+}
+
+export interface RelaneResult {
+  lanes: SentLane[];
+  held: string[];
+}
+
+/**
+ * Re-split a track that is still in Ready: none of its units has started (no claim,
+ * no worktree, no step recorded). Lanes are renumbered in plan order; one lane left
+ * means one agent. A held feature leaves the factory and stays unticked in PROJECT.md.
+ * Edges between features now in one lane are dropped (a blocked sibling would be left
+ * out of its lane's claim and never run); a cross-lane link where one feature's spec
+ * uses the other's work becomes a `blocks` edge, so that lane only waits for it.
+ */
+export function relaneTrack(input: RelaneInput): RelaneResult {
+  const { project } = input;
+  if (typeof input.track !== 'string' || !input.track.trim()) throw new SendError(400, 'track is required');
+  const trackName = input.track.trim();
+  const items = listItems({ projectCwd: project.cwd }).filter(
+    (i) => i.trackName === trackName && isTrackWorkflow(i.workflow) && !CLOSED_STATUSES.includes(i.status)
+  );
+  if (items.length === 0) throw new SendError(404, `"${trackName}" has no factory work to split`);
+  const started = (unitId: string) => {
+    const s = getRunState(project.cwd, unitId);
+    return !!s && (!!s.worktreePath || Object.keys(s.progress.outcomes).length > 0 || s.progress.current !== null || !!s.handedOffAt);
+  };
+  const unitIds = new Set(items.map((i) => unitIdFor(i, true)));
+  if (items.some((i) => i.status !== 'open' || i.claimOwner || i.workflow !== TRACK_TEMPLATE.name) || [...unitIds].some(started)) {
+    throw new SendError(409, `"${trackName}" has started; it can be split by hand only while it is still in Ready`);
+  }
+  const raw = input.assignment;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SendError(400, 'assignment must map each feature id to a lane number or "hold"');
+  const assignment = raw as Record<string, unknown>;
+  const ids = items.map((i) => i.featureId);
+  for (const key of Object.keys(assignment)) if (!ids.includes(key)) throw new SendError(400, `${key} is not live factory work of "${trackName}"`);
+  const laneOf = new Map<string, number>();
+  const held: string[] = [];
+  for (const id of ids) {
+    const v = assignment[id];
+    if (v === 'hold') held.push(id);
+    else if (typeof v === 'number' && Number.isInteger(v) && v >= 1) laneOf.set(id, v);
+    else throw new SendError(400, `${id} needs a lane number or "hold"`);
+  }
+  if (laneOf.size === 0) throw new SendError(400, 'Hold some features, not all of them: cancel the track to take it all out');
+
+  // Renumbered in plan order (the items' order), so lane 1 holds the first feature.
+  const plan = readProjectPlan(project).doc.tracks.find((t) => t.name === trackName);
+  const order = plan ? featuresOf(plan).map((f) => f.id) : [];
+  const rank = (id: string) => (order.indexOf(id) === -1 ? Number.MAX_SAFE_INTEGER : order.indexOf(id));
+  const sent = [...laneOf.keys()].sort((a, b) => rank(a) - rank(b));
+  const renumber = new Map<number, number>();
+  for (const id of sent) {
+    const given = laneOf.get(id) as number;
+    if (!renumber.has(given)) renumber.set(given, renumber.size + 1);
+  }
+  const whole = renumber.size === 1;
+  const lanes: SentLane[] = [...renumber.values()].map((lane) => ({
+    lane,
+    featureIds: sent.filter((id) => renumber.get(laneOf.get(id) as number) === lane),
+  }));
+  const finalLane = (id: string): number | null => (whole ? null : (renumber.get(laneOf.get(id) as number) as number));
+
+  for (const id of held) deleteItem(project.cwd, id);
+  for (const id of sent) updateItem(project.cwd, id, { lane: finalLane(id) });
+  for (const d of listDependencies(project.cwd)) {
+    if (d.type === 'blocks' && laneOf.has(d.fromFeature) && laneOf.has(d.toFeature) && finalLane(d.fromFeature) === finalLane(d.toFeature)) {
+      removeDependency(project.cwd, d.fromFeature, d.toFeature, 'blocks');
+    }
+  }
+  const trackUnit = unitIdFor({ featureId: '', trackName }, true);
+  const state = ensureRunState(project.cwd, trackUnit);
+  const links = parseSplitNote(state.progress.notes[SPLIT_NOTE])?.links ?? [];
+  for (const l of links) {
+    if ((l.kind !== 'names' && l.kind !== 'after') || !laneOf.has(l.from) || !laneOf.has(l.to)) continue;
+    if (finalLane(l.from) === finalLane(l.to)) continue;
+    try {
+      addDependency({ projectCwd: project.cwd, fromFeature: l.from, toFeature: l.to, type: 'blocks' });
+    } catch {
+      // A cycle: the other direction already orders them.
+    }
+  }
+  state.progress.notes[SPLIT_NOTE] = JSON.stringify({ reason: 'by-hand', lanes: whole ? 0 : lanes.length, links });
+  saveRunState(project.cwd, trackUnit, { progress: state.progress });
+  // The old lanes' (empty) states go: the new numbering starts them fresh.
+  for (const s of laneRunStates(project.cwd, trackName)) deleteRunState(project.cwd, s.unitId);
+  logger.info({ cwd: project.cwd, track: trackName, lanes: lanes.length, held }, 'factory: track split by hand');
+  void getDispatcher()?.tick();
+  return { lanes: whole ? [] : lanes, held };
 }

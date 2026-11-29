@@ -4806,6 +4806,18 @@ body {
 .fb-title { display: block; margin: 3px 0 5px; font-weight: 600; line-height: 1.3; }
 .fb-sub { display: block; margin-top: 4px; font-size: 11px; color: var(--text-muted); }
 .fb-tokens { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
+/* Track lanes (factory-lanes.ts): how a track was sent, on its cards and in its drawer. */
+.fb-lanes-of { display: block; margin-top: 4px; font-family: var(--font-mono); font-size: 10.5px; color: #bb9af7; }
+.fb-lanes-of.one { color: var(--text-muted); }
+.fb-verdict.fb-split { border-style: dashed; border-color: #bb9af7; background: rgba(187, 154, 247, 0.05); }
+.fb-links { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; }
+.fb-links li { padding: 3px 0; border-top: 1px solid var(--border-subtle); }
+.fb-links li:first-child { border-top: 0; }
+.fb-lane-edit { list-style: none; margin: 6px 0; padding: 0; font-size: 12.5px; }
+.fb-lane-edit li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--border-subtle); }
+.fb-lane-edit select { font-size: 12px; color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.fb-warns { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; }
+.fb-warns li { margin-top: 6px; padding: 6px 8px; border: 1px solid #7a6034; border-radius: 6px; background: #2a2720; }
 
 .fb-report {
   margin: 8px 22px 14px;

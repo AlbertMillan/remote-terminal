@@ -94,7 +94,7 @@ data class FactoryUnitSummary(
     val split: FactoryTrackSplit? = null,
 )
 
-/** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent or never; `lanes` 0 when whole. */
+/** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
 @Serializable
 data class FactoryTrackSplit(val reason: String, val lanes: Int)
 

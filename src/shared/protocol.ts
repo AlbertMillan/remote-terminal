@@ -156,9 +156,10 @@ export interface FactoryUnitSummary {
 /**
  * Why a track runs as it does: `split` (groups with no link, one lane each),
  * `declared` (the planning session's --lane flags), `linked` (every feature linked
- * to another), `one-agent` (sent that way), `never` (Settings: never split).
+ * to another), `one-agent` (sent that way), `never` (Settings: never split),
+ * `by-hand` (split in the board's drawer while in Ready).
  */
-export type FactorySplitReason = 'split' | 'declared' | 'linked' | 'one-agent' | 'never';
+export type FactorySplitReason = 'split' | 'declared' | 'linked' | 'one-agent' | 'never' | 'by-hand';
 
 export interface FactoryTrackSplit {
   reason: FactorySplitReason;

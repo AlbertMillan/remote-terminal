@@ -115,6 +115,14 @@ costs below are what the flags are for.
   agent under the review mode, me, or skip), then hands off as a `track` entry, which
   lands and marks them done. Released or reclaimed, those items stay the review unit:
   they never become lanes again, so a release cannot rerun a lane.
+- **On the board** (`src/client/factory-lanes.ts`): lane cards read "Lane n/m" and say how
+  the track was sent (`split` on the unit, kept on the track unit's state as the
+  `split` note by send.ts), the drawer lists the links. *Split by hand* is offered only
+  while every unit of the track is in Ready and unstarted; `POST /api/factory/tracks/lanes`
+  (`relaneTrack`) checks that again, renumbers lanes in plan order, deletes held items
+  (their lines stay unticked), drops `blocks` edges now inside one lane (a blocked
+  sibling would be left out of its lane's claim and never run) and turns cross-lane
+  `names`/`after` links into `blocks` edges, so a lane that uses another's work waits.
 - A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
   a lane left handed off from an earlier send is never claimed again otherwise.
 
