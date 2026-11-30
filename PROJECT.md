@@ -183,11 +183,6 @@ status: active
 - [x] P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
 - [x] P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
 
-## Track: Factory context controls
-- [ ] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
-- [ ] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
-- [ ] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
-
 ## Track: Factory run telemetry
 - [x] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
 - [x] `f-9mx9mi` P1 Run metrics — per run tokens, cost, start and peak context, fresh/resumed/cold, queued minutes; unit totals; on the board payload → project/factory-run-telemetry.md
