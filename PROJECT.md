@@ -219,6 +219,3 @@ status: active
 - [x] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
 - [x] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
 - [x] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
-## Track: Factory board v2 follow-ups
-- [ ] `f-4g7aor` Show build reports in the board v2 unit drawer with a blocking marker on cards
-- [ ] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
