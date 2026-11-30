@@ -194,6 +194,7 @@ function fillSeats(): void {
 }
 
 const seatFreed = new Set<() => void>();
+const seatsChanged = new Set<() => void>();
 
 /**
  * Called after every seat run ends (its seat given back, waiters admitted): the
@@ -205,9 +206,35 @@ export function onSeatFreed(listener: () => void): () => void {
   return () => seatFreed.delete(listener);
 }
 
+/**
+ * Called whenever who holds or waits for a seat changes (a run queued, admitted,
+ * dropped or ended). factory-boot.ts turns it into a factory change, so the
+ * board's runState/queuePos are pushed: no store write marks an admission.
+ */
+export function onSeatsChanged(listener: () => void): () => void {
+  seatsChanged.add(listener);
+  return () => seatsChanged.delete(listener);
+}
+
+/**
+ * Never throws. These fire inside a run's `finally`, whose promise nobody
+ * awaits: a listener's throw there would be an unhandled rejection, which
+ * shuts the server down (index.ts).
+ */
+function notifySeats(listeners: Set<() => void>): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (error) {
+      logger.warn({ error: (error as Error).message }, 'claude-run: seat listener failed');
+    }
+  }
+}
+
 /** Admit the waiters a raised Seats now has room for. */
 export function refillSeats(): void {
   fillSeats();
+  notifySeats(seatsChanged);
 }
 
 export interface SeatState {
@@ -244,6 +271,7 @@ export function runSeated<T>(task: () => Promise<T>, seat: SeatRequest, folder: 
       if (at < 0) return; // already running: spawnClaude's own listener kills it
       seatQueue.splice(at, 1);
       reject(new RunAbortedError());
+      notifySeats(seatsChanged);
     };
     const waiter: SeatWaiter = {
       ...held,
@@ -256,13 +284,16 @@ export function runSeated<T>(task: () => Promise<T>, seat: SeatRequest, folder: 
           .finally(() => {
             seatHeld.splice(seatHeld.indexOf(held), 1);
             fillSeats();
-            for (const listener of [...seatFreed]) listener();
+            notifySeats(seatFreed);
+            notifySeats(seatsChanged);
           });
       },
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     seatQueue.push(waiter);
     fillSeats();
+    // Queued or admitted at once: either way the board's view of it changed.
+    notifySeats(seatsChanged);
   });
 }
 

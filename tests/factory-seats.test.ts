@@ -14,7 +14,7 @@ writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
 process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
 const { loadConfig, setFactoryConfig, getConfig } = await import('../src/server/config.js');
-const { runSeated, seatState, refillSeats, onSeatFreed, RunAbortedError } = await import('../src/server/agent/claude-run.js');
+const { runSeated, seatState, refillSeats, onSeatFreed, onSeatsChanged, RunAbortedError } = await import('../src/server/agent/claude-run.js');
 const { factorySeatSettings, migrateSeatSettings, DEFAULT_SEAT_SETTINGS } = await import('../src/server/factory/seats.js');
 
 /** A task that resolves when told to, so admission can be asserted exactly. */
@@ -123,6 +123,57 @@ describe('the seat pool', () => {
     g[2].release();
     await Promise.all(runs);
     expect(freed).toBe(1);
+  });
+});
+
+describe('seat notifications', () => {
+  beforeEach(() => writeConfig({ persistence: { dataDir } }));
+
+  it('says when a run is queued, admitted, dropped and ended, so the board is pushed', async () => {
+    setSeats(1);
+    let changes = 0;
+    const off = onSeatsChanged(() => changes++);
+    const a = gate();
+    const ra = runSeated(a.task, { holder: 'a' }, 'C:\\wt\\a');
+    expect(changes).toBe(1); // admitted at once
+    const ac = new AbortController();
+    const rb = runSeated(gate().task, { holder: 'b' }, 'C:\\wt\\b', ac.signal);
+    expect(changes).toBe(2); // queued
+    ac.abort();
+    await expect(rb).rejects.toBeInstanceOf(RunAbortedError);
+    expect(changes).toBe(3); // dropped
+    a.release();
+    await ra;
+    await settle();
+    expect(changes).toBe(4); // ended
+    off();
+  });
+
+  it('a listener that throws never fails the run or stops the others', async () => {
+    setSeats(1);
+    const offBad = onSeatFreed(() => {
+      throw new Error('listener broke');
+    });
+    let heard = 0;
+    const offGood = onSeatFreed(() => heard++);
+    const offChanged = onSeatsChanged(() => {
+      throw new Error('listener broke');
+    });
+    const a = gate();
+    const b = gate();
+    const ra = runSeated(a.task, { holder: 'a' }, 'C:\\wt\\a');
+    const rb = runSeated(b.task, { holder: 'b' }, 'C:\\wt\\b');
+    a.release();
+    await expect(ra).resolves.toBe('done');
+    await settle();
+    // The next waiter was still admitted, and the other listener still heard it.
+    expect(b.started()).toBe(true);
+    expect(heard).toBe(1);
+    b.release();
+    await rb;
+    offBad();
+    offGood();
+    offChanged();
   });
 });
 

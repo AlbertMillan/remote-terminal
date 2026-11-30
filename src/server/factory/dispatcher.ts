@@ -119,8 +119,8 @@ export class Dispatcher {
   /**
    * Give back every run claim held by an earlier server process. The server is
    * the only writer, so a claim from another boot belongs to a run that died
-   * with it: waiting out its lease would hold a seat and stall the unit's
-   * resume for up to LEASE_EXPIRY_MS for nothing. Called once, at start.
+   * with it: waiting out its lease would stall the unit's resume for up to
+   * LEASE_EXPIRY_MS for nothing (it holds no seat: seats are live runs). Called once, at start.
    * Returns the feature ids released.
    */
   recoverOrphans(): string[] {
