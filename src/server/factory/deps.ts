@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getConfig } from '../config.js';
 import { factoryColdResumeMs, factoryStepTimeoutMs } from './limits.js';
+import { factoryRunSettings } from './run-settings.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { git, gitStatusEntries } from '../utils/git.js';
@@ -112,6 +113,11 @@ export interface EngineDeps {
    * Optional: without it the runner uses the limits it was launched with.
    */
   coldResumeMs?(): number;
+  /**
+   * How many times a work run killed at the step timeout is continued at once
+   * (run-settings.ts), read per kill. Optional: without it a kill parks the unit.
+   */
+  timeoutContinuations?(): number;
   planUsage(projectCwd: string): PlanUsageSnapshot | null;
   mergeSink(): MergeSink;
   /**
@@ -385,6 +391,7 @@ export function defaultEngineDeps(): EngineDeps {
 
     stepTimeoutMs: () => factoryStepTimeoutMs(),
     coldResumeMs: () => factoryColdResumeMs(),
+    timeoutContinuations: () => factoryRunSettings().timeoutContinuations,
     now: () => Date.now(),
   };
 }

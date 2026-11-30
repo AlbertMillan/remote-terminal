@@ -684,6 +684,20 @@
               </label>
               <input type="number" id="setting-factory-cold-resume" data-limit="coldResumeAfterMinutes" step="5" disabled>
             </div>
+            <div class="setting-item">
+              <label for="setting-factory-context-cap">
+                Compact an agent run's context at this many tokens
+                <div class="setting-description">Each step's run is compacted once its conversation reaches this size, keeping feature ids, paths and decisions word for word and re-stating its goal after. At least 100000; 0 means no cap (the model's whole window). A change applies from the next run.</div>
+              </label>
+              <input type="number" id="setting-factory-context-cap" step="50000" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-timeout-continuations">
+                Continue a run stopped at the time limit this many times
+                <div class="setting-description">A building or fixing run stopped by the time limit above is resumed straight away, while its prompt cache is still warm, each time with the whole limit again. Past this many, the unit waits for you. 0 makes it wait at the first stop.</div>
+              </label>
+              <input type="number" id="setting-factory-timeout-continuations" step="1" disabled>
+            </div>
           </div>
           <div class="settings-section">
             <div class="settings-section-title">Splitting tracks</div>

@@ -59,7 +59,12 @@ vi.mock('../src/server/accounts.js', async (importOriginal) => ({
 
 vi.mock('child_process', () => ({
   spawn: vi.fn((cmd: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
-    if (cmd === 'taskkill') return new EventEmitter();
+    if (cmd === 'taskkill') {
+      // Exits as the real one does: a timed-out run settles only once its tree is killed.
+      const killer = new EventEmitter();
+      setTimeout(() => killer.emit('close', 0), 0);
+      return killer;
+    }
     spawned.args.push(args);
     spawned.envs.push(opts?.env);
     spawned.rowsAtSpawn = spawned.readRows ? spawned.readRows() : [];
@@ -88,7 +93,7 @@ ${entry}
 
 const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
-const { runClaude, parseClaudeResult, RunAbortedError } = await import('../src/server/agent/claude-run.js');
+const { runClaude, parseClaudeResult, RunAbortedError, RunTimedOutError } = await import('../src/server/agent/claude-run.js');
 const { onRunSettled } = await import('../src/server/agent/run-events.js');
 const { ingestUsage } = await import('../src/server/usage/ledger.js');
 const { usageByJob, invalidateUsageCache } = await import('../src/server/usage/store.js');
@@ -216,7 +221,13 @@ describe('closing the window', () => {
 
   it('times a run out, and a timeout of 0 never does', async () => {
     spawned.hang = true;
-    await expect(runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, timeoutMs: 20 })).rejects.toThrow(/timed out/);
+    // A RunTimedOutError, settled only after the tree was killed (taskkill ran), so a
+    // continuation never starts beside the dying process.
+    const timedOut = runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, timeoutMs: 20 });
+    await expect(timedOut).rejects.toBeInstanceOf(RunTimedOutError);
+    await expect(timedOut).rejects.toThrow(/timed out/);
+    const { spawn } = await import('child_process');
+    expect(vi.mocked(spawn).mock.calls.some(([cmd]) => cmd === 'taskkill')).toBe(true);
 
     // 0 is Settings → Factory's "no time limit": a 0 ms timer would kill it at once.
     const controller = new AbortController();
@@ -271,5 +282,38 @@ describe('from run to ledger', () => {
     await expect(runClaude('C:/wt', 'prompt', ['**'], { tag: TAG })).rejects.toThrow();
     off();
     expect(settled).toBe(2);
+  });
+});
+
+describe('the context cap (project/factory-context-controls.md, f-6ec3bj)', () => {
+  it('passes --autocompact and --settings, and drops an inherited window env var that would beat the flag', async () => {
+    const saved = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '900000';
+    try {
+      await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, autocompactTokens: 300_000, settingsFile: 'C:/data/prompts/u/compact-settings.json' });
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      else process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = saved;
+    }
+    const args = spawned.args[0];
+    expect(flag(args, '--autocompact')).toBe('300000');
+    expect(flag(args, '--settings')).toBe('"C:/data/prompts/u/compact-settings.json"');
+    // The per-run flags rules stay (CLAUDE.md, Agent runs).
+    for (const f of ['--tools', '--strict-mcp-config', '--disable-slash-commands']) expect(args).toContain(f);
+    expect(spawned.envs[spawned.envs.length - 1]?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+  });
+
+  it('passes no cap below the CLI floor of 100k, nor when unset', async () => {
+    await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, autocompactTokens: 50_000 });
+    await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG });
+    for (const args of spawned.args) {
+      expect(args).not.toContain('--autocompact');
+      expect(args).not.toContain('--settings');
+    }
+  });
+
+  it('refuses a settings path it could not pass safely through the shell', async () => {
+    await expect(runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, settingsFile: 'C:/x" & calc' })).rejects.toThrow(/Refusing --settings/);
+    expect(spawned.args).toHaveLength(0);
   });
 });

@@ -506,6 +506,43 @@ export interface FactoryUnitMetrics {
   /** Every check result of the unit, oldest first. */
   checks: FactoryCheckResult[];
   steps: FactoryStepCounts[];
+  /** Every build report of the unit (factory/build-report.ts), oldest first. */
+  reports: FactoryBuildReport[];
+}
+
+/** Where a build report placed one criterion of its brief; `unanswered`: nowhere, which blocks. */
+export type FactoryCriterionStatus = 'closed' | 'open-blocking' | 'unverified' | 'open-note' | 'unanswered';
+
+/** One line of a build report section; `criterion` (`C2`) when it names one of the brief's. */
+export interface FactoryReportItem {
+  text: string;
+  criterion: string | null;
+}
+
+/**
+ * A build run's report, parsed against its brief (project/factory-context-controls.md):
+ * the fixed headings' items and each criterion's status. Blocking (an Open·blocking
+ * item, an unanswered criterion, a missing heading) parks the unit before its merge.
+ */
+export interface FactoryBuildReport {
+  id: number;
+  /** `implement` or `features`. */
+  step: string;
+  featureId: string | null;
+  /** agent_runs.id of the build run, when found. */
+  runId: number | null;
+  createdAt: string;
+  summary: string;
+  closed: FactoryReportItem[];
+  openBlocking: FactoryReportItem[];
+  unverified: FactoryReportItem[];
+  openNote: FactoryReportItem[];
+  toReview: FactoryReportItem[];
+  /** The brief's criteria C1..Cn in order. */
+  criteria: { id: string; text: string; status: FactoryCriterionStatus }[];
+  /** Fixed headings the reply left out. */
+  missingHeadings: string[];
+  blocking: boolean;
 }
 
 // --- end factory run telemetry --------------------------------------------------------
