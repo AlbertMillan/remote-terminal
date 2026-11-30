@@ -103,7 +103,6 @@ async function run(
     timeoutMs: ctx.deps.stepTimeoutMs(),
     signal: ctx.signal,
     failOnDenial: false,
-    laneKey: cwd,
     tag: { projectCwd: cwd, kind: 'factory' as const, jobId: unitJobId(cwd, ctx.unit.unitId), stage: ctx.step.id },
     ...(tier ? { model: tier } : {}),
   };

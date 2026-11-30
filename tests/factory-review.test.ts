@@ -289,7 +289,9 @@ describe('the review step, by mode', () => {
     expect(end).toEqual({ kind: 'handed-off' });
     const [run] = f.reviews();
     expect(run.globs).toEqual([]);
-    expect(run.opts).toMatchObject({ model: 'opus', effort: 'high', laneKey: ALPHA, failOnDenial: false });
+    expect(run.opts).toMatchObject({ model: 'opus', effort: 'high', failOnDenial: false });
+    // A step's run is admitted by seat, never by the project's lane.
+    expect(run.opts.laneKey).toBeUndefined();
     expect(run.opts.allowedTools).not.toContain('Edit');
     expect(run.opts.allowedTools).not.toContain('Write');
     expect(run.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'review' });

@@ -210,7 +210,9 @@ describe('runner: one loose item', () => {
     expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement', featureId: 'f-aaa111' });
     // Every run of a loose item works on its one feature.
     expect(f.runs.map((r) => r.opts.tag?.featureId)).toEqual(['f-aaa111', 'f-aaa111', 'f-aaa111']);
-    expect(impl.opts.laneKey).toBe(ALPHA);
+    // Admitted by seat (held only while it runs), not by the project's lane.
+    expect(impl.opts.seat).toEqual({ holder: 'c:\\projects\\alpha|f-aaa111', warm: false });
+    expect(impl.opts.laneKey).toBeUndefined();
 
     releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
     expect(store.getItem(ALPHA, 'f-aaa111')?.status).toBe('open');

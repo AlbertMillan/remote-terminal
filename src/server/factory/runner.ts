@@ -1,5 +1,6 @@
 import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
+import { pathKey } from '../utils/paths.js';
 import { ProjectBusyError } from '../projects/project-lock.js';
 import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
@@ -51,6 +52,21 @@ export type RunEnd =
   | { kind: 'finished' };
 
 /**
+ * The unit's seat (project/factory-seats.md): who holds it while one of its agents
+ * runs, and whether it has asked for one yet. The dispatcher reads `requested`:
+ * a claimed unit that has not asked still counts against Seats when it decides
+ * whether to claim another, or one pass would claim a unit per tick while the
+ * first still installs its worktree.
+ */
+export interface UnitSeat {
+  holder: string;
+  requested: boolean;
+}
+
+/** The seat holder of a unit: the board's unit key. */
+export const seatHolderOf = (projectCwd: string, unitId: string) => `${pathKey(projectCwd)}|${unitId}`;
+
+/**
  * Handlers that continue the unit's working conversation; its session is theirs.
  * Not `summary`: it runs fresh on its own model (steps.ts), and a session of its
  * would be taken for the working one by the next resume or a Take over.
@@ -80,11 +96,31 @@ export function workStepIds(template: WorkflowTemplate): string[] {
 export async function runUnit(
   unit: ClaimedUnit,
   deps: EngineDeps,
-  opts: { signal: AbortSignal; limits?: FactoryLimits }
+  opts: { signal: AbortSignal; limits?: FactoryLimits; seat?: UnitSeat }
 ): Promise<RunEnd> {
   const limits = opts.limits ?? DEFAULT_FACTORY_LIMITS;
   const { ref } = unit;
   const cwd = ref.projectCwd;
+  const seat: UnitSeat = opts.seat ?? { holder: seatHolderOf(cwd, ref.unitId), requested: false };
+  // Every agent call of every step (review, shaping and mockup handlers included)
+  // goes through here and takes a seat for as long as it runs, never longer.
+  // Back-to-back: once one agent call of this claim has finished, the next asks
+  // as `warm` and goes ahead of units that have not started. Local to this
+  // runUnit, so the priority lasts one step chain: a park, requeue, hand-off or
+  // lost claim ends it, and the next claim starts cold.
+  const runClaude = deps.runClaude;
+  let chained = false;
+  deps = {
+    ...deps,
+    runClaude: async (folder, prompt, globs, options = {}) => {
+      seat.requested = true;
+      try {
+        return await runClaude(folder, prompt, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+      } finally {
+        if (!ac.signal.aborted) chained = true;
+      }
+    },
+  };
   const claimant: Claimant = { owner: unit.owner, kind: 'run' };
   const jobId = unitJobId(cwd, ref.unitId);
   const state = ensureRunState(cwd, ref.unitId, [], deps.now());
@@ -207,7 +243,6 @@ export async function runUnit(
         timeoutMs: deps.stepTimeoutMs(),
         signal: ac.signal,
         failOnDenial: false,
-        laneKey: cwd,
         tag: {
           projectCwd: cwd,
           kind: 'factory' as const,

@@ -182,7 +182,7 @@ describe('migrating an old config', () => {
     writeConfig({
       persistence: { dataDir },
       projectLog: { maxConcurrent: 2 },
-      factory: { review: { mode: 'me' }, limits: { seats: 5, seatsPerProject: 2, pauseWhenParked: 4 }, lanes: { split: 'never' } },
+      factory: { review: { mode: 'me' }, limits: { seats: 5, seatsPerProject: 2, pauseWhenParked: 4, coldResumeAfterMinutes: 30 }, lanes: { split: 'never' }, runs: { summaryModel: 'haiku' } },
     });
     expect(factorySeatSettings()).toEqual({ total: 5, backToBack: DEFAULT_SEAT_SETTINGS.backToBack });
     expect(migrateSeatSettings()).toBe(true);
@@ -190,9 +190,9 @@ describe('migrating an old config', () => {
     expect(onDisk).toEqual({
       persistence: { dataDir },
       projectLog: { maxConcurrent: 2 },
-      factory: { review: { mode: 'me' }, limits: { pauseWhenParked: 4 }, lanes: { split: 'never' }, seats: { total: 5 } },
+      factory: { review: { mode: 'me' }, limits: { pauseWhenParked: 4, coldResumeAfterMinutes: 30 }, lanes: { split: 'never' }, runs: { summaryModel: 'haiku' }, seats: { total: 5 } },
     });
-    expect(getConfig().factory?.limits).toEqual({ pauseWhenParked: 4 });
+    expect(getConfig().factory?.limits).toEqual({ pauseWhenParked: 4, coldResumeAfterMinutes: 30 });
     loadConfig();
     expect(factorySeatSettings().total).toBe(5);
     // Once: nothing left to move.

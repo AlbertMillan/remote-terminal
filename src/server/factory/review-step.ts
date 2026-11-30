@@ -454,7 +454,6 @@ async function review(ctx: StepContext): Promise<StepResult> {
     timeoutMs: ctx.deps.stepTimeoutMs(),
     signal: ctx.signal,
     failOnDenial: false,
-    laneKey: ctx.unit.projectCwd,
     tag: {
       projectCwd: ctx.unit.projectCwd,
       kind: 'factory',
