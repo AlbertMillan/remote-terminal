@@ -106,7 +106,8 @@ export function checkDiscovered(raw: unknown): DiscoveredWork[] {
     if (!title || title.length > MAX_TITLE) continue;
     const detail = typeof e.detail === 'string' && e.detail.trim() ? e.detail.trim().slice(0, MAX_DETAIL) : null;
     // An agent's own find never sets its priority: the user does, in triage.
-    const { priority: _priority, ...extra } = optionalFields(e, false) as Partial<DiscoveredWork>;
+    const extra = optionalFields(e, false) as Partial<DiscoveredWork>;
+    delete extra.priority;
     if (!out.some((o) => o.title.toLowerCase() === title.toLowerCase())) out.push({ title, detail, ...extra });
   }
   return out;
