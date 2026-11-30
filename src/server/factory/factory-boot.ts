@@ -4,6 +4,7 @@ import { createLogger } from '../utils/logger.js';
 import { getMerge } from './merge-queue-store.js';
 import { removeWorktree, type TeardownResult } from '../worktrees/worktree.js';
 import { startFactory } from './dispatcher.js';
+import { migrateSeatSettings } from './seats.js';
 import { enqueueMerge, type MergeOutcome, type MergeTicket } from './merge-queue.js';
 import { setMergeSink, type MergeEntry, type MergeSink } from './merge-sink.js';
 
@@ -95,6 +96,8 @@ export async function sweepMergedWorktrees(deps: Pick<SinkDeps, 'teardown'> = de
  */
 export function startFactoryAtBoot(env: NodeJS.ProcessEnv = process.env, deps: SinkDeps = defaultSinkDeps): boolean {
   if (env.VITEST) return false;
+  // Before the first dispatch pass: an old config's seat limits become Seats.
+  migrateSeatSettings();
   void sweepMergedWorktrees(deps);
   setMergeSink(factoryMergeSink(deps));
   startFactory();

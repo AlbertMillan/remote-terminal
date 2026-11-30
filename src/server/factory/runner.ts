@@ -1,5 +1,6 @@
 import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
+import { pathKey } from '../utils/paths.js';
 import { ProjectBusyError } from '../projects/project-lock.js';
 import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
@@ -49,6 +50,21 @@ export type RunEnd =
   | { kind: 'deferred'; reason: string }
   | { kind: 'finished' };
 
+/**
+ * The unit's seat (project/factory-seats.md): who holds it while one of its agents
+ * runs, and whether it has asked for one yet. The dispatcher reads `requested`:
+ * a claimed unit that has not asked still counts against Seats when it decides
+ * whether to claim another, or one pass would claim a unit per tick while the
+ * first still installs its worktree.
+ */
+export interface UnitSeat {
+  holder: string;
+  requested: boolean;
+}
+
+/** The seat holder of a unit: the board's unit key. */
+export const seatHolderOf = (projectCwd: string, unitId: string) => `${pathKey(projectCwd)}|${unitId}`;
+
 /** Handlers that continue the unit's working conversation; its session is theirs. */
 const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix', 'summary']);
 
@@ -72,11 +88,22 @@ export function workStepIds(template: WorkflowTemplate): string[] {
 export async function runUnit(
   unit: ClaimedUnit,
   deps: EngineDeps,
-  opts: { signal: AbortSignal; limits?: FactoryLimits }
+  opts: { signal: AbortSignal; limits?: FactoryLimits; seat?: UnitSeat }
 ): Promise<RunEnd> {
   const limits = opts.limits ?? DEFAULT_FACTORY_LIMITS;
   const { ref } = unit;
   const cwd = ref.projectCwd;
+  const seat: UnitSeat = opts.seat ?? { holder: seatHolderOf(cwd, ref.unitId), requested: false };
+  // Every agent call of every step (review, shaping and mockup handlers included)
+  // goes through here and takes a seat for as long as it runs, never longer.
+  const runClaude = deps.runClaude;
+  deps = {
+    ...deps,
+    runClaude: (folder, prompt, globs, options = {}) => {
+      seat.requested = true;
+      return runClaude(folder, prompt, globs, { ...options, seat: { holder: seat.holder } });
+    },
+  };
   const claimant: Claimant = { owner: unit.owner, kind: 'run' };
   const jobId = unitJobId(cwd, ref.unitId);
   const state = ensureRunState(cwd, ref.unitId, [], deps.now());

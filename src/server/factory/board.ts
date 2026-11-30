@@ -33,6 +33,9 @@ import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
+import type { SeatState } from '../agent/claude-run.js';
+import type { PlanUsageSnapshot } from '../usage/plan-limits.js';
+import { limitInfos, runStateOf, seatBoard, type SeatBoard } from './board-seats.js';
 
 const logger = createLogger('factory-board');
 
@@ -66,6 +69,10 @@ export interface BoardOptions {
   since?: string;
   dispatch?: DispatchStatus | null;
   limits?: FactoryLimits;
+  /** Seats in use and waited for (claude-run.ts seatState()); fixed in tests. */
+  seats?: SeatState;
+  /** Plan usage by project, for the caps' `used`; the usage store by default. */
+  planUsage?: (projectCwd: string) => PlanUsageSnapshot | null;
 }
 
 export function startOfToday(now: number): string {
@@ -301,27 +308,11 @@ function unitStatus(items: FactoryItem[]): FactoryUnitStatus {
   return 'open';
 }
 
-interface Seats {
-  total: number;
-  perProject: Map<string, number>;
-}
-
-/** Seats held now, by distinct run claim owner (a track's items share one). */
-function seatsHeld(items: FactoryItem[]): Seats {
-  const owners = new Map<string, string>();
-  for (const i of items) {
-    if (i.status === 'in_progress' && i.claimKind === 'run' && i.claimOwner) owners.set(i.claimOwner, pathKey(i.projectCwd));
-  }
-  const perProject = new Map<string, number>();
-  for (const pk of owners.values()) perProject.set(pk, (perProject.get(pk) ?? 0) + 1);
-  return { total: owners.size, perProject };
-}
-
 interface BuildContext {
   now: number;
   since: string;
   limits: FactoryLimits;
-  seats: Seats;
+  seats: SeatBoard;
   dispatch: DispatchStatus | null;
   nameOf: (cwd: string) => string;
   /** Per project: feature ids of open items still blocking, by the waiting feature. */
@@ -424,9 +415,8 @@ function stallOf(
   if (isTrackReviewWorkflow(lead.workflow) && lanesLeft(group.projectCwd, lead.trackName).length > 0) return null;
   const since = Math.max(...group.items.map((i) => Date.parse(i.updatedAt)));
   if (now - since < READY_STALL_MS) return null;
-  const pk = pathKey(group.projectCwd);
-  const free = ctx.seats.total < ctx.limits.seats && (ctx.seats.perProject.get(pk) ?? 0) < ctx.limits.seatsPerProject;
-  if (!free) return null;
+  const { used, waiting, total } = ctx.seats.seats;
+  if (used + waiting.length >= total) return null;
   return `ready and unclaimed for ${minutes(now - since)} with a seat free`;
 }
 
@@ -505,7 +495,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     claim: claimOf(items),
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
+    runState: null,
+    queuePos: null,
   };
+  Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
     verdict: progress?.notes.review ?? null,
@@ -542,12 +535,12 @@ export function countUnits(units: FactoryUnitSummary[]): FactoryCounts {
   return counts;
 }
 
-function dispatchState(dispatch: DispatchStatus | null, limits: FactoryLimits): FactoryDispatchState {
+function dispatchState(dispatch: DispatchStatus | null, seats: SeatBoard): FactoryDispatchState {
   return {
     started: dispatch !== null,
     paused: dispatch?.paused ?? null,
     capped: { ...(dispatch?.capped ?? {}) },
-    seats: limits.seats,
+    seats: seats.seats.total,
     running: dispatch?.running ?? 0,
   };
 }
@@ -562,7 +555,8 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   const live = listItems({ ...filter, status: ['open', 'in_progress', 'parked', 'triage'] });
   const doneToday = doneSince(since, opts.projectCwd);
   const items = [...live, ...doneToday];
-  const allLive = opts.projectCwd !== undefined ? listItems({ status: ['in_progress'] }) : live;
+  // pauseWhenParked counts parked units across every project, as the dispatcher does.
+  const allParked = opts.projectCwd !== undefined ? listItems({ status: ['parked'] }) : live.filter((i) => i.status === 'parked');
 
   const nameOf = nameResolver();
   const projects = new Map<string, string>();
@@ -583,7 +577,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     now,
     since,
     limits,
-    seats: seatsHeld(allLive),
+    seats: opts.seats ? seatBoard(opts.seats) : seatBoard(),
     dispatch: opts.dispatch ?? null,
     nameOf,
     blockers,
@@ -612,9 +606,21 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     units,
     merges: mergeList,
     counts: countUnits(units),
-    dispatch: dispatchState(ctx.dispatch, limits),
+    dispatch: dispatchState(ctx.dispatch, ctx.seats),
     tokensToday,
     since,
+    seats: ctx.seats.seats,
+    limits: limitInfos(
+      {
+        board: ctx.seats,
+        limits,
+        dispatch: ctx.dispatch,
+        parkedUnits: groupUnits(allParked).length,
+        projects: [...new Set(live.map((i) => i.projectCwd))],
+        planUsage: opts.planUsage,
+      },
+      now
+    ),
   };
 }
 

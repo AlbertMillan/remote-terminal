@@ -7,23 +7,29 @@ import { defaultEngineDeps, unitJobId, type EngineDeps } from './deps.js';
 import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
 import { getRunState, handedOffUnits, saveRunState, unitIdOf, unitKey } from './run-state.js';
 import { strongestModel } from './lanes.js';
-import { runUnit, type RunEnd } from './runner.js';
+import { runUnit, seatHolderOf, type RunEnd, type UnitSeat } from './runner.js';
+import { factorySeatSettings } from './seats.js';
+import { onSeatFreed, seatState, type SeatState } from '../agent/claude-run.js';
 import { isTrackReviewWorkflow, isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
 
 const logger = createLogger('factory-dispatch');
 
 /**
- * Claims ready work and starts runs, under the limits in limits.ts (Settings →
- * Factory, read again on every pass so a change applies without a restart):
- * seats overall and per project, a pause while too many units wait for the
- * user (review capacity), and no NEW units once the project's plan usage is
- * past its cap — running units always finish.
+ * Claims ready work and starts runs, under Seats (seats.ts) and the limits in
+ * limits.ts (Settings → Factory, read again on every pass so a change applies
+ * without a restart): a pause while too many units wait for the user (review
+ * capacity), and no NEW units once the project's plan usage is past its cap —
+ * running units always finish.
  *
- * A unit takes one seat: a loose item, a whole track whose open items are
- * claimed together under one owner and worked by one agent, or one lane of a
- * track (its items sharing `lane`), claimed the same way. Seats one project
- * may use also caps how many lanes of one track run at once.
+ * A unit is a loose item, a whole track whose open items are claimed together
+ * under one owner and worked by one agent, or one lane of a track (its items
+ * sharing `lane`), claimed the same way. A unit holds a seat only while its
+ * agent runs (claude-run.ts `runSeated`): verify, merge and the time between
+ * steps hold none. So a new unit is claimed while a seat is free and no claimed
+ * unit is waiting for one: what counts is the agents running, the agents waiting
+ * and the claimed units that have not asked for a seat yet (still preparing
+ * their worktree). Seats is global; there is no per-project share.
  */
 
 export interface DispatchStatus {
@@ -38,7 +44,22 @@ interface Active {
   projectKey: string;
   ac: AbortController;
   done: Promise<RunEnd>;
+  seat: UnitSeat;
 }
+
+/** Where the dispatcher reads Seats and the seats in use (claude-run.ts); fixed in tests. */
+export interface SeatSource {
+  total(): number;
+  state(): Pick<SeatState, 'holders' | 'waiting'>;
+  /** Subscribe to a seat coming free; returns the unsubscribe. */
+  onFreed(listener: () => void): () => void;
+}
+
+export const defaultSeatSource: SeatSource = {
+  total: () => factorySeatSettings().total,
+  state: () => seatState(),
+  onFreed: onSeatFreed,
+};
 
 const TICK_MS = 15_000;
 /** How long a unit that stepped aside (busy project lock) waits before it is claimed again. */
@@ -58,6 +79,7 @@ export class Dispatcher {
   /** Units that stepped aside, and the time before which they are not claimed again. */
   private readonly notBefore = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribe: (() => void) | null = null;
   private ticking: Promise<string[]> | null = null;
   private last: DispatchStatus = { paused: null, capped: {}, running: 0 };
 
@@ -72,7 +94,8 @@ export class Dispatcher {
    */
   constructor(
     private readonly deps: EngineDeps = defaultEngineDeps(),
-    limits: FactoryLimits | (() => FactoryLimits) = () => factoryLimits()
+    limits: FactoryLimits | (() => FactoryLimits) = () => factoryLimits(),
+    private readonly seats: SeatSource = defaultSeatSource
   ) {
     this.readLimits = typeof limits === 'function' ? limits : () => limits;
     this.limits = this.readLimits();
@@ -86,6 +109,10 @@ export class Dispatcher {
     if (this.timer) return;
     this.recoverOrphans();
     this.timer = setInterval(() => void this.tick(), intervalMs);
+    // A seat freed by a unit still claimed (now verifying) is filled at once too.
+    this.unsubscribe = this.seats.onFreed(() => {
+      if (this.timer) void this.tick();
+    });
     void this.tick();
   }
 
@@ -112,6 +139,8 @@ export class Dispatcher {
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
     await this.ticking;
     for (const a of this.active.values()) a.ac.abort();
     await this.idle();
@@ -168,18 +197,14 @@ export class Dispatcher {
       return [];
     }
 
-    // Seats held, by claim owner: ours, and any a dead run still holds until its lease expires.
-    // A unit a terminal session holds takes no seat and is never started: not even an
-    // open sibling of its track, which would put a second agent in the session's worktree.
-    const owners = new Map<string, string>();
+    // A unit a terminal session holds is never started: not even an open sibling of
+    // its track, which would put a second agent in the session's worktree.
     const sessionHeld = new Set<string>();
     for (const item of listItems({ status: ['in_progress'] })) {
-      if (item.claimKind === 'run' && item.claimOwner) owners.set(item.claimOwner, pathKey(item.projectCwd));
       if (item.claimKind === 'session') sessionHeld.add(groupKey(item));
     }
-    let total = owners.size;
-    const perProject = new Map<string, number>();
-    for (const pk of owners.values()) perProject.set(pk, (perProject.get(pk) ?? 0) + 1);
+    const seatsTotal = this.seats.total();
+    let wanting = this.seatsWanted();
 
     const handedOff = handedOffUnits();
     const started: string[] = [];
@@ -187,7 +212,7 @@ export class Dispatcher {
 
     const waitsForLanes = new Map<string, boolean>();
     for (const item of readyItems()) {
-      if (total >= this.limits.seats) break;
+      if (wanting >= seatsTotal) break;
       const key = groupKey(item);
       if (handedOff.has(key) || this.active.has(key) || sessionHeld.has(key)) continue;
       // A laned track's review starts once its last lane has merged into the track.
@@ -197,7 +222,6 @@ export class Dispatcher {
       }
       if ((this.notBefore.get(key) ?? 0) > now) continue;
       const pk = pathKey(item.projectCwd);
-      if ((perProject.get(pk) ?? 0) >= this.limits.seatsPerProject) continue;
       if (!capOf.has(pk)) capOf.set(pk, planCapReason(this.deps.planUsage(item.projectCwd), this.limits, now));
       const cap = capOf.get(pk);
       if (cap) {
@@ -209,12 +233,23 @@ export class Dispatcher {
       if (!claimed) continue;
       this.launch(key, item, claimed.owner, claimed.ids);
       started.push(key);
-      total++;
-      perProject.set(pk, (perProject.get(pk) ?? 0) + 1);
+      wanting++;
     }
 
     this.last = { paused: null, capped, running: this.active.size };
     return started;
+  }
+
+  /**
+   * Seats in demand: agents running, agents waiting, and units claimed here that
+   * have not asked for a seat yet (they will, once their worktree is ready).
+   * A unit between steps (verify, a commit, the hand-off) is in none of them.
+   */
+  private seatsWanted(): number {
+    const { holders, waiting } = this.seats.state();
+    const wanting = new Set([...holders, ...waiting]);
+    for (const a of this.active.values()) if (!a.seat.requested) wanting.add(a.seat.holder);
+    return wanting.size;
   }
 
   /** Claim the item, and for a track every other open item of it, under one owner. */
@@ -241,6 +276,7 @@ export class Dispatcher {
       ? strongestModel(featureIds.map((id) => getItem(lead.projectCwd, id)?.modelTier))
       : lead.modelTier;
     const ac = new AbortController();
+    const seat: UnitSeat = { holder: seatHolderOf(lead.projectCwd, unitIdOf(lead)), requested: false };
     const done = runUnit(
       {
         ref: {
@@ -256,7 +292,7 @@ export class Dispatcher {
         modelTier,
       },
       this.deps,
-      { signal: ac.signal, limits: this.limits }
+      { signal: ac.signal, limits: this.limits, seat }
     )
       .catch((error): RunEnd => {
         logger.error({ error, unit: key }, 'factory: run crashed');
@@ -274,7 +310,7 @@ export class Dispatcher {
         // A seat came free: fill it now rather than at the next interval.
         if (this.timer) void this.tick();
       });
-    this.active.set(key, { projectKey: pathKey(lead.projectCwd), ac, done });
+    this.active.set(key, { projectKey: pathKey(lead.projectCwd), ac, done, seat });
   }
 }
 
@@ -333,9 +369,9 @@ export function clearParkedProgress(
 
 let dispatcher: Dispatcher | null = null;
 
-export function startFactory(deps?: EngineDeps, limits?: FactoryLimits | (() => FactoryLimits)): Dispatcher {
+export function startFactory(deps?: EngineDeps, limits?: FactoryLimits | (() => FactoryLimits), seats?: SeatSource): Dispatcher {
   if (!dispatcher) {
-    dispatcher = new Dispatcher(deps, limits);
+    dispatcher = new Dispatcher(deps, limits, seats);
     dispatcher.start();
   }
   return dispatcher;

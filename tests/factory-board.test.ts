@@ -91,6 +91,15 @@ function usage(jobId: string, tokens: number, ts = new Date(T0).toISOString()) {
 
 const build = (opts: Parameters<typeof board.buildFactoryBoard>[0] = {}) => board.buildFactoryBoard({ now: T0, ...opts });
 const unitOf = (b: ReturnType<typeof build>, unitId: string) => b.units.find((u) => u.unitId === unitId);
+/** The board's unit key, which is also the seat holder (runner.ts seatHolderOf). */
+const keyOf = (unitId: string) => `${PROJECT.replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase()}|${unitId}`;
+const seats = (over: Partial<{ total: number; used: number; holders: string[]; waiting: string[] }> = {}) => ({
+  total: 3,
+  used: over.holders?.length ?? 0,
+  holders: [],
+  waiting: [],
+  ...over,
+});
 
 describe('board columns', () => {
   it('puts an unshaped loose item in intake, with its title from the plan', () => {
@@ -265,12 +274,15 @@ describe('stalls', () => {
     progress('f-aaaaaa', shaped);
     expect(unitOf(build(), 'f-aaaaaa')?.stalled).toBe('ready and unclaimed for 31m with a seat free');
 
+    // Every seat taken by a running agent, or waited for: none is free for it.
+    expect(unitOf(build({ seats: seats({ total: 2, holders: ['x|1', 'x|2'] }) }), 'f-aaaaaa')?.stalled).toBeNull();
+    expect(unitOf(build({ seats: seats({ total: 2, holders: ['x|1'], waiting: ['x|2'] }) }), 'f-aaaaaa')?.stalled).toBeNull();
+    // Claimed units between steps (verifying) hold no seat, so one is still free.
     for (const [id, owner] of [['f-bbbbbb', 'run:1'], ['f-cccccc', 'run:2']] as const) {
       item(id);
       store.claimItem(PROJECT, id, { owner, kind: 'run' }, T0);
     }
-    // Two seats held in this project: its per-project limit, so no seat is free for it.
-    expect(unitOf(build(), 'f-aaaaaa')?.stalled).toBeNull();
+    expect(unitOf(build({ seats: seats({ total: 2 }) }), 'f-aaaaaa')?.stalled).toMatch(/with a seat free/);
   });
 
   it('does not flag a ready item that waits for a blocker', () => {
@@ -279,6 +291,52 @@ describe('stalls', () => {
     progress('f-aaaaaa', shaped);
     store.addDependency({ projectCwd: PROJECT, fromFeature: 'f-aaaaaa', toFeature: 'f-bbbbbb', type: 'blocks' }, T0 - 60 * MIN);
     expect(unitOf(build(), 'f-aaaaaa')?.stalled).toBeNull();
+  });
+});
+
+describe('seats on the board', () => {
+  it('says which units hold a seat, which wait for one and in what order, and who is between steps', () => {
+    for (const id of ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc', 'f-dddddd', 'f-eeeeee']) item(id);
+    for (const id of ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc']) store.claimItem(PROJECT, id, { owner: `run:${id}`, kind: 'run' }, T0);
+    store.updateItem(PROJECT, 'f-eeeeee', { status: 'parked' });
+    const b = build({ seats: seats({ total: 1, holders: [keyOf('f-aaaaaa')], waiting: [keyOf('f-bbbbbb')] }) });
+    expect(b.seats).toEqual({ used: 1, total: 1, holders: [keyOf('f-aaaaaa')], waiting: [keyOf('f-bbbbbb')] });
+    const state = (id: string) => {
+      const u = unitOf(b, id);
+      return [u?.runState, u?.queuePos];
+    };
+    expect(state('f-aaaaaa')).toEqual(['working', null]);
+    // Waiting for a seat first, then the unclaimed ready units in dispatch order.
+    expect(state('f-bbbbbb')).toEqual(['queued', 1]);
+    expect(state('f-dddddd')).toEqual(['queued', 2]);
+    // Claimed, its agent not running (verify, a commit): no seat.
+    expect(state('f-cccccc')).toEqual(['between', null]);
+    expect(state('f-eeeeee')).toEqual(['yourCall', null]);
+  });
+
+  it('lists the limits, with what each holds back now and the setting that moves it', () => {
+    item('f-aaaaaa');
+    item('f-bbbbbb');
+    store.claimItem(PROJECT, 'f-aaaaaa', { owner: 'run:a', kind: 'run' }, T0);
+    const reading = (pct: number) => ({ usedPercentage: pct, resetsAt: T0 / 1000 + 3600, observedAt: '', loginUuid: 'u' });
+    const b = build({
+      seats: seats({ total: 1, holders: [keyOf('f-aaaaaa')] }),
+      dispatch: { paused: null, capped: { [PROJECT]: '5-hour usage at 85% (cap 80%)' }, running: 1 },
+      planUsage: () => ({ fiveHour: reading(85.4), sevenDay: reading(12) }),
+    });
+    const byKey = Object.fromEntries(b.limits.map((l) => [l.key, l]));
+    expect(byKey.seats).toEqual({
+      key: 'seats',
+      label: 'Seats',
+      value: 1,
+      used: 1,
+      settingPath: 'factory.seats.total',
+      limiting: true,
+      waiters: [keyOf('f-bbbbbb')],
+    });
+    expect(byKey.fiveHourCapPct).toMatchObject({ value: 80, used: 85, limiting: true, waiters: [keyOf('f-bbbbbb')], settingPath: 'factory.limits.fiveHourCapPct' });
+    expect(byKey.weeklyCapPct).toMatchObject({ used: 12, limiting: false, waiters: [] });
+    expect(byKey.pauseWhenParked).toMatchObject({ value: 3, used: 0, limiting: false });
   });
 });
 

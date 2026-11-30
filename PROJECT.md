@@ -196,7 +196,7 @@ status: active
 - [ ] `f-kioqfw` P3 Review files non-critical approve findings into triage → project/review-follow-ups.md
 
 ## Track: Factory seats
-- [ ] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
+- [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
 - [ ] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
 
 ## Track: Factory fresh handoffs

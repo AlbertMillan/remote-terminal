@@ -3,17 +3,15 @@ import type { PlanUsageSnapshot, WindowReading } from '../usage/plan-limits.js';
 
 /**
  * The factory's dispatch limits (project/code-factory.md, the defaults table).
- * Parallelism is capped by review capacity and plan usage, not CPU. Every one
+ * Parallelism is capped by Seats (seats.ts), review capacity and plan usage, not CPU. Every one
  * is a global setting (Settings → Factory, config `factory.limits`), with no
  * per-project values; the constants below are the defaults. The dispatcher
  * reads them on every pass, so a change applies without a restart, and
  * lowering one never stops a unit already running.
  */
 export interface FactoryLimits {
-  /** Units running at once, across every project (they share one plan's limits). */
-  seats: number;
-  /** Units running at once in one project; also how many lanes of one track run at once. */
-  seatsPerProject: number;
+  // How many agents run at once is Seats (factory/seats.ts, config `factory.seats`),
+  // held only while an agent runs; the old `seats`/`seatsPerProject` keys migrate there.
   /** Stop dispatching while this many units wait for the user. */
   pauseWhenParked: number;
   /** No new units once the 5-hour window reaches this percentage. */
@@ -45,8 +43,6 @@ export interface FactoryLimits {
 }
 
 export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
-  seats: 3,
-  seatsPerProject: 2,
   pauseWhenParked: 3,
   fiveHourCapPct: 80,
   weeklyCapPct: 90,
@@ -58,8 +54,6 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
 
 /** The range each limit may be set to: what Settings → Factory refuses outside of. */
 export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: number }> = {
-  seats: { min: 1, max: 20 },
-  seatsPerProject: { min: 1, max: 20 },
   pauseWhenParked: { min: 1, max: 50 },
   fiveHourCapPct: { min: 1, max: 100 },
   weeklyCapPct: { min: 1, max: 100 },

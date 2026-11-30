@@ -92,6 +92,13 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
+
+    // --- Factory seats (project/factory-seats.md) ---
+    /** working, queued, between or yourCall; null once done. */
+    val runState: String? = null,
+    /** 1-based place in line for a seat; null when not queued. */
+    val queuePos: Int? = null,
+    // --- end Factory seats ---
 )
 
 /** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
@@ -302,7 +309,37 @@ data class FactorySummaryPayload(
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
     val since: String,
+
+    // --- Factory seats (project/factory-seats.md) ---
+    val seats: FactorySeats? = null,
+    val limits: List<FactoryLimitInfo> = emptyList(),
+    // --- end Factory seats ---
 )
+
+// --- Factory seats (project/factory-seats.md) ---
+
+/** Settings → Factory → Seats in use; `waiting` and `holders` are unit keys. */
+@Serializable
+data class FactorySeats(
+    val used: Int,
+    val total: Int,
+    val waiting: List<String> = emptyList(),
+    val holders: List<String> = emptyList(),
+)
+
+/** One limit that can hold factory work back; `waiters` are unit keys. */
+@Serializable
+data class FactoryLimitInfo(
+    val key: String,
+    val label: String,
+    val value: Long,
+    val used: Long? = null,
+    val settingPath: String,
+    val limiting: Boolean,
+    val waiters: List<String> = emptyList(),
+)
+
+// --- end Factory seats ---
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)

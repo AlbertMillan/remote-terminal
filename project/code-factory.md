@@ -99,7 +99,7 @@ editable; revisit after a week of ledger data):
 
 | Setting | Default |
 |---|---|
-| Seats | 3 across all projects, at most 2 per project (they share one plan's limits) |
+| Seats | 3 agents running at once across all projects, held only while an agent runs (project/factory-seats.md; was 3 claimed units, at most 2 per project) |
 | Pause dispatch when items wait for me | 3 (with the reviewer agent only escalations and mockups count) |
 | Escalate when the diff exceeds | 600 changed lines, excluding tests, lockfiles and generated files |
 | Fix loops before escalating | 2 |

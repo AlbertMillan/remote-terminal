@@ -5,6 +5,8 @@ import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
+import { checkSeatsPatch, factorySeatSettings, SEATS_RANGE, type FactorySeatSettings } from './seats.js';
+import { refillSeats } from '../agent/claude-run.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
 const logger = createLogger('factory-settings');
@@ -118,6 +120,7 @@ export interface SettingsPatch {
   review: Partial<FactoryReviewSettings>;
   limits: Partial<FactoryLimits>;
   lanes: Partial<FactoryLaneSettings>;
+  seats: Partial<FactorySeatSettings>;
 }
 
 /**
@@ -127,8 +130,8 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, ...rest } = body;
-  const patch: SettingsPatch = { review: {}, limits: {}, lanes: {} };
+  const { limits, split, trackReview, seats, ...rest } = body;
+  const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, seats: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
     if ('error' in review) return review;
@@ -149,9 +152,15 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.lanes.trackReview = trackReview as TrackReviewMode;
   }
-  const count = Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length;
+  if (seats !== undefined) {
+    const checked = checkSeatsPatch(seats);
+    if ('error' in checked) return checked;
+    patch.seats = checked.patch;
+  }
+  const count =
+    Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length + Object.keys(patch.seats).length;
   if (count === 0) {
-    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split or trackReview' };
+    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview or seats' };
   }
   return { patch };
 }
@@ -198,6 +207,9 @@ export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneS
   limits: FactoryLimits;
   /** What each limit may be set to. */
   limitRanges: Record<keyof FactoryLimits, { min: number; max: number }>;
+  /** Seats and Back-to-back (seats.ts). */
+  seats: FactorySeatSettings;
+  seatsRange: { min: number; max: number };
 }
 
 export interface FactorySettingsDeps {
@@ -213,6 +225,8 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],
+    seats: factorySeatSettings(),
+    seatsRange: { ...SEATS_RANGE },
   });
 
   app.get('/api/factory/settings', async () => view());
@@ -229,10 +243,15 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     const checked = checkSettingsPatch(request.body ?? {});
     if ('error' in checked) return reply.status(400).send({ error: checked.error });
     try {
-      const { review, limits, lanes } = checked.patch;
+      const { review, limits, lanes, seats } = checked.patch;
       if (Object.keys(review).length > 0) setFactoryConfig('review', review as Record<string, unknown>);
       if (Object.keys(limits).length > 0) setFactoryConfig('limits', limits as Record<string, unknown>);
       if (Object.keys(lanes).length > 0) setFactoryConfig('lanes', lanes as Record<string, unknown>);
+      if (Object.keys(seats).length > 0) {
+        setFactoryConfig('seats', seats as Record<string, unknown>);
+        // A raised Seats admits the agents waiting now, not one per finished run.
+        refillSeats();
+      }
     } catch (error) {
       logger.error({ error: error instanceof Error ? error.message : String(error) }, 'could not save the factory settings');
       // Generic: the message can name the config path and quote part of the file.

@@ -25,10 +25,8 @@ const VIEW = {
   granularity: 'track',
   largeDiffRange: { min: 50, max: 100000 },
   fixLoopMax: 2,
-  limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60, mergeVerifyTimeoutMinutes: 5, intakeTimeoutMinutes: 2 },
+  limits: { pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60, mergeVerifyTimeoutMinutes: 5, intakeTimeoutMinutes: 2 },
   limitRanges: {
-    seats: { min: 1, max: 20 },
-    seatsPerProject: { min: 1, max: 20 },
     pauseWhenParked: { min: 1, max: 50 },
     fiveHourCapPct: { min: 1, max: 100 },
     weeklyCapPct: { min: 1, max: 100 },
@@ -39,6 +37,8 @@ const VIEW = {
   },
   split: 'auto',
   trackReview: 'agent',
+  seats: { total: 3, backToBack: true },
+  seatsRange: { min: 1, max: 20 },
 };
 
 const el = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -62,7 +62,11 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-rule-sensitive').disabled).toBe(false);
     expect(el('setting-factory-seats-total').value).toBe('3');
     expect(el('setting-factory-seats-total').max).toBe('20');
-    expect(el('setting-factory-seats-project').value).toBe('2');
+    expect(el('setting-factory-seats-total').disabled).toBe(false);
+    expect(el('setting-factory-back-to-back').checked).toBe(true);
+    expect(el('setting-factory-back-to-back').disabled).toBe(false);
+    // One Seats setting: no per-project share any more.
+    expect(document.getElementById('setting-factory-seats-project')).toBeNull();
     expect(el('setting-factory-runaway').value).toBe('3000000');
     expect(el('setting-factory-runaway').disabled).toBe(false);
     expect(el('setting-factory-step-timeout').value).toBe('60');
@@ -71,14 +75,11 @@ describe('FactorySetting', () => {
     expect(radio('factory-track-review', 'agent').checked).toBe(true);
   });
 
-  it('says when seats per project exceed the total', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json(VIEW)));
-    const setting = new FactorySetting();
-    await setting.refresh();
-    expect(el<HTMLElement>('setting-factory-seats-capped').textContent).toBe('');
-    el('setting-factory-seats-project').value = '5';
-    setting.updateSeatsNote();
-    expect(el<HTMLElement>('setting-factory-seats-capped').textContent).toContain('at most 3');
+  it('keeps Seats and Back-to-back disabled until the server answers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'down' }, 500)));
+    await new FactorySetting().refresh();
+    expect(el('setting-factory-seats-total').disabled).toBe(true);
+    expect(el('setting-factory-back-to-back').disabled).toBe(true);
   });
 
   it('saves changed limits and lane settings', async () => {
@@ -93,14 +94,20 @@ describe('FactorySetting', () => {
     );
     const setting = new FactorySetting();
     await setting.refresh();
-    el('setting-factory-seats-project').value = '1';
+    el('setting-factory-seats-total').value = '5';
+    el('setting-factory-back-to-back').checked = false;
     el('setting-factory-pause').value = '';
     el('setting-factory-step-timeout').value = '0';
     radio('factory-split', 'never').checked = true;
     radio('factory-track-review', 'skip').checked = true;
     expect(await setting.save()).toBe(true);
     expect(puts).toEqual([
-      { split: 'never', trackReview: 'skip', limits: { seatsPerProject: 1, pauseWhenParked: null, stepTimeoutMinutes: 0 } },
+      {
+        split: 'never',
+        trackReview: 'skip',
+        limits: { pauseWhenParked: null, stepTimeoutMinutes: 0 },
+        seats: { total: 5, backToBack: false },
+      },
     ]);
   });
 

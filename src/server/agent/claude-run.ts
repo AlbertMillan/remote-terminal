@@ -8,6 +8,8 @@ import { recordRunEnd, recordRunStart, type RunTag } from '../usage/store.js';
 import { emitRunSettled } from './run-events.js';
 import { accountEnv, assertAccountReady, defaultAccount, projectAccount } from '../accounts.js';
 import { git, gitStatusEntries, type GitStatusEntry } from '../utils/git.js';
+import { pathKey } from '../utils/paths.js';
+import { factorySeatSettings } from '../factory/seats.js';
 
 export type { RunTag } from '../usage/store.js';
 
@@ -117,9 +119,137 @@ export function runQueued<T>(task: () => Promise<T>, laneKey = DEFAULT_LANE): Pr
 
 /** Number of runs currently executing (for diagnostics and the job board). */
 export function activeRunCount(): number {
-  let total = 0;
+  let total = seatHeld.length;
   for (const lane of lanes.values()) total += lane.active;
   return total;
+}
+
+// ---------------------------------------------------------------------------
+// Seats — admission of factory agent runs (project/factory-seats.md).
+// ---------------------------------------------------------------------------
+
+/**
+ * A factory step's run takes a SEAT instead of a lane slot: Settings → Factory →
+ * Seats agents run at once across every project, and a unit holds one only for
+ * as long as its agent runs. Verify, merge and the time between steps hold none,
+ * which is what lets two units of one project overlap (with lane depth 1 they
+ * queued behind each other for hours, and resumed cold).
+ *
+ * Seat runs are still serialised per run folder (the worktree): two agents in
+ * one checkout would trip over each other's git state. Distinct worktrees, even
+ * of one project, run side by side. Non-factory runs (session log, migration,
+ * intake, the merge resolver) never take a seat; they keep their lanes and
+ * `projectLog.maxConcurrent`.
+ */
+export interface SeatRequest {
+  /** Who holds the seat while the run is admitted: the board's unit key (`<pathKey>|<unitId>`). */
+  holder: string;
+}
+
+interface SeatHeld {
+  holder: string;
+  folder: string;
+}
+
+interface SeatWaiter extends SeatHeld {
+  start: () => void;
+}
+
+const seatHeld: SeatHeld[] = [];
+const seatQueue: SeatWaiter[] = [];
+
+/** Seats in force, read on every admission so a Settings change applies to the next free seat. */
+function seatTotal(): number {
+  return Math.max(1, factorySeatSettings().total);
+}
+
+/** The waiters in the order they are admitted. */
+function seatOrder(): SeatWaiter[] {
+  return [...seatQueue];
+}
+
+/** Admit waiters while a seat is free, skipping one whose folder already has a run in it. */
+function fillSeats(): void {
+  for (;;) {
+    if (seatHeld.length >= seatTotal()) return;
+    const busy = new Set(seatHeld.map((h) => h.folder));
+    const next = seatOrder().find((w) => !busy.has(w.folder));
+    if (!next) return;
+    seatQueue.splice(seatQueue.indexOf(next), 1);
+    next.start();
+  }
+}
+
+const seatFreed = new Set<() => void>();
+
+/**
+ * Called after every seat run ends (its seat given back, waiters admitted): the
+ * dispatcher claims new work then, rather than at its next interval, since a
+ * unit between steps (verify) leaves its seat free. Returns the unsubscribe.
+ */
+export function onSeatFreed(listener: () => void): () => void {
+  seatFreed.add(listener);
+  return () => seatFreed.delete(listener);
+}
+
+/** Admit the waiters a raised Seats now has room for. */
+export function refillSeats(): void {
+  fillSeats();
+}
+
+export interface SeatState {
+  total: number;
+  used: number;
+  /** Units running an agent now. */
+  holders: string[];
+  /** Units whose agent waits for a seat, in the order they will get one. */
+  waiting: string[];
+}
+
+export function seatState(): SeatState {
+  return {
+    total: seatTotal(),
+    used: seatHeld.length,
+    holders: seatHeld.map((h) => h.holder),
+    waiting: seatOrder().map((w) => w.holder),
+  };
+}
+
+/**
+ * Run `task` once a seat is free. A run aborted while it waits leaves the queue
+ * at once (RunAbortedError), so a cancelled unit never shows as waiting.
+ */
+export function runSeated<T>(task: () => Promise<T>, seat: SeatRequest, folder: string, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RunAbortedError());
+      return;
+    }
+    const held: SeatHeld = { holder: seat.holder, folder: pathKey(folder) };
+    const onAbort = () => {
+      const at = seatQueue.indexOf(waiter);
+      if (at < 0) return; // already running: spawnClaude's own listener kills it
+      seatQueue.splice(at, 1);
+      reject(new RunAbortedError());
+    };
+    const waiter: SeatWaiter = {
+      ...held,
+      start: () => {
+        signal?.removeEventListener('abort', onAbort);
+        seatHeld.push(held);
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            seatHeld.splice(seatHeld.indexOf(held), 1);
+            fillSeats();
+            for (const listener of [...seatFreed]) listener();
+          });
+      },
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    seatQueue.push(waiter);
+    fillSeats();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -279,9 +409,14 @@ export interface RunOptions extends SpawnOptions {
   tag?: RunTag;
   /**
    * The queue lane this run belongs to — the project, for a pipeline stage.
-   * Runs in different lanes never wait for each other.
+   * Runs in different lanes never wait for each other. Ignored with `seat`.
    */
   laneKey?: string;
+  /**
+   * A factory step's run: admitted by seat (Settings → Factory → Seats), not by
+   * lane, serialised only against runs in the same folder. See runSeated.
+   */
+  seat?: SeatRequest;
 }
 
 const DEFAULT_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write'];
@@ -506,7 +641,7 @@ export async function runClaude(
   options: RunOptions = {}
 ): Promise<ClaudeRunResult> {
   const failOnDenial = options.failOnDenial !== false;
-  return runQueued(async () => {
+  const run = async (): Promise<ClaudeRunResult> => {
     // A run can sit in the queue for as long as the runs ahead of it take, which
     // is exactly when a cancel is most likely to land. Checking here means such a
     // run is dropped without ever touching the working tree.
@@ -549,5 +684,6 @@ export async function runClaude(
       logger.warn({ cwd, reverted }, 'claude-run: reverted out-of-scope edits made by the run');
     }
     return result;
-  }, options.laneKey);
+  };
+  return options.seat ? runSeated(run, options.seat, cwd, options.signal) : runQueued(run, options.laneKey);
 }
