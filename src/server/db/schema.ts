@@ -605,7 +605,101 @@ function runMigrations(database: Database.Database): void {
       name: '030_factory_item_lane',
       sql: `ALTER TABLE factory_items ADD COLUMN lane INTEGER;`,
     },
+    // --- Factory run telemetry (project/factory-run-telemetry.md) ---------------
+    {
+      // The feature a factory run works on (a track's per-feature build, every
+      // run of a loose item); NULL for a run over the whole unit (a track's fix,
+      // summary or review) and for every other kind of run.
+      name: '031_telemetry_run_feature',
+      sql: `ALTER TABLE agent_runs ADD COLUMN feature_id TEXT;`,
+    },
+    {
+      // When a run asked for its lane slot (started_at is admission, so the gap
+      // is queue wait), and whether it resumed a session (1) or started fresh
+      // (0). NULL on rows from before: the metrics infer a resume from an
+      // earlier run in the same session.
+      name: '032_telemetry_run_queue_resume',
+      sql: `
+        ALTER TABLE agent_runs ADD COLUMN queued_at TEXT;
+        ALTER TABLE agent_runs ADD COLUMN resumed INTEGER;
+      `,
+    },
+    {
+      // Every self-review and review verdict as data (factory/check-results.ts):
+      // findings JSON [{severity, title, file, line, detail}], the check's
+      // agent run, round = fix passes finished before it (progress.fixRounds; equal: no fix
+      // ran between two checks), and stuck = the runner parked on it (the same
+      // finding came back after a fix). Never deleted, like the ledger; reads scope to a
+      // run state by created_at.
+      name: '033_telemetry_check_results',
+      sql: `
+        CREATE TABLE IF NOT EXISTS factory_check_results (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_key TEXT NOT NULL,
+          project_cwd TEXT NOT NULL,
+          unit_id TEXT NOT NULL,
+          step TEXT NOT NULL,
+          feature_id TEXT,
+          run_id INTEGER,
+          verdict TEXT NOT NULL,
+          findings TEXT NOT NULL DEFAULT '[]',
+          round INTEGER NOT NULL DEFAULT 0,
+          stuck INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_factory_check_results_unit ON factory_check_results(project_key, unit_id, id);
+      `,
+    },
+    // --- end factory run telemetry ---------------------------------------------
   ];
+
+  // --- Review follow-ups (project/review-follow-ups.md) ---------------------
+  // Appended after the array rather than inside it: other tracks add their
+  // migrations at the array's end, and two branches inserting at the same spot
+  // conflict on every merge. Order still holds: these run after every entry above.
+  migrations.push(
+    {
+      // Where a filed item came from (factory/intake-store.ts IntakeOrigin): the
+      // Claude session of the run that reported it (agent_runs.session_id), the
+      // unit and step it ran, or the terminal session that filed it; and, for a
+      // review finding, its severity and the file and line it names. source_from:
+      // the features it was found on as filed (JSON), kept even where no factory
+      // item holds a `discovered-from` edge (a track built by hand). Old rows: null / [].
+      name: '034_followups_intake_source',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN source_from TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE factory_intake ADD COLUMN source_run_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_unit_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_stage TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_session_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN severity TEXT;
+        ALTER TABLE factory_intake ADD COLUMN file TEXT;
+        ALTER TABLE factory_intake ADD COLUMN line INTEGER;
+      `,
+    },
+    {
+      // Likely duplicates (factory/duplicates.ts): items reporting the same
+      // problem share a dup_group (the feature id of the group's first item).
+      // merged_sources: a JSON list of the reporters of duplicates merged into
+      // this item (triage.ts mergeDuplicates), so who reported it survives.
+      name: '035_followups_intake_dup_group',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN dup_group TEXT;
+        ALTER TABLE factory_intake ADD COLUMN merged_sources TEXT NOT NULL DEFAULT '[]';
+      `,
+    },
+    {
+      // Backlog keeps the record (triage.ts): a backlogged triage item stays
+      // a (cancelled) factory item whose intake row says 'backlog', so the
+      // board can list it and send it on later. NULL: not backlogged.
+      name: '036_followups_intake_backlog',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN status TEXT;
+        ALTER TABLE factory_intake ADD COLUMN status_at TEXT;
+      `,
+    },
+  );
+  // --- end review follow-ups -------------------------------------------------
 
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')

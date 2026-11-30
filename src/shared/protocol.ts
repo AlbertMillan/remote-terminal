@@ -151,6 +151,66 @@ export interface FactoryUnitSummary {
   lane: number | null;
   /** How its track was sent: split into lanes or kept one agent, and why; null for a loose item. */
   split: FactoryTrackSplit | null;
+  /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
+  filed: FactoryFiled | null;
+}
+
+// --- Review follow-ups (project/review-follow-ups.md) ------------------------
+
+/** How a filed item came in: intake of free text, discovered by an agent or session, or a review's follow-up. */
+export type FactoryFiledSource = 'intake' | 'discovered' | 'review';
+
+/** A review finding's weight (critical blocks an approve). */
+export type FactoryFindingSeverity = 'critical' | 'important' | 'nice';
+
+/** One report of a filed item. Every id may be null (an old row, or a path without one). */
+export interface FactoryReporter {
+  /** The item that report was filed as: the item itself, or a duplicate merged into it. */
+  featureId: string;
+  source: FactoryFiledSource;
+  /** The features it was found on (`discovered-from`). */
+  fromFeatures: string[];
+  /** The factory unit and step whose run reported it. */
+  unitId: string | null;
+  stage: string | null;
+  /** The Claude session id of that run (the usage ledger's `agent_runs.session_id`). */
+  runId: string | null;
+  /** The terminal session that filed it (`cr factory …`), and its name while it exists. */
+  sessionId: string | null;
+  sessionName: string | null;
+  /** When it was filed, ISO; empty when unknown. */
+  at: string;
+}
+
+export interface FactoryFiled {
+  source: FactoryFiledSource;
+  severity: FactoryFindingSeverity | null;
+  /** The repo-relative file (and line) it names. */
+  file: string | null;
+  line: number | null;
+  /** Its own report first, then those of the duplicates merged into it. */
+  reporters: FactoryReporter[];
+  /** Its likely-duplicate group's id (the group's first item), or null. */
+  dupGroup: string | null;
+  /** The other items waiting in triage in that group: the card shows ×(n + 1). */
+  duplicates: string[];
+}
+
+/**
+ * A triage item kept for later (Backlog). Its line stays a pending feature;
+ * `POST /api/factory/backlog/:featureId {cwd, action: 'send' | 'triage'}`
+ * sends it to the factory or back to triage.
+ */
+export interface FactoryBacklogItem {
+  projectCwd: string;
+  projectName: string;
+  featureId: string;
+  title: string;
+  trackName: string;
+  /** When it was backlogged, ISO. */
+  backloggedAt: string;
+  /** `duplicates` counts the triage items of its group. */
+  filed: FactoryFiled;
 }
 
 /**
@@ -241,6 +301,8 @@ export interface FactorySummary {
   tokensToday: number;
   /** Start of "today" on the server, ISO. */
   since: string;
+  /** Review follow-ups: triage items kept in the backlog, oldest first. */
+  backlog: FactoryBacklogItem[];
 }
 
 /** A shaping question (JSON from the shaping pass): options and the default it would take. */
@@ -288,6 +350,115 @@ export interface FactoryReport {
   tokens: { projectName: string; title: string; tokens: number }[];
   totalTokens: number;
 }
+
+// --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
+// HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
+// no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.
+
+/** `fresh` (no --resume), `resumed`, or `cold`: resumed, and its first call read under half its context from cache. */
+export type FactorySessionMode = 'fresh' | 'resumed' | 'cold';
+
+/** A run's tokens, split; never summed (cache traffic dwarfs the work). */
+export interface FactoryRunTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  /** 5-minute and 1-hour writes together. */
+  cacheWrite: number;
+}
+
+/** One agent run of a unit, from the transcript ledger. */
+export interface FactoryRunMetrics {
+  /** agent_runs.id. */
+  runId: number;
+  /** The template step it ran for (`implement`, `features`, `self-review`, …). */
+  step: string | null;
+  /** The feature it worked on; null for a run over a whole track. */
+  featureId: string | null;
+  /** The model most of its calls used; null before any call reached the ledger. */
+  model: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  /** To its end, or to now while it runs. */
+  durationMs: number;
+  running: boolean;
+  /** Model calls in its window. */
+  calls: number;
+  tokens: FactoryRunTokens;
+  /** Estimate at API list price, as everywhere in the ledger. */
+  costUsd: number;
+  /** Some calls were on a model with no known price (not counted in costUsd). */
+  unpriced: boolean;
+  /** Its first call's input + cache tokens; null with no calls. */
+  startContext: number | null;
+  /** The largest call's input + cache tokens. */
+  peakContext: number | null;
+  /** Debug view only on the board. */
+  sessionMode: FactorySessionMode;
+  /** Waited for a lane slot before it started; null on runs from before this was recorded. */
+  queuedMinutes: number | null;
+}
+
+/** A unit's totals over its runs. */
+export interface FactoryUnitRunTotals {
+  runs: number;
+  costUsd: number;
+  /** Spent by runs that resumed a session (cold ones included): the carried context. */
+  costInResumedSessionUsd: number;
+  coldCostUsd: number;
+  peakContext: number | null;
+  unpriced: boolean;
+}
+
+/** How much a check finding matters. A finding given without one reads as `important`. */
+export type FactoryCheckSeverity = 'critical' | 'important' | 'nice';
+
+/** One finding of a self-review or review run (factory/check-results.ts). */
+export interface FactoryCheckFinding {
+  severity: FactoryCheckSeverity;
+  title: string;
+  /** Null for an old-shape self-review finding (a bare string). */
+  file: string | null;
+  line: number | null;
+  detail: string;
+}
+
+/** A check run's verdict as data: self-review `pass`/`changes`, the reviewer `approve`/`changes`. */
+export interface FactoryCheckResult {
+  id: number;
+  /** The template step that ran the check (`self-review`, `review`, `track-review`). */
+  step: string;
+  /** The feature it checked; null for a check over a whole track. */
+  featureId: string | null;
+  /** agent_runs.id of the check's run, when found. */
+  runId: number | null;
+  verdict: 'pass' | 'approve' | 'changes';
+  findings: FactoryCheckFinding[];
+  /** Fix passes (fix, review-fix) the unit had finished when it ran; never reset within a run state. */
+  round: number;
+  /** The runner parked the unit on it: a finding came back unchanged after a fix. */
+  stuck: boolean;
+  createdAt: string;
+}
+
+/** Per step: runs it made, and how often it sent the work back (a check's `changes`). */
+export interface FactoryStepCounts {
+  step: string;
+  runCount: number;
+  sentBackCount: number;
+}
+
+/** GET /api/factory/metrics?cwd=&unit=: every run of one unit, oldest first. */
+export interface FactoryUnitMetrics {
+  unitId: string;
+  runs: FactoryRunMetrics[];
+  totals: FactoryUnitRunTotals;
+  /** Every check result of the unit, oldest first. */
+  checks: FactoryCheckResult[];
+  steps: FactoryStepCounts[];
+}
+
+// --- end factory run telemetry --------------------------------------------------------
 
 // --- Payloads -----------------------------------------------------------------
 

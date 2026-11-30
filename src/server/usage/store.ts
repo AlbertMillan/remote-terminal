@@ -1,7 +1,7 @@
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { priceTokens } from './prices.js';
+import { LONG_PROMPT_TOKENS, priceTokens } from './prices.js';
 import { addUsage, ZERO_USAGE, type Usage } from './types.js';
 
 export type { Usage } from './types.js';
@@ -19,6 +19,8 @@ export interface RunTag {
   kind: RunKind;
   jobId?: string;
   stage?: string;
+  /** The feature a factory run works on, when it works on one (agent_runs.feature_id). */
+  featureId?: string;
 }
 
 /**
@@ -30,14 +32,28 @@ export interface RunTag {
  * written transcript lines, and those lines are only attributable if this row
  * exists by the time the ledger reads them.
  */
-export function recordRunStart(sessionId: string, tag: RunTag): number | null {
+export function recordRunStart(
+  sessionId: string,
+  tag: RunTag,
+  start: { queuedAt?: string; resumed?: boolean } = {}
+): number | null {
   try {
     const info = getDatabase()
       .prepare(
-        `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, started_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, feature_id, started_at, queued_at, resumed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(sessionId, tag.projectCwd, tag.kind, tag.jobId ?? null, tag.stage ?? null, new Date().toISOString());
+      .run(
+        sessionId,
+        tag.projectCwd,
+        tag.kind,
+        tag.jobId ?? null,
+        tag.stage ?? null,
+        tag.featureId ?? null,
+        new Date().toISOString(),
+        start.queuedAt ?? null,
+        start.resumed === undefined ? null : start.resumed ? 1 : 0
+      );
     invalidateUsageCache();
     return Number(info.lastInsertRowid);
   } catch (error) {
@@ -69,6 +85,8 @@ export function recordRunEnd(runId: number | null): void {
 interface TokenRow {
   model: string;
   speed: string | null;
+  /** 1 when every message in the bucket had a prompt past LONG_PROMPT_TOKENS. */
+  long_prompt: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
@@ -87,7 +105,8 @@ function usageOfRow(row: TokenRow): Usage {
       cacheWrite5mTokens: row.cache_write_5m_tokens,
       cacheWrite1hTokens: row.cache_write_1h_tokens,
     },
-    row.speed
+    row.speed,
+    row.long_prompt === 1
   );
   return {
     inputTokens: row.input_tokens,
@@ -100,7 +119,15 @@ function usageOfRow(row: TokenRow): Usage {
   };
 }
 
+/**
+ * Per message: its prompt is past LONG_PROMPT_TOKENS (prices.ts). Rates are per
+ * request, so every priced GROUP BY groups by it too, or a sum of short prompts
+ * would be priced as one long one (or the reverse).
+ */
+export const LONG_PROMPT_SQL = `(m.input_tokens + m.cache_read_tokens + m.cache_write_5m_tokens + m.cache_write_1h_tokens > ${LONG_PROMPT_TOKENS})`;
+
 const TOKEN_SUMS = `
+  ${LONG_PROMPT_SQL} AS long_prompt,
   SUM(m.input_tokens) AS input_tokens,
   SUM(m.output_tokens) AS output_tokens,
   SUM(m.cache_read_tokens) AS cache_read_tokens,
@@ -216,7 +243,7 @@ function readJobUsage(): Map<string, JobUsage> | null {
                 ${TOKEN_SUMS}
            FROM usage_messages m
           WHERE m.job_id IS NOT NULL
-          GROUP BY job_id, stage, model, speed`
+          GROUP BY job_id, stage, model, speed, long_prompt`
       )
       .all() as (TokenRow & { job_id: string; stage: string | null })[];
 
@@ -266,7 +293,7 @@ function readProjectUsage(): Map<string, ProjectUsage> | null {
            FROM usage_messages m
            LEFT JOIN (SELECT session_id, MIN(kind) AS kind FROM agent_runs GROUP BY session_id) r
              ON r.session_id = m.session_id
-          GROUP BY project_cwd, bucket, model, speed`
+          GROUP BY project_cwd, bucket, model, speed, long_prompt`
       )
       .all() as (TokenRow & { project_cwd: string; bucket: 'pipeline' | 'background' | 'sessions' })[];
 
@@ -338,7 +365,7 @@ function readAccountUsage(account: string | null, sinceIso: string, ownProjectsD
         `SELECT m.model AS model, m.speed AS speed, COUNT(*) AS messages, ${TOKEN_SUMS}
            FROM usage_messages m
           WHERE m.account IS ? AND m.ts >= ?
-          GROUP BY model, speed`
+          GROUP BY model, speed, long_prompt`
       )
       .all(account, sinceIso) as (TokenRow & { messages: number })[];
     const out: AccountUsage = {

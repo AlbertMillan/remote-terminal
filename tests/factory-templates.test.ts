@@ -155,7 +155,29 @@ describe('parseProgress', () => {
 describe('parseVerdict', () => {
   it('takes the last verdict object in the reply', () => {
     const text = 'I looked.\n{"verdict": "pass", "findings": []}\nOn reflection:\n{"verdict": "changes", "findings": ["no test for x"]}';
-    expect(parseVerdict(text)).toEqual({ verdict: 'changes', findings: ['no test for x'] });
+    // An old reply's bare string reads as an important finding.
+    expect(parseVerdict(text)).toEqual({
+      verdict: 'changes',
+      findings: [{ severity: 'important', title: 'no test for x', file: null, line: null, detail: 'no test for x' }],
+    });
+  });
+  it('reads structured findings with severity and title, nested objects and all', () => {
+    const text = `Done.\n{"verdict": "changes", "findings": [{"severity": "critical", "title": "Unescaped {path}", "file": "src/a.ts", "line": 3, "detail": "Quote it \\"properly\\"."}, {"title": "Typo", "file": "b.ts", "line": null, "detail": "nit"}]}`;
+    expect(parseVerdict(text)).toEqual({
+      verdict: 'changes',
+      findings: [
+        { severity: 'critical', title: 'Unescaped {path}', file: 'src/a.ts', line: 3, detail: 'Quote it "properly".' },
+        // No severity: important, never a reason to drop it.
+        { severity: 'important', title: 'Typo', file: 'b.ts', line: null, detail: 'nit' },
+      ],
+    });
+  });
+  it('finds the verdict whatever the key order, after any number of findings', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ title: `Problem ${i}`, file: 'a.ts', line: null, detail: 'x' }));
+    const text = `Review done.\n${JSON.stringify({ findings: many, verdict: 'changes' })}`;
+    const parsed = parseVerdict(text);
+    expect(parsed?.verdict).toBe('changes');
+    expect(parsed?.findings).toHaveLength(12);
   });
   it('returns null when there is none', () => {
     expect(parseVerdict('looks fine to me')).toBeNull();

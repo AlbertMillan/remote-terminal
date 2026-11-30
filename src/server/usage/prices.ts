@@ -23,7 +23,21 @@ export interface ModelRates {
   cacheRead?: number;
   /** Multiplier for `speed: "fast"` responses. */
   fast?: number;
+  /**
+   * Rates for a request whose prompt (input + cache read + cache writes) is over
+   * LONG_PROMPT_TOKENS, for a model that prices long prompts apart. Decided per
+   * request, so the ledger groups messages by it before summing (`isLongPrompt`,
+   * and `LONG_PROMPT_SQL` in usage/store.ts).
+   */
+  longPrompt?: { input: number; output: number };
 }
+
+/**
+ * Where long-prompt rates start. One threshold for every model that has them
+ * (Haiku 5.5 today); a model with another threshold needs its own here and in
+ * the ledger's grouping.
+ */
+export const LONG_PROMPT_TOKENS = 100_000;
 
 /** Keyed by the model id's family prefix; dated snapshots match by prefix. */
 const RATES: Record<string, ModelRates> = {
@@ -38,6 +52,10 @@ const RATES: Record<string, ModelRates> = {
   'claude-opus-4-6': { input: 5, output: 25 },
   'claude-sonnet-5': { input: 2, output: 10 },
   'claude-sonnet-4-6': { input: 3, output: 15 },
+  // $0.10 / $0.50 for prompts up to 100K tokens, $0.50 / $2.50 beyond; no
+  // published cache-read rate, so 0.1x input. Without this entry every Haiku
+  // factory run priced as unknown and the board read $0.
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, longPrompt: { input: 0.5, output: 2.5 } },
   'claude-haiku-4-5': { input: 1, output: 5 },
 };
 
@@ -58,11 +76,22 @@ export interface PricedTokens {
   cacheWrite1hTokens: number;
 }
 
-/** List-price cost of one bucket of tokens, or null for a model we cannot price. */
-export function priceTokens(model: string, t: PricedTokens, speed?: string | null): number | null {
-  const rates = ratesFor(model);
-  if (!rates) return null;
-  const read = rates.cacheRead ?? rates.input * 0.1;
+/** Whether one request's prompt is past LONG_PROMPT_TOKENS (its output does not count). */
+export function isLongPrompt(t: PricedTokens): boolean {
+  return t.inputTokens + t.cacheReadTokens + t.cacheWrite5mTokens + t.cacheWrite1hTokens > LONG_PROMPT_TOKENS;
+}
+
+/**
+ * List-price cost of one bucket of tokens, or null for a model we cannot price.
+ * `longPrompt`: every request in the bucket had a prompt past LONG_PROMPT_TOKENS
+ * (ignored for a model without long-prompt rates).
+ */
+export function priceTokens(model: string, t: PricedTokens, speed?: string | null, longPrompt = false): number | null {
+  const base = ratesFor(model);
+  if (!base) return null;
+  const rates = longPrompt && base.longPrompt ? { ...base, ...base.longPrompt } : base;
+  // A published cache-read rate is for the base tier; a long prompt's derives from its input.
+  const read = (rates === base ? rates.cacheRead : undefined) ?? rates.input * 0.1;
   const perMTok =
     t.inputTokens * rates.input +
     t.outputTokens * rates.output +

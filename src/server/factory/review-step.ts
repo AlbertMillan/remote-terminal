@@ -6,11 +6,21 @@ import { createLogger } from '../utils/logger.js';
 import { loadReviewCriteria } from './review-criteria.js';
 import { unitJobId, type UnitFeature } from './deps.js';
 import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
-import { registerStepHandler, stepHandler, type StepContext, type StepResult } from './steps.js';
+import {
+  registerStepHandler,
+  optionalFeature,
+  REVIEW_FEATURE_NOTE,
+  stepHandler,
+  unitFeatureOf,
+  type StepContext,
+  type StepResult,
+} from './steps.js';
 import { getItem } from './store.js';
 import { mockupReference } from './mockup-files.js';
 import { DONE, FIX_LOOP_MAX } from './templates.js';
+import { normaliseFinding, titleFrom, type FactoryCheckFinding, type FactoryCheckSeverity } from './check-results.js';
 import type { ReviewGranularity } from './types.js';
+import { MAX_DISCOVERED_PER_STEP, type DiscoveredWork } from './triage.js';
 
 const logger = createLogger('factory-review');
 
@@ -37,6 +47,40 @@ export interface ReviewFinding {
   file: string;
   line: number | null;
   issue: string;
+  /** Missing or unknown in the reply: `important` (an older reply has none). */
+  severity: FactoryCheckSeverity;
+  /** Missing in the reply: the issue's first sentence. */
+  title: string;
+}
+
+/**
+ * The follow-ups an approve leaves (project/review-follow-ups.md, f-kioqfw):
+ * its non-critical findings, filed into triage as `review` work so they are
+ * not lost in a note nobody reads after the merge. At most
+ * MAX_DISCOVERED_PER_STEP (the runner's cap), `important` ones first; a
+ * re-run files nothing twice (Inbox titles). `runId` is the reviewer's run.
+ */
+export function approvedFollowups(verdict: ReviewVerdict, runId: string | null): DiscoveredWork[] {
+  if (verdict.verdict !== 'approve') return [];
+  const rank = (f: ReviewFinding) => (f.severity === 'important' ? 0 : 1);
+  return verdict.findings
+    .filter((f) => f.severity !== 'critical' && f.title.trim())
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, MAX_DISCOVERED_PER_STEP)
+    .map((f) => ({
+      title: f.title.replace(/\s+/g, ' ').trim().slice(0, 200),
+      detail: f.issue.slice(0, 2000),
+      severity: f.severity,
+      ...(f.file.trim() ? { file: f.file.trim().replace(/\\/g, '/') } : {}),
+      ...(f.file.trim() && f.line !== null ? { line: f.line } : {}),
+      source: 'review' as const,
+      ...(runId ? { runId } : {}),
+    }));
+}
+
+/** A reviewer finding as stored check data (check-results.ts). */
+export function reviewFindingToCheck(f: ReviewFinding): FactoryCheckFinding {
+  return { severity: f.severity, title: f.title, file: f.file || null, line: f.line, detail: f.issue };
 }
 
 /** What the reviewer saw that bears on escalation. */
@@ -64,7 +108,15 @@ function checkVerdict(raw: unknown): ReviewVerdict | null {
     if (!isObject(f) || typeof f.file !== 'string' || typeof f.issue !== 'string' || !f.issue.trim()) return null;
     const line = f.line ?? null;
     if (line !== null && !(typeof line === 'number' && Number.isInteger(line) && line > 0)) return null;
-    findings.push({ file: f.file, line, issue: f.issue.trim() });
+    // Severity and title are lenient: an older shape without them is still a verdict.
+    const check = normaliseFinding(f);
+    findings.push({
+      file: f.file,
+      line,
+      issue: f.issue.trim(),
+      severity: check?.severity ?? 'important',
+      title: check?.title ?? titleFrom(f.issue.trim()),
+    });
   }
   // Changes with nothing to change can't be fixed; an approval may still carry notes.
   if (raw.verdict === 'changes' && findings.length === 0) return null;
@@ -102,7 +154,7 @@ export function parseReviewVerdict(text: string): ReviewVerdict | null {
 }
 
 export function formatVerdict(v: ReviewVerdict): string {
-  const lines = v.findings.map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''}: ${f.issue}`);
+  const lines = v.findings.map((f) => `- [${f.severity}] ${f.file}${f.line ? `:${f.line}` : ''}: ${f.issue}`);
   return `Reviewer: ${v.verdict}${lines.length ? `\n${lines.join('\n')}` : ''}`;
 }
 
@@ -316,7 +368,7 @@ export function unitGranularity(ctx: StepContext, settings: FactoryReviewSetting
 /** Where a per-feature review's diff starts: HEAD before the feature under review was built. */
 const REVIEW_BASE = 'review-base';
 /** The feature a per-feature round builds and reviews, until `next-feature` moves on. */
-const REVIEW_FEATURE = 'review-feature';
+const REVIEW_FEATURE = REVIEW_FEATURE_NOTE;
 /** The reviewer's last verdict, for `review-fix` and the user. */
 const REVIEW_NOTE = 'review';
 
@@ -330,7 +382,7 @@ export const REVIEWER_EFFORT = 'high';
 
 const VERDICT_SHAPE = `{
   "verdict": "approve" | "changes",
-  "findings": [{ "file": "src/x.ts", "line": 42, "issue": "<the defect and what to do about it>" }],
+  "findings": [{ "severity": "critical" | "important" | "nice", "title": "<a few words naming the problem>", "file": "src/x.ts", "line": 42, "issue": "<the defect and what to do about it>" }],
   "escalation": {
     "sensitivePaths": <true if it touches auth, the access gate, accounts or DB migrations>,
     "newDependencies": ["<package added to a package.json>", …],
@@ -375,8 +427,10 @@ any file: this run is read-only and every edit is reverted.
 Reply with ONLY this JSON object (no prose around it):
 ${VERDICT_SHAPE}
 
-"approve" may still list minor findings; "changes" must list at least one. Use null for
-"line" when there is none.`;
+"approve" may still list minor findings: each is filed as a follow-up for the user to
+triage, so give it a title that stands alone. "changes" must list at least one critical or
+important finding ("nice" ones never send the work back). Use null for "line" when there
+is none.`;
 }
 
 async function head(ctx: StepContext): Promise<string | null> {
@@ -399,7 +453,13 @@ async function review(ctx: StepContext): Promise<StepResult> {
     signal: ctx.signal,
     failOnDenial: false,
     laneKey: ctx.unit.projectCwd,
-    tag: { projectCwd: ctx.unit.projectCwd, kind: 'factory', jobId: unitJobId(ctx.unit.projectCwd, ctx.unit.unitId), stage: ctx.step.id },
+    tag: {
+      projectCwd: ctx.unit.projectCwd,
+      kind: 'factory',
+      jobId: unitJobId(ctx.unit.projectCwd, ctx.unit.unitId),
+      stage: ctx.step.id,
+      ...optionalFeature(unitFeatureOf(ctx.unit, ctx.progress)),
+    },
     model: REVIEWER_MODEL,
     effort: REVIEWER_EFFORT,
   });
@@ -412,6 +472,7 @@ async function review(ctx: StepContext): Promise<StepResult> {
     return { park: `review: the reviewer gave no valid verdict, so it is not approved; waiting for you\n\n${tail}` };
   }
   ctx.progress.notes[REVIEW_NOTE] = formatVerdict(verdict);
+  ctx.recordCheck({ verdict: verdict.verdict, findings: verdict.findings.map(reviewFindingToCheck), sessionId: result.sessionId ?? null });
 
   if (verdict.verdict === 'changes') {
     const loops = ctx.progress.loops['review-fix'] ?? 0;
@@ -436,7 +497,7 @@ async function review(ctx: StepContext): Promise<StepResult> {
       return { park: `review: escalated: ${reasons.join('; ')}\n\n${formatVerdict(verdict)}` };
     }
   }
-  return { outcome: 'approved' };
+  return { outcome: 'approved', discovered: approvedFollowups(verdict, result.sessionId ?? null) };
 }
 
 async function reviewFix(ctx: StepContext): Promise<StepResult> {

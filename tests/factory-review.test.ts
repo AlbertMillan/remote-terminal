@@ -21,7 +21,9 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../src/server
 const store = await import('../src/server/factory/store.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const runState = await import('../src/server/factory/run-state.js');
-const review = await import('../src/server/factory/review-step.js');
+const { releaseParked } = await import('../src/server/factory/dispatcher.js');
+const review =await import('../src/server/factory/review-step.js');
+const checks = await import('../src/server/factory/check-results.js');
 const settingsMod = await import('../src/server/factory/review-settings.js');
 const limitsMod = await import('../src/server/factory/limits.js');
 const seatsMod = await import('../src/server/factory/seats.js');
@@ -30,6 +32,9 @@ type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
 type ReviewFacts = import('../src/server/factory/review-step.js').ReviewFacts;
 type ReviewVerdict = import('../src/server/factory/review-step.js').ReviewVerdict;
+type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
+type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
+const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -48,7 +53,7 @@ const git = {
 };
 
 beforeEach(() => {
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items');
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
   writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
   loadConfig();
   git.files = [{ path: 'src/a.ts', lines: 10 }];
@@ -69,6 +74,15 @@ beforeEach(() => {
 
 const NO_FACTS = { sensitivePaths: false, newDependencies: [], assumptions: [] };
 const approve = (extra: Partial<ReviewVerdict> = {}) => JSON.stringify({ verdict: 'approve', findings: [], escalation: NO_FACTS, ...extra });
+/** A different problem per review round: the loop check sees progress, not a stuck unit. */
+const ROUNDS = [
+  'missing null check',
+  'off by one in the loop',
+  'leaks the file handle',
+  'races the cache write',
+  'drops the error message',
+  'ignores the timeout setting',
+];
 const changes = (issue = 'missing null check') =>
   JSON.stringify({ verdict: 'changes', findings: [{ file: 'src/a.ts', line: 3, issue }], escalation: NO_FACTS });
 
@@ -166,6 +180,19 @@ describe('verdict parsing', () => {
     });
     const noLine = JSON.stringify({ verdict: 'changes', findings: [{ file: 'a', line: null, issue: 'x' }], escalation: NO_FACTS });
     expect(review.parseReviewVerdict(noLine)?.findings[0].line).toBeNull();
+  });
+
+  it('reads severity and title, and an older reply without them as important, titled from the issue', () => {
+    const withBoth = JSON.stringify({
+      verdict: 'changes',
+      findings: [{ severity: 'critical', title: 'SQL injection', file: 'src/q.ts', line: 9, issue: 'Interpolates the name. Bind it.' }],
+      escalation: NO_FACTS,
+    });
+    expect(review.parseReviewVerdict(withBoth)?.findings[0]).toMatchObject({ severity: 'critical', title: 'SQL injection' });
+    const old = JSON.stringify({ verdict: 'changes', findings: [{ file: 'a', line: 1, issue: 'No test. Add one.' }], escalation: NO_FACTS });
+    expect(review.parseReviewVerdict(old)?.findings[0]).toMatchObject({ severity: 'important', title: 'No test.' });
+    const odd = JSON.stringify({ verdict: 'changes', findings: [{ severity: 'blocker', file: 'a', line: 1, issue: 'x' }], escalation: NO_FACTS });
+    expect(review.parseReviewVerdict(odd)?.findings[0].severity).toBe('important');
   });
 
   it.each([
@@ -314,7 +341,7 @@ describe('the review step, by mode', () => {
     // schema.ts and src/big.ts; the test file is not counted.
     expect(reason).toContain('720 changed lines');
     expect(reason).toContain('chose UTC');
-    expect(reason).toContain('Reviewer: approve\n- src/big.ts: consider splitting');
+    expect(reason).toContain('Reviewer: approve\n- [important] src/big.ts: consider splitting');
     expect(f.enqueued).toHaveLength(0);
   });
 
@@ -355,25 +382,55 @@ describe('changes → fix → re-review', () => {
     expect(f.commits).toContain('fix review: Title f-aaa111');
   });
 
+  it('stores each verdict as data and parks as stuck when the same finding comes back after a fix', async () => {
+    const f = fake({ review: () => changes('missing null check') });
+    const end = await runUnit(looseUnit(), f.deps, { signal: signal() });
+    expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review: stuck: the same finding came back after a fix/) });
+    expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(1);
+    const results = checks.listCheckResults(ALPHA, 'f-aaa111').filter((r) => r.step === 'review');
+    expect(results.map((r) => [r.verdict, r.stuck])).toEqual([
+      ['changes', false],
+      ['changes', true],
+    ]);
+    expect(results[0].findings).toEqual([
+      { severity: 'important', title: 'missing null check', file: 'src/a.ts', line: 3, detail: 'missing null check' },
+    ]);
+  });
+
+  it('after the loop-cap park and a release, the re-run review is not stuck before a fix runs', async () => {
+    // The cap resets the review-fix loop count: the loop check must not read that as a new round.
+    const f = fake({ review: (n) => (n <= 4 ? changes(ROUNDS[Math.min(n, 3) - 1]) : approve()) });
+    const unit = looseUnit();
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/^review: escalated: 2 fix loops/) });
+    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+    expect(store.claimItem(ALPHA, 'f-aaa111', OWNER, T0).ok).toBe(true);
+    const end = await runUnit(unit, f.deps, { signal: signal() });
+    expect(end.kind === 'parked' ? parkReason() : '').not.toMatch(/stuck/);
+    expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(3);
+  });
+
   it('escalates once the reviewer still asks for changes after two fix loops', async () => {
-    const f = fake({ review: () => changes('still wrong') });
+    // A new problem every round: progress, so only FIX_LOOP_MAX stops it.
+    const f = fake({ review: (n) => changes(ROUNDS[n - 1]) });
     const end = await runUnit(looseUnit(), f.deps, { signal: signal() });
     expect(end.kind).toBe('parked');
     expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(2);
     expect(f.reviews()).toHaveLength(3);
-    expect(parkReason()).toMatch(/^review: escalated: 2 fix loops did not satisfy the reviewer\n\nReviewer: changes\n- src\/a\.ts:3: still wrong/);
+    expect(parkReason()).toMatch(
+      /^review: escalated: 2 fix loops did not satisfy the reviewer\n\nReviewer: changes\n- \[important\] src\/a\.ts:3: leaks the file handle/
+    );
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'review' });
     // Released without an outcome, it gets fix rounds again rather than re-parking at once.
     expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.loops['review-fix']).toBe(0);
   });
 
   it('an approval that needed every fix loop escalates under the fix-loop rule, and merges with it off', async () => {
-    const f = fake({ review: (n) => (n < 3 ? changes() : approve()) });
+    const f = fake({ review: (n) => (n < 3 ? changes(ROUNDS[n - 1]) : approve()) });
     expect((await runUnit(looseUnit('f-aaa111'), f.deps, { signal: signal() })).kind).toBe('parked');
     expect(parkReason('f-aaa111')).toMatch(/took 2 fix loops before the reviewer approved/);
 
     setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
-    const g = fake({ review: (n) => (n < 3 ? changes() : approve()) });
+    const g = fake({ review: (n) => (n < 3 ? changes(ROUNDS[n - 1]) : approve()) });
     expect(await runUnit(looseUnit('f-bbb222'), g.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
   });
 });
@@ -414,7 +471,7 @@ describe('review granularity', () => {
   it('per feature gives each feature its own fix loops', async () => {
     setFactoryReviewConfig({ granularity: 'feature', rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
     // Each feature uses the full two fix loops: shared, the second feature would hit the cap.
-    const f = fake({ review: (n) => (n % 3 !== 0 ? changes() : approve()) });
+    const f = fake({ review: (n) => (n % 3 !== 0 ? changes(ROUNDS[n - 1]) : approve()) });
     expect(await runUnit(trackUnit(ids), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
     expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(4);
   });
@@ -623,5 +680,43 @@ describe('Settings → Factory', () => {
     expect(settingsMod.factoryReviewSettings({ mode: 'x', granularity: 3, largeDiffLines: -1, rules: { largeDiff: 'no' } })).toEqual(
       settingsMod.DEFAULT_REVIEW_SETTINGS
     );
+  });
+});
+
+describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
+  const finding = (severity: string, title: string, file = 'src/a.ts', line: number | null = 3) => ({ severity, title, file, line, issue: `${title}, in detail` });
+
+  it("files an approve's non-critical findings into triage as review work, from the reviewer's run", async () => {
+    const f = fake({
+      review: () =>
+        approve({ findings: [finding('nice', 'Name the retry limit'), finding('important', 'Cover the timeout path', 'src/b.ts', null)] } as never),
+    });
+    const filed: { from: string; work: DiscoveredWork[]; origin?: Partial<IntakeOrigin> }[] = [];
+    f.deps.fileDiscovered = async (_cwd, from, work, origin) => (filed.push({ from, work, origin }), []);
+    expect(await runUnit(looseUnit(), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    // The reviewer runs fresh, so its session is a new one of the fake's.
+    const reviewSession = expect.stringMatching(/^sess-\d+$/);
+    expect(filed).toEqual([
+      {
+        from: 'f-aaa111',
+        origin: { unitId: 'f-aaa111', stage: 'review' },
+        work: [
+          // `important` first.
+          { title: 'Cover the timeout path', detail: 'Cover the timeout path, in detail', severity: 'important', file: 'src/b.ts', source: 'review', runId: reviewSession },
+          { title: 'Name the retry limit', detail: 'Name the retry limit, in detail', severity: 'nice', file: 'src/a.ts', line: 3, source: 'review', runId: reviewSession },
+        ],
+      },
+    ]);
+  });
+
+  it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {
+    const many = Array.from({ length: 8 }, (_, i) => finding('nice', `Thing ${i}`));
+    const v = review.parseReviewVerdict(approve({ findings: [finding('critical', 'Odd critical'), ...many] } as never))!;
+    const out = review.approvedFollowups(v, 'run-9');
+    expect(out).toHaveLength(MAX_DISCOVERED_PER_STEP);
+    expect(out.map((w) => w.title)).not.toContain('Odd critical');
+    expect(out.every((w) => w.source === 'review' && w.runId === 'run-9')).toBe(true);
+    const changes = review.parseReviewVerdict(JSON.stringify({ verdict: 'changes', findings: [finding('important', 'Fix it')], escalation: NO_FACTS }))!;
+    expect(review.approvedFollowups(changes, null)).toEqual([]);
   });
 });

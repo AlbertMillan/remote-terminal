@@ -132,6 +132,28 @@ costs below are what the flags are for.
   `intakeTimeoutMinutes` (default 2, 1–60, no 0: an intake that never answers would hold
   the request open).
 
+## Check results and the loop check (`factory/check-results.ts`)
+
+Every self-review and review verdict is stored as data in `factory_check_results`
+(spec `project/factory-run-telemetry.md`): `{verdict, findings[]}`, a finding being
+`{severity: critical|important|nice, title, file, line, detail}`, with the check's
+`agent_runs` id, the feature (`unitFeatureOf()`), `round` (`progress.fixRounds`: fix passes so far, never reset, unlike `loops`)
+and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.notes`
+`self-review`/`review`) still carry the formatted text the fix prompts read today.
+
+- Parsing is lenient where it is old shapes: a bare-string self-review finding, or a
+  finding with no or an unknown severity, reads as `important`; a missing title is the
+  detail's first sentence. The reviewer's verdict is otherwise still strict.
+- **Stuck = the same finding back after a fix**, not a round count: the previous result
+  of the same step and feature, in the same run state, also said `changes`, a fix ran
+  between (`round` grew) and a non-`nice` finding has the same file and a title
+  sharing ≥ 60% of its words. Four rounds of four different problems are progress
+  (the Device pairing unit) and must not trip it; `FIX_LOOP_MAX` stays the outer bound.
+  The runner parks on the check step and marks the row `stuck`, so a release re-runs
+  the check without comparing it to the parked one before a fix tries.
+- `GET /api/factory/metrics` returns the results (every send's) and per step `runCount`
+  (agent_runs) and `sentBackCount` (`changes` verdicts) beside the run metrics.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
@@ -165,6 +187,37 @@ costs below are what the flags are for.
   `names`/`after` links into `blocks` edges, so a lane that uses another's work waits.
 - A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
   a lane left handed off from an earlier send is never claimed again otherwise.
+
+## Triage and review follow-ups (spec `project/review-follow-ups.md`)
+
+- **Every filing records its source** on the intake row: the kind (`intake`,
+  `discovered`, `review`), the Claude session of the run that listed it
+  (`agent_runs.session_id`, so the ledger finds the run), the unit and step, the
+  terminal session for `cr factory …`, and a finding's severity, file and line.
+  Sources used to be matched by time, which nothing could do reliably.
+- **Follow-ups skip intake** (`POST /api/agent/factory/followups`, the board's
+  `/api/factory/followups`, `cr factory followup`): a review's findings are
+  already one line each, so the model would only split, merge or drop them. They
+  are checked strictly (a session can fix and resend), capped at 5 like a step's
+  discovered list, and always land in triage: the user decides, never the reviewer.
+- **An approve files its leftovers** (`approvedFollowups()` in `review-step.ts`): the
+  non-critical findings of an outright approve go to triage as `review` work (important
+  first, capped at 5), since after the merge nobody reads the verdict note. Only an
+  outright approve: an escalated one parks with its verdict in front of the user.
+- **Duplicates are grouped, never dismissed automatically** (`duplicates.ts`).
+  Real duplicates had different titles, so exact-title dedupe caught none; the
+  test is deterministic (id named, shared file plus a shared word, or enough
+  shared title words) and is checked against every Inbox item of a real factory
+  (`tests/fixtures/followups/duplicates.json`). Loosen it only against that
+  fixture: a false group costs the user a wrong merge suggestion on every card.
+  *Merge* dismisses the others and moves their reports and found-on edges to the
+  survivor, so who reported a problem survives the merge.
+- **Backlog keeps the record.** It used to delete the item, so the board lost it
+  while its line sat in the Inbox. Now the item is `cancelled` (closed: never
+  claimed, blocks nothing) with its intake row `backlog`, listed in the feed's
+  `backlog`; *Send to factory* reopens it, *Back to triage* re-triages it. A
+  track send that picks its line up deletes and recreates the item as for any
+  closed one, which drops the record with it.
 
 ## Usage accounting
 

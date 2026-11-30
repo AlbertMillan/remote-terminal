@@ -133,6 +133,11 @@ the message — for the plan-usage chip and the account usage page (`docs/plan-u
 minutes, 2× for 1 hour — Claude Code writes mostly 1-hour cache, so collapsing the two would
 under-price nearly everything. Cache reads: 0.1× input unless the model publishes a rate
 (Fable 5.1 $0.25, Opus 5.5 $0.20). `speed: "fast"` applies the model's premium.
+A model may price long prompts apart (Haiku 5.5: $0.10/$0.50 up to 100K prompt tokens,
+$0.50/$2.50 beyond). The tier is per request, so every priced query groups messages by
+`LONG_PROMPT_SQL` (input + cache read + cache writes > `LONG_PROMPT_TOKENS`) before
+summing; a factory run's calls are mostly past 100K, so a flat rate would under-price
+them about 5×. Before Haiku 5.5 was listed its runs read as unknown and showed $0.
 
 Rows store tokens only; cost is computed on read, so correcting a rate re-prices history.
 An unknown model's tokens are shown with `unpriced` set, never priced as $0. Verified: the
@@ -155,6 +160,27 @@ writes ledger tables directly — a test, a migration — must call `invalidateU
 - **Project header chip** — `usageByProject()` on `GET /api/projects`, with the factory
   (tagged runs with a job id: factory units and old jobs) / sessions / background split
   in its tooltip.
+
+### Per-run metrics (`usage/run-metrics.ts`, `f-9mx9mi`)
+
+`GET /api/factory/metrics?cwd=&unit=` (the drawer asks; never on a board push) returns
+every run of one unit with tokens, cost, model, duration, start and peak context, queue
+wait and session mode, and the unit's totals (cost, cost in resumed sessions, cold cost,
+peak context). Payload types: `FactoryUnitMetrics` in `src/shared/protocol.ts`.
+
+- A ledger row is a run's when it is in the run's session and inside its window, the
+  newest-started run winning, as `STAGE_OF_MESSAGE` does. The read loads every run of the
+  unit's sessions, so another job's run in the same session keeps its calls.
+- The run's model is the one most calls used; start/peak context read that model's calls
+  only (context = input + cache read + cache writes of one call). Factory runs have no
+  Agent tool, so no subagent calls land in a window; if one ever does, it would count.
+- `sessionMode`: `fresh` / `resumed` from `agent_runs.resumed` (migration `032`), or, on
+  older rows, an earlier run in the same session; `cold` = resumed and the first call
+  read under half its context from cache.
+- `queuedMinutes` = `started_at − queued_at`: `runClaude` stamps `queued_at` before the
+  lane queue and `started_at` at admission. Null on rows from before.
+- Cost is priced per call (long-prompt tier included), so it can differ by rounding from
+  the bucketed totals of `usageByJob`.
 
 ## 7. Known limits
 

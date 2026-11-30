@@ -1,0 +1,194 @@
+{
+  "source": "Every Inbox item of another project's factory (2026-11), as filed by its steps and sessions. `group` is a person's judgement: the duplicates project/review-follow-ups.md names, plus f-lcysg1, a fourth report of the Android SDK one; null is no duplicate.",
+  "items": [
+    {
+      "featureId": "f-lcysg1",
+      "group": "android sdk",
+      "title": "Android build in a fresh worktree fails without ANDROID_HOME",
+      "detail": "`cargo xtask android` in a track worktree fails with 'SDK location not found' because android/local.properties is gitignored and not created in new worktrees. I worked around it by setting ANDROID_HOME=%LOCALAPPDATA%\\Android\\Sdk for this run. xtask could fall back to that default SDK path the same way it finds the JDK (crates/xtask/src/main.rs, fn android).",
+      "file": null
+    },
+    {
+      "featureId": "f-4y3712",
+      "group": null,
+      "title": "Linux: unused dependency warning for rpassword in crates/daemon",
+      "detail": "cargo xtask ci on Ubuntu prints `warning: unused dependency rpassword` (it is only used under cfg(windows) in main.rs but declared as a plain dependency in crates/daemon/Cargo.toml). Pre-existing, not from f-okj8lj.",
+      "file": null
+    },
+    {
+      "featureId": "f-qaw359",
+      "group": null,
+      "title": "Terminal replay is raw output, so full-screen programs replay imperfectly at another size",
+      "detail": "As the spec chose (raw ring, no VT parser), reattaching to a terminal that ran claude/vim replays escape sequences at the current size; v1 documented the same problem (docs/session-revive.md, ScreenMirror). The holder f-m7q2xd with alacritty_terminal would fix it; worth noting for its spec.",
+      "file": null
+    },
+    {
+      "featureId": "f-6c8w2i",
+      "group": null,
+      "title": "Terminal output frames cap at 2 MB snapshot in one WebSocket message",
+      "detail": "crates/daemon/src/server.rs Viewers::attach sends the whole ring as one binary frame; fine on LAN, may be slow over a phone tailnet once Android gets terminals (f-4qv8dk). Consider chunking then.",
+      "file": null
+    },
+    {
+      "featureId": "f-6cp86k",
+      "group": "android sdk",
+      "title": "Track worktrees lack android/local.properties, so `cargo xtask android` fails there",
+      "detail": "In this worktree Gradle failed with 'SDK location not found' because android/local.properties is gitignored and not created for worktrees. It built once ANDROID_HOME pointed at %LOCALAPPDATA%/Android/Sdk. xtask android could set the SDK location itself when ANDROID_HOME and local.properties are both missing.",
+      "file": null
+    },
+    {
+      "featureId": "f-xx9b7i",
+      "group": null,
+      "title": "The \"fallback\" key in config.json's accounts object can't also be an account name",
+      "detail": "The spec puts the fallback block at accounts.fallback, inside the map of accounts (config.rs `Accounts`). An existing v1 or v2 config with an account literally named \"fallback\" would now fail to parse. Worth warning about or migrating if that name is ever used.",
+      "file": null
+    },
+    {
+      "featureId": "f-gsz6mx",
+      "group": null,
+      "title": "CI does not compile the Android app, so protocol additions can break it silently",
+      "detail": "Adding ServerMessage variants made RemoteViewModel.kt's exhaustive `when` fail to compile, and `cargo xtask ci` still passed: it builds the daemon and sidecar but not android/. Found only by running `cargo xtask android` by hand (which in a track worktree also needs ANDROID_HOME, since android/local.properties is gitignored and missing there). Consider a Kotlin compile step in CI when an SDK is available, or at least a documented check.",
+      "file": null
+    },
+    {
+      "featureId": "f-8ke5zp",
+      "group": null,
+      "title": "No boot-time sweep of leftover track worktree folders",
+      "detail": "v1's sweepLeftoverWorktrees removes deregistered worktree folders (only stubs/node_modules) at server start. v2's worktrees.rs only retries a busy folder in a background thread for 10 minutes; a daemon restart in that window leaves the folder under <data dir>/worktrees/tracks forever.",
+      "file": null
+    },
+    {
+      "featureId": "f-f0gz2k",
+      "group": null,
+      "title": "Land does not rebuild the main checkout afterwards",
+      "detail": "v1's landAndBuild runs project-build.ts (npm run build when package.json has a build script) outside the lock after a successful Land. Not in f-qliskl's spec; v2's land_track just returns. Decide whether v2 wants it (it would also belong with the merge queue f-0e9h6y).",
+      "file": null
+    },
+    {
+      "featureId": "f-t9med1",
+      "group": null,
+      "title": "Sessions parked by Land/Delete keep rows pointing at a removed worktree",
+      "detail": "end_sessions_in parks them as the spec says; v1 deleted those rows once the worktree was gone because they can no longer resume there. Unparking one now would try to start in a missing folder. Consider deleting or marking them after a successful teardown.",
+      "file": null
+    },
+    {
+      "featureId": "f-455mav",
+      "group": null,
+      "title": "Subagent tool calls are invisible to change provenance",
+      "detail": "agent/src/main.ts toEvents() drops assistant/user frames with parent_tool_use_id, so an Edit/Write/Bash made by a Task subagent never reaches the daemon and is not recorded in `changes`. Forwarding those frames (even only as provenance, not transcript) would close the gap.",
+      "file": null
+    },
+    {
+      "featureId": "f-d5ajq1",
+      "group": null,
+      "title": "QA.md Flow 1 still describes the Android install as manual `gradlew`-style steps",
+      "detail": "project/QA.md tells the user to run `cargo xtask android` and then copy the APK. The task now resolves the SDK itself, so the doc could note that ANDROID_HOME is no longer needed. Not changed here because it is outside this item's scope.",
+      "file": null
+    },
+    {
+      "featureId": "f-7c5xn5",
+      "group": "android sdk",
+      "title": "Android build fails in fresh worktrees: no SDK location",
+      "detail": "`cargo xtask android` in a new worktree fails with 'SDK location not found' because android/local.properties is gitignored and only exists in the main checkout. I passed ANDROID_HOME for this run. xtask could fall back to %LOCALAPPDATA%\\Android\\Sdk or say what to set.",
+      "file": null
+    },
+    {
+      "featureId": "f-dwmn07",
+      "group": "migration numbering",
+      "title": "Migrations from parallel lanes collide on numbering",
+      "detail": "crates/daemon/src/store.rs: migration 6 (fork_from, resume_at, base_uuid) uses ALTER TABLE ADD COLUMN, which can't be made idempotent. Other Sessions lanes also add migrations (f-okj8lj's `kind`/scrollback, f-8w5xs7's FTS), so when the lanes merge, the order needs care on databases that already ran one of them.",
+      "file": null
+    },
+    {
+      "featureId": "f-cbi80m",
+      "group": null,
+      "title": "Probe transcripts left in the personal account",
+      "detail": "My SDK probes and the end-to-end run wrote small Haiku transcripts under ~/.claude-personal/projects/ for temp folders (cr-probe-*, cr-probe\\scratch). They are harmless; you may want to delete them.",
+      "file": null
+    },
+    {
+      "featureId": "f-klcqxh",
+      "group": "migration numbering",
+      "title": "Migration numbering will collide when the Sessions lanes merge",
+      "detail": "crates/daemon/src/store.rs: this lane adds migrations 6 (fork columns, ALTER TABLE, not idempotent) and 7 (FTS5, idempotent). f-okj8lj's lane also appends migrations (`kind`, scrollback). Whoever merges must order them, and a database that already ran one lane's 6 would fail the other's ALTER.",
+      "file": null
+    },
+    {
+      "featureId": "f-lajwef",
+      "group": null,
+      "title": "Browser-reserved keys are unverified",
+      "detail": "Ctrl+E (Chrome's address-bar search) and Ctrl+Q are overridden with preventDefault in app/web/index.html's registry, as v1 did. Synthetic events can't prove the browser lets the page have them; a manual check is in QA.md Flow 13.",
+      "file": null
+    },
+    {
+      "featureId": "f-bnntia",
+      "group": null,
+      "title": "Bash inference relies on file mtimes, which tools can preserve",
+      "detail": "provenance.rs's time-based match (needed once the before-snapshot moved off the event loop) uses each dirty file's mtime against the moment the call was seen. A command that keeps or sets old mtimes (cp -p, tar/unzip, git checkout of an already-dirty path to identical size) and finishes before the worker's snapshot is missed. The pathless Bash row still records the call.",
+      "file": null
+    },
+    {
+      "featureId": "f-6w9s3y",
+      "group": "port race",
+      "title": "Integration tests can share a port: the free port is released before the daemon binds it",
+      "detail": "crates/daemon/tests/sidecar.rs setup_with() binds 127.0.0.1:0, reads the port, drops the listener, and only later starts `serve --port`. With 5 tests in parallel, two can get the same port. One CI run failed change_account_moves_an_idle_and_a_mid_turn_session (the env reply showed another test's `...\\account` folder) and sessions_survive_daemon_restarts_and_sidecar_crashes (sidecar pid changed); three reruns and the next CI were green. Fix: have the daemon report the port it bound (e.g. `--port 0` plus a port file), or retry setup when the bind fails.",
+      "file": null
+    },
+    {
+      "featureId": "f-jlucld",
+      "group": null,
+      "title": "kill_pid uses taskkill /T, which is slow under load",
+      "detail": "crates/platform/src/sidecar.rs kill_pid runs `taskkill /F /T`, which took over 10 s on a loaded machine. Tests now allow for it; if a probe or the product ever needs a prompt kill, OpenProcess + TerminateProcess would be immediate.",
+      "file": null
+    },
+    {
+      "featureId": "f-ccxvev",
+      "group": null,
+      "title": "One unexplained fork_and_rewind timeout under parallel load",
+      "detail": "In one of ~36 loaded runs, fork_and_rewind (crates/daemon/tests/sidecar.rs) hit the 60 s wait. Its log was overwritten before I read it and it didn't recur in 32 later loaded runs. Worth watching in CI history.",
+      "file": null
+    },
+    {
+      "featureId": "f-ydgo91",
+      "group": null,
+      "title": "Emulator on this machine can hang 'offline' to adb with the default GPU",
+      "detail": "Medium_Phone_API_36.1 started with default settings stayed 'offline' to adb for more than 10 minutes. The emulator log showed opengl32sw missing and UpdateLayeredWindowIndirect failures. A cold boot with `-no-snapshot -gpu swiftshader_indirect` worked. Worth noting in project/QA.md, or in the Android docs, for future emulator runs.",
+      "file": null
+    },
+    {
+      "featureId": "f-8eh29h",
+      "group": "port race",
+      "title": "Integration tests still sometimes share a port and hit another test's daemon",
+      "detail": "Another sighting of the race filed last round: crates/daemon/tests/sidecar.rs setup_with() frees its port before `serve --port` binds it. This run, rename_park_unpark_and_delete got 'connection forcibly closed by the remote host' (os error 10054). Three reruns and the next full CI were green.",
+      "file": null
+    },
+    {
+      "featureId": "f-5p8p5d",
+      "group": null,
+      "title": "GetUsage drops its reply on a full outbox",
+      "detail": "usage/routes.rs answer_get_usage spawns its own task and uses `let _ = out.try_send(...)` for the Usage data and the Reply, the same pattern off_loop had. A full outbox there leaves the client waiting forever instead of disconnecting it. It could take the same close signal.",
+      "file": null
+    },
+    {
+      "featureId": "f-sb7mw4",
+      "group": "port race",
+      "title": "f-6w9s3y also shows up as a mid-test connection reset",
+      "detail": "Besides 'the daemon or sidecar never got ready', the sidecar test port race in crates/daemon/tests/sidecar.rs also fails as 'websocket: IO error ... (os error 10054)' in pump_until (line 237). setup() picks a port by binding 127.0.0.1:0 and releasing it, then the daemon binds 0.0.0.0:<port>. On Windows a 0.0.0.0 binding and a 127.0.0.1 binding of the same port can both succeed, and connections to 127.0.0.1 go to the 127.0.0.1 one, so a test's client can reach another test's (or another worktree's) daemon and get reset when that one is killed. A fix would have the daemon report the port it actually bound (start it with --port 0 and read the port back), or have wait_ready check the bootId/home it expects.",
+      "file": null
+    },
+    {
+      "featureId": "f-7howst",
+      "group": null,
+      "title": "The access gate also trusts loopback behind `tailscale serve`",
+      "detail": "gate::identity_ok in crates/daemon/src/gate.rs admits any loopback peer without the Tailscale identity check. Behind `tailscale serve` every tailnet client arrives from loopback, so `auth.allowedUsers` is bypassed there. This is already flagged as #15 in docs/design/02-improvements.md. Pairing now treats such connections as not local (gate::is_local_request); the gate itself could use the same rule, or read the Tailscale-User-Login header that `tailscale serve` adds.",
+      "file": null
+    },
+    {
+      "featureId": "f-agqwbr",
+      "group": null,
+      "title": "Agent sessions pass a client-supplied model to the SDK unvalidated",
+      "detail": "crates/daemon/src/hub.rs create_session stores and forwards SessionSpec.model as is. The SDK passes it as an argument, not through cmd.exe, so it is not the injection f-okj8lj fixed for terminals, but the same check_model (crates/daemon/src/pty.rs) could be applied there for consistency.",
+      "file": null
+    }
+  ]
+}
