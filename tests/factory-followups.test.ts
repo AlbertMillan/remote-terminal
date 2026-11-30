@@ -137,3 +137,93 @@ describe('intake source (f-l6g8m4)', () => {
     });
   });
 });
+
+describe('follow-ups endpoint (f-ebhtrd)', () => {
+  const url = '/api/agent/factory/followups';
+  const one = (title: string, extra: Record<string, unknown> = {}) => ({ title, ...extra });
+
+  it('refuses a caller without a token (401) and a cwd naming another project (403)', async () => {
+    const body = { from: ['f-aaaaaa'], items: [one('X')] };
+    expect((await post(url, body)).statusCode).toBe(401);
+    expect((await post(url, body, bearer('tok-nope'))).statusCode).toBe(401);
+    expect((await post(url, { ...body, cwd: other }, bearer('tok-main'))).statusCode).toBe(403);
+    expect(store.listItems({ projectCwd: project, status: ['triage'] })).toEqual([]);
+  });
+
+  it('files every item into triage, never open, with its source and the review it came from', async () => {
+    const res = await post(
+      url,
+      {
+        from: ['f-aaaaaa', 'f-bbbbbb'],
+        unitId: 'f-aaaaaa',
+        stage: 'review',
+        items: [one('Name the magic number', { severity: 'nice', file: 'src/a.ts', line: 3, detail: 'why 42' }), one('Cover the error path', { priority: 1 })],
+      },
+      bearer('tok-main')
+    );
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body).toMatchObject([
+      { index: 0, filed: true },
+      { index: 1, filed: true },
+    ]);
+    const [a, b] = body.map((r: { featureId: string }) => r.featureId);
+    expect(store.getItem(project, a)).toMatchObject({ status: 'triage', step: 'triage', trackName: 'Inbox' });
+    expect(store.getItem(project, b)).toMatchObject({ status: 'triage', priority: 1 });
+    expect(getIntake(project, a)).toMatchObject({
+      source: 'review',
+      detail: 'why 42',
+      severity: 'nice',
+      file: 'src/a.ts',
+      line: 3,
+      origin: { sessionId: 'sess-main', unitId: 'f-aaaaaa', stage: 'review', runId: null },
+    });
+    // Only f-aaaaaa is a factory item: the edge goes there; f-bbbbbb is a plan feature only.
+    expect(store.listDependencies(project, a)).toMatchObject([{ fromFeature: a, toFeature: 'f-aaaaaa', type: 'discovered-from' }]);
+    expect(findFeature(workingDoc(), b)?.feature.priority).toBe(1);
+    expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-aaaaaa']);
+  });
+
+  it('caps a request at 5 and refuses bad entries, writing nothing', async () => {
+    const six = Array.from({ length: 6 }, (_, i) => one(`Thing ${i}`));
+    for (const body of [
+      { from: ['f-aaaaaa'], items: six },
+      { from: ['f-aaaaaa'], items: [] },
+      { from: ['f-aaaaaa'], items: [one('')] },
+      { from: ['f-aaaaaa'], items: [one('A'), one('a')] },
+      { from: ['f-aaaaaa'], items: [one('A', { severity: 'huge' })] },
+      { from: ['f-aaaaaa'], items: [one('A', { line: 4 })] },
+      { from: [], items: [one('A')] },
+      { from: ['nope'], items: [one('A')] },
+      { from: ['f-aaaaaa'], unitId: 'bogus', items: [one('A')] },
+      { from: ['f-aaaaaa'], stage: 'Not A Step', items: [one('A')] },
+    ]) {
+      expect((await post(url, body, bearer('tok-main'))).statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect(store.listItems({ projectCwd: project, status: ['triage'] })).toEqual([]);
+  });
+
+  it('answers 404 for a from that is no feature of the project', async () => {
+    const res = await post(url, { from: ['f-zzzzzz'], items: [one('A')] }, bearer('tok-main'));
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toContain('f-zzzzzz');
+  });
+
+  it('does not file a title the Inbox already has, and says which one it is', async () => {
+    const first = (await post(url, { from: ['f-aaaaaa'], items: [one('Same thing')] }, bearer('tok-main'))).json();
+    const again = await post(url, { from: 'f-aaaaaa', items: [one('same  thing'), one('New thing')] }, bearer('tok-main'));
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject([
+      { index: 0, featureId: first[0].featureId, filed: false, duplicateOf: first[0].featureId },
+      { index: 1, filed: true },
+    ]);
+    expect(store.listItems({ projectCwd: project, status: ['triage'] })).toHaveLength(2);
+  });
+
+  it('files from the board too, with no session', async () => {
+    const res = await post('/api/factory/followups', { cwd: project, from: ['f-aaaaaa'], unitId: 'f-aaaaaa', items: [one('From the board')] });
+    expect(res.statusCode).toBe(200);
+    expect(getIntake(project, res.json()[0].featureId)).toMatchObject({ source: 'review', origin: { sessionId: null, unitId: 'f-aaaaaa' } });
+    expect((await post('/api/factory/followups', { cwd: other, from: ['f-aaaaaa'], items: [one('X')] })).statusCode).toBe(404);
+  });
+});

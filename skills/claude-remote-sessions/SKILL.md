@@ -1,6 +1,6 @@
 ---
 name: claude-remote-sessions
-description: Start prompted Claude sessions on planned PROJECT.md tracks from inside a claude-remote terminal, add read-only peers (a reviewer) beside one, list their state, update a track from main (merge main in) and land this session's own track or one its started sessions worked on. Use only when the user asks to start (kick off, launch, hand off) work on tracks you planned, asks to pull main into a track (update from main, catch up, merge main in), or asks to land a track, or to send a track or file work to the code factory (`factory send|add|status`).
+description: Start prompted Claude sessions on planned PROJECT.md tracks from inside a claude-remote terminal, add read-only peers (a reviewer) beside one, list their state, update a track from main (merge main in) and land this session's own track or one its started sessions worked on. Use only when the user asks to start (kick off, launch, hand off) work on tracks you planned, asks to pull main into a track (update from main, catch up, merge main in), or asks to land a track, or to send a track, file work or file a review's follow-ups to the code factory (`factory send|add|followup|status`).
 ---
 
 # Start sessions on planned tracks
@@ -395,6 +395,28 @@ EOF
 - **Work you discovered** while on a factory item, outside its scope: file it
   with `--from <feature-id>` (repeatable). It goes into triage and runs only
   once the user accepts it. Never fix it yourself in the item's branch.
+
+**File a review's follow-ups** (findings you won't fix in this change, such
+as the nice-to-haves of an approved review): filed as you write them, with
+no intake model, into triage, where the user accepts, backlogs or dismisses
+each one.
+
+```bash
+node "$CLAUDE_REMOTE_CLI" factory followup --from f-ab12cd --severity nice --file src/app.ts --line 42 --title "Name the retry limit" <<'EOF'
+The 3 in retryFetch() is the same limit as MAX_RETRIES in config.ts.
+EOF
+```
+
+- `--from` names the features you reviewed (repeatable, or comma-separated);
+  each must be in this project (404 otherwise). `--unit <unit-id>` and
+  `--stage <step>` record which factory unit and step you reviewed.
+- `--severity critical|important|nice`, `--file` (repo-relative) with an
+  optional `--line`, `--priority 1|2|3`; the detail goes on stdin (optional).
+- Several at once: `--json` with a list on stdin,
+  `[{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 3}]`.
+  At most 5 per call; a bad entry refuses the whole call (400, naming it).
+- The reply lists each entry's `featureId`. `filed: false` means the Inbox
+  already had that title (`duplicateOf` names it); nothing was written for it.
 
 **See its state:**
 
