@@ -165,6 +165,7 @@ status: active
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [ ] `f-rtp0ek` Abandon an in-progress track merge
+- [ ] `f-wv16t5` Overlay header shows modelTier during summary runs
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
