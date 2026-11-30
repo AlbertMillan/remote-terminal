@@ -189,7 +189,7 @@ status: active
 - [ ] `f-48nozm` P1 Check results as data — self-review and review verdicts with severity and title stored per run, run and sent-back counts per step, loop check on repeated findings → project/factory-run-telemetry.md
 
 ## Track: Review follow-ups
-- [ ] `f-l6g8m4` P1 Intake source — run, unit, stage, severity, file and line recorded on every filed item → project/review-follow-ups.md
+- [x] `f-l6g8m4` P1 Intake source — run, unit, stage, severity, file and line recorded on every filed item → project/review-follow-ups.md
 - [ ] `f-ebhtrd` P1 Follow-ups endpoint — `POST /api/agent/factory/followups` and a board route, `cr factory followup`, skill section; always lands in triage → project/review-follow-ups.md
 - [ ] `f-qccgol` P2 Duplicate groups — deterministic grouping beyond exact titles, merge duplicates → project/review-follow-ups.md
 - [ ] `f-3cchlk` P2 Backlog stays findable — backlogged triage items listed in the payload, Send to factory / Back to triage → project/review-follow-ups.md

@@ -11,8 +11,36 @@ import { CLOSED_STATUSES } from './types.js';
  * the session that asked it, which the answer resumes.
  */
 
-/** Where an item came from: intake of free-form text, or work an agent or session discovered. */
-export type IntakeSource = 'intake' | 'discovered';
+/**
+ * Where an item came from: intake of free-form text, work an agent or session
+ * discovered, or a follow-up filed from a review (`POST …/factory/followups`).
+ */
+export type IntakeSource = 'intake' | 'discovered' | 'review';
+
+const SOURCES: readonly IntakeSource[] = ['intake', 'discovered', 'review'];
+
+/** A review finding's weight, as the check findings use it (critical blocks an approve). */
+export type FindingSeverity = 'critical' | 'important' | 'nice';
+
+export const FINDING_SEVERITIES: readonly FindingSeverity[] = ['critical', 'important', 'nice'];
+
+/**
+ * Who filed an item, so triage can show it and a reader can find the run
+ * (project/review-follow-ups.md). Every field may be null: an old row, or a
+ * filing path that has no such thing (a session has no step).
+ */
+export interface IntakeOrigin {
+  /** The Claude session id of the run that reported it (agent_runs.session_id). */
+  runId: string | null;
+  /** The factory unit it was found on (`f-…`, `track:<name>`, `lane:<track>:<n>`). */
+  unitId: string | null;
+  /** The step that found it (implement, review, …). */
+  stage: string | null;
+  /** The claude-remote terminal session that filed it (`cr factory …`). */
+  sessionId: string | null;
+}
+
+export const NO_ORIGIN: IntakeOrigin = { runId: null, unitId: null, stage: null, sessionId: null };
 
 /** A question shaping cannot proceed without: options to pick from and the one it would take. */
 export interface ShapeQuestion {
@@ -39,6 +67,11 @@ export interface IntakeRecord {
   question: ShapeQuestion | null;
   answer: string | null;
   shapeSessionId: string | null;
+  origin: IntakeOrigin;
+  severity: FindingSeverity | null;
+  /** The file (and line) a finding names, repo-relative. */
+  file: string | null;
+  line: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -57,6 +90,13 @@ interface Row {
   question: string | null;
   answer: string | null;
   shape_session_id: string | null;
+  source_run_id: string | null;
+  source_unit_id: string | null;
+  source_stage: string | null;
+  source_session_id: string | null;
+  severity: string | null;
+  file: string | null;
+  line: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -77,7 +117,7 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
   return {
     projectCwd,
     featureId: row.feature_id,
-    source: row.source === 'discovered' ? 'discovered' : 'intake',
+    source: (SOURCES as readonly string[]).includes(row.source) ? (row.source as IntakeSource) : 'intake',
     requirements: strings(json<unknown>(row.requirements, [])),
     mockupFirst: row.mockup_first === 1,
     detail: row.detail,
@@ -88,6 +128,15 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     question: json<ShapeQuestion | null>(row.question, null),
     answer: row.answer,
     shapeSessionId: row.shape_session_id,
+    origin: {
+      runId: row.source_run_id,
+      unitId: row.source_unit_id,
+      stage: row.source_stage,
+      sessionId: row.source_session_id,
+    },
+    severity: (FINDING_SEVERITIES as readonly (string | null)[]).includes(row.severity) ? (row.severity as FindingSeverity) : null,
+    file: row.file,
+    line: row.line,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -101,15 +150,21 @@ export interface NewIntake {
   mockupFirst?: boolean;
   detail?: string | null;
   attachments?: string[];
+  origin?: Partial<IntakeOrigin>;
+  severity?: FindingSeverity | null;
+  file?: string | null;
+  line?: number | null;
 }
 
 /** Record intake's view of an item. The item must exist (foreign key). */
 export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
   const at = new Date(now).toISOString();
+  const origin = { ...NO_ORIGIN, ...input.origin };
   getDatabase()
     .prepare(
-      `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, attachments, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, attachments,
+         source_run_id, source_unit_id, source_stage, source_session_id, severity, file, line, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       pathKey(input.projectCwd),
@@ -119,6 +174,13 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
       input.mockupFirst ? 1 : 0,
       input.detail ?? null,
       JSON.stringify(input.attachments ?? []),
+      origin.runId ?? null,
+      origin.unitId ?? null,
+      origin.stage ?? null,
+      origin.sessionId ?? null,
+      input.severity ?? null,
+      input.file ?? null,
+      input.line ?? null,
       at,
       at
     );

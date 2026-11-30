@@ -326,7 +326,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Body?: unknown }>('/api/agent/factory/add', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const { project } = agentCaller(deps, request, body.cwd);
+      const { project, id } = agentCaller(deps, request, body.cwd);
       let from: string[] | undefined;
       if (body.discoveredFrom !== undefined) {
         const raw = body.discoveredFrom;
@@ -337,7 +337,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         from = [...new Set(list as string[])];
       }
       return await addWork(
-        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst },
+        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, sourceSessionId: id },
         deps.intake
       );
     } catch (error) {

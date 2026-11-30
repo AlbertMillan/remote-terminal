@@ -28,6 +28,7 @@ type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type StepContext = import('../src/server/factory/steps.js').StepContext;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
 type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
+type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 
 const CWD = 'C:\\projects\\shape';
 const ID = 'f-shape1';
@@ -116,7 +117,7 @@ describe('shapeStep', () => {
     const c = ctx(run);
     const result = await shape.shapeStep(c);
 
-    expect(result).toEqual({ outcome: 'done', discovered: [{ title: 'Old bug', detail: 'b.ts' }] });
+    expect(result).toEqual({ outcome: 'done', discovered: [{ title: 'Old bug', detail: 'b.ts', runId: 'sess-1' }] });
     expect(calls[0].opts).toMatchObject({ allowedTools: ['Read', 'Glob', 'Grep'], model: shape.SHAPE_MODEL });
     expect(calls[0].opts.tag).toMatchObject({ projectCwd: CWD, kind: 'factory', stage: 'shape' });
     expect(calls[0].prompt).toContain('- remember per device');
@@ -239,7 +240,7 @@ describe('overlap check', () => {
 
 describe('the runner around shaping', () => {
   function engine(replies: Record<string, string[]>) {
-    const filed: { from: string; work: DiscoveredWork[] }[] = [];
+    const filed: { from: string; work: DiscoveredWork[]; origin?: Partial<IntakeOrigin> }[] = [];
     const stages: string[] = [];
     const deps = {
       runClaude: (async (_cwd: string, _prompt: string, _globs: string[], o: RunOptions = {}) => {
@@ -261,8 +262,8 @@ describe('the runner around shaping', () => {
       writeSummary: () => 'summary.md',
       planUsage: () => null,
       mergeSink: () => ({ enqueue: () => {} }),
-      fileDiscovered: async (_cwd: string, from: string, work: DiscoveredWork[]) => {
-        filed.push({ from, work });
+      fileDiscovered: async (_cwd: string, from: string, work: DiscoveredWork[], origin?: Partial<IntakeOrigin>) => {
+        filed.push({ from, work, origin });
         return work.map((_, i) => `f-new00${i}`);
       },
       notify: () => {},
@@ -291,8 +292,9 @@ describe('the runner around shaping', () => {
     const end = await runUnit(claimed(ID), e.deps, { signal: new AbortController().signal });
     expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
     expect(e.filed).toEqual([
-      { from: ID, work: [{ title: 'From shaping', detail: null }] },
-      { from: ID, work: [{ title: 'From implement', detail: 'x.ts' }] },
+      // Each filing names its unit and step, each entry the run that listed it.
+      { from: ID, work: [{ title: 'From shaping', detail: null, runId: 'sess-x' }], origin: { unitId: ID, stage: 'shape' } },
+      { from: ID, work: [{ title: 'From implement', detail: 'x.ts', runId: 'sess-x' }], origin: { unitId: ID, stage: 'implement' } },
     ]);
     // Shaping runs on its own model; the work after it on the tier it chose.
     expect(e.stages.slice(0, 2)).toEqual([`shape:${shape.SHAPE_MODEL}`, 'implement:haiku']);

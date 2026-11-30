@@ -605,6 +605,23 @@ function runMigrations(database: Database.Database): void {
       name: '030_factory_item_lane',
       sql: `ALTER TABLE factory_items ADD COLUMN lane INTEGER;`,
     },
+    // --- Review follow-ups (project/review-follow-ups.md) -------------------
+    {
+      // Where a filed item came from (factory/intake-store.ts IntakeOrigin): the
+      // Claude session of the run that reported it (agent_runs.session_id), the
+      // unit and step it ran, or the terminal session that filed it; and, for a
+      // review finding, its severity and the file and line it names. Old rows: null.
+      name: '031_followups_intake_source',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN source_run_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_unit_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_stage TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_session_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN severity TEXT;
+        ALTER TABLE factory_intake ADD COLUMN file TEXT;
+        ALTER TABLE factory_intake ADD COLUMN line INTEGER;
+      `,
+    },
   ];
 
   const appliedMigrations = database

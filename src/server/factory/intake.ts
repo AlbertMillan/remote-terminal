@@ -186,6 +186,8 @@ export interface AddInput {
   track?: unknown;
   /** Work a session found while on these items: filed into triage with `discovered-from` edges. */
   discoveredFrom?: string[];
+  /** The terminal session filing it (`cr factory add`), recorded as its source. */
+  sourceSessionId?: string;
   /**
    * Add work's "mockup first" option (`--mockup`): every feature filed gets a
    * mockup to approve before it is built, whatever intake read in the text.
@@ -264,6 +266,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       requirements: f.requirements,
       mockupFirst: f.mockupFirst,
       attachments,
+      origin: { sessionId: input.sourceSessionId ?? null },
     });
     for (const parent of from) {
       addDependency({ projectCwd: project.cwd, fromFeature: ids[i], toFeature: parent, type: 'discovered-from' });
