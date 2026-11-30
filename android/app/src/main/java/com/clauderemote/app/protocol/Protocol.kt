@@ -94,6 +94,13 @@ data class FactoryUnitSummary(
     val split: FactoryTrackSplit? = null,
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
+
+    // --- Factory seats (project/factory-seats.md) ---
+    /** working, queued, between or yourCall; null once done. */
+    val runState: String? = null,
+    /** 1-based place in line for a seat; null when not queued. */
+    val queuePos: Int? = null,
+    // --- end Factory seats ---
 )
 
 // ---- Review follow-ups (project/review-follow-ups.md) ----
@@ -348,7 +355,37 @@ data class FactorySummaryPayload(
     val since: String,
     /** Review follow-ups: triage items kept in the backlog, oldest first. */
     val backlog: List<FactoryBacklogItem> = emptyList(),
+
+    // --- Factory seats (project/factory-seats.md) ---
+    val seats: FactorySeats? = null,
+    val limits: List<FactoryLimitInfo> = emptyList(),
+    // --- end Factory seats ---
 )
+
+// --- Factory seats (project/factory-seats.md) ---
+
+/** Settings → Factory → Seats in use; `waiting` and `holders` are unit keys. */
+@Serializable
+data class FactorySeats(
+    val used: Int,
+    val total: Int,
+    val waiting: List<String> = emptyList(),
+    val holders: List<String> = emptyList(),
+)
+
+/** One limit that can hold factory work back; `waiters` are unit keys. */
+@Serializable
+data class FactoryLimitInfo(
+    val key: String,
+    val label: String,
+    val value: Long,
+    val used: Long? = null,
+    val settingPath: String,
+    val limiting: Boolean,
+    val waiters: List<String> = emptyList(),
+)
+
+// --- end Factory seats ---
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)
