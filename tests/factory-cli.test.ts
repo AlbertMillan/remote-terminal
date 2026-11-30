@@ -154,6 +154,59 @@ describe('factory status and usage', () => {
   });
 });
 
+describe('factory followup (project/review-follow-ups.md)', () => {
+  const tty = Object.assign(Readable.from([]), { isTTY: true });
+
+  it('sends one follow-up from flags, its detail from stdin', async () => {
+    const res = await run([
+      'factory', 'followup', '--from', 'f-aaaaaa,f-bbbbbb', '--severity', 'nice', '--file', 'src/a.ts', '--line=12',
+      '--priority', '3', '--unit', 'track:Alpha', '--stage', 'review', '--title', 'Name the magic number',
+    ]);
+    expect(res.code).toBe(0);
+    expect(res.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/followups');
+    expect(bodyOf(res.fetchImpl)).toEqual({
+      from: ['f-aaaaaa', 'f-bbbbbb'],
+      unitId: 'track:Alpha',
+      stage: 'review',
+      items: [{ title: 'Name the magic number', severity: 'nice', file: 'src/a.ts', line: 12, priority: 3, detail: WORK }],
+    });
+  });
+
+  it('needs no detail when stdin is a terminal', async () => {
+    const res = await run(['factory', 'followup', '--from', 'f-aaaaaa', '--title', 'T'], { stdin: tty });
+    expect(bodyOf(res.fetchImpl)).toEqual({ from: ['f-aaaaaa'], items: [{ title: 'T' }] });
+  });
+
+  it('sends a --json list from stdin as it is', async () => {
+    const list = [{ title: 'One', detail: 'd' }, { title: 'Two', severity: 'important', file: 'b.ts' }];
+    const res = await run(['factory', 'followup', '--from', 'f-aaaaaa', '--json'], { stdin: Readable.from([JSON.stringify(list)]) });
+    expect(res.code).toBe(0);
+    expect(bodyOf(res.fetchImpl)).toEqual({ from: ['f-aaaaaa'], items: list });
+  });
+
+  it('refuses bad usage before any request', async () => {
+    const bad: [string[], unknown?][] = [
+      [['factory', 'followup', '--title', 'T']],
+      [['factory', 'followup', '--from', 'f-a']],
+      [['factory', 'followup', '--from', 'f-a', '--title', 'T', '--severity', 'huge']],
+      [['factory', 'followup', '--from', 'f-a', '--title', 'T', '--line', '3']],
+      [['factory', 'followup', '--from', 'f-a', '--title', 'T', '--file', 'a.ts', '--line', 'x']],
+      [['factory', 'followup', '--from', 'f-a', '--title', 'T', '--priority', '7']],
+      [['factory', 'followup', '--from', 'f-a', '--json', '--title', 'T'], Readable.from(['[]'])],
+      [['factory', 'followup', '--from', 'f-a', '--json'], Readable.from(['not json'])],
+      [['factory', 'followup', '--from', 'f-a', '--json'], Readable.from(['[]'])],
+      [['factory', 'followup', '--from', 'f-a', '--json'], tty],
+      [['factory', 'followup', '--from', 'f-a', '--title', 'T', '--mockup']],
+      [['factory', 'add', '--title', 'T']],
+    ];
+    for (const [argv, stdin] of bad) {
+      const res = await run(argv, stdin ? { stdin } : {});
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe('factory take|return|done', () => {
   it('take names its unit positionally (a feature id or a track), or sends none', async () => {
     const byId = await run(['factory', 'take', 'f-abc123']);

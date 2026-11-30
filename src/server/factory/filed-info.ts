@@ -1,0 +1,100 @@
+import type { FactoryBacklogItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
+import { pathKey } from '../utils/paths.js';
+import { listBacklogged, listIntake, ownReport, type IntakeRecord, type IntakeReporter } from './intake-store.js';
+import { sessionLiveness } from './session-claims.js';
+import { listDependencies, listItems } from './store.js';
+
+/**
+ * What the board shows of a filed item (project/review-follow-ups.md): its
+ * source, who reported it (its own report and those of merged duplicates,
+ * each session named), and the other items of its likely-duplicate group.
+ * Read from the store in two queries per project, never from PROJECT.md.
+ */
+
+function toReporter(r: IntakeReporter, nameOf: (id: string) => string | null): FactoryReporter {
+  return {
+    featureId: r.featureId,
+    source: r.source,
+    fromFeatures: r.fromFeatures,
+    unitId: r.origin.unitId,
+    stage: r.origin.stage,
+    runId: r.origin.runId,
+    sessionId: r.origin.sessionId,
+    sessionName: r.origin.sessionId ? nameOf(r.origin.sessionId) : null,
+    at: r.at,
+  };
+}
+
+/**
+ * The filed info of each of `featureIds` (a project's triage items, or its
+ * backlogged ones); `groupPeers` are the items a duplicate counts among
+ * (the triage items), defaulting to `featureIds`.
+ */
+export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: string[] = featureIds): Map<string, FactoryFiled> {
+  const out = new Map<string, FactoryFiled>();
+  if (featureIds.length === 0) return out;
+  const rows = listIntake(projectCwd, [...new Set([...featureIds, ...groupPeers])]);
+  const from = new Map<string, string[]>();
+  for (const d of listDependencies(projectCwd)) {
+    if (d.type === 'discovered-from') from.set(d.fromFeature, [...(from.get(d.fromFeature) ?? []), d.toFeature]);
+  }
+  const live = sessionLiveness();
+  const nameOf = (id: string) => {
+    try {
+      return live.nameOf(id);
+    } catch {
+      return null;
+    }
+  };
+  for (const id of featureIds) {
+    const row: IntakeRecord | undefined = rows.get(id);
+    const own: IntakeReporter = ownReport(id, row, from.get(id) ?? []);
+    const group = row?.dupGroup ?? null;
+    out.set(id, {
+      source: own.source,
+      severity: row?.severity ?? null,
+      file: row?.file ?? null,
+      line: row?.line ?? null,
+      reporters: [own, ...(row?.mergedSources ?? [])].map((r) => toReporter(r, nameOf)),
+      dupGroup: group,
+      duplicates: group ? groupPeers.filter((p) => p !== id && rows.get(p)?.dupGroup === group) : [],
+    });
+  }
+  return out;
+}
+
+/**
+ * The backlog the board lists (FactorySummary.backlog): backlogged items whose
+ * line is still in the plan, oldest first. `titlesOf` is the board's title
+ * cache; an item whose line is gone is left out (there is nothing to send on).
+ */
+export function backlogList(
+  projectCwd: string | undefined,
+  nameOf: (cwd: string) => string,
+  titlesOf: (cwd: string, ids: string[]) => Map<string, string>,
+  trackOf: (cwd: string, featureId: string) => string
+): FactoryBacklogItem[] {
+  const all = listBacklogged(projectCwd);
+  type Entry = { cwd: string; ids: string[]; at: Map<string, string> };
+  const byProject = new Map<string, Entry>();
+  for (const b of all) {
+    const pk = pathKey(b.projectCwd);
+    const entry: Entry = byProject.get(pk) ?? { cwd: b.projectCwd, ids: [], at: new Map<string, string>() };
+    entry.ids.push(b.featureId);
+    entry.at.set(b.featureId, b.at);
+    byProject.set(pk, entry);
+  }
+  const out: FactoryBacklogItem[] = [];
+  for (const { cwd, ids, at } of byProject.values()) {
+    const titles = titlesOf(cwd, ids);
+    const triage = listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+    const info = filedInfo(cwd, ids, triage);
+    for (const id of ids) {
+      const title = titles.get(id);
+      const filed = info.get(id);
+      if (!title || !filed) continue;
+      out.push({ projectCwd: cwd, projectName: nameOf(cwd), featureId: id, title, trackName: trackOf(cwd, id), backloggedAt: at.get(id) ?? '', filed });
+    }
+  }
+  return out.sort((a, b) => a.backloggedAt.localeCompare(b.backloggedAt));
+}
