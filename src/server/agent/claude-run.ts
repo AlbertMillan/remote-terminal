@@ -37,6 +37,18 @@ export class RunAbortedError extends Error {
   }
 }
 
+/**
+ * A run killed at its time limit. Its session is intact up to the kill, so the
+ * factory continues it at once rather than parking it until the cache is cold
+ * (project/factory-context-controls.md, f-14iwci).
+ */
+export class RunTimedOutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`run timed out after ${formatDuration(timeoutMs)}`);
+    this.name = 'RunTimedOutError';
+  }
+}
+
 /** "1200000ms" is not a number anyone reads as 20 minutes on a failed job row. */
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
@@ -456,7 +468,7 @@ export function spawnClaude(
       timeoutMs > 0
         ? setTimeout(() => {
             killTree(child);
-            finish(() => reject(new Error(`run timed out after ${formatDuration(timeoutMs)}`)));
+            finish(() => reject(new RunTimedOutError(timeoutMs)));
           }, timeoutMs)
         : undefined;
 

@@ -27,7 +27,16 @@ interface FactorySettingsView {
   /** Tokens a factory run's context may reach before it is compacted; 0 = no cap. */
   contextCap: number;
   contextCapRange: { min: number; max: number };
+  /** Times a run stopped at the step timeout is continued at once. */
+  timeoutContinuations: number;
+  continuationsRange: { min: number; max: number };
 }
+
+/** Number fields of `factory.runs` (run-settings.ts): the input, its key and its range. */
+const RUN_NUMBERS: { inputId: string; key: 'contextCap' | 'timeoutContinuations'; range: 'contextCapRange' | 'continuationsRange' }[] = [
+  { inputId: 'setting-factory-context-cap', key: 'contextCap', range: 'contextCapRange' },
+  { inputId: 'setting-factory-timeout-continuations', key: 'timeoutContinuations', range: 'continuationsRange' },
+];
 
 const RULES: { key: RuleKey; inputId: string }[] = [
   { key: 'sensitivePaths', inputId: 'setting-factory-rule-sensitive' },
@@ -68,13 +77,17 @@ export class FactorySetting {
   }
 
   private lines = () => document.getElementById('setting-factory-large-diff') as HTMLInputElement | null;
-  private contextCap = () => document.getElementById('setting-factory-context-cap') as HTMLInputElement | null;
+  private runNumbers(): { key: (typeof RUN_NUMBERS)[number]['key']; range: (typeof RUN_NUMBERS)[number]['range']; input: HTMLInputElement }[] {
+    return RUN_NUMBERS.flatMap(({ inputId, key, range }) => {
+      const input = document.getElementById(inputId) as HTMLInputElement | null;
+      return input ? [{ key, range, input }] : [];
+    });
+  }
 
   private all(): HTMLInputElement[] {
     const lines = this.lines();
-    const cap = this.contextCap();
     return [
-      ...(cap ? [cap] : []),
+      ...this.runNumbers().map((r) => r.input),
       ...this.modeRadios(),
       ...this.granularityRadios(),
       ...this.splitRadios(),
@@ -163,13 +176,13 @@ export class FactorySetting {
         lines.max = String(body.largeDiffRange.max);
         lines.value = String(body.largeDiffLines);
       }
-      const cap = this.contextCap();
-      if (cap && typeof body.contextCap === 'number') {
-        // 0 (no cap) sits below the range's floor, so the field's own min is 0.
-        cap.min = '0';
-        cap.max = String(body.contextCapRange?.max ?? 1_000_000);
-        cap.value = String(body.contextCap);
-        cap.disabled = false;
+      for (const { key, range, input } of this.runNumbers()) {
+        if (typeof body[key] !== 'number') continue;
+        // The context cap's 0 (no cap) sits below its range's floor, so every field's own min is 0.
+        input.min = '0';
+        if (body[range]) input.max = String(body[range].max);
+        input.value = String(body[key]);
+        input.disabled = false;
       }
       const loops = document.getElementById('setting-factory-fix-loops');
       if (loops) loops.textContent = String(body.fixLoopMax);
@@ -205,10 +218,11 @@ export class FactorySetting {
     if (trackReview && trackReview !== saved.trackReview) changes.trackReview = trackReview;
     const summaryModel = this.summaryModelRadios().find((r) => r.checked)?.value;
     if (summaryModel && summaryModel !== saved.summaryModel) changes.summaryModel = summaryModel;
-    const cap = this.contextCap();
-    if (cap && typeof saved.contextCap === 'number' && (cap.value.trim() === '' || Number(cap.value) !== saved.contextCap)) {
+    for (const { key, input } of this.runNumbers()) {
+      if (typeof saved[key] !== 'number') continue;
+      const raw = input.value.trim();
       // An empty or fractional field reaches the server's check, whose message names the range.
-      changes.contextCap = cap.value.trim() === '' ? null : Number(cap.value);
+      if (raw === '' || Number(raw) !== saved[key]) changes[key] = raw === '' ? null : Number(raw);
     }
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {

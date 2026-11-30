@@ -139,6 +139,16 @@ costs below are what the flags are for.
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
   finished work in hand. It replaced the hidden `jobs.stageTimeoutMs` (20 min), which
   still killed long implement steps; with no time limit `runawayTokens` is the brake.
+  **A kill is continued, not parked** (f-14iwci): a work step's run killed at the timeout
+  (`RunTimedOutError`) is resumed at once in its own session (`lastSessionOf`, recorded
+  before the spawn), told it was cut off, with the step's resume prompt and the whole
+  timeout again, up to `factory.runs.timeoutContinuations` times (Settings → Factory,
+  default 2, 0 parks at the first kill); then it parks as before. Parked, the release came
+  hours later and the resume was cold: all five first Rust feature runs were killed at
+  20:00 and resumed ~8 h later at 250k context. A timeout during a resume is not a failed
+  resume, so it never falls back to a fresh run. Features per run are already capped at
+  one: each track feature runs fresh from a handoff, and the context cap bounds what one
+  piece carries into the next.
   Two more sit beside it: the merge queue's verify commands use
   `mergeVerifyTimeoutMinutes` (default 5, 0 = none; `factoryMergeVerifyTimeoutMs()`),
   passed to `qa/run-command.ts`, whose own 5 min stays the default for other callers; a

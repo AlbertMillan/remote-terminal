@@ -35,3 +35,17 @@ so nothing passes silently. Follows `project/factory-fresh-handoffs.md`.
 ## Out of scope
 
 Board rendering of the report (factory-board-v2).
+
+## As built
+
+- `f-6ec3bj`: `claude -p --autocompact <tokens>` per run (CLI 2.1.332), setting
+  `factory.runs.contextCap` (default 300000, 0 = none); a per-run `--settings` file in the
+  unit's prompt folder holds a PreCompact hook (the summary's instructions) and a
+  SessionStart `compact` hook (the goal re-stated). `factory/context-cap.ts`.
+- `f-8odgyi`: `factory/build-report.ts`; criteria are the feature's Planned changes line
+  plus the spec's Verification bullets; stored in `factory_build_reports`, served as
+  `reports` on `GET /api/factory/metrics`; the merge step parks on a blocking report,
+  and a release lets those same reports pass.
+- `f-14iwci`: features per run were already one (fresh handoffs), so the split is in
+  time: a run killed at the step timeout is continued at once in its own session, each
+  piece with the whole timeout, up to `factory.runs.timeoutContinuations` (default 2).

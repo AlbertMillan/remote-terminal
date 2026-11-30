@@ -30,9 +30,22 @@ export interface FactoryRunSettings {
    * 28–29 Nov and one run peaked at 701k, re-read on every turn.
    */
   contextCap: number;
+  /**
+   * A work step's run killed at the step timeout is resumed at once, its cache
+   * still warm, up to this many times (each piece gets the whole timeout) before
+   * the unit parks; 0 parks at the first kill. Parked, a release came hours later
+   * and resumed cold: all five first Rust feature runs were killed at 20:00 and
+   * resumed ~8 h later.
+   */
+  timeoutContinuations: number;
 }
 
-export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = { summaryModel: 'sonnet', contextCap: 300_000 };
+export const CONTINUATIONS_RANGE = { min: 0, max: 5 } as const;
+
+export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = { summaryModel: 'sonnet', contextCap: 300_000, timeoutContinuations: 2 };
+
+export const isContinuations = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= CONTINUATIONS_RANGE.min && v <= CONTINUATIONS_RANGE.max;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -47,5 +60,6 @@ export function factoryRunSettings(raw: unknown = getConfig().factory?.runs): Fa
   return {
     summaryModel: isSummaryModel(r.summaryModel) ? r.summaryModel : DEFAULT_RUN_SETTINGS.summaryModel,
     contextCap: isContextCap(r.contextCap) ? r.contextCap : DEFAULT_RUN_SETTINGS.contextCap,
+    timeoutContinuations: isContinuations(r.timeoutContinuations) ? r.timeoutContinuations : DEFAULT_RUN_SETTINGS.timeoutContinuations,
   };
 }

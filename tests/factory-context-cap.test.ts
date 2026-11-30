@@ -58,6 +58,18 @@ describe('the context cap setting', () => {
   });
 });
 
+describe('the timeout continuations setting (f-14iwci)', () => {
+  it('defaults to 2, takes 0–5, and a bad value reads as the default', () => {
+    expect(factoryRunSettings({}).timeoutContinuations).toBe(2);
+    expect(factoryRunSettings({ timeoutContinuations: 0 }).timeoutContinuations).toBe(0);
+    expect(factoryRunSettings({ timeoutContinuations: 9 }).timeoutContinuations).toBe(2);
+    expect(checkSettingsPatch({ timeoutContinuations: 5 })).toMatchObject({ patch: { runs: { timeoutContinuations: 5 } } });
+    for (const bad of [-1, 6, 1.5, null]) {
+      expect(checkSettingsPatch({ timeoutContinuations: bad })).toMatchObject({ error: expect.stringMatching(/timeoutContinuations/) });
+    }
+  });
+});
+
 describe('contextControls', () => {
   const goal = { unit, features, step: 'features', featureId: 'f-bbbbbb', prompt: 'Implement feature f-bbbbbb: Second' };
 
@@ -107,9 +119,12 @@ describe('the compaction instructions and the re-injected goal', () => {
     expect(text).toContain('Implement feature f-bbbbbb: Second');
   });
 
-  it('clips a long task', () => {
-    const text = compactGoal({ unit, features, step: 'fix', featureId: null, prompt: 'x'.repeat(20_000) });
+  it('clips a long task by its middle, keeping the report instruction at its end', () => {
+    const prompt = `Implement it.\n${'x'.repeat(20_000)}\nYour final message must include this report`;
+    const text = compactGoal({ unit, features, step: 'fix', featureId: null, prompt });
     expect(text.length).toBeLessThan(8000);
-    expect(text).toContain('… (cut)');
+    expect(text).toContain('… (cut) …');
+    expect(text).toContain('Implement it.');
+    expect(text).toContain('Your final message must include this report');
   });
 });

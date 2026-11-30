@@ -5,7 +5,16 @@ import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
-import { CONTEXT_CAP_RANGE, factoryRunSettings, isContextCap, isSummaryModel, SUMMARY_MODELS, type FactoryRunSettings } from './run-settings.js';
+import {
+  CONTEXT_CAP_RANGE,
+  CONTINUATIONS_RANGE,
+  factoryRunSettings,
+  isContextCap,
+  isContinuations,
+  isSummaryModel,
+  SUMMARY_MODELS,
+  type FactoryRunSettings,
+} from './run-settings.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
 const logger = createLogger('factory-settings');
@@ -129,7 +138,7 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, contextCap, ...rest } = body;
+  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, ...rest } = body;
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -161,10 +170,18 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.runs.contextCap = contextCap;
   }
+  if (timeoutContinuations !== undefined) {
+    if (!isContinuations(timeoutContinuations)) {
+      return { error: `timeoutContinuations must be a whole number from ${CONTINUATIONS_RANGE.min} to ${CONTINUATIONS_RANGE.max}` };
+    }
+    patch.runs.timeoutContinuations = timeoutContinuations;
+  }
   const count =
     Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length + Object.keys(patch.runs).length;
   if (count === 0) {
-    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel or contextCap' };
+    return {
+      error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap or timeoutContinuations',
+    };
   }
   return { patch };
 }
@@ -208,6 +225,7 @@ export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneS
   largeDiffRange: { min: number; max: number };
   /** What `contextCap` may be set to, besides 0 (no cap). */
   contextCapRange: { min: number; max: number };
+  continuationsRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
@@ -227,6 +245,7 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     ...factoryRunSettings(),
     largeDiffRange: { ...LARGE_DIFF_RANGE },
     contextCapRange: { ...CONTEXT_CAP_RANGE },
+    continuationsRange: { ...CONTINUATIONS_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],

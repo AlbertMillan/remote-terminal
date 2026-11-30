@@ -34,6 +34,16 @@ const MAX_TASK = 6000;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n… (cut)` : text);
 
+/**
+ * A long task kept by both ends: its head (what to build) and its tail, where a
+ * build's prompt asks for the report the merge gate parses (build-report.ts).
+ */
+function clipTask(text: string): string {
+  if (text.length <= MAX_TASK) return text;
+  const tail = Math.floor(MAX_TASK / 3);
+  return `${text.slice(0, MAX_TASK - tail)}\n… (cut) …\n${text.slice(-tail)}`;
+}
+
 /** What the compaction summary must keep word for word. */
 export const COMPACTION_INSTRUCTIONS = `This is a code factory run working on planned features in a git worktree. When you
 summarise the conversation, keep these VERBATIM, never paraphrased:
@@ -77,7 +87,7 @@ export function compactGoal(g: GoalInput): string {
     `## Your goal (re-stated by the factory after the conversation was compacted)`,
     `You are the factory's "${g.step}" step for ${what}.${current ? ` This run works on ${current.id}: ${current.title}.` : ''}`,
     `Features (specs by path; re-read the one you work on if the summary lost a detail):\n${list}`,
-    `The task this run was given:\n${clip(g.prompt.trim(), MAX_TASK)}`,
+    `The task this run was given:\n${clipTask(g.prompt.trim())}`,
   ].join('\n\n');
 }
 
