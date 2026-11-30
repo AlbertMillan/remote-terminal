@@ -163,7 +163,6 @@ status: active
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
 - [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
-- [ ] `f-7m8ykg` Dependency on the Factory context controls track
 - [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [ ] `f-rtp0ek` Abandon an in-progress track merge
 
