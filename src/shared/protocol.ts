@@ -348,11 +348,52 @@ export interface FactoryUnitRunTotals {
   unpriced: boolean;
 }
 
+/** How much a check finding matters. A finding given without one reads as `important`. */
+export type FactoryCheckSeverity = 'critical' | 'important' | 'nice';
+
+/** One finding of a self-review or review run (factory/check-results.ts). */
+export interface FactoryCheckFinding {
+  severity: FactoryCheckSeverity;
+  title: string;
+  /** Null for an old-shape self-review finding (a bare string). */
+  file: string | null;
+  line: number | null;
+  detail: string;
+}
+
+/** A check run's verdict as data: self-review `pass`/`changes`, the reviewer `approve`/`changes`. */
+export interface FactoryCheckResult {
+  id: number;
+  /** The template step that ran the check (`self-review`, `review`, `track-review`). */
+  step: string;
+  /** The feature it checked; null for a check over a whole track. */
+  featureId: string | null;
+  /** agent_runs.id of the check's run, when found. */
+  runId: number | null;
+  verdict: 'pass' | 'approve' | 'changes';
+  findings: FactoryCheckFinding[];
+  /** Fix loops the unit had completed when it ran (the progress loop counters, summed). */
+  round: number;
+  /** The runner parked the unit on it: a finding came back unchanged after a fix. */
+  stuck: boolean;
+  createdAt: string;
+}
+
+/** Per step: runs it made, and how often it sent the work back (a check's `changes`). */
+export interface FactoryStepCounts {
+  step: string;
+  runCount: number;
+  sentBackCount: number;
+}
+
 /** GET /api/factory/metrics?cwd=&unit=: every run of one unit, oldest first. */
 export interface FactoryUnitMetrics {
   unitId: string;
   runs: FactoryRunMetrics[];
   totals: FactoryUnitRunTotals;
+  /** Every check result of the unit, oldest first. */
+  checks: FactoryCheckResult[];
+  steps: FactoryStepCounts[];
 }
 
 // --- end factory run telemetry --------------------------------------------------------

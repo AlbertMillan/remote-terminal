@@ -25,6 +25,8 @@ const { runUnit } = await import('../src/server/factory/runner.js');
 const { Dispatcher, releaseParked, DEFER_MS } = await import('../src/server/factory/dispatcher.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
 const runState = await import('../src/server/factory/run-state.js');
+const checks = await import('../src/server/factory/check-results.js');
+const { unitJobId } = await import('../src/server/factory/deps.js');
 const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
@@ -44,7 +46,7 @@ afterAll(() => closeDatabase());
 let clock = T0;
 beforeEach(() => {
   clock = T0;
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items');
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -222,8 +224,11 @@ describe('runner: one loose item', () => {
 
   it('parks after two fix loops that do not settle the review', async () => {
     loose('f-aaa111');
+    // A different problem each round: progress, so only the loop cap stops it.
+    const found = ['missing test', 'the error path is unhandled', 'leaks the temp folder'];
     const f = fake({
-      reply: (step) => (step === 'self-review' ? '{"verdict": "changes", "findings": ["missing test"]}' : 'ok'),
+      reply: (step, n) =>
+        step === 'self-review' ? JSON.stringify({ verdict: 'changes', findings: [found[n - 1]] }) : 'ok',
     });
     const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
     expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/fix ran 2 times/) });
@@ -234,6 +239,55 @@ describe('runner: one loose item', () => {
     // Released, the loop gets its runs back rather than re-parking at once.
     releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
     expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.loops.fix).toBe(0);
+  });
+
+  it('parks as stuck when the same finding comes back after a fix, before the loop cap', async () => {
+    loose('f-aaa111');
+    const finding = (detail: string) => ({ severity: 'important', title: 'No test for the empty list', file: 'src/list.ts', line: 4, detail });
+    const f = fake({
+      reply: (step, n) =>
+        step === 'self-review'
+          ? JSON.stringify({ verdict: 'changes', findings: [finding(n === 1 ? 'add one' : 'still no test for it')] })
+          : 'ok',
+    });
+    const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^self-review: stuck: the same finding came back after a fix\n- \[important\] No test for the empty list \(src\/list\.ts:4\)/) });
+    expect(stepsRun(f.runs).filter((s) => s === 'fix')).toHaveLength(1);
+
+    const results = checks.listCheckResults(ALPHA, 'f-aaa111');
+    expect(results.map((r) => [r.step, r.verdict, r.round, r.stuck])).toEqual([
+      ['self-review', 'changes', 0, false],
+      ['self-review', 'changes', 1, true],
+    ]);
+    expect(results[0].findings).toEqual([finding('add one')]);
+    expect(results[0].featureId).toBe('f-aaa111');
+
+    // Released, the check runs again with no fix between: compared with nothing, so it is
+    // not stuck again before a fix has tried.
+    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+    const again = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(stepsRun(f.runs).filter((s) => s === 'fix')).toHaveLength(2);
+    expect(again).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^self-review: stuck/) });
+  });
+
+  it('is not stuck after four rounds of four different findings', async () => {
+    loose('f-aaa111');
+    const found = ['a missing test', 'the wrong status code', 'an unclosed handle', 'a stale cache entry'];
+    const f = fake({
+      reply: (step, n) =>
+        step === 'self-review'
+          ? JSON.stringify({ verdict: n <= 4 ? 'changes' : 'pass', findings: n <= 4 ? [{ title: found[n - 1], file: 'src/pair.ts', line: null, detail: 'fix it' }] : [] })
+          : 'ok',
+    });
+    // Two rounds hit the cap; released, two more rounds of new problems, then a pass.
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/fix ran 2 times/) });
+    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+    const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
+    const results = checks.listCheckResults(ALPHA, 'f-aaa111');
+    expect(results.filter((r) => r.verdict === 'changes')).toHaveLength(4);
+    expect(results.some((r) => r.stuck)).toBe(false);
+    expect(checks.stepCounts(unitJobId(ALPHA, 'f-aaa111'), results).find((s) => s.step === 'self-review')?.sentBackCount).toBe(4);
   });
 
   it('skips the steps a unit leaves out', async () => {

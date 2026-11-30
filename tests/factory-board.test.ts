@@ -501,6 +501,8 @@ describe('routes', () => {
       unitId: 'f-aaaaaa',
       runs: [{ step: 'implement', featureId: 'f-aaaaaa', sessionMode: 'fresh', calls: 0, durationMs: 300_000 }],
       totals: { runs: 1, costUsd: 0 },
+      checks: [],
+      steps: [{ step: 'implement', runCount: 1, sentBackCount: 0 }],
     });
   });
 

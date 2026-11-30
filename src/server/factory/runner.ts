@@ -8,6 +8,7 @@ import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { ensureRunState, saveRunState } from './run-state.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import './review-step.js';
 // Registers the shaping pass (shape).
@@ -242,6 +243,8 @@ export async function runUnit(
       progress.current = step.id;
       save();
 
+      // The check this step recorded (self-review, review), for the loop check below.
+      const checked: { last: FactoryCheckResult | null } = { last: null };
       const ctx: StepContext = {
         unit: ref,
         features,
@@ -253,6 +256,19 @@ export async function runUnit(
         agent: (req) => agent(step.id, req),
         commit,
         saveProgress: save,
+        recordCheck: (check) => {
+          checked.last = recordCheckResult(
+            cwd,
+            ref.unitId,
+            {
+              step: step.id,
+              featureId: unitFeatureOf(ref, progress),
+              round: Object.values(progress.loops).reduce((sum, n) => sum + n, 0),
+              ...check,
+            },
+            deps.now()
+          );
+        },
       };
       discovered = [];
       const result = await handler(ctx);
@@ -274,6 +290,19 @@ export async function runUnit(
       if (found.length > 0 && deps.fileDiscovered) {
         const from = ref.featureIds.find((id) => !progress.featuresDone.includes(id)) ?? ref.featureIds[ref.featureIds.length - 1];
         await deps.fileDiscovered(cwd, from, found);
+      }
+
+      // The loop check: the same finding back after a fix means the unit is stuck,
+      // however few rounds it took (and four different findings in four rounds are
+      // not). The template's FIX_LOOP_MAX stays the outer bound.
+      const last = checked.last;
+      if ('outcome' in result && last?.verdict === 'changes') {
+        const repeated = stuckOn(cwd, ref.unitId, last, state.createdAt);
+        if (repeated.length > 0) {
+          markCheckStuck(last.id);
+          const shown = repeated.slice(0, 3).map((f) => `- ${formatFinding(f)}`).join('\n');
+          return park(`${step.id}: stuck: the same finding came back after a fix\n${shown}`, step.id);
+        }
       }
 
       if ('outcome' in result) {
