@@ -215,16 +215,18 @@ describe('the board', () => {
     expect(host.takeMainArea).toHaveBeenCalled();
     expect(document.getElementById('factory-board-view')!.classList.contains('hidden')).toBe(false);
     const column = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-column="${id}"] [data-unit-key]`)].map((c) => c.dataset.unitKey);
-    expect(column('intake')).toEqual(['f-intake', 'f-triage', 'f-ask']);
+    // Board v2: triage has its own column; shaping is in progress; whatever waits for you (a
+    // question, a loop-cap park) is your call in Review; a parked merge stays in Merging.
+    expect(column('triage')).toEqual(['f-triage']);
     expect(column('ready')).toEqual(['f-ready']);
-    expect(column('running')).toEqual(['track:History search', 'f-cap']);
-    expect(column('review')).toEqual(['f-agent', 'f-esc']);
+    expect(column('progress')).toEqual(['f-intake', 'track:History search']);
+    expect(column('review')).toEqual(['f-ask', 'f-agent', 'f-esc', 'f-cap']);
     expect(column('merging')).toEqual(['f-merge']);
     expect(column('done')).toEqual(['f-done']);
-    expect(document.querySelector('[data-column="review"] h3')!.textContent).toContain('agent 1 · you 1');
+    expect(document.querySelector('[data-column="review"] h3')!.textContent).toContain('1 reviewing · 3 your call');
     // A session's Land has no unit: its own card in Merging.
     expect(document.querySelector('[data-column="merging"] [data-merge-card="mq-2"]')).not.toBeNull();
-    expect(document.getElementById('factory-board-status')!.textContent).toContain('dispatcher on · 2/3 seats');
+    expect(document.getElementById('factory-board-status')!.textContent).toContain('Seats 2/3');
   });
 
   it('fetches again on a pushed summary only while on screen, and Back leaves', async () => {
@@ -247,7 +249,7 @@ describe('drawers', () => {
     await open('f-esc');
     await flush();
     const text = drawer().textContent!;
-    expect(text).toContain('Escalated to you');
+    expect(text).toContain("Why it's your call");
     expect(text).toContain('touches auth/access-gate.ts');
     expect(text).toContain('Reviewer: approve');
     expect(drawer().querySelector('.fb-md h4')!.textContent).toBe('Summary');
@@ -314,7 +316,7 @@ describe('drawers', () => {
       ['done', '✓ Index transcripts'],
       ['now', '… Search API (now)'],
     ]);
-    expect(drawer().textContent).toContain('1 agent · sonnet');
+    expect(drawer().textContent).toContain('1 agent · Sonnet');
   });
 
   it("shows a merge entry's park and retries it", async () => {

@@ -269,10 +269,14 @@
             <!-- On a phone the CSS shows ↻ in place of the label (styles.css, .fb-refresh). -->
             <button type="button" class="btn-secondary fb-refresh" data-fb="refresh" aria-label="Refresh"><span class="fb-refresh-label">Refresh</span></button>
             <button type="button" class="btn-secondary" data-fb="add">Add work</button>
+            <!-- Hidden on a phone (styles.css): the seat meter opens Settings there. -->
+            <button type="button" class="btn-secondary fb-settings-btn" data-fb="settings">Settings</button>
             <button type="button" class="btn-primary" data-fb="back">Back</button>
           </div>
         </div>
         <div id="factory-board-body" class="fb-body"></div>
+        <!-- A click beside the floating drawer closes it (factory-board.ts, data-fb="close"). -->
+        <div id="factory-drawer-backdrop" class="fb-backdrop hidden" data-fb="close"></div>
         <aside id="factory-drawer" class="fb-drawer hidden" aria-label="Factory item"></aside>
       </div>
 

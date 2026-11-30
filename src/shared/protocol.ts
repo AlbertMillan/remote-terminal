@@ -401,6 +401,31 @@ export interface FactoryReport {
   totalTokens: number;
 }
 
+// --- Factory board v2 (project/factory-board-v2.md) ----------------------------------
+// Declaration merging: these add fields to the interfaces above, kept apart so the
+// tracks that extend the same payloads don't edit the same lines.
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryUnitSummary {
+  /** Its workflow's step ids in order, from the server's template (factory/templates.ts); empty for an unknown workflow. */
+  workflowSteps: string[];
+}
+
+/** Ledger tokens one model spent today in factory runs and merge resolvers. */
+export interface FactoryModelTokens {
+  /** The model id as the ledger records it (`claude-opus-5-5`). */
+  model: string;
+  tokens: number;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactorySummary {
+  /** `tokensToday` per model, most first; the same query and the same sum. */
+  tokensTodayByModel: FactoryModelTokens[];
+}
+
+// --- end factory board v2 -------------------------------------------------------------
+
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
 // no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.
