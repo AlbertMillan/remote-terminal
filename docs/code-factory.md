@@ -79,6 +79,35 @@ costs below are what the flags are for.
   A failed resume falls back to the full prompt, so the worst case is the old behaviour,
   but a `RunAbortedError` is re-thrown or a cancel would be re-run at full cost
   (`factory/runner.ts`, shaping, mockup comments).
+- **Fresh sessions with handoffs, not one growing conversation**
+  (`project/factory-fresh-handoffs.md`). Resuming one session from step to step grew a
+  track's context from 21k to 282k tokens, and a Rust fix to 531–586k, re-read on every
+  turn. So each track feature after the first starts fresh (`AgentRequest.fresh`) with a
+  handoff (`factory/handoff.ts`): the track's other specs by path, `git diff --stat` since
+  the base, and the notes the previous feature left. Notes are a `## Notes for the next
+  feature` section of the reply, parsed by the factory and kept with the handoff under
+  `<dataDir>/prompts/<unit>/`: never a file the agent writes in the worktree, which
+  `commitAll` commits whole. A feature cut short still resumes its own session (the
+  `session-feature` note names whose it is): its work in progress is there.
+- **Fix and review-fix run fresh** (`runFix()` in `steps.ts`): the specs by path, the
+  diff stat since the base and the findings, read from the check's stored result
+  (`latestCheckResult()` for this run state and feature, `formatFinding()` lines with
+  severity, file and line), falling back to the step's note when none is stored; verify's
+  failure stays `progress.notes.verify`. By then the build's conversation held every
+  feature (531–586k tokens measured on one fix). The fix's session becomes the working
+  one; a fix cut short resumes it (`session-fix` = `<step>:<fixRounds>`).
+- **Cold resume.** A resume whose session's last run (`agent_runs.ended_at`, else
+  `started_at`) ended more than `factory.limits.coldResumeAfterMinutes` ago (default 55,
+  0 = always resume) runs the step's full prompt fresh instead: the prompt cache has
+  expired, so the resume pays full price for the whole conversation (nine cold resumes
+  cost $15.60 in the token analysis). The threshold is read on every resume
+  (`factoryColdResumeMs()`), not from the limits a unit was launched with: a track runs
+  for hours, and a Settings change must reach it as the step timeout's does.
+- **The summary runs fresh** on `factory.runs.summaryModel` (Settings → Factory, Sonnet by
+  default), from the diff, the specs, the checks' outcomes and each build's notes and
+  assumptions (implement keeps its `## Assumptions` too). It is not in the runner's
+  `WORK_HANDLERS`: `lastSessionOf` would take its session for the working one, and the
+  next fix or a Take over would resume the summary instead of the build.
 - **Prompt scoping is advisory; the post-run revert outside the allowed globs enforces
   it.** A `read` step reverts every edit. Keep both.
 - **Questions must be self-contained.** The agent reads the repo; the person answering

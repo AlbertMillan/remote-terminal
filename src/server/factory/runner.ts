@@ -50,8 +50,12 @@ export type RunEnd =
   | { kind: 'deferred'; reason: string }
   | { kind: 'finished' };
 
-/** Handlers that continue the unit's working conversation; its session is theirs. */
-const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix', 'summary']);
+/**
+ * Handlers that continue the unit's working conversation; its session is theirs.
+ * Not `summary`: it runs fresh on its own model (steps.ts), and a session of its
+ * would be taken for the working one by the next resume or a Take over.
+ */
+const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix']);
 
 /** Handlers that fix what a check found: each finished one bumps `progress.fixRounds`. */
 const FIX_HANDLERS = new Set(['fix', 'review-fix']);
@@ -169,6 +173,23 @@ export async function runUnit(
     // The current step's newest agent run: what a step's own `discovered` result is attributed to.
     let lastRunId: string | null = null;
 
+    // A session whose last run ended past the threshold has lost its prompt cache:
+    // resuming it re-reads the whole conversation at full price, so the step runs its
+    // full prompt (which carries the handoff) in a fresh session instead.
+    // Read on every resume, not once per unit: a track runs for hours, and a Settings
+    // change must reach it as the step timeout's does.
+    const isCold = (session: string, stepId: string): boolean => {
+      const coldAfterMs = deps.coldResumeMs?.() ?? limits.coldResumeAfterMinutes * 60_000;
+      if (coldAfterMs <= 0 || !deps.lastRunEndedAt) return false;
+      const ended = deps.lastRunEndedAt(jobId, session);
+      if (ended == null || deps.now() - ended <= coldAfterMs) return false;
+      logger.info(
+        { cwd, unit: ref.unitId, step: stepId, idleMinutes: Math.round((deps.now() - ended) / 60_000) },
+        'factory: session is cold; starting fresh instead of resuming'
+      );
+      return true;
+    };
+
     const agent = async (stepId: string, req: AgentRequest): Promise<ClaudeRunResult> => {
       let note = stepId === interruptedStep ? INTERRUPTED : '';
       if (note) interruptedStep = null;
@@ -180,6 +201,7 @@ export async function runUnit(
       }
       // Read per call: shaping sets a loose item's tier mid-run (a sender's choice stays).
       const tier = (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier;
+      const model = req.model ?? tier;
       const base = {
         allowedTools: req.access === 'write' ? WRITE_TOOLS : READ_TOOLS,
         timeoutMs: deps.stepTimeoutMs(),
@@ -193,12 +215,12 @@ export async function runUnit(
           stage: stepId,
           ...optionalFeature(req.featureId ?? unitFeatureOf(ref, progress)),
         },
-        ...(tier ? { model: tier } : {}),
+        ...(model ? { model } : {}),
       };
       // `read` access reverts every edit; `write` may change the whole worktree.
       const globs = req.access === 'write' ? ['**'] : [];
       let result: ClaudeRunResult;
-      if (req.work && sessionId) {
+      if (req.work && sessionId && !req.fresh && !isCold(sessionId, stepId)) {
         try {
           result = await deps.runClaude(worktree.path, note + (req.resumePrompt ?? req.prompt), globs, {
             ...base,

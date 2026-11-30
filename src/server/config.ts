@@ -84,7 +84,12 @@ export interface Config {
    * Settings → Factory, as written: read through `factoryReviewSettings()`
    * (factory/review-settings.ts), which fills defaults and drops bad values.
    */
-  factory?: { review?: Record<string, unknown>; limits?: Record<string, unknown>; lanes?: Record<string, unknown> };
+  factory?: {
+    review?: Record<string, unknown>;
+    limits?: Record<string, unknown>;
+    lanes?: Record<string, unknown>;
+    runs?: Record<string, unknown>;
+  };
 }
 
 export interface AccountConfig {
@@ -314,10 +319,10 @@ function patchConfigFile(edit: (onDisk: Record<string, unknown>) => Record<strin
 
 /**
  * Replace the keys given in one section of `factory` (Settings → Factory: `review`,
- * `limits` or `lanes`), on disk and in the running config. Values are the caller's
+ * `limits`, `lanes` or `runs`), on disk and in the running config. Values are the caller's
  * to check (factory/review-settings.ts, factory/limits.ts).
  */
-export function setFactoryConfig(section: 'review' | 'limits' | 'lanes', patch: Record<string, unknown>): void {
+export function setFactoryConfig(section: 'review' | 'limits' | 'lanes' | 'runs', patch: Record<string, unknown>): void {
   const merge = (factory: unknown) => {
     const f = isPlainObject(factory) ? factory : {};
     const current = isPlainObject(f[section]) ? f[section] : {};

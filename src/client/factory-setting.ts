@@ -23,6 +23,7 @@ interface FactorySettingsView {
   limitRanges: Record<string, { min: number; max: number }>;
   split: 'auto' | 'never';
   trackReview: 'agent' | 'me' | 'skip';
+  summaryModel: 'haiku' | 'sonnet' | 'opus';
 }
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -49,6 +50,7 @@ export class FactorySetting {
   private granularityRadios = () => this.radios('factory-review-granularity');
   private splitRadios = () => this.radios('factory-split');
   private trackReviewRadios = () => this.radios('factory-track-review');
+  private summaryModelRadios = () => this.radios('factory-summary-model');
 
   /** One number input per limit, keyed by its `data-limit`. */
   private limitInputs(): HTMLInputElement[] {
@@ -71,6 +73,7 @@ export class FactorySetting {
       ...this.granularityRadios(),
       ...this.splitRadios(),
       ...this.trackReviewRadios(),
+      ...this.summaryModelRadios(),
       ...this.rules().map((r) => r.input),
       ...(lines ? [lines] : []),
       ...this.limitInputs(),
@@ -146,6 +149,7 @@ export class FactorySetting {
       this.checkRadios(this.granularityRadios(), body.granularity);
       this.checkRadios(this.splitRadios(), body.split);
       this.checkRadios(this.trackReviewRadios(), body.trackReview);
+      this.checkRadios(this.summaryModelRadios(), body.summaryModel);
       for (const { key, input } of this.rules()) input.checked = body.rules?.[key] === true;
       const lines = this.lines();
       if (lines) {
@@ -185,6 +189,8 @@ export class FactorySetting {
     if (split && split !== saved.split) changes.split = split;
     const trackReview = this.trackReviewRadios().find((r) => r.checked)?.value;
     if (trackReview && trackReview !== saved.trackReview) changes.trackReview = trackReview;
+    const summaryModel = this.summaryModelRadios().find((r) => r.checked)?.value;
+    if (summaryModel && summaryModel !== saved.summaryModel) changes.summaryModel = summaryModel;
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;
