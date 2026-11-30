@@ -108,6 +108,18 @@ costs below are what the flags are for.
   assumptions (implement keeps its `## Assumptions` too). It is not in the runner's
   `WORK_HANDLERS`: `lastSessionOf` would take its session for the working one, and the
   next fix or a Take over would resume the summary instead of the build.
+- **Context cap** (`factory/context-cap.ts`, `project/factory-context-controls.md`). No
+  factory session compacted on 28–29 Nov and one run peaked at 701k, so every step run
+  passes `--autocompact <factory.runs.contextCap>` (Settings → Factory, default 300k, 0 =
+  none; the CLI's floor is 100k) and `--settings <unit prompt folder>/compact-settings.json`
+  holding two hooks: PreCompact, whose stdout the CLI uses as the summary's instructions
+  (keep feature ids, paths, decisions and criteria verbatim), and SessionStart matcher
+  `compact`, whose stdout is added after a compaction (the step, the feature, the specs and
+  the run's task, clipped). Checked against CLI 2.1.332's `--help` and the hooks docs; a
+  `--settings` hook's output reaching a `-p` run was tried for real. The
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` env var beats the flag, so `spawnClaude` drops an
+  inherited one. The hook script always exits 0: a PreCompact hook exiting 2 blocks the
+  compaction. The hook files live in the prompt folder, never the worktree (`commitAll`).
 - **Prompt scoping is advisory; the post-run revert outside the allowed globs enforces
   it.** A `read` step reverts every edit. Keep both.
 - **Questions must be self-contained.** The agent reads the repo; the person answering

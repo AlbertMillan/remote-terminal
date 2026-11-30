@@ -273,3 +273,36 @@ describe('from run to ledger', () => {
     expect(settled).toBe(2);
   });
 });
+
+describe('the context cap (project/factory-context-controls.md, f-6ec3bj)', () => {
+  it('passes --autocompact and --settings, and drops an inherited window env var that would beat the flag', async () => {
+    const saved = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '900000';
+    try {
+      await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, autocompactTokens: 300_000, settingsFile: 'C:/data/prompts/u/compact-settings.json' });
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      else process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = saved;
+    }
+    const args = spawned.args[0];
+    expect(flag(args, '--autocompact')).toBe('300000');
+    expect(flag(args, '--settings')).toBe('"C:/data/prompts/u/compact-settings.json"');
+    // The per-run flags rules stay (CLAUDE.md, Agent runs).
+    for (const f of ['--tools', '--strict-mcp-config', '--disable-slash-commands']) expect(args).toContain(f);
+    expect(spawned.envs[spawned.envs.length - 1]?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+  });
+
+  it('passes no cap below the CLI floor of 100k, nor when unset', async () => {
+    await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, autocompactTokens: 50_000 });
+    await runClaude('C:/wt', 'prompt', ['**'], { tag: TAG });
+    for (const args of spawned.args) {
+      expect(args).not.toContain('--autocompact');
+      expect(args).not.toContain('--settings');
+    }
+  });
+
+  it('refuses a settings path it could not pass safely through the shell', async () => {
+    await expect(runClaude('C:/wt', 'prompt', ['**'], { tag: TAG, settingsFile: 'C:/x" & calc' })).rejects.toThrow(/Refusing --settings/);
+    expect(spawned.args).toHaveLength(0);
+  });
+});

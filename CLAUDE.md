@@ -158,6 +158,9 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `coldResumeAfterMinutes`, and the summary, which is no work handler, or its session
   becomes the one the next step resumes. Handoffs and notes live under
   `<dataDir>/prompts/<unit>/`, never the worktree (`commitAll`). → `docs/code-factory.md`
+- Factory step runs get `contextControls()` (`--autocompact` + `--settings` compaction
+  hooks in the unit's prompt folder); the hook script always exits 0, or a PreCompact
+  exit 2 blocks the compaction and the run grows unbounded.
 - Prompt scoping is advisory; the post-run revert outside the allowed globs enforces it.
   Keep both.
 

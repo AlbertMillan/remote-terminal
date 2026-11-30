@@ -8,6 +8,7 @@ import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { ensureRunState, saveRunState } from './run-state.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { contextControls } from './context-cap.js';
 import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import './review-step.js';
@@ -202,7 +203,11 @@ export async function runUnit(
       // Read per call: shaping sets a loose item's tier mid-run (a sender's choice stays).
       const tier = (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier;
       const model = req.model ?? tier;
+      const featureId = req.featureId ?? unitFeatureOf(ref, progress);
+      // The context cap and its compaction hooks (context-cap.ts), read per run like the timeout.
+      const context = contextControls(deps, { unit: ref, features, step: stepId, featureId, prompt: req.prompt });
       const base = {
+        ...context,
         allowedTools: req.access === 'write' ? WRITE_TOOLS : READ_TOOLS,
         timeoutMs: deps.stepTimeoutMs(),
         signal: ac.signal,
@@ -213,7 +218,7 @@ export async function runUnit(
           kind: 'factory' as const,
           jobId,
           stage: stepId,
-          ...optionalFeature(req.featureId ?? unitFeatureOf(ref, progress)),
+          ...optionalFeature(featureId),
         },
         ...(model ? { model } : {}),
       };

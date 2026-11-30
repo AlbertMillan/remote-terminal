@@ -239,6 +239,34 @@ export interface SpawnOptions {
    * dropped (the step would then write nowhere) or interpreted.
    */
   addDirs?: string[];
+  /**
+   * `--autocompact <tokens>`: compact the conversation once its context reaches
+   * this many tokens (the CLI refuses under 100k). Unset or 0 keeps the CLI's
+   * default. The factory's cap (project/factory-context-controls.md).
+   */
+  autocompactTokens?: number;
+  /**
+   * `--settings <file>`: one more settings file for this run only (the factory's
+   * compaction hooks, factory/context-cap.ts). Absolute, checked like `addDirs`.
+   */
+  settingsFile?: string;
+}
+
+/** The CLI's floor for `--autocompact`; a smaller value would fail the run. */
+const MIN_AUTOCOMPACT = 100_000;
+
+/** `--autocompact` and `--settings` for a run; throws for a settings path that could not be passed safely. */
+export function contextArgs(options: Pick<SpawnOptions, 'autocompactTokens' | 'settingsFile'>): string[] {
+  const out: string[] = [];
+  const cap = options.autocompactTokens;
+  if (typeof cap === 'number' && Number.isInteger(cap) && cap >= MIN_AUTOCOMPACT) out.push('--autocompact', String(cap));
+  if (options.settingsFile) {
+    if (!SAFE_ADD_DIR.test(options.settingsFile)) {
+      throw new Error(`Refusing --settings ${JSON.stringify(options.settingsFile)}: not a plain absolute path`);
+    }
+    out.push('--settings', `"${options.settingsFile}"`);
+  }
+  return out;
 }
 
 /** An `--add-dir` folder fit to go through `shell: true` in double quotes: absolute, local, no metacharacters. */
@@ -331,11 +359,17 @@ export function spawnClaude(
   const tools = allowed.join(',');
   const builtins = builtinToolsFor(allowed).join(',');
   let addDirs: string[];
+  let context: string[];
   try {
     addDirs = addDirArgs(options.addDirs);
+    context = contextArgs(options);
   } catch (error) {
     return Promise.reject(error);
   }
+  const env = accountEnv(process.env, options.account ?? defaultAccount()) as NodeJS.ProcessEnv;
+  // The env var beats `--autocompact` in the CLI's precedence: one inherited from
+  // the server's shell would silently replace the run's cap.
+  if (context.includes('--autocompact')) delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
 
   return new Promise<ClaudeRunResult>((resolve, reject) => {
     // Nothing to kill yet, so an already-aborted signal must short-circuit before
@@ -380,6 +414,7 @@ export function spawnClaude(
         ...(options.effort && EFFORTS.includes(options.effort) ? ['--effort', options.effort] : []),
         // Variadic in the CLI: always followed by another flag here, never by the prompt.
         ...addDirs,
+        ...context,
         '--output-format',
         'json',
       ],
@@ -388,7 +423,7 @@ export function spawnClaude(
         shell: true,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: accountEnv(process.env, options.account ?? defaultAccount()) as NodeJS.ProcessEnv,
+        env,
       }
     );
 

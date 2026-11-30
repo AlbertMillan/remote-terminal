@@ -24,6 +24,9 @@ interface FactorySettingsView {
   split: 'auto' | 'never';
   trackReview: 'agent' | 'me' | 'skip';
   summaryModel: 'haiku' | 'sonnet' | 'opus';
+  /** Tokens a factory run's context may reach before it is compacted; 0 = no cap. */
+  contextCap: number;
+  contextCapRange: { min: number; max: number };
 }
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -65,10 +68,13 @@ export class FactorySetting {
   }
 
   private lines = () => document.getElementById('setting-factory-large-diff') as HTMLInputElement | null;
+  private contextCap = () => document.getElementById('setting-factory-context-cap') as HTMLInputElement | null;
 
   private all(): HTMLInputElement[] {
     const lines = this.lines();
+    const cap = this.contextCap();
     return [
+      ...(cap ? [cap] : []),
       ...this.modeRadios(),
       ...this.granularityRadios(),
       ...this.splitRadios(),
@@ -157,6 +163,14 @@ export class FactorySetting {
         lines.max = String(body.largeDiffRange.max);
         lines.value = String(body.largeDiffLines);
       }
+      const cap = this.contextCap();
+      if (cap && typeof body.contextCap === 'number') {
+        // 0 (no cap) sits below the range's floor, so the field's own min is 0.
+        cap.min = '0';
+        cap.max = String(body.contextCapRange?.max ?? 1_000_000);
+        cap.value = String(body.contextCap);
+        cap.disabled = false;
+      }
       const loops = document.getElementById('setting-factory-fix-loops');
       if (loops) loops.textContent = String(body.fixLoopMax);
       this.showLimits(body);
@@ -191,6 +205,11 @@ export class FactorySetting {
     if (trackReview && trackReview !== saved.trackReview) changes.trackReview = trackReview;
     const summaryModel = this.summaryModelRadios().find((r) => r.checked)?.value;
     if (summaryModel && summaryModel !== saved.summaryModel) changes.summaryModel = summaryModel;
+    const cap = this.contextCap();
+    if (cap && typeof saved.contextCap === 'number' && (cap.value.trim() === '' || Number(cap.value) !== saved.contextCap)) {
+      // An empty or fractional field reaches the server's check, whose message names the range.
+      changes.contextCap = cap.value.trim() === '' ? null : Number(cap.value);
+    }
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;

@@ -5,7 +5,7 @@ import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
-import { factoryRunSettings, isSummaryModel, SUMMARY_MODELS, type FactoryRunSettings } from './run-settings.js';
+import { CONTEXT_CAP_RANGE, factoryRunSettings, isContextCap, isSummaryModel, SUMMARY_MODELS, type FactoryRunSettings } from './run-settings.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
 const logger = createLogger('factory-settings');
@@ -129,7 +129,7 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, ...rest } = body;
+  const { limits, split, trackReview, summaryModel, contextCap, ...rest } = body;
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -155,10 +155,16 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     if (!isSummaryModel(summaryModel)) return { error: `summaryModel must be one of ${SUMMARY_MODELS.join(', ')}` };
     patch.runs.summaryModel = summaryModel;
   }
+  if (contextCap !== undefined) {
+    if (!isContextCap(contextCap)) {
+      return { error: `contextCap must be 0 (no cap) or a whole number of tokens from ${CONTEXT_CAP_RANGE.min} to ${CONTEXT_CAP_RANGE.max}` };
+    }
+    patch.runs.contextCap = contextCap;
+  }
   const count =
     Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length + Object.keys(patch.runs).length;
   if (count === 0) {
-    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview or summaryModel' };
+    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel or contextCap' };
   }
   return { patch };
 }
@@ -200,6 +206,8 @@ export function checkReviewPatch(body: unknown): { patch: Partial<FactoryReviewS
 
 export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneSettings, FactoryRunSettings {
   largeDiffRange: { min: number; max: number };
+  /** What `contextCap` may be set to, besides 0 (no cap). */
+  contextCapRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
@@ -218,6 +226,7 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     ...factoryLaneSettings(),
     ...factoryRunSettings(),
     largeDiffRange: { ...LARGE_DIFF_RANGE },
+    contextCapRange: { ...CONTEXT_CAP_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],
