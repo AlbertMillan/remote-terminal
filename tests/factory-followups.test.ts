@@ -1,8 +1,12 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Fastify, { type FastifyInstance } from 'fastify';
+
+// Each filing spawns git (a git-less folder: `git show` fails fast, but still a
+// process on Windows); a test files several, so the 5 s default is too short under load.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * Review follow-ups and triage (project/review-follow-ups.md): where each
