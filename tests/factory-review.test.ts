@@ -374,10 +374,13 @@ describe('changes → fix → re-review', () => {
     const steps = f.runs.map((r) => r.opts.tag?.stage);
     expect(steps).toEqual(['implement', 'self-review', 'summary', 'review', 'review-fix', 'self-review', 'summary', 'review']);
     const fix = f.runs.find((r) => r.opts.tag?.stage === 'review-fix')!;
-    expect(fix.prompt).toContain('src/a.ts:3: handle the empty list');
+    // The reviewer's stored result, as structured findings, not its note's prose.
+    expect(fix.prompt).toContain('- [important] handle the empty list (src/a.ts:3)');
     expect(fix.globs).toEqual(['**']);
-    // The working conversation carries on into the fix.
-    expect(fix.opts.resumeSessionId).toBe('sess-1');
+    // Fresh from the findings and the diff, not the build's conversation.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(fix.prompt).toContain('You are fixing feature f-aaa111');
+    expect(fix.prompt).toContain('git diff main...HEAD -- <file>');
     expect(f.commits).toContain('fix review: Title f-aaa111');
   });
 
@@ -582,10 +585,13 @@ describe('Settings → Factory', () => {
     [{ limits: { mergeVerifyTimeoutMinutes: 1441 } }],
     [{ limits: { intakeTimeoutMinutes: 0 } }],
     [{ limits: { intakeTimeoutMinutes: 61 } }],
+    [{ limits: { coldResumeAfterMinutes: -1 } }],
+    [{ limits: { coldResumeAfterMinutes: 1441 } }],
     [{ limits: { madeUp: 3 } }],
     [{ limits: 3 }],
     [{ split: 'sometimes' }],
     [{ trackReview: 'robot' }],
+    [{ summaryModel: 'gpt' }],
     // Every key is checked before any is kept.
     [{ mode: 'me', limits: { seats: 0 } }],
   ])('refuses %j and changes nothing', async (body) => {
@@ -622,6 +628,29 @@ describe('Settings → Factory', () => {
     expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
     expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
     expect(onDisk.factory.review).toBeUndefined();
+  });
+
+  it('sets the summary model, Sonnet by default', async () => {
+    const view = await (await app()).inject({ method: 'GET', url: '/api/factory/settings' });
+    expect(view.json().summaryModel).toBe('sonnet');
+    const saved = await put({ summaryModel: 'opus' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().summaryModel).toBe('opus');
+    loadConfig();
+    expect(JSON.parse(readFileSync(configPath, 'utf-8')).factory.runs).toEqual({ summaryModel: 'opus' });
+  });
+
+  it('sets the cold-resume threshold, 55 by default and 0 never starting fresh', async () => {
+    expect(limitsMod.factoryLimits().coldResumeAfterMinutes).toBe(55);
+    const res = await put({ limits: { coldResumeAfterMinutes: 0 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().limitRanges.coldResumeAfterMinutes).toEqual({ min: 0, max: 1440 });
+    loadConfig();
+    expect(limitsMod.factoryLimits().coldResumeAfterMinutes).toBe(0);
+    expect(limitsMod.factoryColdResumeMs()).toBe(0);
+    expect((await put({ limits: { coldResumeAfterMinutes: 30 } })).statusCode).toBe(200);
+    // What the runner reads on its next resume, with no restart and no new pass.
+    expect(limitsMod.factoryColdResumeMs()).toBe(30 * 60_000);
   });
 
   it('sets the step timeout, 0 being no time limit, read by the next run', async () => {
