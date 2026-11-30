@@ -5,6 +5,7 @@ import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
+import { factoryRunSettings, isSummaryModel, SUMMARY_MODELS, type FactoryRunSettings } from './run-settings.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
 
 const logger = createLogger('factory-settings');
@@ -13,7 +14,7 @@ const logger = createLogger('factory-settings');
  * Settings → Factory (project/code-factory.md, "The review gate is an agent by
  * default, configurable"; project/factory-track-lanes.md for limits and lanes).
  * Kept in the server's config (`factory.review`, `factory.limits`,
- * `factory.lanes`), like Settings → Sessions, and read on every use, so a change
+ * `factory.lanes`, `factory.runs` in run-settings.ts), like Settings → Sessions, and read on every use, so a change
  * applies to the next review or dispatch pass without a restart.
  */
 
@@ -118,6 +119,7 @@ export interface SettingsPatch {
   review: Partial<FactoryReviewSettings>;
   limits: Partial<FactoryLimits>;
   lanes: Partial<FactoryLaneSettings>;
+  runs: Partial<FactoryRunSettings>;
 }
 
 /**
@@ -127,8 +129,8 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, ...rest } = body;
-  const patch: SettingsPatch = { review: {}, limits: {}, lanes: {} };
+  const { limits, split, trackReview, summaryModel, ...rest } = body;
+  const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
     if ('error' in review) return review;
@@ -149,9 +151,14 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.lanes.trackReview = trackReview as TrackReviewMode;
   }
-  const count = Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length;
+  if (summaryModel !== undefined) {
+    if (!isSummaryModel(summaryModel)) return { error: `summaryModel must be one of ${SUMMARY_MODELS.join(', ')}` };
+    patch.runs.summaryModel = summaryModel;
+  }
+  const count =
+    Object.keys(patch.review).length + Object.keys(patch.limits).length + Object.keys(patch.lanes).length + Object.keys(patch.runs).length;
   if (count === 0) {
-    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split or trackReview' };
+    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview or summaryModel' };
   }
   return { patch };
 }
@@ -191,7 +198,7 @@ export function checkReviewPatch(body: unknown): { patch: Partial<FactoryReviewS
   return { patch };
 }
 
-export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneSettings {
+export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneSettings, FactoryRunSettings {
   largeDiffRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
@@ -209,6 +216,7 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
   const view = (): FactorySettingsView => ({
     ...factoryReviewSettings(),
     ...factoryLaneSettings(),
+    ...factoryRunSettings(),
     largeDiffRange: { ...LARGE_DIFF_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
@@ -229,10 +237,11 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     const checked = checkSettingsPatch(request.body ?? {});
     if ('error' in checked) return reply.status(400).send({ error: checked.error });
     try {
-      const { review, limits, lanes } = checked.patch;
+      const { review, limits, lanes, runs } = checked.patch;
       if (Object.keys(review).length > 0) setFactoryConfig('review', review as Record<string, unknown>);
       if (Object.keys(limits).length > 0) setFactoryConfig('limits', limits as Record<string, unknown>);
       if (Object.keys(lanes).length > 0) setFactoryConfig('lanes', lanes as Record<string, unknown>);
+      if (Object.keys(runs).length > 0) setFactoryConfig('runs', runs as Record<string, unknown>);
     } catch (error) {
       logger.error({ error: error instanceof Error ? error.message : String(error) }, 'could not save the factory settings');
       // Generic: the message can name the config path and quote part of the file.

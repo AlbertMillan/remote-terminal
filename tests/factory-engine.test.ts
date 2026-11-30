@@ -92,6 +92,9 @@ function fake(
     lastSession: null as string | null,
     planUsage: null as EngineDeps['planUsage'] extends (c: string) => infer R ? R : never,
     dirty: [] as string[],
+    /** The unit's own files (handoff.ts), by `<unit>/<name>`. */
+    files: new Map<string, string>(),
+    lastEnded: null as number | null,
   };
   let sessions = 0;
   const agents = { now: 0, max: 0 };
@@ -142,6 +145,13 @@ function fake(
     tokensUsed: () => state.tokens,
     lastSessionOf: () => state.lastSession,
     writeSummary: () => 'summary.md',
+    diffStat: async () => ' src/a.ts | 3 +++\n 1 file changed, 3 insertions(+)',
+    readUnitFile: (_cwd, unit, name) => state.files.get(`${unit}/${name}`) ?? null,
+    writeUnitFile: (_cwd, unit, name, content) => {
+      state.files.set(`${unit}/${name}`, content);
+      return `prompts/${unit}/${name}`;
+    },
+    lastRunEndedAt: () => state.lastEnded,
     planUsage: () => state.planUsage,
     mergeSink: () => ({ enqueue: (e) => enqueued.push(e) }),
     notify: (e) => events.push(e),
@@ -190,12 +200,13 @@ describe('runner: one loose item', () => {
     expect(item).toMatchObject({ status: 'parked', step: 'review', claimOwner: null });
     expect(f.commits[0]).toBe('Title f-aaa111\n\nFeature: f-aaa111');
 
-    // implement and summary share the working conversation; self-review does not.
+    // Neither self-review nor the summary continue implement's conversation.
     const [impl, review, summary] = f.runs;
     expect(impl.opts.resumeSessionId).toBeUndefined();
     expect(review.opts.resumeSessionId).toBeUndefined();
     expect(review.globs).toEqual([]);
-    expect(summary.opts.resumeSessionId).toBe('sess-1');
+    expect(summary.opts.resumeSessionId).toBeUndefined();
+    expect(summary.globs).toEqual([]);
     expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement', featureId: 'f-aaa111' });
     // Every run of a loose item works on its one feature.
     expect(f.runs.map((r) => r.opts.tag?.featureId)).toEqual(['f-aaa111', 'f-aaa111', 'f-aaa111']);
@@ -249,8 +260,46 @@ describe('runner: one loose item', () => {
     expect(stepsRun(f.runs)).toEqual(['implement', 'self-review', 'fix', 'self-review', 'summary']);
     const fix = f.runs[2];
     expect(fix.prompt).toContain('FAIL tests/x.test.ts');
-    expect(fix.opts.resumeSessionId).toBe('sess-1');
+    // Fresh with the findings and the diff, not resumed from implement's conversation.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(fix.prompt).toContain('- f-aaa111 Title f-aaa111: project/f-aaa111.md');
+    expect(fix.prompt).toContain('git diff --stat main...HEAD');
+    expect(fix.prompt).toContain('src/a.ts | 3 +++');
+    // Its session (sess-3: self-review ran in sess-2) is the unit's working one from then on.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('sess-3');
     expect(f.verifyRuns()).toBe(2);
+  });
+
+  it('gives fix the self-review findings as data, with severity, file and line', async () => {
+    loose('f-aaa111');
+    const f = fake({
+      reply: (step, n) =>
+        (step === 'self-review' && n === 1
+          ? '{"verdict": "changes", "findings": [{"severity": "critical", "title": "Off by one", "file": "src/a.ts", "line": 7, "detail": "The loop skips the last item."}]}'
+          : undefined) as string,
+    });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const fix = f.runs.find((r) => r.opts.tag?.stage === 'fix')!;
+    expect(fix.prompt).toContain('- [critical] Off by one (src/a.ts:7): The loop skips the last item.');
+  });
+
+  it('resumes the session of a fix that was cut short', async () => {
+    loose('f-aaa111');
+    runState.ensureRunState(ALPHA, 'f-aaa111');
+    const progress = runState.getRunState(ALPHA, 'f-aaa111')!.progress;
+    for (const s of ['shape', 'implement', 'verify']) progress.outcomes[s] = s === 'verify' ? 'fail' : 'done';
+    progress.outcomes['self-review'] = 'pass';
+    progress.notes.verify = '$ npm test\nFAIL tests/x.test.ts';
+    progress.current = 'fix';
+    progress.notes['session-fix'] = 'fix:0';
+    runState.saveRunState(ALPHA, 'f-aaa111', { progress, lastCommit: 'sha1' });
+    const f = fake();
+    f.state.lastSession = 'sess-fix';
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.tag?.stage).toBe('fix');
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-fix');
+    expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with the fix[\s\S]*FAIL tests\/x\.test\.ts/);
   });
 
   it('parks after two fix loops that do not settle the review', async () => {
@@ -341,7 +390,7 @@ describe('runner: one loose item', () => {
 });
 
 describe('runner: a track as one agent', () => {
-  it('works the features in order in one conversation, one commit and one tick each', async () => {
+  it('works the features in order, each in a fresh session, one commit and one tick each', async () => {
     for (const id of ['f-ttt001', 'f-ttt002', 'f-ttt003']) trackItem(id);
     const f = fake();
     const d = new Dispatcher(f.deps);
@@ -351,10 +400,11 @@ describe('runner: a track as one agent', () => {
     // One seat for the whole track.
     expect(started).toHaveLength(1);
     expect(stepsRun(f.runs).slice(0, 3)).toEqual(['features', 'features', 'features']);
-    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
-    expect(f.runs[1].opts.resumeSessionId).toBe('sess-1');
-    expect(f.runs[2].opts.resumeSessionId).toBe('sess-1');
-    expect(f.runs[1].prompt).toMatch(/^f-ttt002 is next/);
+    // No feature carries the one before it: each starts a session of its own.
+    for (const run of f.runs.slice(0, 3)) expect(run.opts.resumeSessionId).toBeUndefined();
+    expect(f.runs[0].prompt).not.toContain('## Handoff');
+    expect(f.runs[1].prompt).toContain('## Handoff');
+    expect(f.runs[1].prompt).toContain('Implement feature f-ttt002');
     // Each features run records the feature it builds; a run over the whole track records none.
     expect(f.runs.slice(0, 3).map((r) => r.opts.tag?.featureId)).toEqual(['f-ttt001', 'f-ttt002', 'f-ttt003']);
     expect(f.runs.slice(3).every((r) => r.opts.tag?.featureId === undefined)).toBe(true);
@@ -374,6 +424,158 @@ describe('runner: a track as one agent', () => {
     expect(f.enqueued).toEqual([
       expect.objectContaining({ kind: 'track', trackName: 'Factory', featureIds: ['f-ttt001', 'f-ttt002', 'f-ttt003'] }),
     ]);
+  });
+});
+
+describe('runner: fresh handoffs between features', () => {
+  const NOTES_REPLY = `Built it.
+
+## Assumptions
+- kept the old cache key
+
+## Notes for the next feature
+- the parser lives in src/parse.ts now
+- left: the error message wording`;
+
+  it('hands a later feature its spec, the other specs, the diff stat and the previous notes', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    const f = fake({ reply: (step, n) => (step === 'features' && n === 1 ? NOTES_REPLY : undefined) as string });
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+
+    const [first, second] = f.runs;
+    expect(second.opts.resumeSessionId).toBeUndefined();
+    expect(second.prompt).toContain('Spec: project/f-ttt002.md');
+    expect(second.prompt).toContain('- f-ttt001 Title f-ttt001 (done): project/f-ttt001.md');
+    expect(second.prompt).toContain('git diff --stat main...HEAD');
+    expect(second.prompt).toContain('src/a.ts | 3 +++');
+    expect(second.prompt).toContain('Notes from the previous feature (f-ttt001 Title f-ttt001)');
+    expect(second.prompt).toContain('the parser lives in src/parse.ts now');
+    expect(second.prompt).toContain('kept the old cache key');
+    // Every feature is asked for the notes the next one reads.
+    for (const run of [first, second]) expect(run.prompt).toContain('## Notes for the next feature');
+    // Kept under the unit's prompt folder, never in the worktree.
+    expect(f.state.files.get('track:Factory/notes-f-ttt001.md')).toContain('src/parse.ts');
+    expect(f.state.files.get('track:Factory/handoff.md')).toBe(second.prompt);
+    // The second feature's session is the unit's working session from then on.
+    expect(runState.getRunState(ALPHA, 'track:Factory')?.sessionId).toBe('sess-2');
+  });
+
+  it('never hands on notes an earlier send of the track left', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    const f = fake();
+    f.state.files.set('track:Factory/notes-f-ttt001.md', '### Notes\n- STALE from the last send');
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.runs[1].prompt).not.toContain('STALE');
+    expect(f.runs[1].prompt).not.toContain('Notes from the previous feature');
+  });
+
+  it('resumes the session of a feature that was cut short, not the one before it', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    runState.ensureRunState(ALPHA, 'track:Factory');
+    const progress = runState.getRunState(ALPHA, 'track:Factory')!.progress;
+    progress.featuresDone = ['f-ttt001'];
+    progress.current = 'features';
+    progress.notes['session-feature'] = 'f-ttt002';
+    runState.saveRunState(ALPHA, 'track:Factory', { progress, lastCommit: 'sha1' });
+    const f = fake();
+    f.state.lastSession = 'sess-f2';
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-f2');
+    expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with f-ttt002/);
+  });
+});
+
+describe('runner: summary', () => {
+  it("runs fresh on the setting's model from the diff, the specs, the checks and the builders' notes", async () => {
+    loose('f-aaa111');
+    const f = fake({ reply: (step) => (step === 'implement' ? '## Assumptions\n- reused the old parser' : undefined) as string });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const summary = f.runs.find((r) => r.opts.tag?.stage === 'summary')!;
+    expect(summary.opts.resumeSessionId).toBeUndefined();
+    expect(summary.opts.model).toBe('sonnet');
+    expect(summary.prompt).toContain('git diff main...HEAD');
+    expect(summary.prompt).toContain('- f-aaa111 Title f-aaa111: project/f-aaa111.md');
+    expect(summary.prompt).toContain('(`npm test`) last passed');
+    expect(summary.prompt).toContain('reused the old parser');
+    expect(summary.prompt).toContain('do not run the tests or checks again');
+    // The working session stays implement's: a later resume or Take over goes there.
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('sess-1');
+  });
+
+  it("uses Settings → Factory's summary model", async () => {
+    const { setFactoryConfig } = await import('../src/server/config.js');
+    setFactoryConfig('runs', { summaryModel: 'haiku' });
+    try {
+      loose('f-aaa111');
+      const f = fake();
+      await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+      expect(f.runs.find((r) => r.opts.tag?.stage === 'summary')?.opts.model).toBe('haiku');
+      // Only the summary: implement keeps the unit's tier (none here).
+      expect(f.runs.find((r) => r.opts.tag?.stage === 'implement')?.opts.model).toBeUndefined();
+    } finally {
+      setFactoryConfig('runs', { summaryModel: 'sonnet' });
+    }
+  });
+});
+
+describe('runner: cold resume', () => {
+  function interrupted() {
+    loose('f-aaa111');
+    expect(store.claimItem(ALPHA, 'f-aaa111', { owner: 'run:dead', kind: 'run' }, clock).ok).toBe(true);
+    runState.ensureRunState(ALPHA, 'f-aaa111');
+    const progress = runState.getRunState(ALPHA, 'f-aaa111')!.progress;
+    progress.outcomes.shape = 'done';
+    progress.current = 'implement';
+    runState.saveRunState(ALPHA, 'f-aaa111', { progress, lastCommit: 'sha0' });
+    store.releaseClaim(ALPHA, 'f-aaa111', { owner: 'run:dead', kind: 'run' }, clock);
+    const f = fake();
+    f.state.lastSession = 'sess-old';
+    return f;
+  }
+
+  it('starts fresh with the full prompt once the session went cold', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 56 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.tag?.stage).toBe('implement');
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(f.runs[0].prompt).toContain('Implement feature f-aaa111');
+    // Told its edits are still there, as any interrupted step is.
+    expect(f.runs[0].prompt).toMatch(/^Your previous attempt at this step was interrupted/);
+  });
+
+  it('resumes a session whose last run ended within the threshold', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 54 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-old');
+  });
+
+  it('never starts fresh for age when the threshold is 0', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 10 * 24 * 60 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal(), limits: { ...DEFAULT_FACTORY_LIMITS, coldResumeAfterMinutes: 0 } });
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-old');
+  });
+
+  it('reads the threshold on every resume, over the limits the unit was launched with', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 56 * 60_000;
+    // Launched under "never", then Settings → Factory set 55 while it ran.
+    let reads = 0;
+    f.deps.coldResumeMs = () => {
+      reads++;
+      return 55 * 60_000;
+    };
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal(), limits: { ...DEFAULT_FACTORY_LIMITS, coldResumeAfterMinutes: 0 } });
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(reads).toBeGreaterThan(0);
   });
 });
 

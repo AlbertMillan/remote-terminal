@@ -154,8 +154,13 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Every run passes `--tools` (from `builtinToolsFor()`), `--strict-mcp-config` and
   `--disable-slash-commands`. Enabling MCP for a stage: scope `--mcp-config` to one server
   or keep `ToolSearch` in `--tools`, or every MCP tool loads eagerly.
-- A step **resumes the unit's session**; a failed resume re-runs fresh, but
-  `RunAbortedError` is re-thrown so a cancel never re-runs.
+- A work step **resumes the unit's session**; a failed resume re-runs fresh, but
+  `RunAbortedError` is re-thrown so a cancel never re-runs. Fresh instead: each track
+  feature after the first (handoff, `factory/handoff.ts`), fix and review-fix (stored
+  findings + diff, `runFix()`; a step cut short resumes its own), a session idle past
+  `coldResumeAfterMinutes`, and the summary, which is no work handler, or its session
+  becomes the one the next step resumes. Handoffs and notes live under
+  `<dataDir>/prompts/<unit>/`, never the worktree (`commitAll`). → `docs/code-factory.md`
 - Prompt scoping is advisory; the post-run revert outside the allowed globs enforces it.
   Keep both.
 

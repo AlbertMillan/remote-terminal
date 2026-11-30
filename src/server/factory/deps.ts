@@ -1,9 +1,9 @@
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getConfig } from '../config.js';
-import { factoryStepTimeoutMs } from './limits.js';
+import { factoryColdResumeMs, factoryStepTimeoutMs } from './limits.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { git, gitStatusEntries } from '../utils/git.js';
@@ -89,6 +89,29 @@ export interface EngineDeps {
   /** The newest session one of these steps ran in, recorded before its spawn. */
   lastSessionOf(jobId: string, steps: string[]): string | null;
   writeSummary(projectCwd: string, unitId: string, markdown: string): string;
+  /**
+   * `git diff --stat <base>...HEAD` in the worktree, for a fresh session's handoff
+   * (handoff.ts). Optional: without it the handoff says nothing changed.
+   */
+  diffStat?(worktreePath: string, base: string): Promise<string>;
+  /**
+   * A file of the unit's own under `<dataDir>/prompts/<unit>/` (handoffs, the notes
+   * each feature leaves): never the worktree, which `commitAll` commits whole.
+   * Optional: without them no notes are kept.
+   */
+  readUnitFile?(projectCwd: string, unitId: string, name: string): string | null;
+  writeUnitFile?(projectCwd: string, unitId: string, name: string, content: string): string;
+  /**
+   * When the newest run of this session (in this unit) ended, in ms, or null when
+   * none is recorded: the cold-resume check (runner.ts). A run that never recorded
+   * its end counts from its start. Optional: without it every resume is warm.
+   */
+  lastRunEndedAt?(jobId: string, sessionId: string): number | null;
+  /**
+   * The cold-resume threshold in force, in ms (0 = never), read on every resume.
+   * Optional: without it the runner uses the limits it was launched with.
+   */
+  coldResumeMs?(): number;
   planUsage(projectCwd: string): PlanUsageSnapshot | null;
   mergeSink(): MergeSink;
   /**
@@ -111,6 +134,17 @@ export const projectHash = (projectCwd: string) => createHash('sha1').update(pat
  */
 export function unitJobId(projectCwd: string, unitId: string): string {
   return `factory:${projectHash(projectCwd)}:${unitId}`;
+}
+
+const fileSafe = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, '-');
+
+/**
+ * A unit's own folder for the files the factory hands its sessions (handoff.ts):
+ * `<dataDir>/prompts/<unit>/`, beside the started sessions' prompt folders and,
+ * like them, never inside a worktree.
+ */
+export function unitPromptDir(projectCwd: string, unitId: string): string {
+  return join(getConfig().persistence.dataDir, 'prompts', `factory-${projectHash(projectCwd)}-${fileSafe(unitId)}`);
 }
 
 export function registryProject(projectCwd: string): RegistryProject {
@@ -305,6 +339,38 @@ export function defaultEngineDeps(): EngineDeps {
       return path;
     },
 
+    async diffStat(worktreePath, base) {
+      return (await git(worktreePath, ['diff', '--stat', `${base}...HEAD`])) ?? '';
+    },
+
+    readUnitFile(projectCwd, unitId, name) {
+      const path = join(unitPromptDir(projectCwd, unitId), name);
+      try {
+        return existsSync(path) ? readFileSync(path, 'utf-8') : null;
+      } catch {
+        return null;
+      }
+    },
+
+    writeUnitFile(projectCwd, unitId, name, content) {
+      const dir = unitPromptDir(projectCwd, unitId);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, name);
+      writeFileSync(path, content, 'utf-8');
+      return path;
+    },
+
+    lastRunEndedAt(jobId, sessionId) {
+      const row = getDatabase()
+        .prepare(
+          `SELECT COALESCE(ended_at, started_at) AS at FROM agent_runs WHERE job_id = ? AND session_id = ?
+            ORDER BY id DESC LIMIT 1`
+        )
+        .get(jobId, sessionId) as { at: string | null } | undefined;
+      const ms = row?.at ? Date.parse(row.at) : NaN;
+      return Number.isFinite(ms) ? ms : null;
+    },
+
     planUsage(projectCwd) {
       return getSnapshot(projectAccount(projectCwd));
     },
@@ -318,6 +384,7 @@ export function defaultEngineDeps(): EngineDeps {
     },
 
     stepTimeoutMs: () => factoryStepTimeoutMs(),
+    coldResumeMs: () => factoryColdResumeMs(),
     now: () => Date.now(),
   };
 }
