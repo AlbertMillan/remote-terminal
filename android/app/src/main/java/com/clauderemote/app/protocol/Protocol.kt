@@ -92,57 +92,6 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
-    /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
-    val filed: FactoryFiled? = null,
-
-    // --- Factory seats (project/factory-seats.md) ---
-    /** working, queued, between or yourCall; null once done. */
-    val runState: String? = null,
-    /** 1-based place in line for a seat; null when not queued. */
-    val queuePos: Int? = null,
-    // --- end Factory seats ---
-)
-
-// ---- Review follow-ups (project/review-follow-ups.md) ----
-
-/** A filed triage item: `source` intake, discovered or review; `severity` critical, important or nice. */
-@Serializable
-data class FactoryFiled(
-    val source: String,
-    val severity: String? = null,
-    val file: String? = null,
-    val line: Int? = null,
-    /** Its own report first, then those of the duplicates merged into it. */
-    val reporters: List<FactoryReporter> = emptyList(),
-    val dupGroup: String? = null,
-    /** The other triage items of its duplicate group: shown as ×(n + 1). */
-    val duplicates: List<String> = emptyList(),
-)
-
-/** A triage item kept in the backlog; sent on with POST /api/factory/backlog/:featureId. */
-@Serializable
-data class FactoryBacklogItem(
-    val projectCwd: String,
-    val projectName: String,
-    val featureId: String,
-    val title: String,
-    val trackName: String,
-    val backloggedAt: String,
-    val filed: FactoryFiled,
-)
-
-/** One report of a filed item; every id may be null. */
-@Serializable
-data class FactoryReporter(
-    val featureId: String,
-    val source: String,
-    val fromFeatures: List<String> = emptyList(),
-    val unitId: String? = null,
-    val stage: String? = null,
-    val runId: String? = null,
-    val sessionId: String? = null,
-    val sessionName: String? = null,
-    val at: String = "",
 )
 
 /** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
@@ -353,39 +302,7 @@ data class FactorySummaryPayload(
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
     val since: String,
-    /** Review follow-ups: triage items kept in the backlog, oldest first. */
-    val backlog: List<FactoryBacklogItem> = emptyList(),
-
-    // --- Factory seats (project/factory-seats.md) ---
-    val seats: FactorySeats? = null,
-    val limits: List<FactoryLimitInfo> = emptyList(),
-    // --- end Factory seats ---
 )
-
-// --- Factory seats (project/factory-seats.md) ---
-
-/** Settings → Factory → Seats in use; `waiting` and `holders` are unit keys. */
-@Serializable
-data class FactorySeats(
-    val used: Int,
-    val total: Int,
-    val waiting: List<String> = emptyList(),
-    val holders: List<String> = emptyList(),
-)
-
-/** One limit that can hold factory work back; `waiters` are unit keys. */
-@Serializable
-data class FactoryLimitInfo(
-    val key: String,
-    val label: String,
-    val value: Long,
-    val used: Long? = null,
-    val settingPath: String,
-    val limiting: Boolean,
-    val waiters: List<String> = emptyList(),
-)
-
-// --- end Factory seats ---
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)

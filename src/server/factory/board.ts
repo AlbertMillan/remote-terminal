@@ -12,7 +12,6 @@ import type {
   FactoryCounts,
   FactoryDispatchState,
   FactoryFeatureProgress,
-  FactoryFiled,
   FactoryMergeSummary,
   FactoryQuestion,
   FactoryReport,
@@ -32,12 +31,8 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { backlogList, filedInfo } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
-import type { SeatState } from '../agent/claude-run.js';
-import type { PlanUsageSnapshot } from '../usage/plan-limits.js';
-import { limitInfos, runStateOf, seatBoard, type SeatBoard } from './board-seats.js';
 
 const logger = createLogger('factory-board');
 
@@ -71,10 +66,6 @@ export interface BoardOptions {
   since?: string;
   dispatch?: DispatchStatus | null;
   limits?: FactoryLimits;
-  /** Seats in use and waited for (claude-run.ts seatState()); fixed in tests. */
-  seats?: SeatState;
-  /** Plan usage by project, for the caps' `used`; the usage store by default. */
-  planUsage?: (projectCwd: string) => PlanUsageSnapshot | null;
 }
 
 export function startOfToday(now: number): string {
@@ -310,18 +301,32 @@ function unitStatus(items: FactoryItem[]): FactoryUnitStatus {
   return 'open';
 }
 
+interface Seats {
+  total: number;
+  perProject: Map<string, number>;
+}
+
+/** Seats held now, by distinct run claim owner (a track's items share one). */
+function seatsHeld(items: FactoryItem[]): Seats {
+  const owners = new Map<string, string>();
+  for (const i of items) {
+    if (i.status === 'in_progress' && i.claimKind === 'run' && i.claimOwner) owners.set(i.claimOwner, pathKey(i.projectCwd));
+  }
+  const perProject = new Map<string, number>();
+  for (const pk of owners.values()) perProject.set(pk, (perProject.get(pk) ?? 0) + 1);
+  return { total: owners.size, perProject };
+}
+
 interface BuildContext {
   now: number;
   since: string;
   limits: FactoryLimits;
-  seats: SeatBoard;
+  seats: Seats;
   dispatch: DispatchStatus | null;
   nameOf: (cwd: string) => string;
   /** Per project: feature ids of open items still blocking, by the waiting feature. */
   blockers: Map<string, Map<string, string[]>>;
   merges: Map<string, MergeRecord[]>;
-  /** Per project: triage items' filed info (filed-info.ts), by feature id. */
-  filed: Map<string, Map<string, FactoryFiled>>;
 }
 
 function blockersOf(projectCwd: string, open: Set<string>): Map<string, string[]> {
@@ -419,8 +424,9 @@ function stallOf(
   if (isTrackReviewWorkflow(lead.workflow) && lanesLeft(group.projectCwd, lead.trackName).length > 0) return null;
   const since = Math.max(...group.items.map((i) => Date.parse(i.updatedAt)));
   if (now - since < READY_STALL_MS) return null;
-  const { used, waiting, total } = ctx.seats.seats;
-  if (used + waiting.length >= total) return null;
+  const pk = pathKey(group.projectCwd);
+  const free = ctx.seats.total < ctx.limits.seats && (ctx.seats.perProject.get(pk) ?? 0) < ctx.limits.seatsPerProject;
+  if (!free) return null;
   return `ready and unclaimed for ${minutes(now - since)} with a seat free`;
 }
 
@@ -499,11 +505,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     claim: claimOf(items),
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
-    filed: triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
-    runState: null,
-    queuePos: null,
   };
-  Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
     verdict: progress?.notes.review ?? null,
@@ -540,12 +542,12 @@ export function countUnits(units: FactoryUnitSummary[]): FactoryCounts {
   return counts;
 }
 
-function dispatchState(dispatch: DispatchStatus | null, seats: SeatBoard): FactoryDispatchState {
+function dispatchState(dispatch: DispatchStatus | null, limits: FactoryLimits): FactoryDispatchState {
   return {
     started: dispatch !== null,
     paused: dispatch?.paused ?? null,
     capped: { ...(dispatch?.capped ?? {}) },
-    seats: seats.seats.total,
+    seats: limits.seats,
     running: dispatch?.running ?? 0,
   };
 }
@@ -560,8 +562,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   const live = listItems({ ...filter, status: ['open', 'in_progress', 'parked', 'triage'] });
   const doneToday = doneSince(since, opts.projectCwd);
   const items = [...live, ...doneToday];
-  // pauseWhenParked counts parked units across every project, as the dispatcher does.
-  const allParked = opts.projectCwd !== undefined ? listItems({ status: ['parked'] }) : live.filter((i) => i.status === 'parked');
+  const allLive = opts.projectCwd !== undefined ? listItems({ status: ['in_progress'] }) : live;
 
   const nameOf = nameResolver();
   const projects = new Map<string, string>();
@@ -572,10 +573,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
 
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
-  const filed = new Map<string, Map<string, FactoryFiled>>();
   for (const [pk, cwd] of projects) {
-    const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
-    if (waiting.length > 0) filed.set(pk, filedInfo(cwd, waiting));
     const open = new Set(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => i.featureId));
     blockers.set(pk, blockersOf(cwd, open));
     merges.set(pk, listMerges(cwd));
@@ -585,12 +583,11 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     now,
     since,
     limits,
-    seats: opts.seats ? seatBoard(opts.seats) : seatBoard(),
+    seats: seatsHeld(allLive),
     dispatch: opts.dispatch ?? null,
     nameOf,
     blockers,
     merges,
-    filed,
   };
 
   const built = groupUnits(items).map((g) => buildUnit(g, ctx));
@@ -615,29 +612,9 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     units,
     merges: mergeList,
     counts: countUnits(units),
-    dispatch: dispatchState(ctx.dispatch, ctx.seats),
+    dispatch: dispatchState(ctx.dispatch, limits),
     tokensToday,
     since,
-    backlog: backlogList(
-      opts.projectCwd,
-      nameOf,
-      // No ids "wanted": a backlogged item whose line was deleted would make every
-      // build re-read PROJECT.md (TITLES_MISS_MS). Its title is cached from its triage card.
-      (cwd) => planTitles(cwd, [], now),
-      (cwd, id) => getItem(cwd, id)?.trackName ?? ''
-    ),
-    seats: ctx.seats.seats,
-    limits: limitInfos(
-      {
-        board: ctx.seats,
-        limits,
-        dispatch: ctx.dispatch,
-        parkedUnits: groupUnits(allParked).length,
-        projects: [...new Set(live.map((i) => i.projectCwd))],
-        planUsage: opts.planUsage,
-      },
-      now
-    ),
   };
 }
 
