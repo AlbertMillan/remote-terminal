@@ -220,5 +220,5 @@ status: active
 - [x] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
 - [x] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
 ## Track: Factory board v2 follow-ups
-- [ ] `f-4g7aor` Show build reports in the board v2 unit drawer with a blocking marker on cards
-- [ ] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
+- [x] `f-4g7aor` Show build reports in the board v2 unit drawer with a blocking marker on cards
+- [x] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs

@@ -94,6 +94,8 @@ data class FactoryUnitSummary(
     val split: FactoryTrackSplit? = null,
     /** Its workflow's step ids in order (server templates.ts); empty for an unknown workflow. */
     val workflowSteps: List<String> = emptyList(),
+    /** The model its current step runs on when not modelTier (summary, review); null otherwise: show modelTier. */
+    val runModel: String? = null,
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
 

@@ -337,3 +337,21 @@ export function blockingReports(projectCwd: string, unitId: string, featureIds: 
   for (const r of listBuildReports(projectCwd, unitId, since)) if (r.featureId && featureIds.includes(r.featureId)) latest.set(r.featureId, r);
   return [...latest.values()].filter((r) => r.blocking);
 }
+
+/** `progress.notes` key: the blocking reports (ids, comma-joined) the merge last parked on (steps.ts `reportGate()`). */
+export const REPORT_GATE_NOTE = 'report-gate';
+/** How `reportGate()`'s park reason starts; the board tells that park from any other at merge by it. */
+export const REPORT_GATE_REASON = 'build report leaves work open';
+
+/**
+ * The report ids a unit's merge is parked on, or [] when it is not parked by the
+ * report gate. The note alone is not enough: it stays after a release (so the same
+ * reports pass), while the park reason is cleared.
+ */
+export function reportGateIds(parkReason: string | null | undefined, notes: Record<string, string> | undefined): number[] {
+  if (!parkReason?.startsWith(REPORT_GATE_REASON)) return [];
+  return (notes?.[REPORT_GATE_NOTE] ?? '')
+    .split(',')
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0);
+}

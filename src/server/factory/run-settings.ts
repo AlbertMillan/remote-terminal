@@ -54,6 +54,22 @@ export const isSummaryModel = (v: unknown): v is SummaryModel => (SUMMARY_MODELS
 export const isContextCap = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && (v === 0 || (v >= CONTEXT_CAP_RANGE.min && v <= CONTEXT_CAP_RANGE.max));
 
+/** The reviewer agent's model (review-step.ts), whatever the unit's tier. Here so the board can name it without importing the step. */
+export const REVIEWER_MODEL = 'opus';
+
+/**
+ * The model a unit's run at `step` is made on when it is not the unit's own tier:
+ * the summary on Settings → Factory's summary model (steps.ts), the reviewer on
+ * REVIEWER_MODEL. Null for every other step: those run on the tier. The board's
+ * model chip reads it (`FactoryUnitSummary.runModel`), so keep it in step with the
+ * `model:` each of those steps passes to `ctx.agent()`.
+ */
+export function stepModel(step: string | null, settings: FactoryRunSettings = factoryRunSettings()): string | null {
+  if (step === 'summary') return settings.summaryModel;
+  if (step === 'review') return REVIEWER_MODEL;
+  return null;
+}
+
 /** The run settings in force (config `factory.runs`), bad values replaced by their defaults. */
 export function factoryRunSettings(raw: unknown = getConfig().factory?.runs): FactoryRunSettings {
   const r = isObject(raw) ? raw : {};

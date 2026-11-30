@@ -71,7 +71,7 @@ fun FactoryUnitScreen(app: App, key: String, onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Chip(JobsFeed.unitLabel(unit), unitColor(unit))
                 Text(if (unit.isTrack) "track" else unit.unitId, style = MaterialTheme.typography.labelSmall, color = Palette.muted)
-                unit.modelTier?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
+                (unit.runModel ?: unit.modelTier)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.muted) }
             }
             unit.stalled?.let { Text("Stalled: $it", color = Palette.warn) }
             unit.reason?.let { Text(it) }

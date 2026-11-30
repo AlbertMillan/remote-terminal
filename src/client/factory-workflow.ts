@@ -104,6 +104,15 @@ export function modelLabel(tier: string | null): string | null {
   return tier.charAt(0).toUpperCase() + tier.slice(1);
 }
 
+/**
+ * The model the unit's current step runs on: `runModel` where that step has its own
+ * (the summary's Settings model, the reviewer's), else the unit's tier.
+ * `?? null`: a server from before `runModel` sends none.
+ */
+export function unitModel(u: Pick<FactoryUnitSummary, 'runModel' | 'modelTier'>): string | null {
+  return u.runModel ?? u.modelTier ?? null;
+}
+
 /** `next`: the current step while no agent runs it yet (queued for a seat, ready, merging). */
 export type StepState = 'done' | 'now' | 'next' | 'you' | 'verify' | 'todo' | 'skipped' | 'back';
 
