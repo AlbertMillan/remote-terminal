@@ -200,3 +200,7 @@ status: active
 - [x] `f-0eoa5c` P1 Fix and review-fix fresh from findings and diff → project/factory-fresh-handoffs.md
 - [x] `f-eougcx` P2 Start fresh instead of a cold resume — `coldResumeAfterMinutes` (default 55) in Settings → Factory project/factory-fresh-handoffs.md
 - [x] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md
+
+## Track: Factory seats
+- [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
+- [x] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
