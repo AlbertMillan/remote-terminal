@@ -193,3 +193,8 @@ status: active
 - [ ] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
 - [ ] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
 - [ ] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
+
+## Track: Factory run telemetry
+- [x] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
+- [x] `f-9mx9mi` P1 Run metrics — per run tokens, cost, start and peak context, fresh/resumed/cold, queued minutes; unit totals; on the board payload → project/factory-run-telemetry.md
+- [x] `f-48nozm` P1 Check results as data — self-review and review verdicts with severity and title stored per run, run and sent-back counts per step, loop check on repeated findings → project/factory-run-telemetry.md
