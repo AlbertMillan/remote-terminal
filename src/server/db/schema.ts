@@ -605,6 +605,15 @@ function runMigrations(database: Database.Database): void {
       name: '030_factory_item_lane',
       sql: `ALTER TABLE factory_items ADD COLUMN lane INTEGER;`,
     },
+    // --- Factory run telemetry (project/factory-run-telemetry.md) ---------------
+    {
+      // The feature a factory run works on (a track's per-feature build, every
+      // run of a loose item); NULL for a run over the whole unit (a track's fix,
+      // summary or review) and for every other kind of run.
+      name: '031_telemetry_run_feature',
+      sql: `ALTER TABLE agent_runs ADD COLUMN feature_id TEXT;`,
+    },
+    // --- end factory run telemetry ---------------------------------------------
   ];
 
   const appliedMigrations = database

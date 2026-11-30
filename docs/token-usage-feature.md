@@ -133,6 +133,11 @@ the message — for the plan-usage chip and the account usage page (`docs/plan-u
 minutes, 2× for 1 hour — Claude Code writes mostly 1-hour cache, so collapsing the two would
 under-price nearly everything. Cache reads: 0.1× input unless the model publishes a rate
 (Fable 5.1 $0.25, Opus 5.5 $0.20). `speed: "fast"` applies the model's premium.
+A model may price long prompts apart (Haiku 5.5: $0.10/$0.50 up to 100K prompt tokens,
+$0.50/$2.50 beyond). The tier is per request, so every priced query groups messages by
+`LONG_PROMPT_SQL` (input + cache read + cache writes > `LONG_PROMPT_TOKENS`) before
+summing; a factory run's calls are mostly past 100K, so a flat rate would under-price
+them about 5×. Before Haiku 5.5 was listed its runs read as unknown and showed $0.
 
 Rows store tokens only; cost is computed on read, so correcting a rate re-prices history.
 An unknown model's tokens are shown with `unpriced` set, never priced as $0. Verified: the

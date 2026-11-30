@@ -163,7 +163,9 @@ describe('runner: one loose item', () => {
     expect(review.opts.resumeSessionId).toBeUndefined();
     expect(review.globs).toEqual([]);
     expect(summary.opts.resumeSessionId).toBe('sess-1');
-    expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement' });
+    expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement', featureId: 'f-aaa111' });
+    // Every run of a loose item works on its one feature.
+    expect(f.runs.map((r) => r.opts.tag?.featureId)).toEqual(['f-aaa111', 'f-aaa111', 'f-aaa111']);
     expect(impl.opts.laneKey).toBe(ALPHA);
 
     releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
@@ -268,6 +270,9 @@ describe('runner: a track as one agent', () => {
     expect(f.runs[1].opts.resumeSessionId).toBe('sess-1');
     expect(f.runs[2].opts.resumeSessionId).toBe('sess-1');
     expect(f.runs[1].prompt).toMatch(/^f-ttt002 is next/);
+    // Each features run records the feature it builds; a run over the whole track records none.
+    expect(f.runs.slice(0, 3).map((r) => r.opts.tag?.featureId)).toEqual(['f-ttt001', 'f-ttt002', 'f-ttt003']);
+    expect(f.runs.slice(3).every((r) => r.opts.tag?.featureId === undefined)).toBe(true);
     expect(f.ticks).toEqual(['f-ttt001', 'f-ttt002', 'f-ttt003']);
     expect(f.commits.slice(0, 3)).toEqual([
       'Title f-ttt001\n\nFeature: f-ttt001',

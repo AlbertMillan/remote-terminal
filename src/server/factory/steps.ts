@@ -23,6 +23,30 @@ export interface AgentRequest {
   resumePrompt?: string;
   /** `read` can run commands but every edit it makes is reverted. */
   access: 'write' | 'read';
+  /**
+   * The feature this call works on, recorded on its run (agent_runs.feature_id).
+   * Left out, the runner uses `unitFeatureOf()`: a loose item's one feature, or
+   * the feature of a per-feature review round.
+   */
+  featureId?: string;
+}
+
+/** `progress.notes` key: the feature a per-feature review round builds and reviews (review-step.ts). */
+export const REVIEW_FEATURE_NOTE = 'review-feature';
+
+/**
+ * The feature a run of this unit works on when its step does not name one: a
+ * loose item's only feature, or the feature a per-feature review round is on.
+ * Null for a run over a whole track (its fix, summary or review).
+ */
+export function unitFeatureOf(unit: UnitRef, progress: Progress): string | null {
+  if (!unit.isTrack) return unit.featureIds[0] ?? null;
+  return progress.notes[REVIEW_FEATURE_NOTE] ?? null;
+}
+
+/** `{ featureId }` for a run tag, or nothing when the run works on no single feature. */
+export function optionalFeature(featureId: string | null | undefined): { featureId?: string } {
+  return featureId ? { featureId } : {};
 }
 
 export interface StepContext {
@@ -102,7 +126,7 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write' });
+  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write', featureId: f.id });
   await ctx.commit(f.title, f.id);
   return { outcome: DONE };
 });
@@ -159,6 +183,7 @@ Do only the feature named below now; the next ones come after it is committed.
     resumePrompt: first ? undefined : `${f.id} is next.\n\n${implementPrompt(f)}`,
     work: true,
     access: 'write',
+    featureId: f.id,
   });
 }
 

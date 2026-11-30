@@ -6,7 +6,15 @@ import { createLogger } from '../utils/logger.js';
 import { loadReviewCriteria } from './review-criteria.js';
 import { unitJobId, type UnitFeature } from './deps.js';
 import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
-import { registerStepHandler, stepHandler, type StepContext, type StepResult } from './steps.js';
+import {
+  registerStepHandler,
+  optionalFeature,
+  REVIEW_FEATURE_NOTE,
+  stepHandler,
+  unitFeatureOf,
+  type StepContext,
+  type StepResult,
+} from './steps.js';
 import { getItem } from './store.js';
 import { mockupReference } from './mockup-files.js';
 import { DONE, FIX_LOOP_MAX } from './templates.js';
@@ -316,7 +324,7 @@ export function unitGranularity(ctx: StepContext, settings: FactoryReviewSetting
 /** Where a per-feature review's diff starts: HEAD before the feature under review was built. */
 const REVIEW_BASE = 'review-base';
 /** The feature a per-feature round builds and reviews, until `next-feature` moves on. */
-const REVIEW_FEATURE = 'review-feature';
+const REVIEW_FEATURE = REVIEW_FEATURE_NOTE;
 /** The reviewer's last verdict, for `review-fix` and the user. */
 const REVIEW_NOTE = 'review';
 
@@ -399,7 +407,13 @@ async function review(ctx: StepContext): Promise<StepResult> {
     signal: ctx.signal,
     failOnDenial: false,
     laneKey: ctx.unit.projectCwd,
-    tag: { projectCwd: ctx.unit.projectCwd, kind: 'factory', jobId: unitJobId(ctx.unit.projectCwd, ctx.unit.unitId), stage: ctx.step.id },
+    tag: {
+      projectCwd: ctx.unit.projectCwd,
+      kind: 'factory',
+      jobId: unitJobId(ctx.unit.projectCwd, ctx.unit.unitId),
+      stage: ctx.step.id,
+      ...optionalFeature(unitFeatureOf(ctx.unit, ctx.progress)),
+    },
     model: REVIEWER_MODEL,
     effort: REVIEWER_EFFORT,
   });

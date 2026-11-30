@@ -6,7 +6,7 @@ import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { ensureRunState, saveRunState } from './run-state.js';
-import { stepHandler, type AgentRequest, type StepContext } from './steps.js';
+import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import './review-step.js';
@@ -180,7 +180,13 @@ export async function runUnit(
         signal: ac.signal,
         failOnDenial: false,
         laneKey: cwd,
-        tag: { projectCwd: cwd, kind: 'factory' as const, jobId, stage: stepId },
+        tag: {
+          projectCwd: cwd,
+          kind: 'factory' as const,
+          jobId,
+          stage: stepId,
+          ...optionalFeature(req.featureId ?? unitFeatureOf(ref, progress)),
+        },
         ...(tier ? { model: tier } : {}),
       };
       // `read` access reverts every edit; `write` may change the whole worktree.
