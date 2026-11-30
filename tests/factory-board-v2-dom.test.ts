@@ -1,0 +1,320 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { FactoryBoardView, renderMarkdown } from '../src/client/factory-board.js';
+import { fixRounds, renderRuns } from '../src/client/factory-metrics.js';
+import type { FactoryBoard, FactoryBoardUnit, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
+
+/**
+ * Board v2 (project/factory-board-v2.md): the header's seat meter, the cards, and
+ * the drawer's tabs drawn from GET /api/factory/metrics. fetch is a fake.
+ */
+
+const DOM = `
+  <main id="main-content">
+    <div id="factory-board-view" class="hidden">
+      <span id="factory-board-status"></span>
+      <button data-fb="settings">Settings</button>
+      <div id="factory-board-body"></div>
+      <div id="factory-drawer-backdrop" class="hidden" data-fb="close"></div>
+      <aside id="factory-drawer" class="hidden"></aside>
+    </div>
+  </main>`;
+
+const CWD = 'C:\\p\\alpha';
+
+function unit(key: string, over: Partial<FactoryBoardUnit> = {}): FactoryBoardUnit {
+  return {
+    key,
+    projectCwd: CWD,
+    projectName: 'alpha',
+    unitId: key,
+    isTrack: false,
+    trackName: 'Inbox',
+    title: `Unit ${key}`,
+    featureIds: [key],
+    column: 'running',
+    status: 'in_progress',
+    step: 'fix',
+    needsYou: false,
+    reviewer: null,
+    escalated: false,
+    triage: false,
+    reason: null,
+    features: [],
+    waitsFor: [],
+    mergeId: null,
+    mergeStatus: null,
+    tokens: 1200,
+    modelTier: 'opus',
+    stalled: null,
+    heartbeatAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    claim: null,
+    lane: null,
+    split: null,
+    workflowSteps: over.isTrack
+      ? ['features', 'verify', 'self-review', 'fix', 'summary', 'review', 'review-fix', 'next-feature', 'merge']
+      : ['shape', 'mockup', 'implement', 'verify', 'self-review', 'fix', 'summary', 'review', 'review-fix', 'merge'],
+    ...over,
+    detail: {
+      parkReason: null,
+      verdict: null,
+      questions: [],
+      hasSummary: false,
+      worktreePath: 'C:\\wt\\x',
+      branch: 'factory/x',
+      baseBranch: 'main',
+      lastCommit: 'abcdef1234567',
+      links: [],
+      ...over.detail,
+    },
+  };
+}
+
+const BOARD: FactoryBoard = {
+  units: [
+    unit('f-work'),
+    unit('track:Search', { isTrack: true, title: 'Search', trackName: 'Search', featureIds: ['f-s1', 'f-s2'], step: 'features', modelTier: 'sonnet',
+      features: [{ id: 'f-s1', title: 'Index', state: 'done' }, { id: 'f-s2', title: 'API', state: 'now' }] }),
+    unit('f-esc', {
+      column: 'review', status: 'parked', step: 'review', needsYou: true, reviewer: 'you', escalated: true,
+      reason: 'review: escalated: touches auth/access-gate.ts',
+      detail: { parkReason: 'review: escalated: touches auth/access-gate.ts', hasSummary: true } as FactoryBoardUnit['detail'],
+    }),
+  ],
+  merges: [],
+  counts: { running: 2, reviewing: 0, needsYou: 1, merging: 0, done: 0 },
+  dispatch: { started: true, paused: null, capped: { [CWD]: 'five-hour window at 86%' }, seats: 3, running: 2 },
+  tokensToday: 10_210_000,
+  tokensTodayByModel: [{ model: 'claude-opus-5-5', tokens: 10_200_000 }, { model: 'claude-haiku-5-5', tokens: 10_000 }],
+  since: new Date().toISOString(),
+};
+
+const at = (min: number) => new Date(Date.UTC(2026, 10, 29, 12, min)).toISOString();
+
+function run(runId: number, step: string, startMin: number, durMin: number, over: Partial<FactoryRunMetrics> = {}): FactoryRunMetrics {
+  return {
+    runId,
+    step,
+    featureId: null,
+    model: 'claude-opus-5-5',
+    startedAt: at(startMin),
+    endedAt: at(startMin + durMin),
+    durationMs: durMin * 60_000,
+    running: false,
+    calls: 10,
+    tokens: { input: 1000, output: 2000, cacheRead: 900_000, cacheWrite: 50_000 },
+    costUsd: 1.5,
+    unpriced: false,
+    startContext: 40_000,
+    peakContext: 120_000,
+    sessionMode: 'resumed',
+    queuedMinutes: 0,
+    ...over,
+  };
+}
+
+const METRICS: FactoryUnitMetrics = {
+  unitId: 'f-work',
+  runs: [
+    run(1, 'implement', 0, 14, { featureId: 'f-work' }),
+    run(2, 'self-review', 15, 2),
+    // 55 minutes waiting for a seat before the fix.
+    run(3, 'fix', 72, 12, { costUsd: 7.92, peakContext: 340_000 }),
+    run(4, 'self-review', 85, 2),
+  ],
+  totals: { runs: 4, costUsd: 12.42, costInResumedSessionUsd: 9, coldCostUsd: 0, peakContext: 340_000, unpriced: false },
+  checks: [
+    { id: 11, step: 'self-review', featureId: 'f-work', runId: 2, verdict: 'changes', round: 0, stuck: false, createdAt: at(17),
+      findings: [{ severity: 'important', title: 'Races the dying process', file: 'src/a.ts', line: 12, detail: 'Await the run first.' }] },
+    { id: 12, step: 'self-review', featureId: 'f-work', runId: 4, verdict: 'pass', round: 1, stuck: false, createdAt: at(87), findings: [] },
+  ],
+  steps: [
+    { step: 'implement', runCount: 1, sentBackCount: 0 },
+    { step: 'self-review', runCount: 2, sentBackCount: 1 },
+    { step: 'fix', runCount: 1, sentBackCount: 0 },
+  ],
+};
+
+const REVIEW_METRICS: FactoryUnitMetrics = {
+  ...METRICS,
+  unitId: 'f-esc',
+  checks: [
+    { id: 21, step: 'review', featureId: 'f-esc', runId: null, verdict: 'approve', round: 0, stuck: false, createdAt: at(90),
+      findings: [
+        { severity: 'nice', title: 'Rename a helper', file: null, line: null, detail: '' },
+        { severity: 'critical', title: 'Admits the LAN', file: 'src/auth.ts', line: 3, detail: 'The gate is skipped.' },
+      ] },
+  ],
+};
+
+let calls: string[];
+let host: { takeMainArea: ReturnType<typeof vi.fn>; returnToMain: ReturnType<typeof vi.fn>; syncOverlay: ReturnType<typeof vi.fn>; openSettings: ReturnType<typeof vi.fn> };
+let view: FactoryBoardView;
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const drawer = () => document.getElementById('factory-drawer')!;
+async function click(selector: string, within: ParentNode = document) {
+  const el = within.querySelector<HTMLElement>(selector);
+  if (!el) throw new Error(`no ${selector}`);
+  el.click();
+  await flush();
+  await flush();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = DOM;
+  calls = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      calls.push(url);
+      const path = url.split('?')[0];
+      const body =
+        path === '/api/factory/board' ? BOARD
+        : path === '/api/factory/metrics' ? (url.includes('unit=f-esc') ? REVIEW_METRICS : METRICS)
+        : path === '/api/factory/summary' ? { markdown: '# Summary\n- Adds `auth.allowedTags`, **on by default**' }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { status: 200 });
+    })
+  );
+  host = { takeMainArea: vi.fn(), returnToMain: vi.fn(), syncOverlay: vi.fn(), openSettings: vi.fn() };
+  view = new FactoryBoardView(host);
+  view.attach();
+});
+
+describe('the header', () => {
+  it('shows a dot per seat, the other limits in its tooltip, and opens Settings', async () => {
+    await view.show();
+    await flush();
+    const meter = document.querySelector<HTMLElement>('#factory-board-status .fb-seats')!;
+    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'used', 'free']);
+    expect(meter.textContent).toContain('Seats 2/3');
+    expect(meter.title).toContain('Capped by plan usage: five-hour window at 86%');
+    expect([...document.querySelectorAll('#factory-board-status .fb-tok')].map((c) => [c.className, c.textContent])).toEqual([
+      ['fb-chip fb-tok opus', 'Opus 5.5 · 10M'],
+      ['fb-chip fb-tok haiku', 'Haiku 5.5 · 10k'],
+    ]);
+    await click('#factory-board-status .fb-seats');
+    await click('[data-fb="settings"]');
+    expect(host.openSettings).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('cards', () => {
+  it('carry a status dot, a short status, a step bar, the model and a copy icon with no id text', async () => {
+    await view.show();
+    await flush();
+    const card = document.querySelector<HTMLElement>('[data-unit-key="f-work"]')!;
+    expect(card.querySelector('.fb-dot')!.className).toBe('fb-dot working');
+    expect(card.querySelector('.fb-st-text')!.textContent).toBe('Working · fix');
+    expect(card.querySelectorAll('.fb-steps i').length).toBe(10);
+    expect(card.querySelector('.fb-steps i.now')!.getAttribute('title')).toBe('fix');
+    expect(card.querySelector('.fb-model')!.textContent).toBe('Opus');
+    const copy = card.querySelector<HTMLElement>('.fb-copy')!;
+    expect(copy.dataset.copy).toBe('f-work');
+    expect(copy.textContent!.trim()).toBe('');
+    const track = document.querySelector<HTMLElement>('[data-unit-key="track:Search"] .fb-copy')!;
+    expect(track.dataset.copy).toBe('track:Search f-s1 f-s2');
+    // Escalation reads as its reason, with no "Your call" prefix.
+    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('Touches auth/access-gate.ts');
+  });
+
+  it('copies without opening the drawer', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await view.show();
+    await flush();
+    await click('[data-unit-key="f-work"] .fb-copy');
+    expect(writeText).toHaveBeenCalledWith('f-work');
+    expect(drawer().classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('.fb-notice')!.textContent).toBe('Copied f-work');
+  });
+});
+
+describe('the drawer', () => {
+  it('fetches the metrics when it opens, not on a board push', async () => {
+    await view.show();
+    await flush();
+    await click('[data-unit-key="f-work"] .fb-hit');
+    await flush();
+    const metricsCalls = () => calls.filter((c) => c.startsWith('/api/factory/metrics')).length;
+    expect(metricsCalls()).toBe(1);
+    view.onSummary();
+    await flush();
+    await flush();
+    expect(metricsCalls()).toBe(1);
+    expect(document.getElementById('factory-drawer-backdrop')!.classList.contains('hidden')).toBe(false);
+  });
+
+  it('Overview: a stepper with run counts and sent-back marks, then fix rounds newest first', async () => {
+    await view.show('f-work');
+    await flush();
+    await flush();
+    const steps = [...drawer().querySelectorAll('.fb-stepper li')].map((li) => `${li.className}:${li.querySelector('.fb-sd')!.textContent}`);
+    expect(steps).toEqual([
+      'done:✓', 'skipped:–', 'done:✓', 'done:✓', 'back:2', 'now:1', 'todo:·', 'todo:·', 'todo:·', 'todo:·',
+    ]);
+    expect(drawer().querySelector('.fb-stepper .back small')!.textContent).toBe('sent back ×1');
+    const rounds = [...drawer().querySelectorAll('.fb-round')];
+    expect(rounds.map((r) => r.querySelector('.fb-verd')!.textContent)).toEqual(['pass', 'changes']);
+    // The round that sent it back starts open, with what followed.
+    expect(rounds[1].classList.contains('open')).toBe(true);
+    expect(rounds[1].textContent).toContain('→ fix 12m · $7.92');
+    expect(rounds[1].querySelector('.fb-finding')!.textContent).toContain('src/a.ts:12');
+    await click('.fb-round.back .fb-round-head', drawer());
+    expect(drawer().querySelector('.fb-round.back')!.classList.contains('open')).toBe(false);
+  });
+
+  it('Runs: totals, a row per run with the waits between, and no session mode', async () => {
+    await view.show('f-work');
+    await flush();
+    await click('[data-fb="tab"][data-tab="runs"]', drawer());
+    const text = drawer().querySelector('.fb-tabbody')!.textContent!;
+    expect(text).toContain('$12.42');
+    expect(text).toContain('Agent time');
+    expect([...drawer().querySelectorAll('.fb-gap')].map((g) => g.textContent)).toEqual(['55m waiting']);
+    expect(drawer().querySelectorAll('.fb-ctx i.grow.over').length).toBe(1);
+    expect(text).not.toMatch(/resumed|fresh|cold/);
+    expect(text).toContain('implement');
+  });
+
+  it('Decision: opens first on an escalated review, findings by severity, the summary with inline markdown', async () => {
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-tab.on')!.textContent).toBe('Decision');
+    expect([...drawer().querySelectorAll('.fb-findings .fb-sev')].map((s) => s.textContent)).toEqual(['Critical', 'Nice']);
+    expect(drawer().textContent).toContain('1 critical · 0 important · 1 nice');
+    expect(drawer().querySelector('.fb-md li code')!.textContent).toBe('auth.allowedTags');
+    expect(drawer().querySelector('.fb-md li b')!.textContent).toBe('on by default');
+    expect(drawer().querySelector('[data-fb="approve"]')).not.toBeNull();
+  });
+});
+
+describe('runs of a track', () => {
+  it('name the feature a features run worked on in place of the step', () => {
+    const html = renderRuns(
+      { ...METRICS, runs: [run(1, 'features', 0, 14, { featureId: 'f-s1' })] },
+      undefined
+    ).value;
+    expect(html).toContain('<span class="fb-mono">f-s1</span>');
+  });
+});
+
+describe('helpers', () => {
+  it('renders inline code and bold, escaped, and leaves an unclosed marker as typed', () => {
+    expect(renderMarkdown('Use `a<b>` and **bold** and __also__ then **open').value).toBe(
+      '<p>Use <code>a&lt;b&gt;</code> and <b>bold</b> and <b>also</b> then **open</p>'
+    );
+  });
+
+  it('says who sent a check back: the check itself, or you after an approve', () => {
+    const m: FactoryUnitMetrics = {
+      ...METRICS,
+      runs: [run(1, 'review', 0, 2), run(2, 'review-fix', 10, 9)],
+      checks: [{ id: 1, step: 'review', featureId: null, runId: 1, verdict: 'approve', round: 0, stuck: false, createdAt: at(2), findings: [] }],
+    };
+    expect(fixRounds(m)[0]).toMatchObject({ sentBack: true, after: 'you sent it back → review-fix 9m · $1.50' });
+  });
+});

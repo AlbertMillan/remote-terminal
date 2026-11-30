@@ -183,6 +183,8 @@ class SessionManager {
     syncOverlay: () => this.syncFactoryOverlay(),
     openSession: (id) => this.openClaimSession(id),
     sessionExists: (id) => this.sessions.has(id),
+    // Read when clicked: settingsModal is built below.
+    openSettings: () => void this.settingsModal.show('factory'),
   });
   /** Which session holds which factory unit: the header's Return to factory and the sidebar badge. */
   private factoryClaims = new FactoryClaims({

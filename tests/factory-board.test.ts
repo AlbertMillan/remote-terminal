@@ -24,7 +24,7 @@ const mergeStore = await import('../src/server/factory/merge-queue-store.js');
 const board = await import('../src/server/factory/board.js');
 const { factoryEvents } = await import('../src/server/factory/events.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
-const { emptyProgress } = await import('../src/server/factory/templates.js');
+const { emptyProgress, TRACK_TEMPLATE } = await import('../src/server/factory/templates.js');
 const { registerFactoryBoardRoutes, summaryPathAllowed } = await import('../src/server/factory/board-routes.js');
 
 const PROJECT = join(dataDir, 'alpha');
@@ -80,13 +80,13 @@ function progress(unitId: string, patch: Partial<ReturnType<typeof emptyProgress
 
 const shaped = { outcomes: { shape: 'done' } };
 
-function usage(jobId: string, tokens: number, ts = new Date(T0).toISOString()) {
+function usage(jobId: string, tokens: number, ts = new Date(T0).toISOString(), model = 'claude') {
   getDatabase()
     .prepare(
       `INSERT INTO usage_messages (message_id, session_id, project_cwd, job_id, model, ts, input_tokens, output_tokens, cache_read_tokens)
-       VALUES (?, 's', ?, ?, 'claude', ?, ?, 0, 999999)`
+       VALUES (?, 's', ?, ?, ?, ?, ?, 0, 999999)`
     )
-    .run(`m-${Math.random()}`, PROJECT, jobId, ts, tokens);
+    .run(`m-${Math.random()}`, PROJECT, jobId, model, ts, tokens);
 }
 
 const build = (opts: Parameters<typeof board.buildFactoryBoard>[0] = {}) => board.buildFactoryBoard({ now: T0, ...opts });
@@ -234,6 +234,8 @@ describe('board columns', () => {
       { id: 'f-h1aaaa', title: 'Index transcripts', state: 'done' },
       { id: 'f-h2bbbb', title: 'Search API', state: 'now' },
     ]);
+    // Board v2 draws its step bar from the template's steps, sent with the unit.
+    expect(b.units[0].workflowSteps).toEqual(TRACK_TEMPLATE.steps.map((s) => s.id));
   });
 
   it('filters to one project', () => {
@@ -295,6 +297,23 @@ describe('tokens', () => {
     // One project's total goes by its units' job ids, not by the folder the run used.
     usage(unitJobId(join(dataDir, 'other'), 'f-zzzzzz'), 7000);
     expect(build({ projectCwd: PROJECT }).tokensToday).toBe(1200);
+  });
+
+  it("splits today's total by model, most first, from the same rows (board v2 header)", () => {
+    item('f-aaaaaa');
+    const now = new Date(T0).toISOString();
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 1000, now, 'claude-opus-5-5');
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 50, now, 'claude-haiku-5-5');
+    usage('mq-1', 200, now, 'claude-opus-5-5');
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 900, new Date(T0 - 48 * 60 * MIN).toISOString(), 'claude-sonnet-5-5');
+    usage('job-unrelated', 5000, now, 'claude-sonnet-5-5');
+    const b = build();
+    expect(b.tokensTodayByModel).toEqual([
+      { model: 'claude-opus-5-5', tokens: 1200 },
+      { model: 'claude-haiku-5-5', tokens: 50 },
+    ]);
+    expect(b.tokensToday).toBe(1250);
+    expect(board.buildFactorySummary({ now: T0 }).tokensTodayByModel).toEqual(b.tokensTodayByModel);
   });
 });
 
