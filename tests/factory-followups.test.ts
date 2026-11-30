@@ -114,6 +114,17 @@ describe('intake source (f-l6g8m4)', () => {
     expect(findFeature(workingDoc(), ids[0])?.track.name).toBe('Inbox');
   });
 
+  it("files a review step's approve follow-ups as review work (f-kioqfw)", async () => {
+    const [id] = await triage.fileDiscovered(
+      { cwd: project },
+      'f-aaaaaa',
+      [{ title: 'Name the retry limit', detail: 'why 3', severity: 'nice', file: 'src/a.ts', line: 3, source: 'review', runId: 'sess-r' }],
+      { unitId: 'f-aaaaaa', stage: 'review' }
+    );
+    expect(getIntake(project, id)).toMatchObject({ source: 'review', severity: 'nice', origin: { runId: 'sess-r', stage: 'review' } });
+    expect(store.getItem(project, id)?.status).toBe('triage');
+  });
+
   it('keeps only valid optional fields from an agent reply', () => {
     const text = '```discovered\n[{"title": "A", "severity": "huge", "file": "a.ts", "line": 0}, {"title": "B", "line": 3}]\n```';
     expect(triage.parseDiscovered(text)).toEqual([

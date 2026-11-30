@@ -173,6 +173,10 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
   already one line each, so the model would only split, merge or drop them. They
   are checked strictly (a session can fix and resend), capped at 5 like a step's
   discovered list, and always land in triage: the user decides, never the reviewer.
+- **An approve files its leftovers** (`approvedFollowups()` in `review-step.ts`): the
+  non-critical findings of an outright approve go to triage as `review` work (important
+  first, capped at 5), since after the merge nobody reads the verdict note. Only an
+  outright approve: an escalated one parks with its verdict in front of the user.
 - **Duplicates are grouped, never dismissed automatically** (`duplicates.ts`).
   Real duplicates had different titles, so exact-title dedupe caught none; the
   test is deterministic (id named, shared file plus a shared word, or enough

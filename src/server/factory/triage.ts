@@ -51,6 +51,8 @@ export interface DiscoveredWork {
   priority?: number;
   /** The Claude session of the run that reported it, when one agent reply listed it. */
   runId?: string;
+  /** Filed as this source instead of the filing's (a review step's approve follow-ups). */
+  source?: 'review';
 }
 
 /** At most this many discovered items are filed per step: an agent listing twenty is noise. */
@@ -224,7 +226,7 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
         insertIntake({
           projectCwd: project.cwd,
           featureId: ids[i],
-          source: filing.source,
+          source: w.source ?? filing.source,
           detail: w.detail,
           origin: { ...filing.origin, ...(w.runId ? { runId: w.runId } : {}) },
           severity: w.severity ?? null,
