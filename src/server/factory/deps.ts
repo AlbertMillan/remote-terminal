@@ -22,7 +22,7 @@ import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
 import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
-import { getIntake } from './intake-store.js';
+import { getIntake, type IntakeOrigin } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
 
 const logger = createLogger('factory');
@@ -119,7 +119,7 @@ export interface EngineDeps {
    * `fromFeature` (triage.ts). Never throws. Optional: without it, discovered
    * work is dropped (the engine's tests run without a plan to write to).
    */
-  fileDiscovered?(projectCwd: string, fromFeature: string, work: DiscoveredWork[]): Promise<string[]>;
+  fileDiscovered?(projectCwd: string, fromFeature: string, work: DiscoveredWork[], origin?: Partial<IntakeOrigin>): Promise<string[]>;
   notify(event: FactoryEvent): void;
   stepTimeoutMs(): number;
   now(): number;
@@ -377,7 +377,7 @@ export function defaultEngineDeps(): EngineDeps {
 
     mergeSink: getMergeSink,
 
-    fileDiscovered: (projectCwd, fromFeature, work) => fileDiscovered(registryProject(projectCwd), fromFeature, work),
+    fileDiscovered: (projectCwd, fromFeature, work, origin) => fileDiscovered(registryProject(projectCwd), fromFeature, work, origin),
 
     notify(event) {
       logger.info({ ...event }, `factory: ${event.kind}`);

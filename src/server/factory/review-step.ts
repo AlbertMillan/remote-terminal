@@ -22,6 +22,7 @@ import { mockupReference } from './mockup-files.js';
 import { DONE, FIX_LOOP_MAX } from './templates.js';
 import { normaliseFinding, titleFrom, type FactoryCheckFinding, type FactoryCheckSeverity } from './check-results.js';
 import type { ReviewGranularity } from './types.js';
+import { MAX_DISCOVERED_PER_STEP, type DiscoveredWork } from './triage.js';
 
 const logger = createLogger('factory-review');
 
@@ -52,6 +53,31 @@ export interface ReviewFinding {
   severity: FactoryCheckSeverity;
   /** Missing in the reply: the issue's first sentence. */
   title: string;
+}
+
+/**
+ * The follow-ups an approve leaves (project/review-follow-ups.md, f-kioqfw):
+ * its non-critical findings, filed into triage as `review` work so they are
+ * not lost in a note nobody reads after the merge. At most
+ * MAX_DISCOVERED_PER_STEP (the runner's cap), `important` ones first; a
+ * re-run files nothing twice (Inbox titles). `runId` is the reviewer's run.
+ */
+export function approvedFollowups(verdict: ReviewVerdict, runId: string | null): DiscoveredWork[] {
+  if (verdict.verdict !== 'approve') return [];
+  const rank = (f: ReviewFinding) => (f.severity === 'important' ? 0 : 1);
+  return verdict.findings
+    .filter((f) => f.severity !== 'critical' && f.title.trim())
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, MAX_DISCOVERED_PER_STEP)
+    .map((f) => ({
+      title: f.title.replace(/\s+/g, ' ').trim().slice(0, 200),
+      detail: f.issue.slice(0, 2000),
+      severity: f.severity,
+      ...(f.file.trim() ? { file: f.file.trim().replace(/\\/g, '/') } : {}),
+      ...(f.file.trim() && f.line !== null ? { line: f.line } : {}),
+      source: 'review' as const,
+      ...(runId ? { runId } : {}),
+    }));
 }
 
 /** A reviewer finding as stored check data (check-results.ts). */
@@ -403,7 +429,8 @@ any file: this run is read-only and every edit is reverted.
 Reply with ONLY this JSON object (no prose around it):
 ${VERDICT_SHAPE}
 
-"approve" may still list minor findings; "changes" must list at least one critical or
+"approve" may still list minor findings: each is filed as a follow-up for the user to
+triage, so give it a title that stands alone. "changes" must list at least one critical or
 important finding ("nice" ones never send the work back). Use null for "line" when there
 is none.`;
 }
@@ -472,7 +499,7 @@ async function review(ctx: StepContext): Promise<StepResult> {
       return { park: `review: escalated: ${reasons.join('; ')}\n\n${formatVerdict(verdict)}` };
     }
   }
-  return { outcome: 'approved' };
+  return { outcome: 'approved', discovered: approvedFollowups(verdict, result.sessionId ?? null) };
 }
 
 async function reviewFix(ctx: StepContext): Promise<StepResult> {

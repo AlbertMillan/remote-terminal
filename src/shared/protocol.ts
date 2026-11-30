@@ -151,6 +151,66 @@ export interface FactoryUnitSummary {
   lane: number | null;
   /** How its track was sent: split into lanes or kept one agent, and why; null for a loose item. */
   split: FactoryTrackSplit | null;
+  /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
+  filed: FactoryFiled | null;
+}
+
+// --- Review follow-ups (project/review-follow-ups.md) ------------------------
+
+/** How a filed item came in: intake of free text, discovered by an agent or session, or a review's follow-up. */
+export type FactoryFiledSource = 'intake' | 'discovered' | 'review';
+
+/** A review finding's weight (critical blocks an approve). */
+export type FactoryFindingSeverity = 'critical' | 'important' | 'nice';
+
+/** One report of a filed item. Every id may be null (an old row, or a path without one). */
+export interface FactoryReporter {
+  /** The item that report was filed as: the item itself, or a duplicate merged into it. */
+  featureId: string;
+  source: FactoryFiledSource;
+  /** The features it was found on (`discovered-from`). */
+  fromFeatures: string[];
+  /** The factory unit and step whose run reported it. */
+  unitId: string | null;
+  stage: string | null;
+  /** The Claude session id of that run (the usage ledger's `agent_runs.session_id`). */
+  runId: string | null;
+  /** The terminal session that filed it (`cr factory …`), and its name while it exists. */
+  sessionId: string | null;
+  sessionName: string | null;
+  /** When it was filed, ISO; empty when unknown. */
+  at: string;
+}
+
+export interface FactoryFiled {
+  source: FactoryFiledSource;
+  severity: FactoryFindingSeverity | null;
+  /** The repo-relative file (and line) it names. */
+  file: string | null;
+  line: number | null;
+  /** Its own report first, then those of the duplicates merged into it. */
+  reporters: FactoryReporter[];
+  /** Its likely-duplicate group's id (the group's first item), or null. */
+  dupGroup: string | null;
+  /** The other items waiting in triage in that group: the card shows ×(n + 1). */
+  duplicates: string[];
+}
+
+/**
+ * A triage item kept for later (Backlog). Its line stays a pending feature;
+ * `POST /api/factory/backlog/:featureId {cwd, action: 'send' | 'triage'}`
+ * sends it to the factory or back to triage.
+ */
+export interface FactoryBacklogItem {
+  projectCwd: string;
+  projectName: string;
+  featureId: string;
+  title: string;
+  trackName: string;
+  /** When it was backlogged, ISO. */
+  backloggedAt: string;
+  /** `duplicates` counts the triage items of its group. */
+  filed: FactoryFiled;
 }
 
 /**
@@ -241,6 +301,8 @@ export interface FactorySummary {
   tokensToday: number;
   /** Start of "today" on the server, ISO. */
   since: string;
+  /** Review follow-ups: triage items kept in the backlog, oldest first. */
+  backlog: FactoryBacklogItem[];
 }
 
 /** A shaping question (JSON from the shaping pass): options and the default it would take. */

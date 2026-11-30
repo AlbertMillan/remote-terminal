@@ -170,6 +170,8 @@ export async function runUnit(
 
     // Work the current step's agent replies listed as discovered (triage.ts).
     let discovered: DiscoveredWork[] = [];
+    // The current step's newest agent run: what a step's own `discovered` result is attributed to.
+    let lastRunId: string | null = null;
 
     // A session whose last run ended past the threshold has lost its prompt cache:
     // resuming it re-reads the whole conversation at full price, so the step runs its
@@ -236,7 +238,9 @@ export async function runUnit(
         sessionId = result.sessionId;
         saveRunState(cwd, ref.unitId, { sessionId }, deps.now());
       }
-      discovered.push(...parseDiscovered(result.result));
+      // Each entry keeps the run that listed it (intake-store.ts IntakeOrigin).
+      lastRunId = result.sessionId;
+      discovered.push(...parseDiscovered(result.result).map((w) => (result.sessionId ? { ...w, runId: result.sessionId } : w)));
       return result;
     };
 
@@ -296,6 +300,7 @@ export async function runUnit(
         },
       };
       discovered = [];
+      lastRunId = null;
       const result = await handler(ctx);
       // Stopped while the step settled (a Take over moved the claim, or a shutdown): a
       // finished step's outcome is kept, so it is not paid for again, but nothing else is
@@ -312,10 +317,11 @@ export async function runUnit(
       progress.current = null;
 
       // Filed whatever the step ended in: work seen before a park is still worth triaging.
-      const found = [...discovered, ...('outcome' in result ? (result.discovered ?? []) : [])];
+      const own = 'outcome' in result ? (result.discovered ?? []) : [];
+      const found = [...discovered, ...own.map((w) => (lastRunId && !w.runId ? { ...w, runId: lastRunId } : w))];
       if (found.length > 0 && deps.fileDiscovered) {
         const from = ref.featureIds.find((id) => !progress.featuresDone.includes(id)) ?? ref.featureIds[ref.featureIds.length - 1];
-        await deps.fileDiscovered(cwd, from, found);
+        await deps.fileDiscovered(cwd, from, found, { unitId: ref.unitId, stage: step.id });
       }
 
       // The loop check: the same finding back after a fix means the unit is stuck,
