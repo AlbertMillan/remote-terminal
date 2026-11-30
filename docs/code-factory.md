@@ -93,7 +93,9 @@ costs below are what the flags are for.
   `started_at`) ended more than `factory.limits.coldResumeAfterMinutes` ago (default 55,
   0 = always resume) runs the step's full prompt fresh instead: the prompt cache has
   expired, so the resume pays full price for the whole conversation (nine cold resumes
-  cost $15.60 in the token analysis).
+  cost $15.60 in the token analysis). The threshold is read on every resume
+  (`factoryColdResumeMs()`), not from the limits a unit was launched with: a track runs
+  for hours, and a Settings change must reach it as the step timeout's does.
 - **The summary runs fresh** on `factory.runs.summaryModel` (Settings → Factory, Sonnet by
   default), from the diff, the specs, the checks' outcomes and each build's notes and
   assumptions (implement keeps its `## Assumptions` too). It is not in the runner's

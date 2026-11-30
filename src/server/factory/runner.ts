@@ -170,8 +170,10 @@ export async function runUnit(
     // A session whose last run ended past the threshold has lost its prompt cache:
     // resuming it re-reads the whole conversation at full price, so the step runs its
     // full prompt (which carries the handoff) in a fresh session instead.
-    const coldAfterMs = limits.coldResumeAfterMinutes * 60_000;
+    // Read on every resume, not once per unit: a track runs for hours, and a Settings
+    // change must reach it as the step timeout's does.
     const isCold = (session: string, stepId: string): boolean => {
+      const coldAfterMs = deps.coldResumeMs?.() ?? limits.coldResumeAfterMinutes * 60_000;
       if (coldAfterMs <= 0 || !deps.lastRunEndedAt) return false;
       const ended = deps.lastRunEndedAt(jobId, session);
       if (ended == null || deps.now() - ended <= coldAfterMs) return false;

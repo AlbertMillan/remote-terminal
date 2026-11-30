@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { getConfig } from '../config.js';
-import { factoryStepTimeoutMs } from './limits.js';
+import { factoryColdResumeMs, factoryStepTimeoutMs } from './limits.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { git, gitStatusEntries } from '../utils/git.js';
@@ -107,6 +107,11 @@ export interface EngineDeps {
    * its end counts from its start. Optional: without it every resume is warm.
    */
   lastRunEndedAt?(jobId: string, sessionId: string): number | null;
+  /**
+   * The cold-resume threshold in force, in ms (0 = never), read on every resume.
+   * Optional: without it the runner uses the limits it was launched with.
+   */
+  coldResumeMs?(): number;
   planUsage(projectCwd: string): PlanUsageSnapshot | null;
   mergeSink(): MergeSink;
   /**
@@ -379,6 +384,7 @@ export function defaultEngineDeps(): EngineDeps {
     },
 
     stepTimeoutMs: () => factoryStepTimeoutMs(),
+    coldResumeMs: () => factoryColdResumeMs(),
     now: () => Date.now(),
   };
 }

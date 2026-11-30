@@ -587,6 +587,10 @@ describe('Settings → Factory', () => {
     expect(res.json().limitRanges.coldResumeAfterMinutes).toEqual({ min: 0, max: 1440 });
     loadConfig();
     expect(limitsMod.factoryLimits().coldResumeAfterMinutes).toBe(0);
+    expect(limitsMod.factoryColdResumeMs()).toBe(0);
+    expect((await put({ limits: { coldResumeAfterMinutes: 30 } })).statusCode).toBe(200);
+    // What the runner reads on its next resume, with no restart and no new pass.
+    expect(limitsMod.factoryColdResumeMs()).toBe(30 * 60_000);
   });
 
   it('sets the step timeout, 0 being no time limit, read by the next run', async () => {

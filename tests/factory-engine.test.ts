@@ -435,6 +435,20 @@ describe('runner: cold resume', () => {
     await runUnit(claimed('f-aaa111'), f.deps, { signal: signal(), limits: { ...DEFAULT_FACTORY_LIMITS, coldResumeAfterMinutes: 0 } });
     expect(f.runs[0].opts.resumeSessionId).toBe('sess-old');
   });
+
+  it('reads the threshold on every resume, over the limits the unit was launched with', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 56 * 60_000;
+    // Launched under "never", then Settings → Factory set 55 while it ran.
+    let reads = 0;
+    f.deps.coldResumeMs = () => {
+      reads++;
+      return 55 * 60_000;
+    };
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal(), limits: { ...DEFAULT_FACTORY_LIMITS, coldResumeAfterMinutes: 0 } });
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(reads).toBeGreaterThan(0);
+  });
 });
 
 describe('runner: a track in a shared worktree', () => {

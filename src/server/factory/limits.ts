@@ -107,6 +107,15 @@ export function factoryMergeVerifyTimeoutMs(limits: FactoryLimits = factoryLimit
   return limits.mergeVerifyTimeoutMinutes * 60_000;
 }
 
+/**
+ * The cold-resume threshold in force, in ms; 0 means a resume is never refused for
+ * age. Read on every resume (runner.ts), so a Settings change reaches a unit that is
+ * already running, as the step timeout does.
+ */
+export function factoryColdResumeMs(limits: FactoryLimits = factoryLimits()): number {
+  return limits.coldResumeAfterMinutes * 60_000;
+}
+
 /** The intake run's timeout in force, in ms (never 0). */
 export function factoryIntakeTimeoutMs(limits: FactoryLimits = factoryLimits()): number {
   return limits.intakeTimeoutMinutes * 60_000;
