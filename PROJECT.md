@@ -182,3 +182,36 @@ status: active
 - [x] P2 Track review after the last lane — combined diff reviewed under the review mode, then Land as usual → project/factory-track-lanes.md
 - [x] P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
 - [x] P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
+
+## Track: Factory run telemetry
+- [ ] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
+- [ ] `f-9mx9mi` P1 Run metrics — per run tokens, cost, start and peak context, fresh/resumed/cold, queued minutes; unit totals; on the board payload → project/factory-run-telemetry.md
+- [ ] `f-48nozm` P1 Check results as data — self-review and review verdicts with severity and title stored per run, run and sent-back counts per step, loop check on repeated findings → project/factory-run-telemetry.md
+
+## Track: Review follow-ups
+- [ ] `f-l6g8m4` P1 Intake source — run, unit, stage, severity, file and line recorded on every filed item → project/review-follow-ups.md
+- [ ] `f-ebhtrd` P1 Follow-ups endpoint — `POST /api/agent/factory/followups` and a board route, `cr factory followup`, skill section; always lands in triage → project/review-follow-ups.md
+- [ ] `f-qccgol` P2 Duplicate groups — deterministic grouping beyond exact titles, merge duplicates → project/review-follow-ups.md
+- [ ] `f-3cchlk` P2 Backlog stays findable — backlogged triage items listed in the payload, Send to factory / Back to triage → project/review-follow-ups.md
+- [ ] `f-kioqfw` P3 Review files non-critical approve findings into triage → project/review-follow-ups.md
+
+## Track: Factory seats
+- [ ] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
+- [ ] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
+
+## Track: Factory fresh handoffs
+- [ ] `f-6a2n92` P1 Fresh session per track feature — handoff of spec, diff stat and the previous feature's notes → project/factory-fresh-handoffs.md
+- [ ] `f-0eoa5c` P1 Fix and review-fix fresh from findings and diff → project/factory-fresh-handoffs.md
+- [ ] `f-eougcx` P2 Start fresh instead of a cold resume — `coldResumeAfterMinutes` (default 55) in Settings → Factory → project/factory-fresh-handoffs.md
+- [ ] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md
+
+## Track: Factory context controls
+- [ ] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
+- [ ] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
+- [ ] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
+
+## Track: Factory board v2
+- [ ] `f-af4613` P1 Header — seat meter with tooltip, today's tokens per model, Settings window → project/factory-board-v2.md
+- [ ] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
+- [ ] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
+- [ ] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
