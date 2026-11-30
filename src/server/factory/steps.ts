@@ -4,6 +4,7 @@ import type { MergeEntry } from './merge-sink.js';
 import { DONE, type Progress, type WorkflowStep } from './templates.js';
 import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
+import { formatFinding, normaliseFinding, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
 
 /**
  * Step handlers: what each template step does. Templates name a handler, so a
@@ -23,6 +24,30 @@ export interface AgentRequest {
   resumePrompt?: string;
   /** `read` can run commands but every edit it makes is reverted. */
   access: 'write' | 'read';
+  /**
+   * The feature this call works on, recorded on its run (agent_runs.feature_id).
+   * Left out, the runner uses `unitFeatureOf()`: a loose item's one feature, or
+   * the feature of a per-feature review round.
+   */
+  featureId?: string;
+}
+
+/** `progress.notes` key: the feature a per-feature review round builds and reviews (review-step.ts). */
+export const REVIEW_FEATURE_NOTE = 'review-feature';
+
+/**
+ * The feature a run of this unit works on when its step does not name one: a
+ * loose item's only feature, or the feature a per-feature review round is on.
+ * Null for a run over a whole track (its fix, summary or review).
+ */
+export function unitFeatureOf(unit: UnitRef, progress: Progress): string | null {
+  if (!unit.isTrack) return unit.featureIds[0] ?? null;
+  return progress.notes[REVIEW_FEATURE_NOTE] ?? null;
+}
+
+/** `{ featureId }` for a run tag, or nothing when the run works on no single feature. */
+export function optionalFeature(featureId: string | null | undefined): { featureId?: string } {
+  return featureId ? { featureId } : {};
 }
 
 export interface StepContext {
@@ -38,6 +63,12 @@ export interface StepContext {
   commit(message: string, featureId?: string): Promise<void>;
   /** Persist `progress` now, mid-step (a track records each feature as it lands). */
   saveProgress(): void;
+  /**
+   * Store this step's check verdict as data (check-results.ts), under the
+   * step and `unitFeatureOf()`. A `changes` result is what the runner's loop
+   * check compares with the step's previous round. Never throws.
+   */
+  recordCheck(check: { verdict: FactoryCheckResult['verdict']; findings: FactoryCheckFinding[]; sessionId: string | null }): void;
 }
 
 export type StepResult =
@@ -102,7 +133,7 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write' });
+  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write', featureId: f.id });
   await ctx.commit(f.title, f.id);
   return { outcome: DONE };
 });
@@ -159,6 +190,7 @@ Do only the feature named below now; the next ones come after it is committed.
     resumePrompt: first ? undefined : `${f.id} is next.\n\n${implementPrompt(f)}`,
     work: true,
     access: 'write',
+    featureId: f.id,
   });
 }
 
@@ -178,14 +210,54 @@ registerStepHandler('verify', async (ctx) => {
   return { outcome: 'pass' };
 });
 
-/** The verdict a self-review ends with: the last `{"verdict": …}` object in its reply. */
-export function parseVerdict(text: string): { verdict: 'pass' | 'changes'; findings: string[] } | null {
-  const candidates = [...text.matchAll(/\{[^{}]*"verdict"[^{}]*\}/g)];
-  for (const match of candidates.reverse()) {
+/**
+ * The balanced `{…}` starting at `start` (strings and escapes respected), or
+ * null when it never closes. Findings are objects now, so a flat-brace match
+ * no longer finds the verdict.
+ */
+function balancedObject(text: string, start: number): string | null {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+}
+
+/**
+ * The verdict a self-review ends with: the last `{"verdict": …}` object in its
+ * reply. Findings in the structured shape keep their severity and title; an old
+ * reply's bare strings, or a finding with no severity, read as `important`.
+ */
+export function parseVerdict(text: string): { verdict: 'pass' | 'changes'; findings: FactoryCheckFinding[] } | null {
+  // The object around each `"verdict"` key, last first, in any key order: walk back to
+  // the few `{` before the key (bounded, so a long reply stays linear) and keep the first
+  // that parses with a verdict in it.
+  const keys = [...text.matchAll(/"verdict"\s*:/g)].map((m) => m.index);
+  const starts: number[] = [];
+  for (const key of keys.reverse()) {
+    let at = key;
+    for (let tries = 0; tries < 64; tries++) {
+      at = text.lastIndexOf('{', at - 1);
+      if (at < 0) break;
+      starts.push(at);
+    }
+  }
+  for (const start of starts) {
+    const candidate = balancedObject(text, start);
+    if (!candidate) continue;
     try {
-      const j = JSON.parse(match[0]) as { verdict?: unknown; findings?: unknown };
+      const j = JSON.parse(candidate) as { verdict?: unknown; findings?: unknown };
       if (j.verdict !== 'pass' && j.verdict !== 'changes') continue;
-      const findings = Array.isArray(j.findings) ? j.findings.filter((x): x is string => typeof x === 'string') : [];
+      const findings = Array.isArray(j.findings)
+        ? j.findings.map(normaliseFinding).filter((f): f is FactoryCheckFinding => f !== null)
+        : [];
       return { verdict: j.verdict, findings };
     } catch {
       // Not JSON after all; try an earlier one.
@@ -193,6 +265,8 @@ export function parseVerdict(text: string): { verdict: 'pass' | 'changes'; findi
   }
   return null;
 }
+
+const SELF_REVIEW_SHAPE = `{"verdict": "pass" | "changes", "findings": [{"severity": "critical" | "important" | "nice", "title": "<a few words naming the problem>", "file": "src/x.ts", "line": 42, "detail": "<what is wrong and what to do>"}]}`;
 
 registerStepHandler('self-review', async (ctx) => {
   const specs = ctx.features.map((f) => `- ${f.id} ${f.title}: ${f.spec ?? 'no spec'}`).join('\n');
@@ -208,7 +282,11 @@ ${failed}
 Check that each spec is met, that the code fits the codebase (reuses what exists, adds no
 dependency) and that tests cover it. Only real problems; no style nits. Do not edit files.
 
-End with one line of JSON: {"verdict": "pass" | "changes", "findings": ["…", …]}`,
+End with one line of JSON:
+${SELF_REVIEW_SHAPE}
+"critical": broken or unsafe; "important": a spec point missed or a real defect; "nice": worth
+doing but not a reason to send the work back. Use "changes" only for a critical or important
+finding. "line" is null when there is none.`,
   });
   const verdict = parseVerdict(result.result);
   if (!verdict) {
@@ -217,8 +295,9 @@ End with one line of JSON: {"verdict": "pass" | "changes", "findings": ["…", �
     ctx.progress.notes['self-review'] = 'self-review gave no verdict';
     return { outcome: 'pass' };
   }
+  ctx.recordCheck({ verdict: verdict.verdict, findings: verdict.findings, sessionId: result.sessionId ?? null });
   if (verdict.verdict === 'changes') {
-    ctx.progress.notes['self-review'] = verdict.findings.map((x) => `- ${x}`).join('\n') || '- (no detail given)';
+    ctx.progress.notes['self-review'] = verdict.findings.map((x) => `- ${formatFinding(x)}`).join('\n') || '- (no detail given)';
     return { outcome: 'changes' };
   }
   delete ctx.progress.notes['self-review'];

@@ -68,6 +68,12 @@ export interface Progress {
   parked: string | null;
   /** Ledger tokens already accounted for: the runaway guard measures from here. */
   tokenBase: number;
+  /**
+   * Fix passes (`fix`, `review-fix`) finished in this run state. Only ever goes up,
+   * unlike `loops`, which a park at the loop cap and a release reset: the loop check
+   * (check-results.ts) reads two checks with equal counts as "no fix ran between".
+   */
+  fixRounds: number;
 }
 
 export function emptyProgress(skip: string[] = []): Progress {
@@ -82,6 +88,7 @@ export function emptyProgress(skip: string[] = []): Progress {
     current: null,
     parked: null,
     tokenBase: 0,
+    fixRounds: 0,
   };
 }
 
@@ -105,6 +112,7 @@ export function parseProgress(json: string | null | undefined): Progress {
     current: typeof raw.current === 'string' ? raw.current : null,
     parked: typeof raw.parked === 'string' ? raw.parked : null,
     tokenBase: typeof raw.tokenBase === 'number' && Number.isFinite(raw.tokenBase) ? raw.tokenBase : 0,
+    fixRounds: typeof raw.fixRounds === 'number' && Number.isFinite(raw.fixRounds) ? raw.fixRounds : 0,
   };
 }
 

@@ -25,7 +25,7 @@ const { ingestUsage } = await import('../src/server/usage/ledger.js');
 const { usageByProject, usageByJob, invalidateUsageCache, recordRunStart, withProjectUsage } = await import(
   '../src/server/usage/store.js'
 );
-const { priceTokens } = await import('../src/server/usage/prices.js');
+const { isLongPrompt, priceTokens } = await import('../src/server/usage/prices.js');
 
 const ALPHA = 'C:\\p\\alpha';
 const BETA = 'C:\\p\\beta';
@@ -308,6 +308,18 @@ describe('attribution', () => {
   });
 });
 
+describe('run tags', () => {
+  it('records the feature a factory run works on, and NULL for a run over no single feature', () => {
+    recordRunStart(S1, { projectCwd: ALPHA, kind: 'factory', jobId: 'factory:x:Track', stage: 'features', featureId: 'f-abc123' });
+    recordRunStart(S2, { projectCwd: ALPHA, kind: 'factory', jobId: 'factory:x:Track', stage: 'summary' });
+    const rows = getDatabase().prepare('SELECT session_id, feature_id FROM agent_runs ORDER BY id').all();
+    expect(rows).toEqual([
+      { session_id: S1, feature_id: 'f-abc123' },
+      { session_id: S2, feature_id: null },
+    ]);
+  });
+});
+
 describe('prices', () => {
   const t = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 };
 
@@ -341,6 +353,33 @@ describe('prices', () => {
     const m = { ...t, outputTokens: 1_000_000 };
     expect(priceTokens('claude-opus-5', m, 'fast')).toBeCloseTo(50, 9);
     expect(priceTokens('claude-sonnet-5', m, 'fast')).toBeCloseTo(10, 9);
+  });
+
+  it('prices Haiku 5.5, which used to read as unknown and show $0', () => {
+    const m = { ...t, inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000 };
+    // $0.10 in, $0.50 out, cache read at 0.1x input.
+    expect(priceTokens('claude-haiku-5-5', m)).toBeCloseTo(0.1 + 0.5 + 0.01, 9);
+    expect(priceTokens('claude-haiku-5-5-20261101', m)).toBeCloseTo(0.61, 9);
+  });
+
+  it("prices a Haiku 5.5 prompt past 100K at its long-prompt rates, and no other model's", () => {
+    const m = { ...t, inputTokens: 1_000_000, outputTokens: 1_000_000, cacheWrite1hTokens: 1_000_000 };
+    expect(isLongPrompt(m)).toBe(true);
+    expect(isLongPrompt({ ...t, inputTokens: 60_000, cacheReadTokens: 40_000, outputTokens: 900_000 })).toBe(false);
+    // $0.50 in, $2.50 out, 1-hour write at 2x the long input rate.
+    expect(priceTokens('claude-haiku-5-5', m, null, true)).toBeCloseTo(0.5 + 2.5 + 1, 9);
+    expect(priceTokens('claude-opus-5-5', m, null, true)).toBeCloseTo(priceTokens('claude-opus-5-5', m)!, 9);
+  });
+
+  it('prices short and long Haiku 5.5 prompts apart in the ledger', async () => {
+    const small = { model: 'claude-haiku-5-5', input: 1000, output: 1000, read: 0, w1h: 0 };
+    const big = { model: 'claude-haiku-5-5', input: 200_000, output: 1000, read: 0, w1h: 0 };
+    transcript('alpha', S1, [line('msg_a', ALPHA, small), line('msg_b', ALPHA, big)]);
+    await ingest();
+    const u = total()!;
+    expect(u.unpriced).toBe(false);
+    const expected = (1000 * 0.1 + 1000 * 0.5 + 200_000 * 0.5 + 1000 * 2.5) / 1_000_000;
+    expect(u.costUsd).toBeCloseTo(expected, 12);
   });
 });
 
