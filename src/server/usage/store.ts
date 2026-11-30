@@ -32,12 +32,16 @@ export interface RunTag {
  * written transcript lines, and those lines are only attributable if this row
  * exists by the time the ledger reads them.
  */
-export function recordRunStart(sessionId: string, tag: RunTag): number | null {
+export function recordRunStart(
+  sessionId: string,
+  tag: RunTag,
+  start: { queuedAt?: string; resumed?: boolean } = {}
+): number | null {
   try {
     const info = getDatabase()
       .prepare(
-        `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, feature_id, started_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, feature_id, started_at, queued_at, resumed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         sessionId,
@@ -46,7 +50,9 @@ export function recordRunStart(sessionId: string, tag: RunTag): number | null {
         tag.jobId ?? null,
         tag.stage ?? null,
         tag.featureId ?? null,
-        new Date().toISOString()
+        new Date().toISOString(),
+        start.queuedAt ?? null,
+        start.resumed === undefined ? null : start.resumed ? 1 : 0
       );
     invalidateUsageCache();
     return Number(info.lastInsertRowid);

@@ -289,6 +289,74 @@ export interface FactoryReport {
   totalTokens: number;
 }
 
+// --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
+// HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
+// no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.
+
+/** `fresh` (no --resume), `resumed`, or `cold`: resumed, and its first call read under half its context from cache. */
+export type FactorySessionMode = 'fresh' | 'resumed' | 'cold';
+
+/** A run's tokens, split; never summed (cache traffic dwarfs the work). */
+export interface FactoryRunTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  /** 5-minute and 1-hour writes together. */
+  cacheWrite: number;
+}
+
+/** One agent run of a unit, from the transcript ledger. */
+export interface FactoryRunMetrics {
+  /** agent_runs.id. */
+  runId: number;
+  /** The template step it ran for (`implement`, `features`, `self-review`, …). */
+  step: string | null;
+  /** The feature it worked on; null for a run over a whole track. */
+  featureId: string | null;
+  /** The model most of its calls used; null before any call reached the ledger. */
+  model: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  /** To its end, or to now while it runs. */
+  durationMs: number;
+  running: boolean;
+  /** Model calls in its window. */
+  calls: number;
+  tokens: FactoryRunTokens;
+  /** Estimate at API list price, as everywhere in the ledger. */
+  costUsd: number;
+  /** Some calls were on a model with no known price (not counted in costUsd). */
+  unpriced: boolean;
+  /** Its first call's input + cache tokens; null with no calls. */
+  startContext: number | null;
+  /** The largest call's input + cache tokens. */
+  peakContext: number | null;
+  /** Debug view only on the board. */
+  sessionMode: FactorySessionMode;
+  /** Waited for a lane slot before it started; null on runs from before this was recorded. */
+  queuedMinutes: number | null;
+}
+
+/** A unit's totals over its runs. */
+export interface FactoryUnitRunTotals {
+  runs: number;
+  costUsd: number;
+  /** Spent by runs that resumed a session (cold ones included): the carried context. */
+  costInResumedSessionUsd: number;
+  coldCostUsd: number;
+  peakContext: number | null;
+  unpriced: boolean;
+}
+
+/** GET /api/factory/metrics?cwd=&unit=: every run of one unit, oldest first. */
+export interface FactoryUnitMetrics {
+  unitId: string;
+  runs: FactoryRunMetrics[];
+  totals: FactoryUnitRunTotals;
+}
+
+// --- end factory run telemetry --------------------------------------------------------
+
 // --- Payloads -----------------------------------------------------------------
 
 export interface AuthSuccessPayload {

@@ -161,6 +161,27 @@ writes ledger tables directly — a test, a migration — must call `invalidateU
   (tagged runs with a job id: factory units and old jobs) / sessions / background split
   in its tooltip.
 
+### Per-run metrics (`usage/run-metrics.ts`, `f-9mx9mi`)
+
+`GET /api/factory/metrics?cwd=&unit=` (the drawer asks; never on a board push) returns
+every run of one unit with tokens, cost, model, duration, start and peak context, queue
+wait and session mode, and the unit's totals (cost, cost in resumed sessions, cold cost,
+peak context). Payload types: `FactoryUnitMetrics` in `src/shared/protocol.ts`.
+
+- A ledger row is a run's when it is in the run's session and inside its window, the
+  newest-started run winning, as `STAGE_OF_MESSAGE` does. The read loads every run of the
+  unit's sessions, so another job's run in the same session keeps its calls.
+- The run's model is the one most calls used; start/peak context read that model's calls
+  only (context = input + cache read + cache writes of one call). Factory runs have no
+  Agent tool, so no subagent calls land in a window; if one ever does, it would count.
+- `sessionMode`: `fresh` / `resumed` from `agent_runs.resumed` (migration `032`), or, on
+  older rows, an earlier run in the same session; `cold` = resumed and the first call
+  read under half its context from cache.
+- `queuedMinutes` = `started_at − queued_at`: `runClaude` stamps `queued_at` before the
+  lane queue and `started_at` at admission. Null on rows from before.
+- Cost is priced per call (long-prompt tier included), so it can differ by rounding from
+  the bucketed totals of `usageByJob`.
+
 ## 7. Known limits
 
 - **Old jobs have job totals but no per-stage split**: their runs predate `agent_runs`.
