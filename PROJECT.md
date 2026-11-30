@@ -204,4 +204,4 @@ status: active
 - [ ] `f-af4613` P1 Header — seat meter with tooltip, today's tokens per model, Settings window → project/factory-board-v2.md
 - [ ] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
 - [ ] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
-- [ ] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
+- [x] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md

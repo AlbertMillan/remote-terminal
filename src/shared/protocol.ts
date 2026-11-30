@@ -355,6 +355,7 @@ export interface FactoryReport {
 // Declaration merging: these add fields to the interfaces above, kept apart so the
 // tracks that extend the same payloads don't edit the same lines.
 
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
 export interface FactoryUnitSummary {
   /** Its workflow's step ids in order, from the server's template (factory/templates.ts); empty for an unknown workflow. */
   workflowSteps: string[];
@@ -367,6 +368,7 @@ export interface FactoryModelTokens {
   tokens: number;
 }
 
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
 export interface FactorySummary {
   /** `tokensToday` per model, most first; the same query and the same sum. */
   tokensTodayByModel: FactoryModelTokens[];

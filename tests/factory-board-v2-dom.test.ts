@@ -71,6 +71,8 @@ function unit(key: string, over: Partial<FactoryBoardUnit> = {}): FactoryBoardUn
   };
 }
 
+const at = (min: number) => new Date(Date.UTC(2026, 10, 29, 12, min)).toISOString();
+
 const BOARD: FactoryBoard = {
   units: [
     unit('f-work'),
@@ -81,6 +83,20 @@ const BOARD: FactoryBoard = {
       reason: 'review: escalated: touches auth/access-gate.ts',
       detail: { parkReason: 'review: escalated: touches auth/access-gate.ts', hasSummary: true } as FactoryBoardUnit['detail'],
     }),
+    unit('f-tri1', {
+      column: 'intake', status: 'open', step: 'triage', triage: true, needsYou: true, title: 'Name the retry limit',
+      filed: {
+        source: 'review', severity: 'important', file: 'src/net/fetch.ts', line: 42, dupGroup: 'f-tri1', duplicates: ['f-tri2'],
+        reporters: [
+          { featureId: 'f-tri1', source: 'review', fromFeatures: ['f-s1'], unitId: 'track:Search', stage: 'review', runId: null, sessionId: null, sessionName: null, at: at(5) },
+          { featureId: 'f-tri2', source: 'discovered', fromFeatures: ['f-work'], unitId: 'f-work', stage: 'implement', runId: null, sessionId: null, sessionName: null, at: at(3) },
+        ],
+      },
+    }),
+  ],
+  backlog: [
+    { projectCwd: CWD, projectName: 'alpha', featureId: 'f-bk1', title: 'Cache board titles', trackName: 'Inbox', backloggedAt: at(0),
+      filed: { source: 'discovered', severity: null, file: 'src/board.ts', line: null, dupGroup: null, duplicates: [], reporters: [] } },
   ],
   merges: [],
   counts: { running: 2, reviewing: 0, needsYou: 1, merging: 0, done: 0 },
@@ -90,7 +106,6 @@ const BOARD: FactoryBoard = {
   since: new Date().toISOString(),
 };
 
-const at = (min: number) => new Date(Date.UTC(2026, 10, 29, 12, min)).toISOString();
 
 function run(runId: number, step: string, startMin: number, durMin: number, over: Partial<FactoryRunMetrics> = {}): FactoryRunMetrics {
   return {
@@ -149,6 +164,8 @@ const REVIEW_METRICS: FactoryUnitMetrics = {
 };
 
 let calls: string[];
+let posts: { url: string; body: unknown }[];
+let replies: Record<string, unknown>;
 let host: { takeMainArea: ReturnType<typeof vi.fn>; returnToMain: ReturnType<typeof vi.fn>; syncOverlay: ReturnType<typeof vi.fn>; openSettings: ReturnType<typeof vi.fn> };
 let view: FactoryBoardView;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -165,13 +182,17 @@ beforeEach(() => {
   localStorage.clear();
   document.body.innerHTML = DOM;
   calls = [];
+  posts = [];
+  replies = {};
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(url);
+      if (init?.method === 'POST') posts.push({ url, body: JSON.parse(init.body as string) });
       const path = url.split('?')[0];
       const body =
-        path === '/api/factory/board' ? BOARD
+        path in replies ? replies[path]
+        : path === '/api/factory/board' ? BOARD
         : path === '/api/factory/metrics' ? (url.includes('unit=f-esc') ? REVIEW_METRICS : METRICS)
         : path === '/api/factory/summary' ? { markdown: '# Summary\n- Adds `auth.allowedTags`, **on by default**' }
         : { ok: true };
@@ -316,5 +337,96 @@ describe('helpers', () => {
       checks: [{ id: 1, step: 'review', featureId: null, runId: 1, verdict: 'approve', round: 0, stuck: false, createdAt: at(2), findings: [] }],
     };
     expect(fixRounds(m)[0]).toMatchObject({ sentBack: true, after: 'you sent it back → review-fix 9m · $1.50' });
+  });
+});
+
+describe('triage', () => {
+  it('cards say where the issue came from, its severity and ×N, and copy every id of the group', async () => {
+    await view.show();
+    await flush();
+    const card = document.querySelector<HTMLElement>('[data-column="triage"] [data-unit-key="f-tri1"]')!;
+    expect(card.querySelector('.fb-badge')!.textContent).toBe('From review of Search');
+    expect(card.querySelector('.fb-sev')!.textContent).toBe('Important');
+    expect(card.querySelector('.fb-dup')!.textContent).toBe('×2');
+    expect(card.querySelector('.fb-proj')!.textContent).toBe('Search, f-work · fetch.ts:42');
+    expect(card.querySelector<HTMLElement>('.fb-copy')!.dataset.copy).toBe('f-tri1 f-tri2');
+  });
+
+  it('merges a duplicate group from the drawer, after listing who reported it', async () => {
+    await view.show('f-tri1');
+    await flush();
+    const lines = [...drawer().querySelectorAll('.fb-reports li')].map((li) => [...li.children].slice(1).map((c) => c.textContent));
+    expect(lines).toEqual([
+      ['review · Search · review', 'f-tri1'],
+      ['filed by an agent · f-work · implement', 'f-tri2'],
+    ]);
+    expect(drawer().textContent).toContain('src/net/fetch.ts:42');
+    await click('[data-fb="triage"][data-action="merge"]', drawer());
+    expect(posts.at(-1)).toEqual({ url: '/api/factory/triage/f-tri1', body: { cwd: CWD, action: 'merge' } });
+  });
+
+  it('opens the backlog from the column header and sends an item on, or back to triage', async () => {
+    await view.show();
+    await flush();
+    const link = document.querySelector<HTMLElement>('[data-column="triage"] [data-fb="open-backlog"]')!;
+    expect(link.textContent).toBe('Open backlog (1) →');
+    await click('[data-fb="open-backlog"]');
+    expect(drawer().querySelector('.fb-backlog li b')!.textContent).toBe('Cache board titles');
+    await click('[data-fb="backlog-item"][data-action="send"]', drawer());
+    expect(posts.at(-1)).toEqual({ url: '/api/factory/backlog/f-bk1', body: { cwd: CWD, action: 'send' } });
+    await click('[data-fb="backlog-item"][data-action="triage"]', drawer());
+    expect(posts.at(-1)).toEqual({ url: '/api/factory/backlog/f-bk1', body: { cwd: CWD, action: 'triage' } });
+  });
+});
+
+describe('File follow-up', () => {
+  it('files one finding into triage and marks it filed; a critical one has no button', async () => {
+    replies['/api/factory/followups'] = [{ index: 0, featureId: 'f-new111', filed: true }];
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    const rows = () => [...drawer().querySelectorAll('.fb-findings li')];
+    expect(rows()[0].querySelector('[data-fb="file-followup"]')).toBeNull();
+    await click('.fb-findings [data-fb="file-followup"]', drawer());
+    expect(posts.at(-1)).toEqual({
+      url: '/api/factory/followups',
+      body: { cwd: CWD, from: ['f-esc'], unitId: 'f-esc', stage: 'review', items: [{ title: 'Rename a helper', severity: 'nice' }] },
+    });
+    expect(rows()[1].querySelector('.fb-filed')!.textContent).toBe('✓ Filed to triage as f-new111');
+    expect(rows()[1].querySelector('[data-fb="file-followup"]')).toBeNull();
+  });
+
+  it('files every non-critical finding, at most five per request', async () => {
+    const many: FactoryUnitMetrics = {
+      ...REVIEW_METRICS,
+      checks: [
+        {
+          ...REVIEW_METRICS.checks[0],
+          findings: Array.from({ length: 7 }, (_, i) => ({ severity: 'important' as const, title: `Finding ${i}`, file: 'a.ts', line: i + 1, detail: 'd' })),
+        },
+      ],
+    };
+    replies['/api/factory/metrics'] = many;
+    let n = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const u = String(url);
+      calls.push(u);
+      const path = u.split('?')[0];
+      if (init?.method === 'POST') {
+        const body = JSON.parse(init.body as string) as { items: unknown[] };
+        posts.push({ url: u, body });
+        return new Response(JSON.stringify(body.items.map((_x, index) => ({ index, featureId: `f-fu${n++}`, filed: true }))), { status: 200 });
+      }
+      return new Response(JSON.stringify(path === '/api/factory/metrics' ? many : path === '/api/factory/board' ? BOARD : { markdown: '' }), { status: 200 });
+    });
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    await click('[data-fb="file-followup"][data-index="all"]', drawer());
+    await flush();
+    const filed = posts.filter((p) => p.url === '/api/factory/followups').map((p) => (p.body as { items: unknown[] }).items.length);
+    expect(filed).toEqual([5, 2]);
+    expect(drawer().querySelectorAll('.fb-filed').length).toBe(7);
+    expect(drawer().querySelector('[data-index="all"]')).toBeNull();
   });
 });

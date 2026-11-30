@@ -5089,6 +5089,27 @@ body {
 .fb-ctx i.warn { width: 1px; top: -2px; bottom: -2px; background: var(--danger); border-radius: 0; }
 .fb-ctx-cell .over { color: #ff9e64; }
 .fb-note { margin-top: 8px !important; line-height: 1.5; }
+/* Board v2 triage (f-s021nd): source badge, severity, ×N duplicates, the backlog panel. */
+.fb-backlog-link { margin-left: auto; font-size: 11.5px; font-weight: 500; letter-spacing: 0; text-transform: none; text-decoration: underline; text-underline-offset: 3px; }
+.fb-card.review { border-color: rgba(122, 162, 247, 0.4); }
+.fb-card.dup { border-color: rgba(224, 175, 104, 0.4); }
+.fb-tri-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.fb-badge { height: 19px; font-size: 10.5px; border-radius: 999px; }
+.fb-badge.review { color: var(--accent); border: 1px solid rgba(125, 207, 255, 0.4); }
+.fb-tri-top .fb-sev { min-width: 0; height: 19px; }
+.fb-dup {
+  flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; background: rgba(224, 175, 104, 0.16); color: var(--warning); border: 1px solid rgba(224, 175, 104, 0.4);
+}
+.fb-reports { list-style: none; padding: 0 !important; margin: 0; }
+.fb-reports li { display: flex; gap: 8px; padding: 3px 0; font-size: 12.5px; }
+.fb-dups { border-color: rgba(224, 175, 104, 0.4); }
+.btn-primary.fb-amber { background: var(--warning); border-color: var(--warning); color: var(--bg-primary); }
+.fb-sm { flex: none; height: 26px; padding: 0 9px; font-size: 11.5px; border-radius: 6px; }
+.fb-filed { align-self: flex-start; padding: 4px 8px; border-radius: 6px; font-size: 11.5px; color: var(--success); background: rgba(158, 206, 106, 0.12); border: 1px solid rgba(158, 206, 106, 0.4); }
+.fb-backlog { list-style: none; padding: 0 !important; margin: 8px 0 0; }
+.fb-backlog li { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 13px; }
+.fb-backlog .fb-acts { margin-top: 2px; }
 .fb-md code, .fb-drawer code { font-family: var(--font-mono); font-size: 0.88em; background: var(--border-subtle); border-radius: 4px; padding: 1px 4px; }
 
 @media (max-width: 640px) {

@@ -6,7 +6,7 @@ import { isClaimAction, renderClaimActions, runClaimAction } from './factory-cla
 import { formatCost, formatTokens, shortAge } from './format.js';
 import { copyText } from './clipboard.js';
 import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, modelLabel, stepBar } from './factory-workflow.js';
-import { renderFixRounds, renderRuns, renderStepper } from './factory-metrics.js';
+import { clock, renderFixRounds, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import {
   assignmentOf,
@@ -24,8 +24,12 @@ import type {
   FactoryMergeSummary,
   FactoryQuestion,
   FactoryReport,
+  FactoryBacklogItem,
+  FactoryCheckFinding,
   FactoryCheckResult,
   FactoryCheckSeverity,
+  FactoryFiled,
+  FactoryReporter,
   FactoryUnitMetrics,
 } from '../shared/protocol.js';
 
@@ -62,6 +66,7 @@ type UnitTab = 'overview' | 'runs' | 'decision';
 type Drawer =
   | { kind: 'unit'; key: string; view: UnitView; tab: UnitTab | null }
   | { kind: 'merge'; id: string }
+  | { kind: 'backlog' }
   | { kind: 'add' };
 
 /**
@@ -206,6 +211,8 @@ export class FactoryBoardView {
   private metrics = new Map<string, FactoryUnitMetrics>();
   private metricsError = new Map<string, string>();
   private metricsAsked = new Set<string>();
+  /** Review findings filed to triage from Decision, by `<check id>:<finding index>`. */
+  private filedFindings = new Map<string, { featureId: string; filed: boolean }>();
   /** Fix rounds opened or closed by hand, by check id; the rest follow the default. */
   private roundsOpen = new Map<number, boolean>();
   private drafts = new Map<string, string>();
@@ -386,6 +393,47 @@ export class FactoryBoardView {
     if (this.metricsAsked.has(unit.key)) return;
     this.metricsAsked.add(unit.key);
     void this.loadMetrics(unit);
+  }
+
+  /**
+   * File review findings into triage (POST /api/factory/followups), at most
+   * FOLLOWUPS_PER_REQUEST per request as the route takes them. Each filed id is kept
+   * so its finding shows "Filed to triage as …" instead of the button.
+   */
+  private async fileFollowups(unit: FactoryBoardUnit, check: FactoryCheckResult, indexes: number[]): Promise<void> {
+    const picked = indexes.filter((i) => check.findings[i] && check.findings[i].severity !== 'critical' && !this.filedFindings.has(findingKey(check, i)));
+    if (this.busy || picked.length === 0) return;
+    this.busy = true;
+    this.notice = null;
+    this.render();
+    let filed = 0;
+    let failure: string | null = null;
+    for (let at = 0; at < picked.length && !failure; at += FOLLOWUPS_PER_REQUEST) {
+      const chunk = picked.slice(at, at + FOLLOWUPS_PER_REQUEST);
+      const res = await this.post('/api/factory/followups', {
+        cwd: unit.projectCwd,
+        from: unit.featureIds,
+        unitId: unit.unitId,
+        stage: check.step,
+        items: chunk.map((i) => followupOf(check.findings[i])),
+      });
+      if (!res.ok) {
+        failure = failureMessage(res, 'Filing the follow-ups failed');
+        break;
+      }
+      for (const r of readFiledWork(res.data)) {
+        const i = chunk[r.index];
+        if (i === undefined) continue;
+        this.filedFindings.set(findingKey(check, i), { featureId: r.featureId, filed: r.filed });
+        filed++;
+      }
+    }
+    this.busy = false;
+    this.notice = failure
+      ? { text: filed > 0 ? `${failure} (${filed} filed before it)` : failure, error: true }
+      : { text: filed === 1 ? 'Filed to triage' : `${filed} follow-ups filed to triage`, error: false };
+    this.render();
+    if (filed > 0) await this.load();
   }
 
   private async loadMetrics(unit: FactoryBoardUnit): Promise<void> {
@@ -587,9 +635,35 @@ export class FactoryBoardView {
       }
       case 'triage': {
         if (!unit || !featureId) return;
-        const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss';
-        const label = verb === 'accept' ? 'Accepted into the factory' : verb === 'backlog' ? 'Moved to the backlog' : 'Dismissed';
+        const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss' | 'merge';
+        const n = (unit.filed?.duplicates.length ?? 0) + 1;
+        const label =
+          verb === 'accept' ? 'Accepted into the factory'
+          : verb === 'backlog' ? 'Moved to the backlog'
+          : verb === 'merge' ? `${n} reports merged into ${featureId}`
+          : 'Dismissed';
+        // Merge keeps this item and dismisses the duplicates waiting with it (server triage.ts).
         return this.act(label, () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb }));
+      }
+      case 'open-backlog':
+        this.drawer = { kind: 'backlog' };
+        this.notice = null;
+        return this.render();
+      case 'backlog-item': {
+        const item = this.data?.backlog?.find((b) => b.featureId === el.dataset.featureId && b.projectCwd === el.dataset.cwd);
+        if (!item) return;
+        const verb = el.dataset.action === 'send' ? 'send' : 'triage';
+        return this.act(verb === 'send' ? `Sent to the factory: ${item.title}` : `Back in triage: ${item.title}`, () =>
+          this.post(`/api/factory/backlog/${item.featureId}`, { cwd: item.projectCwd, action: verb })
+        );
+      }
+      case 'file-followup': {
+        if (!unit) return;
+        const review = this.metrics.get(unit.key);
+        const check = review ? latestReview(review) : undefined;
+        if (!check) return;
+        const which = el.dataset.index === 'all' ? fileable(check, this.filedFindings).map((x) => x.index) : [Number(el.dataset.index)];
+        return this.fileFollowups(unit, check, which);
       }
       case 'apply-lanes': {
         if (!unit) return;
@@ -792,7 +866,8 @@ export class FactoryBoardView {
           const merges = looseMerges.filter((m) => (col.id === 'done' ? m.status === 'merged' : col.id === 'merging' && m.status !== 'merged'));
           const n = units.length + merges.length;
           return html`<section class="fb-col" data-column="${col.id}">
-            <h3>${col.label} <em>${columnCount(col.id, units, n)}</em></h3>
+            <h3>${col.label} <em>${columnCount(col.id, units, n)}</em>${col.id === 'triage' &&
+              html`<button type="button" class="fb-link fb-backlog-link" data-fb="open-backlog">Open backlog (${d.backlog?.length ?? 0}) →</button>`}</h3>
             ${n === 0 && html`<div class="fb-col-empty">${EMPTY_COLUMN[col.id]}</div>`}
             ${units.map((u) => this.renderCard(u))}
             ${merges.map((m) => this.renderMergeCard(m))}
@@ -806,7 +881,50 @@ export class FactoryBoardView {
    * step's model and a copy-id icon. A div holding two buttons (open, copy), since a
    * button can't hold another; a click anywhere but the copy icon opens the drawer.
    */
+  /**
+   * The backlog: items kept for later. They left the factory and stay pending lines in
+   * PROJECT.md; Send to factory queues one, Back to triage returns it to the column.
+   */
+  private renderBacklog(): SafeHtml {
+    const items = this.data?.backlog ?? [];
+    return html`<span class="fb-path">Backlog</span><h3>Backlog</h3>
+      <div class="fb-chips"><span class="fb-chip">${items.length} item${items.length === 1 ? '' : 's'}</span></div>
+      <p class="fb-path">Backlogged work leaves the factory and stays a pending feature in PROJECT.md. It runs only when you send it back.</p>
+      ${items.length === 0
+        ? html`<div class="fb-col-empty">Nothing in the backlog. Backlog a triage card to see it here.</div>`
+        : html`<ul class="fb-backlog">${items.map((b) => this.renderBacklogItem(b))}</ul>`}`;
+  }
+
+  private renderBacklogItem(b: FactoryBacklogItem): SafeHtml {
+    const ids = [b.featureId, ...b.filed.duplicates];
+    return html`<li>
+      <b>${b.title}</b>
+      <span class="fb-path">${ids.join(' · ')} · ${b.projectName} · backlogged ${shortAge(b.backloggedAt)} ago</span>
+      <span class="fb-muted">${triageSource(b.filed)}</span>
+      <span class="fb-acts">
+        <button type="button" class="btn-primary" data-fb="backlog-item" data-action="send" data-feature-id="${b.featureId}" data-cwd="${b.projectCwd}" ${this.busy ? 'disabled' : ''}>Send to factory</button>
+        <button type="button" class="btn-secondary" data-fb="backlog-item" data-action="triage" data-feature-id="${b.featureId}" data-cwd="${b.projectCwd}" ${this.busy ? 'disabled' : ''}>Back to triage</button>
+      </span>
+    </li>`;
+  }
+
+  /** A triage card: where it came from, its severity, ×N for a duplicate group, the copy icon. */
+  private renderTriageCard(u: FactoryBoardUnit): SafeHtml {
+    const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
+    const filed = u.filed;
+    const n = (filed?.duplicates.length ?? 0) + 1;
+    const dup = n > 1;
+    const review = filed?.source === 'review';
+    return html`<div class="fb-card triage${dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
+      <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
+      ${filed && html`<span class="fb-tri-top"><span class="fb-chip fb-badge${review ? ' review' : ''}">${triageBadge(filed)}</span>${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}</span>`}
+      <span class="fb-title">${u.title}</span>
+      <span class="fb-card-foot"><span class="fb-proj">${filed ? triageSource(filed) : u.projectName}</span>${dup && html`<span class="fb-dup" title="Likely duplicates: ${[u.featureIds[0], ...(filed?.duplicates ?? [])].join(', ')}">×${n}</span>`}${copyButton([u.featureIds[0], ...(filed?.duplicates ?? [])].join(' '))}</span>
+    </div>`;
+  }
+
   private renderCard(u: FactoryBoardUnit): SafeHtml {
+    if (u.triage) return this.renderTriageCard(u);
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
     const state = cardState(u);
     const model = modelLabel(u.modelTier);
@@ -859,6 +977,7 @@ export class FactoryBoardView {
     const notice = this.notice ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : '';
     if (!d) return html``;
     if (d.kind === 'add') return html`${close}${this.renderAdd()}${notice}`;
+    if (d.kind === 'backlog') return html`${close}${this.renderBacklog()}${notice}`;
     if (d.kind === 'merge') {
       const m = this.data?.merges.find((x) => x.id === d.id);
       return html`${close}${m ? this.renderMerge(m, true) : html`<p class="fb-path">This merge entry is no longer listed.</p>`}${notice}`;
@@ -930,8 +1049,20 @@ export class FactoryBoardView {
     }
 
     if (u.triage) {
-      return html`${head}<p>An agent filed this while working on something else. Accept it into the factory, move it to the backlog, or dismiss it.</p>
+      const filed = u.filed;
+      const n = (filed?.duplicates.length ?? 0) + 1;
+      return html`${head}${filed
+        ? html`<div class="fb-sec-head"><h4>Where it came from</h4></div>
+            <ul class="fb-reports">${filed.reporters.map(
+              (r) => html`<li><span class="fb-path">${r.at ? clock(r.at) : ''}</span><span>${reporterLine(r)}</span><span class="fb-path">${r.featureId}</span></li>`
+            )}</ul>
+            ${(filed.file || filed.severity) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
+              <div class="fb-chips">${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}${filed.file && html`<span class="fb-chip fb-mono">${filedPlace(filed)}</span>`}</div>`}
+            ${n > 1 && html`<div class="fb-verdict fb-dups"><b>×${n} likely duplicates</b>: ${[u.featureIds[0], ...filed.duplicates].join(', ')}. Merging keeps this one, with every report, and dismisses the others.</div>`}`
+        : html`<p>An agent filed this while working on something else.</p>`}
+        <p class="fb-path">Accept it into the factory, move it to the backlog, or dismiss it.</p>
         <div class="fb-acts">
+          ${n > 1 && html`<button type="button" class="btn-primary fb-amber" data-fb="triage" data-action="merge" ${this.busy ? 'disabled' : ''}>Merge ${n} reports into one</button>`}
           <button type="button" class="btn-primary" data-fb="triage" data-action="accept">Accept</button>
           <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
           <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
@@ -1012,16 +1143,22 @@ export class FactoryBoardView {
     const metrics = this.metrics.get(u.key);
     const review = metrics ? latestReview(metrics) : undefined;
     const why = (u.detail.parkReason ?? '').split('\n')[0].replace(/^review: (escalated: )?/, '').trim();
-    const findings = review ? [...review.findings].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]) : [];
-    const count = (s: FactoryCheckSeverity) => findings.filter((f) => f.severity === s).length;
+    // Sorted by severity, each keeping its index in the check: File follow-up names it by that.
+    const findings = review
+      ? review.findings.map((f, index) => ({ f, index })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity])
+      : [];
+    const count = (s: FactoryCheckSeverity) => findings.filter((x) => x.f.severity === s).length;
+    const open = review ? fileable(review, this.filedFindings) : [];
     return html`<div class="fb-verdict"><b>${u.escalated ? 'Escalated to you' : 'Waiting for your review'}</b>${why ? html`: ${why}` : ''}</div>
       ${review
         ? html`<div class="fb-sec-head"><h4>Reviewer</h4><span class="fb-verd${review.verdict === 'changes' ? ' back' : ''}">${review.verdict}</span>
-            <span class="fb-path">${count('critical')} critical · ${count('important')} important · ${count('nice')} nice</span></div>
+            <span class="fb-path">${count('critical')} critical · ${count('important')} important · ${count('nice')} nice</span>
+            <span class="fb-grow"></span>${open.length > 1 && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="all" ${this.busy ? 'disabled' : ''}>File all ${open.length} non-critical</button>`}</div>
           ${findings.length > 0
-            ? html`<ul class="fb-findings">${findings.map(
-                (f) => html`<li><span class="fb-sev ${f.severity}">${SEVERITY_LABEL[f.severity]}</span><span class="fb-finding-body"><b>${f.title}</b>${f.file && html`<span class="fb-path">${f.file}${f.line !== null ? `:${f.line}` : ''}</span>`}${f.detail && html`<span class="fb-muted">${f.detail}</span>`}</span></li>`
-              )}</ul>`
+            ? html`<ul class="fb-findings">${findings.map(({ f, index }) => {
+                const filed = this.filedFindings.get(findingKey(review, index));
+                return html`<li><span class="fb-sev ${f.severity}">${SEVERITY_LABEL[f.severity]}</span><span class="fb-finding-body"><b>${f.title}</b>${f.file && html`<span class="fb-path">${f.file}${f.line !== null ? `:${f.line}` : ''}</span>`}${f.detail && html`<span class="fb-muted">${f.detail}</span>`}${filed && html`<span class="fb-filed">✓ ${filed.filed ? 'Filed to triage as' : 'Already in the Inbox as'} ${filed.featureId}</span>`}</span>${!filed && f.severity !== 'critical' && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="${index}" ${this.busy ? 'disabled' : ''}>File follow-up</button>`}</li>`;
+              })}</ul>`
             : html`<p class="fb-path">No findings.</p>`}`
         : u.detail.verdict && html`<h4>Reviewer agent</h4><pre class="fb-pre">${u.detail.verdict}</pre>`}
       ${u.detail.hasSummary && this.inlineSummary(u)}
@@ -1113,6 +1250,84 @@ export function latestReview(m: FactoryUnitMetrics): FactoryCheckResult | undefi
 
 const SEVERITY_RANK: Record<FactoryCheckSeverity, number> = { critical: 0, important: 1, nice: 2 };
 const SEVERITY_LABEL: Record<FactoryCheckSeverity, string> = { critical: 'Critical', important: 'Important', nice: 'Nice' };
+
+/** "src/a.ts:12", or the file alone. */
+export function filedPlace(f: FactoryFiled): string {
+  if (!f.file) return '';
+  return f.line !== null ? `${f.file}:${f.line}` : f.file;
+}
+
+/** The unit a report came from, as the card names it: a track by name, an item by id. */
+function unitName(unitId: string | null): string {
+  if (!unitId) return '';
+  return unitId.startsWith('track:') ? unitId.slice('track:'.length) : unitId.startsWith('lane:') ? unitId.split(':').slice(1).join(' lane ') : unitId;
+}
+
+/** The card's badge: "From review of X", or who filed it and at which step. */
+export function triageBadge(f: FactoryFiled): string {
+  const first = f.reporters[0];
+  if (f.source === 'review') return `From review of ${unitName(first?.unitId ?? null) || first?.fromFeatures.join(', ') || 'a unit'}`;
+  if (f.source === 'intake') return 'Added by you';
+  const by = first?.sessionName ?? (first?.unitId ? unitName(first.unitId) : 'an agent');
+  return first?.stage ? `${by} · ${first.stage}` : by;
+}
+
+/** The card's context line: the reporters of a duplicate group, then where the issue is. */
+export function triageSource(f: FactoryFiled): string {
+  const place = f.file ? `${f.file.split('/').pop()}${f.line !== null ? `:${f.line}` : ''}` : '';
+  if (f.reporters.length > 1) {
+    const who = [...new Set(f.reporters.map((r) => r.sessionName ?? (unitName(r.unitId) || r.source)))];
+    return [who.join(', '), place].filter(Boolean).join(' · ');
+  }
+  return place || (f.reporters[0]?.fromFeatures.length ? `found on ${f.reporters[0].fromFeatures.join(', ')}` : '');
+}
+
+/** One line of "Where it came from": source, unit and step, the session that filed it. */
+export function reporterLine(r: FactoryReporter): string {
+  const what = r.source === 'review' ? 'review' : r.source === 'intake' ? 'Add work' : 'filed by an agent';
+  const where = [unitName(r.unitId), r.stage].filter(Boolean).join(' · ');
+  const session = r.sessionName ? `session ${r.sessionName}` : '';
+  return [what, where, session].filter(Boolean).join(' · ');
+}
+
+/** What POST /api/factory/followups takes per request (server triage.ts MAX_DISCOVERED_PER_STEP). */
+export const FOLLOWUPS_PER_REQUEST = 5;
+
+export function findingKey(check: FactoryCheckResult, index: number): string {
+  return `${check.id}:${index}`;
+}
+
+/** A finding as a follow-up: its title, detail, severity and place. */
+export function followupOf(f: FactoryCheckFinding): Record<string, unknown> {
+  return {
+    title: f.title,
+    ...(f.detail ? { detail: f.detail } : {}),
+    severity: f.severity,
+    ...(f.file ? { file: f.file, ...(f.line !== null ? { line: f.line } : {}) } : {}),
+  };
+}
+
+/** The findings File follow-up offers: not critical (a critical one blocks the approve) and not filed yet. */
+export function fileable(check: FactoryCheckResult, filed: Map<string, unknown>): { finding: FactoryCheckFinding; index: number }[] {
+  return check.findings.map((finding, index) => ({ finding, index })).filter((x) => x.finding.severity !== 'critical' && !filed.has(findingKey(check, x.index)));
+}
+
+/**
+ * What the followups route answers: per item its `index`, the `featureId` filed (or
+ * the Inbox feature that already had its title, `filed: false`) and any `duplicateOf`.
+ * Read field by field, as readAddResult reads the add route's: malformed entries drop.
+ */
+export function readFiledWork(data: unknown): { index: number; featureId: string; filed: boolean; duplicateOf?: string }[] {
+  if (!Array.isArray(data)) return [];
+  return data
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object' && Number.isInteger((r as Record<string, unknown>).index) && typeof (r as Record<string, unknown>).featureId === 'string')
+    .map((r) => ({
+      index: r.index as number,
+      featureId: r.featureId as string,
+      filed: r.filed !== false,
+      ...(typeof r.duplicateOf === 'string' ? { duplicateOf: r.duplicateOf } : {}),
+    }));
+}
 
 /** A metrics answer with the arrays the drawer walks; anything else reads as a failure. */
 export function isUnitMetrics(data: unknown): data is FactoryUnitMetrics {
