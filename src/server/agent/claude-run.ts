@@ -144,6 +144,13 @@ export function activeRunCount(): number {
 export interface SeatRequest {
   /** Who holds the seat while the run is admitted: the board's unit key (`<pathKey>|<unitId>`). */
   holder: string;
+  /**
+   * Back-to-back (Settings → Factory): this unit's previous agent call, in the same
+   * claim, just finished, so its prompt cache is warm. With the setting on it is
+   * admitted ahead of every waiter that is not; the runner sets it only within one
+   * step chain, so the priority ends when the unit parks, requeues or hands off.
+   */
+  warm?: boolean;
 }
 
 interface SeatHeld {
@@ -152,6 +159,7 @@ interface SeatHeld {
 }
 
 interface SeatWaiter extends SeatHeld {
+  warm: boolean;
   start: () => void;
 }
 
@@ -163,9 +171,14 @@ function seatTotal(): number {
   return Math.max(1, factorySeatSettings().total);
 }
 
-/** The waiters in the order they are admitted. */
+/**
+ * The waiters in the order they are admitted: arrival order, except that with
+ * Back-to-back on a warm unit goes ahead of the cold ones (each group keeps its
+ * arrival order). Read per admission, so switching it applies to the next seat.
+ */
 function seatOrder(): SeatWaiter[] {
-  return [...seatQueue];
+  if (!factorySeatSettings().backToBack) return [...seatQueue];
+  return [...seatQueue.filter((w) => w.warm), ...seatQueue.filter((w) => !w.warm)];
 }
 
 /** Admit waiters while a seat is free, skipping one whose folder already has a run in it. */
@@ -234,6 +247,7 @@ export function runSeated<T>(task: () => Promise<T>, seat: SeatRequest, folder: 
     };
     const waiter: SeatWaiter = {
       ...held,
+      warm: seat.warm === true,
       start: () => {
         signal?.removeEventListener('abort', onAbort);
         seatHeld.push(held);

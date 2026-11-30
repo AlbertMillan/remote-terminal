@@ -467,6 +467,57 @@ describe('resume after a reclaim', () => {
   });
 });
 
+describe('back-to-back', () => {
+  it('asks for a seat warm after its first agent call of a claim, and cold again on the next claim', async () => {
+    loose('f-aaa111');
+    const f = fake();
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    // implement, then self-review and summary right behind it: its cache is warm.
+    expect(f.runs.map((r) => [r.opts.tag?.stage, r.opts.seat])).toEqual([
+      ['implement', { holder: 'c:\\projects\\alpha|f-aaa111', warm: false }],
+      ['self-review', { holder: 'c:\\projects\\alpha|f-aaa111', warm: true }],
+      ['summary', { holder: 'c:\\projects\\alpha|f-aaa111', warm: true }],
+    ]);
+
+    // Parked: the chain ended. Sent back with changes and claimed again, its first call is cold.
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'changes' }, f.deps);
+    const again = fake();
+    await runUnit(claimed('f-aaa111'), again.deps, { signal: signal() });
+    const warm = again.runs.map((r) => r.opts.seat?.warm);
+    expect(warm.length).toBeGreaterThan(1);
+    expect(warm[0]).toBe(false);
+    expect(warm.slice(1).every(Boolean)).toBe(true);
+  });
+
+  it('a warm unit gets the next free seat ahead of units that have not started', async () => {
+    setSeats(1);
+    let releaseFirst!: () => void;
+    const first = runSeated(() => new Promise<void>((r) => (releaseFirst = r)), { holder: 'busy' }, 'C:\\wt\\busy');
+    const order: string[] = [];
+    const ask = (holder: string, warm: boolean) => runSeated(async () => void order.push(holder), { holder, warm }, `C:\\wt\\${holder}`);
+    const runs = [ask('cold-1', false), ask('cold-2', false), ask('warm', true)];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seatState().waiting).toEqual(['warm', 'cold-1', 'cold-2']);
+    releaseFirst();
+    await Promise.all([first, ...runs]);
+    expect(order).toEqual(['warm', 'cold-1', 'cold-2']);
+  });
+
+  it('with Back-to-back off, seats go in the order they were asked for', async () => {
+    setSeats(1, false);
+    let releaseFirst!: () => void;
+    const first = runSeated(() => new Promise<void>((r) => (releaseFirst = r)), { holder: 'busy' }, 'C:\\wt\\busy');
+    const order: string[] = [];
+    const ask = (holder: string, warm: boolean) => runSeated(async () => void order.push(holder), { holder, warm }, `C:\\wt\\${holder}`);
+    const runs = [ask('cold-1', false), ask('warm', true), ask('cold-2', false)];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seatState().waiting).toEqual(['cold-1', 'warm', 'cold-2']);
+    releaseFirst();
+    await Promise.all([first, ...runs]);
+    expect(order).toEqual(['cold-1', 'warm', 'cold-2']);
+  });
+});
+
 describe('runaway guard', () => {
   it('parks a unit past its token budget between steps, and notifies', async () => {
     loose('f-aaa111');

@@ -197,7 +197,7 @@ status: active
 
 ## Track: Factory seats
 - [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
-- [ ] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
+- [x] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
 
 ## Track: Factory fresh handoffs
 - [ ] `f-6a2n92` P1 Fresh session per track feature — handoff of spec, diff stat and the previous feature's notes → project/factory-fresh-handoffs.md

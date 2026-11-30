@@ -96,12 +96,21 @@ export async function runUnit(
   const seat: UnitSeat = opts.seat ?? { holder: seatHolderOf(cwd, ref.unitId), requested: false };
   // Every agent call of every step (review, shaping and mockup handlers included)
   // goes through here and takes a seat for as long as it runs, never longer.
+  // Back-to-back: once one agent call of this claim has finished, the next asks
+  // as `warm` and goes ahead of units that have not started. Local to this
+  // runUnit, so the priority lasts one step chain: a park, requeue, hand-off or
+  // lost claim ends it, and the next claim starts cold.
   const runClaude = deps.runClaude;
+  let chained = false;
   deps = {
     ...deps,
-    runClaude: (folder, prompt, globs, options = {}) => {
+    runClaude: async (folder, prompt, globs, options = {}) => {
       seat.requested = true;
-      return runClaude(folder, prompt, globs, { ...options, seat: { holder: seat.holder } });
+      try {
+        return await runClaude(folder, prompt, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+      } finally {
+        if (!ac.signal.aborted) chained = true;
+      }
     },
   };
   const claimant: Claimant = { owner: unit.owner, kind: 'run' };

@@ -80,6 +80,14 @@ costs below are what the flags are for.
   (factory boot) moves it to `factory.seats.total` and drops `seats`/`seatsPerProject`.
   Covered by `tests/factory-seats.test.ts` and the dispatcher tests in
   `tests/factory-engine.test.ts`.
+- **Back-to-back** (`factory.seats.backToBack`, default on): once one agent call of a
+  claim has finished, the unit's next call asks as `warm` and the pool admits warm
+  waiters ahead of cold ones (each group in arrival order), so a unit coming back from
+  verify resumes its session while the prompt cache still holds it instead of queueing
+  behind units that have not started. The flag lives in that one `runUnit`, so the
+  priority lasts one step chain: a park, requeue, hand-off or lost claim ends it, and the
+  next claim's first call is cold. A whole track is one long chain on purpose (the spec's
+  fairness bound); turning it off restores plain arrival order at the next free seat.
 - **`spawned_at` vs `started_at`.** `started_at` is admission; `spawned_at` is when the
   process actually began. The gap is queue wait, and reporting it as execution made work
   behind another run look hung. The step timeout is armed at spawn, so queue time never
