@@ -644,11 +644,14 @@ export function spawnClaude(
 
     // 0 (or less) is "no time limit" (Settings → Factory's step timeout): a 0 ms
     // timer would kill the run the moment it spawned.
+    // Settles only once the tree is dead: the factory continues a timed-out run in the
+    // same session and worktree at once, and a `claude` still dying would write beside it.
+    let timedOut = false;
     const timer =
       timeoutMs > 0
         ? setTimeout(() => {
-            killTree(child);
-            finish(() => reject(new RunTimedOutError(timeoutMs)));
+            timedOut = true;
+            void killTree(child).then(() => finish(() => reject(new RunTimedOutError(timeoutMs))));
           }, timeoutMs)
         : undefined;
 
@@ -660,6 +663,8 @@ export function spawnClaude(
     });
     child.on('error', (err) => finish(() => reject(err)));
     child.on('close', (code) => {
+      // Killed at the timeout: the timer's kill settles it, as a timeout, not as an exit code.
+      if (timedOut) return;
       if (code === 0) return finish(() => resolve(parseClaudeResult(stdout)));
       finish(() => reject(new Error(`claude exited with code ${code}: ${stderr.slice(0, 500)}`)));
     });

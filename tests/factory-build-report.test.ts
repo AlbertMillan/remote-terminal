@@ -56,6 +56,16 @@ describe('the brief', () => {
     ]);
   });
 
+  it("leaves out a shared spec's Verification bullets that name only other features", () => {
+    const shared = `${SPEC.replace('- `npm test` green.', '- `npm test` green.\n- f-bbbbbb: its parser tests.\n- f-aaaaaa and f-bbbbbb: both documented.')}`;
+    expect(criteriaFor(feature, shared).map((c) => c.text)).toEqual([
+      '`f-aaaaaa` cache the lookups (`src/a.ts`).',
+      'Unit tests for the cache, including eviction.',
+      '`npm test` green.',
+      'f-aaaaaa and f-bbbbbb: both documented.',
+    ]);
+  });
+
   it('falls back to the title when there is no spec', () => {
     expect(criteriaFor({ id: 'f-c', title: 'Do it', spec: null }, null)).toEqual([{ id: 'C1', text: 'Do it: works as the title says, with tests' }]);
   });

@@ -76,7 +76,12 @@ export function criteriaFor(feature: UnitFeature, specText: string | null): Crit
     texts.push(...planned);
     const verification =
       extractSection(specText, 'Verification') ?? extractSection(specText, 'Criteria') ?? extractSection(specText, 'Acceptance criteria');
-    texts.push(...bullets(verification));
+    // A spec shared by a track's features: a bullet naming only other features is theirs to answer.
+    const others = (b: string) => {
+      const ids: string[] = b.match(/\bf-[a-z0-9]{6}\b/g) ?? [];
+      return ids.length > 0 && !ids.includes(feature.id);
+    };
+    texts.push(...bullets(verification).filter((b) => !others(b)));
   }
   if (texts.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
   return texts.slice(0, MAX_CRITERIA).map((text, i) => ({ id: `C${i + 1}`, text }));
