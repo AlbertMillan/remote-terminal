@@ -26,6 +26,7 @@ const review =await import('../src/server/factory/review-step.js');
 const checks = await import('../src/server/factory/check-results.js');
 const settingsMod = await import('../src/server/factory/review-settings.js');
 const limitsMod = await import('../src/server/factory/limits.js');
+const seatsMod = await import('../src/server/factory/seats.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -288,7 +289,9 @@ describe('the review step, by mode', () => {
     expect(end).toEqual({ kind: 'handed-off' });
     const [run] = f.reviews();
     expect(run.globs).toEqual([]);
-    expect(run.opts).toMatchObject({ model: 'opus', effort: 'high', laneKey: ALPHA, failOnDenial: false });
+    expect(run.opts).toMatchObject({ model: 'opus', effort: 'high', failOnDenial: false });
+    // A step's run is admitted by seat, never by the project's lane.
+    expect(run.opts.laneKey).toBeUndefined();
     expect(run.opts.allowedTools).not.toContain('Edit');
     expect(run.opts.allowedTools).not.toContain('Write');
     expect(run.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'review' });
@@ -546,8 +549,12 @@ describe('Settings → Factory', () => {
       largeDiffLines: 600,
       rules: settingsMod.DEFAULT_REVIEW_SETTINGS.rules,
       fixLoopMax: 2,
-      limits: { seats: 3, seatsPerProject: 2, pauseWhenParked: 3, runawayTokens: 3_000_000 },
+      limits: { pauseWhenParked: 3, runawayTokens: 3_000_000 },
+      seats: { total: 3, backToBack: true },
+      seatsRange: { min: 1, max: 20 },
     });
+    expect(res.json().limits).not.toHaveProperty('seats');
+    expect(res.json().limits).not.toHaveProperty('seatsPerProject');
   });
 
   it('round-trips through config.json: applies at once and survives a reload', async () => {
@@ -574,8 +581,16 @@ describe('Settings → Factory', () => {
     [{ rules: { sensitivePaths: 'yes' } }],
     [{ rules: { madeUp: true } }],
     [{}],
-    [{ limits: { seats: 0 } }],
-    [{ limits: { seatsPerProject: 1.5 } }],
+    // The old seat keys are Seats now (factory.seats), never limits.
+    [{ limits: { seats: 3 } }],
+    [{ limits: { seatsPerProject: 1 } }],
+    [{ seats: { total: 0 } }],
+    [{ seats: { total: 21 } }],
+    [{ seats: { total: 1.5 } }],
+    [{ seats: { backToBack: 'yes' } }],
+    [{ seats: { perProject: 2 } }],
+    [{ seats: {} }],
+    [{ seats: 3 }],
     [{ limits: { fiveHourCapPct: 101 } }],
     [{ limits: { runawayTokens: 10 } }],
     [{ limits: { stepTimeoutMinutes: -1 } }],
@@ -594,6 +609,7 @@ describe('Settings → Factory', () => {
     [{ summaryModel: 'gpt' }],
     // Every key is checked before any is kept.
     [{ mode: 'me', limits: { seats: 0 } }],
+    [{ mode: 'me', seats: { total: 0 } }],
   ])('refuses %j and changes nothing', async (body) => {
     const res = await put(body);
     expect(res.statusCode).toBe(400);
@@ -612,22 +628,26 @@ describe('Settings → Factory', () => {
     expect(settingsMod.factoryReviewSettings().mode).toBe('agent-escalate');
   });
 
-  it('saves the limits and lane settings, each section on its own', async () => {
-    const res = await put({ limits: { seats: 5, seatsPerProject: 1 }, split: 'never', trackReview: 'me' });
+  it('saves the limits, Seats and lane settings, each section on its own', async () => {
+    const res = await put({ limits: { pauseWhenParked: 5 }, seats: { total: 5, backToBack: false }, split: 'never', trackReview: 'me' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       split: 'never',
       trackReview: 'me',
-      limits: { seats: 5, seatsPerProject: 1, pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3_000_000 },
-      limitRanges: { seats: { min: 1, max: 20 } },
+      limits: { pauseWhenParked: 5, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3_000_000 },
+      limitRanges: { pauseWhenParked: { min: 1, max: 50 } },
+      seats: { total: 5, backToBack: false },
     });
-    expect(limitsMod.factoryLimits()).toMatchObject({ seats: 5, seatsPerProject: 1 });
+    expect(limitsMod.factoryLimits()).toMatchObject({ pauseWhenParked: 5 });
     loadConfig();
-    expect(limitsMod.factoryLimits()).toMatchObject({ seats: 5, seatsPerProject: 1 });
+    expect(seatsMod.factorySeatSettings()).toEqual({ total: 5, backToBack: false });
     const onDisk = JSON.parse(readFileSync(configPath, 'utf-8'));
-    expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
+    expect(onDisk.factory.limits).toEqual({ pauseWhenParked: 5 });
+    expect(onDisk.factory.seats).toEqual({ total: 5, backToBack: false });
     expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
     expect(onDisk.factory.review).toBeUndefined();
+    // One key sent; the other kept.
+    expect((await put({ seats: { total: 2 } })).json().seats).toEqual({ total: 2, backToBack: false });
   });
 
   it('sets the summary model, Sonnet by default', async () => {

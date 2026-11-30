@@ -153,6 +153,13 @@ export interface FactoryUnitSummary {
   split: FactoryTrackSplit | null;
   /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
   filed: FactoryFiled | null;
+
+  // --- Factory seats (project/factory-seats.md) ---------------------------------
+  /** Where it is with its seat; null once done. See FactoryRunState. */
+  runState: FactoryRunState | null;
+  /** 1-based place in line for a seat (agents waiting first, then unclaimed ready units in dispatch order); null when not queued. */
+  queuePos: number | null;
+  // --- end Factory seats ---------------------------------------------------------
 }
 
 // --- Review follow-ups (project/review-follow-ups.md) ------------------------
@@ -303,7 +310,50 @@ export interface FactorySummary {
   since: string;
   /** Review follow-ups: triage items kept in the backlog, oldest first. */
   backlog: FactoryBacklogItem[];
+
+  // --- Factory seats (project/factory-seats.md) ---------------------------------
+  seats: FactorySeats;
+  /** Every limit that can hold work back, for the board's tooltip. */
+  limits: FactoryLimitInfo[];
+  // --- end Factory seats ---------------------------------------------------------
 }
+
+// --- Factory seats (project/factory-seats.md) -----------------------------------
+
+/**
+ * `working`: its agent holds a seat. `queued`: waiting for a seat (claimed, its agent
+ * asked for one) or ready for dispatch. `between`: claimed between agent runs (worktree
+ * set-up, verify, commit), merging, or held back by a blocker or a terminal session.
+ * `yourCall`: parked or in triage, waiting for you.
+ */
+export type FactoryRunState = 'working' | 'queued' | 'between' | 'yourCall';
+
+/** Settings → Factory → Seats: agents running at once, every project together. Ids are unit `key`s. */
+export interface FactorySeats {
+  used: number;
+  total: number;
+  /** Units whose agent waits for a seat, in the order they get one. */
+  waiting: string[];
+  /** Units whose agent holds a seat now. */
+  holders: string[];
+}
+
+/** One limit that can hold factory work back (the tooltip's rows). */
+export interface FactoryLimitInfo {
+  key: 'seats' | 'pauseWhenParked' | 'fiveHourCapPct' | 'weeklyCapPct';
+  label: string;
+  value: number;
+  /** What it is measured against now (seats in use, units parked, the highest usage %); null when unknown. */
+  used: number | null;
+  /** The config.json path that sets it (Settings → Factory). */
+  settingPath: string;
+  /** It holds work back now. */
+  limiting: boolean;
+  /** Unit keys it holds back now. */
+  waiters: string[];
+}
+
+// --- end Factory seats -----------------------------------------------------------
 
 /** A shaping question (JSON from the shaping pass): options and the default it would take. */
 export interface FactoryQuestion {

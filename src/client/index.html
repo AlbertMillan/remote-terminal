@@ -544,7 +544,7 @@
             <div class="setting-item">
               <label for="setting-max-concurrent-runs">
                 Agent runs at once per project
-                <div class="setting-description">Code factory steps one project may run at once; units past this wait in a queue, whatever Settings → Factory allows per project. Session-log writes share one such queue across every project.</div>
+                <div class="setting-description">Background runs that are not factory steps (intake, the merge resolver), per project; session-log writes share one such queue across every project. Factory steps run by Settings → Factory → Seats.</div>
               </label>
               <input type="number" id="setting-max-concurrent-runs" step="1" disabled>
             </div>
@@ -616,17 +616,20 @@
           </div>
           <div class="settings-section" id="setting-factory-seats">
             <div class="settings-section-title">Seats</div>
-            <div class="settings-panel-note">A seat is one agent run; every seat draws on the same plan's limits. These apply to every project alike. Lowering a number never stops a running unit; it only holds back new ones.</div>
+            <div class="settings-panel-note">A seat is one running agent, in any project; every seat draws on the same plan's limits. A unit holds one only while its agent runs: verify, merge and waiting hold none. Lowering it never stops a running agent; the next one waits.</div>
             <div class="setting-item">
-              <label for="setting-factory-seats-total">Seats in total</label>
-              <input type="number" id="setting-factory-seats-total" data-limit="seats" step="1" disabled>
+              <label for="setting-factory-seats-total">
+                Seats
+                <div class="setting-description">Agents running at once, every project together. Also how many lanes of one track run at once.</div>
+              </label>
+              <input type="number" id="setting-factory-seats-total" step="1" disabled>
             </div>
             <div class="setting-item">
-              <label for="setting-factory-seats-project">
-                Seats one project may use
-                <div class="setting-description">Also how many lanes of one track run at once. <span id="setting-factory-seats-capped"></span></div>
+              <input type="checkbox" id="setting-factory-back-to-back" disabled>
+              <label for="setting-factory-back-to-back">
+                Back-to-back
+                <div class="setting-description">A unit whose next step needs an agent takes the next free seat ahead of units that have not started, so its cache stays warm. Only until it is parked, requeued or handed to the merge queue.</div>
               </label>
-              <input type="number" id="setting-factory-seats-project" data-limit="seatsPerProject" step="1" disabled>
             </div>
           </div>
           <div class="settings-section">

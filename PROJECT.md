@@ -161,6 +161,11 @@ status: active
 - [x] Hold a factory merge while main has uncommitted edits to a planning file the branch also changes; park with git's own words when a merge fails
 - [x] Attach images to Add work: uploaded, recorded on each filed feature, listed in the shaped spec for every step → project/factory-add-attachments.md
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
+- [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
+- [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
+- [ ] `f-7m8ykg` Dependency on the Factory context controls track
+- [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
+- [ ] `f-rtp0ek` Abandon an in-progress track merge
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
@@ -200,6 +205,10 @@ status: active
 - [x] `f-0eoa5c` P1 Fix and review-fix fresh from findings and diff → project/factory-fresh-handoffs.md
 - [x] `f-eougcx` P2 Start fresh instead of a cold resume — `coldResumeAfterMinutes` (default 55) in Settings → Factory project/factory-fresh-handoffs.md
 - [x] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md
+
+## Track: Factory seats
+- [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
+- [x] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
 
 ## Track: Factory board v2
 - [ ] `f-af4613` P1 Header — seat meter with tooltip, today's tokens per model, Settings window → project/factory-board-v2.md

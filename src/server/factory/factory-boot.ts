@@ -4,6 +4,9 @@ import { createLogger } from '../utils/logger.js';
 import { getMerge } from './merge-queue-store.js';
 import { removeWorktree, type TeardownResult } from '../worktrees/worktree.js';
 import { startFactory } from './dispatcher.js';
+import { migrateSeatSettings } from './seats.js';
+import { onSeatsChanged } from '../agent/claude-run.js';
+import { factoryEvents } from './events.js';
 import { enqueueMerge, type MergeOutcome, type MergeTicket } from './merge-queue.js';
 import { setMergeSink, type MergeEntry, type MergeSink } from './merge-sink.js';
 
@@ -87,6 +90,9 @@ export async function sweepMergedWorktrees(deps: Pick<SinkDeps, 'teardown'> = de
   return swept;
 }
 
+/** Seat changes forwarded to factory changes, subscribed once however often boot runs. */
+let seatsPushOff: (() => void) | null = null;
+
 /**
  * At boot, after the merge queue resumed. Never under vitest: a test that
  * builds the app must not start claiming work. An isolated boot
@@ -95,6 +101,11 @@ export async function sweepMergedWorktrees(deps: Pick<SinkDeps, 'teardown'> = de
  */
 export function startFactoryAtBoot(env: NodeJS.ProcessEnv = process.env, deps: SinkDeps = defaultSinkDeps): boolean {
   if (env.VITEST) return false;
+  // Before the first dispatch pass: an old config's seat limits become Seats.
+  migrateSeatSettings();
+  // A run admitted to a seat, or ending, changes the board's runState and queuePos
+  // without any store write: push it like one. Coalesced by the WebSocket handler.
+  seatsPushOff ??= onSeatsChanged(() => factoryEvents.emitChange());
   void sweepMergedWorktrees(deps);
   setMergeSink(factoryMergeSink(deps));
   startFactory();
