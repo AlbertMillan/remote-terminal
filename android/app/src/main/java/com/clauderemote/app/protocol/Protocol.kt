@@ -92,6 +92,8 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
+    /** Its workflow's step ids in order (server templates.ts); empty for an unknown workflow. */
+    val workflowSteps: List<String> = emptyList(),
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
 
@@ -352,6 +354,8 @@ data class FactorySummaryPayload(
     val counts: FactoryCounts,
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
+    /** tokensToday per model, most first. */
+    val tokensTodayByModel: List<FactoryModelTokens> = emptyList(),
     val since: String,
     /** Review follow-ups: triage items kept in the backlog, oldest first. */
     val backlog: List<FactoryBacklogItem> = emptyList(),
@@ -386,6 +390,10 @@ data class FactoryLimitInfo(
 )
 
 // --- end Factory seats ---
+
+/** Ledger tokens one model spent today in factory runs. */
+@Serializable
+data class FactoryModelTokens(val model: String, val tokens: Long)
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)
