@@ -20,15 +20,13 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const store = await import('../src/server/factory/store.js');
 const { LEASE_EXPIRY_MS, LEASE_RENEW_MS } = await import('../src/server/factory/types.js');
-const { RunAbortedError, RunTimedOutError } = await import('../src/server/agent/claude-run.js');
+const { RunAbortedError } = await import('../src/server/agent/claude-run.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const { Dispatcher, releaseParked, DEFER_MS } = await import('../src/server/factory/dispatcher.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
 const runState = await import('../src/server/factory/run-state.js');
 const checks = await import('../src/server/factory/check-results.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
-const { passingReport } = await import('./helpers/build-report.js');
-const buildReports = await import('../src/server/factory/build-report.js');
 const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
@@ -48,7 +46,7 @@ afterAll(() => closeDatabase());
 let clock = T0;
 beforeEach(() => {
   clock = T0;
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results; DELETE FROM factory_build_reports');
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -65,7 +63,7 @@ interface Run {
  * Fake deps. `reply(step, n)` answers the nth agent run of a step; `hold` makes
  * every agent run wait until aborted (a long-running unit holding its seat).
  */
-function fake(opts: { reply?: (step: string, n: number) => string | undefined; hold?: boolean; verify?: (n: number) => boolean } = {}) {
+function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolean; verify?: (n: number) => boolean } = {}) {
   const runs: Run[] = [];
   const enqueued: MergeEntry[] = [];
   const events: unknown[] = [];
@@ -93,8 +91,7 @@ function fake(opts: { reply?: (step: string, n: number) => string | undefined; h
           o.signal?.addEventListener('abort', () => reject(new RunAbortedError()), { once: true });
         });
       }
-      const result =
-        opts.reply?.(step, n) ?? (step === 'self-review' ? '{"verdict": "pass", "findings": []}' : `${step} done${passingReport(prompt)}`);
+      const result = opts.reply?.(step, n) ?? (step === 'self-review' ? '{"verdict": "pass", "findings": []}' : `${step} done`);
       return { isError: false, result, permissionDenials: 0, sessionId: o.resumeSessionId ?? `sess-${++sessions}` };
     }) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => ({ path: `C:\\wt\\${unit.unitId}`, branch: `factory/${unit.unitId}`, baseBranch: 'main' }),
@@ -204,34 +201,6 @@ describe('runner: one loose item', () => {
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'open', step: 'merge', claimOwner: null });
     // ...and dispatch does not pick it up again.
     expect(await d.tick()).toEqual([]);
-    expect(f.enqueued).toHaveLength(1);
-  });
-
-  it('parks at merge on a build report that leaves its criteria open, and merges once released (f-8odgyi)', async () => {
-    loose('f-aaa111');
-    // implement answers no criterion: every one is unanswered, every heading missing.
-    const f = fake({ reply: (step) => (step === 'implement' ? 'built it' : undefined) });
-    const first = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
-    expect(first).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
-    const impl = f.runs[0];
-    // The structured brief, its numbered criteria and the report it must end with.
-    for (const heading of ['## What and why', '## Context', '## Criteria', '## Out of scope', '## How to test', '## Constraints', '## Open·blocking']) {
-      expect(impl.prompt).toContain(heading);
-    }
-    const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
-    expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ step: 'implement', featureId: 'f-aaa111', blocking: true });
-    expect(stored[0].criteria.every((c) => c.status === 'unanswered')).toBe(true);
-
-    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
-    const gated = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
-    expect(gated).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^build report leaves work open \(f-aaa111: not answered: C1/) });
-    expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'merge' });
-    expect(f.enqueued).toHaveLength(0);
-
-    // Released, the same reports pass: the user has read them.
-    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
-    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
     expect(f.enqueued).toHaveLength(1);
   });
 
@@ -676,59 +645,6 @@ describe('resume after a reclaim', () => {
     // Only the interrupted step is told so.
     expect(f.runs.slice(1).every((r) => !r.prompt.includes('was interrupted'))).toBe(true);
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'review' });
-  });
-
-  describe('a work run killed at the step timeout (f-14iwci)', () => {
-    /** implement is killed `kills` times; each killed run's session is what agent_runs would name. */
-    function killing(kills: number, continuations: number | undefined) {
-      const f = fake();
-      const attempts: RunOptions[] = [];
-      const real = f.deps.runClaude;
-      f.deps.runClaude = (async (cwd: string, prompt: string, globs: string[], o: RunOptions = {}) => {
-        if (o.tag?.stage === 'implement') {
-          attempts.push(o);
-          if (attempts.length <= kills) {
-            f.state.lastSession = o.resumeSessionId ?? `killed-${attempts.length}`;
-            f.runs.push({ cwd, prompt, globs, opts: o });
-            throw new RunTimedOutError(60_000);
-          }
-        }
-        return real(cwd, prompt, globs, o);
-      }) as EngineDeps['runClaude'];
-      if (continuations !== undefined) f.deps.timeoutContinuations = () => continuations;
-      return { f, attempts };
-    }
-
-    it('continues it at once in its own session, told why, then goes on with the step', async () => {
-      loose('f-aaa111');
-      const { f, attempts } = killing(2, 2);
-      const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
-      expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
-      expect(attempts).toHaveLength(3);
-      expect(attempts[0].resumeSessionId).toBeUndefined();
-      expect(attempts[1].resumeSessionId).toBe('killed-1');
-      expect(attempts[2].resumeSessionId).toBe('killed-1');
-      const continued = f.runs.filter((r) => r.opts.tag?.stage === 'implement')[1];
-      expect(continued.prompt).toMatch(/^Your run was stopped at the step's time limit \(1 min\)/);
-      // The brief and its report still ride along, so the gate gets its answer.
-      expect(continued.prompt).toContain('must include this report');
-      // Each piece gets the whole timeout again.
-      expect(attempts.every((o) => o.timeoutMs === 60_000)).toBe(true);
-      expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('killed-1');
-    });
-
-    it('parks past the setting, and at the first kill without one', async () => {
-      loose('f-aaa111');
-      const { f, attempts } = killing(5, 1);
-      const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
-      expect(end).toEqual({ kind: 'parked', reason: 'implement failed: run timed out after 60s' });
-      expect(attempts).toHaveLength(2);
-
-      loose('f-bbb222');
-      const none = killing(1, undefined);
-      expect(await runUnit(claimed('f-bbb222'), none.f.deps, { signal: signal() })).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/timed out/) });
-      expect(none.attempts).toHaveLength(1);
-    });
   });
 
   it('falls back to a fresh run when the session cannot be resumed', async () => {
