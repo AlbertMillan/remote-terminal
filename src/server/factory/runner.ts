@@ -6,8 +6,9 @@ import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { ensureRunState, saveRunState } from './run-state.js';
-import { stepHandler, type AgentRequest, type StepContext } from './steps.js';
+import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import './review-step.js';
 // Registers the shaping pass (shape).
@@ -56,7 +57,10 @@ export type RunEnd =
  */
 const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix']);
 
-const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
+/** Handlers that fix what a check found: each finished one bumps `progress.fixRounds`. */
+const FIX_HANDLERS = new Set(['fix', 'review-fix']);
+
+const WRITE_TOOLS =['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash'];
 
 const INTERRUPTED = `Your previous attempt at this step was interrupted before it finished (the run was
@@ -202,7 +206,13 @@ export async function runUnit(
         signal: ac.signal,
         failOnDenial: false,
         laneKey: cwd,
-        tag: { projectCwd: cwd, kind: 'factory' as const, jobId, stage: stepId },
+        tag: {
+          projectCwd: cwd,
+          kind: 'factory' as const,
+          jobId,
+          stage: stepId,
+          ...optionalFeature(req.featureId ?? unitFeatureOf(ref, progress)),
+        },
         ...(model ? { model } : {}),
       };
       // `read` access reverts every edit; `write` may change the whole worktree.
@@ -258,6 +268,8 @@ export async function runUnit(
       progress.current = step.id;
       save();
 
+      // The check this step recorded (self-review, review), for the loop check below.
+      const checked: { last: FactoryCheckResult | null } = { last: null };
       const ctx: StepContext = {
         unit: ref,
         features,
@@ -269,6 +281,19 @@ export async function runUnit(
         agent: (req) => agent(step.id, req),
         commit,
         saveProgress: save,
+        recordCheck: (check) => {
+          checked.last = recordCheckResult(
+            cwd,
+            ref.unitId,
+            {
+              step: step.id,
+              featureId: unitFeatureOf(ref, progress),
+              round: progress.fixRounds,
+              ...check,
+            },
+            deps.now()
+          );
+        },
       };
       discovered = [];
       const result = await handler(ctx);
@@ -278,6 +303,7 @@ export async function runUnit(
       if (ac.signal.aborted) {
         if ('outcome' in result && !result.requeue) {
           recordOutcome(template, progress, step.id, result.outcome);
+          if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
           progress.current = null;
           save();
         }
@@ -292,8 +318,22 @@ export async function runUnit(
         await deps.fileDiscovered(cwd, from, found);
       }
 
+      // The loop check: the same finding back after a fix means the unit is stuck,
+      // however few rounds it took (and four different findings in four rounds are
+      // not). The template's FIX_LOOP_MAX stays the outer bound.
+      const last = checked.last;
+      if ('outcome' in result && last?.verdict === 'changes') {
+        const repeated = stuckOn(cwd, ref.unitId, last, state.createdAt);
+        if (repeated.length > 0) {
+          markCheckStuck(last.id);
+          const shown = repeated.slice(0, 3).map((f) => `- ${formatFinding(f)}`).join('\n');
+          return park(`${step.id}: stuck: the same finding came back after a fix\n${shown}`, step.id);
+        }
+      }
+
       if ('outcome' in result) {
         recordOutcome(template, progress, step.id, result.outcome);
+        if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
         save();
         if (result.requeue) {
           // It waits on something now (an overlapping item): back to the queue,
