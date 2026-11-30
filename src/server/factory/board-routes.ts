@@ -14,6 +14,10 @@ import { isTrackWorkflow } from './templates.js';
 import { getItem } from './store.js';
 import { readMockupState } from './mockup-files.js';
 import { registerMockupRoutes } from './mockup-routes.js';
+import { unitJobId } from './deps.js';
+import { runMetricsForJob } from '../usage/run-metrics.js';
+import { listCheckResults, stepCounts } from './check-results.js';
+import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-board-routes');
 
@@ -86,6 +90,19 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     } catch {
       return reply.status(404).send({ error: 'The summary page could not be read' });
     }
+  });
+
+  // Per-run telemetry for the drawer (project/factory-run-telemetry.md): on demand, never on a push.
+  app.get<{ Querystring: { cwd?: string; unit?: string } }>('/api/factory/metrics', async (request, reply) => {
+    const { cwd, unit } = request.query;
+    if (!isText(cwd) || !isUnitId(unit)) return reply.status(400).send({ error: 'cwd and unit required' });
+    const jobId = unitJobId(cwd, unit);
+    const metrics = runMetricsForJob(jobId);
+    if (!metrics) return reply.status(503).send({ error: 'The usage ledger could not be read' });
+    // Every check of the unit, earlier sends included (each result says when it ran).
+    const checks = listCheckResults(cwd, unit);
+    const body: FactoryUnitMetrics = { unitId: unit, ...metrics, checks, steps: stepCounts(jobId, checks) };
+    return body;
   });
 
   // What the unit changed against its base: stat and patch, cut at MAX_DIFF.

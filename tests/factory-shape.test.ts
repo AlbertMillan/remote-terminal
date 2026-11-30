@@ -78,6 +78,7 @@ function ctx(run: EngineDeps['runClaude'], featureId = ID, spec: string | null =
     agent: vi.fn(),
     commit: vi.fn(),
     saveProgress: vi.fn(),
+    recordCheck: vi.fn(),
   };
 }
 

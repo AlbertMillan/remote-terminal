@@ -506,6 +506,8 @@ export async function runClaude(
   options: RunOptions = {}
 ): Promise<ClaudeRunResult> {
   const failOnDenial = options.failOnDenial !== false;
+  // When the run asked for a lane slot: agent_runs.queued_at, so the wait is measurable.
+  const queuedAt = new Date().toISOString();
   return runQueued(async () => {
     // A run can sit in the queue for as long as the runs ahead of it take, which
     // is exactly when a cancel is most likely to land. Checking here means such a
@@ -522,7 +524,9 @@ export async function runClaude(
     // only attributable if this row is there when the ledger reads them. A
     // resumed run keeps its session's id; the run window tells it apart.
     const sessionId = options.resumeSessionId ?? randomUUID();
-    const runId = options.tag ? recordRunStart(sessionId, options.tag) : null;
+    const runId = options.tag
+      ? recordRunStart(sessionId, options.tag, { queuedAt, resumed: options.resumeSessionId !== undefined })
+      : null;
     let result: ClaudeRunResult;
     try {
       result = await spawnClaude(cwd, prompt, { ...options, sessionId, account });

@@ -163,6 +163,7 @@ function ctx(runClaude: EngineDeps['runClaude'], progress: Progress = templates.
     agent: vi.fn(),
     commit: vi.fn(),
     saveProgress: vi.fn(),
+    recordCheck: vi.fn(),
   };
 }
 
