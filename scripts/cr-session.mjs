@@ -15,13 +15,21 @@
  *   <free-form work>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
+ *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>" [<<'EOF'
+ *   <detail>
+ *   EOF]
+ *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json <<'EOF'
+ *   [{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 12}]
+ *   EOF
  *   node "$CLAUDE_REMOTE_CLI" factory status
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
  *
  * `factory` drives the code factory (project/code-factory.md) for this
  * session's project: `add` files loose work into the Inbox (`--from` files it
- * as work discovered on those items, into triage); `send` hands a planned
+ * as work discovered on those items, into triage); `followup` files a
+ * review's follow-ups into triage as they are (no intake model, at most 5);
+ * `send` hands a planned
  * track (this worktree's when none is named) to the factory with optional
  * review granularity and per-feature models, split into lanes that run in
  * parallel when groups of its features have no link (project/factory-track-lanes.md):
@@ -71,6 +79,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup]  (the work, free-form, on stdin)
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
+  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
+  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
   node "$CLAUDE_REMOTE_CLI" factory status
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
@@ -99,7 +109,11 @@ export function parseFactoryArgs(argv) {
       flags.oneAgent = true;
       continue;
     }
-    const m = /^--(track|from|review|model|lane|after)(?:=(.*))?$/.exec(rest[i]);
+    if (rest[i] === '--json') {
+      flags.json = true;
+      continue;
+    }
+    const m = /^--(track|from|review|model|lane|after|title|severity|file|line|priority|unit|stage)(?:=(.*))?$/.exec(rest[i]);
     if (!m) throw new UsageError(`unknown argument: ${rest[i]}`);
     const value = m[2] !== undefined ? m[2] : rest[++i];
     if (value === undefined) throw new UsageError(`--${m[1]} needs a value`);
@@ -127,8 +141,13 @@ export function parseFactoryArgs(argv) {
 /** The request for a `factory` subcommand, or a usage error. */
 async function factoryRequest(argv, stdin, headers) {
   const { sub, flags } = parseFactoryArgs(argv);
-  const allowed = { add: ['track', 'from', 'mockup'], send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'], status: [] }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs add, send or status');
+  const allowed = {
+    add: ['track', 'from', 'mockup'],
+    send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
+    status: [],
+    followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
+  }[sub];
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs add, send, followup or status');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -154,6 +173,7 @@ async function factoryRequest(argv, stdin, headers) {
     if (flags.oneAgent) body.oneAgent = true;
     return { path: '/api/agent/factory/send', request: post(body) };
   }
+  if (sub === 'followup') return { path: '/api/agent/factory/followups', request: post(await followupBody(flags, stdin)) };
   // add: the work on stdin, like start's prompt, and checked before any request.
   if (stdin.isTTY) throw new UsageError("the work goes on stdin (a quoted heredoc: <<'EOF' ... EOF), and stdin is a terminal");
   const text = await readAll(stdin);
@@ -164,6 +184,59 @@ async function factoryRequest(argv, stdin, headers) {
   // Every feature filed gets a clickable mockup to approve before it is built.
   if (flags.mockup) body.mockupFirst = true;
   return { path: '/api/agent/factory/add', request: post(body) };
+}
+
+const SEVERITIES = ['critical', 'important', 'nice'];
+
+/**
+ * `factory followup`: one follow-up from flags (`--title`, its detail on
+ * stdin when stdin is not a terminal), or `--json` with a list of
+ * `{title, detail?, severity?, file?, line?, priority?}` on stdin. Checked
+ * here before any request where it can be; the server checks it all again.
+ */
+async function followupBody(flags, stdin) {
+  if (!flags.from || flags.from.length === 0) throw new UsageError('factory followup needs --from <feature-id> (the work reviewed)');
+  const body = { from: flags.from };
+  if (flags.unit !== undefined) body.unitId = flags.unit;
+  if (flags.stage !== undefined) body.stage = flags.stage;
+  const ITEM_FLAGS = ['title', 'severity', 'file', 'line', 'priority'];
+  if (flags.json) {
+    const given = ITEM_FLAGS.find((f) => flags[f] !== undefined);
+    if (given) throw new UsageError(`--json takes the follow-ups from stdin; drop --${given}`);
+    if (stdin.isTTY) throw new UsageError("--json reads a list of follow-ups on stdin (a quoted heredoc: <<'EOF' ... EOF), and stdin is a terminal");
+    let items;
+    try {
+      items = JSON.parse(await readAll(stdin));
+    } catch {
+      throw new UsageError('the follow-ups on stdin are not valid JSON');
+    }
+    if (!Array.isArray(items) || items.length === 0) throw new UsageError('--json takes a non-empty JSON list of follow-ups');
+    body.items = items;
+    return body;
+  }
+  if (!flags.title || !flags.title.trim()) throw new UsageError('factory followup needs --title "<one line>" (or --json)');
+  const item = { title: flags.title };
+  if (flags.severity !== undefined) {
+    if (!SEVERITIES.includes(flags.severity)) throw new UsageError(`--severity must be one of: ${SEVERITIES.join(', ')}`);
+    item.severity = flags.severity;
+  }
+  if (flags.file !== undefined) item.file = flags.file;
+  if (flags.line !== undefined) {
+    if (flags.file === undefined) throw new UsageError('--line needs --file');
+    if (!/^[1-9]\d*$/.test(flags.line)) throw new UsageError('--line must be a line number');
+    item.line = Number(flags.line);
+  }
+  if (flags.priority !== undefined) {
+    if (!/^[1-3]$/.test(flags.priority)) throw new UsageError('--priority must be 1, 2 or 3');
+    item.priority = Number(flags.priority);
+  }
+  // The detail is optional: stdin from a terminal has none to give.
+  if (!stdin.isTTY) {
+    const detail = await readAll(stdin);
+    if (detail.trim()) item.detail = detail;
+  }
+  body.items = [item];
+  return body;
 }
 
 /**

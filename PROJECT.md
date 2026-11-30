@@ -188,13 +188,20 @@ status: active
 - [ ] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
 - [ ] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
 
+## Track: Factory run telemetry
+- [x] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
+- [x] `f-9mx9mi` P1 Run metrics — per run tokens, cost, start and peak context, fresh/resumed/cold, queued minutes; unit totals; on the board payload → project/factory-run-telemetry.md
+- [x] `f-48nozm` P1 Check results as data — self-review and review verdicts with severity and title stored per run, run and sent-back counts per step, loop check on repeated findings → project/factory-run-telemetry.md
+
+## Track: Review follow-ups
+- [x] `f-l6g8m4` P1 Intake source — run, unit, stage, severity, file and line recorded on every filed item → project/review-follow-ups.md
+- [x] `f-ebhtrd` P1 Follow-ups endpoint — `POST /api/agent/factory/followups` and a board route, `cr factory followup`, skill section; always lands in triage → project/review-follow-ups.md
+- [x] `f-qccgol` P2 Duplicate groups — deterministic grouping beyond exact titles, merge duplicates → project/review-follow-ups.md
+- [x] `f-3cchlk` P2 Backlog stays findable — backlogged triage items listed in the payload, Send to factory / Back to triage → project/review-follow-ups.md
+- [x] `f-kioqfw` P3 Review files non-critical approve findings into triage → project/review-follow-ups.md
+
 ## Track: Factory board v2
 - [ ] `f-af4613` P1 Header — seat meter with tooltip, today's tokens per model, Settings window → project/factory-board-v2.md
 - [ ] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
 - [ ] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
 - [ ] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
-
-## Track: Factory run telemetry
-- [x] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
-- [x] `f-9mx9mi` P1 Run metrics — per run tokens, cost, start and peak context, fresh/resumed/cold, queued minutes; unit totals; on the board payload → project/factory-run-telemetry.md
-- [x] `f-48nozm` P1 Check results as data — self-review and review verdicts with severity and title stored per run, run and sent-back counts per step, loop check on repeated findings → project/factory-run-telemetry.md

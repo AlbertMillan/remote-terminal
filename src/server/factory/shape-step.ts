@@ -273,7 +273,9 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
   if (spec.assumptions.length > 0) {
     ctx.progress.notes.shape = spec.assumptions.map((a) => `- ${a}`).join('\n');
   }
-  return proceed(ctx, f.id, spec.files, reply.discovered);
+  // Shaping runs outside ctx.agent, so its entries name their run here.
+  const runId = result.sessionId;
+  return proceed(ctx, f.id, spec.files, runId ? reply.discovered.map((w) => ({ ...w, runId })) : reply.discovered);
 }
 
 /**

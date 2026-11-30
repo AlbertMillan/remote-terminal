@@ -31,6 +31,9 @@ type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
 type ReviewFacts = import('../src/server/factory/review-step.js').ReviewFacts;
 type ReviewVerdict = import('../src/server/factory/review-step.js').ReviewVerdict;
+type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
+type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
+const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -659,5 +662,43 @@ describe('Settings → Factory', () => {
     expect(settingsMod.factoryReviewSettings({ mode: 'x', granularity: 3, largeDiffLines: -1, rules: { largeDiff: 'no' } })).toEqual(
       settingsMod.DEFAULT_REVIEW_SETTINGS
     );
+  });
+});
+
+describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
+  const finding = (severity: string, title: string, file = 'src/a.ts', line: number | null = 3) => ({ severity, title, file, line, issue: `${title}, in detail` });
+
+  it("files an approve's non-critical findings into triage as review work, from the reviewer's run", async () => {
+    const f = fake({
+      review: () =>
+        approve({ findings: [finding('nice', 'Name the retry limit'), finding('important', 'Cover the timeout path', 'src/b.ts', null)] } as never),
+    });
+    const filed: { from: string; work: DiscoveredWork[]; origin?: Partial<IntakeOrigin> }[] = [];
+    f.deps.fileDiscovered = async (_cwd, from, work, origin) => (filed.push({ from, work, origin }), []);
+    expect(await runUnit(looseUnit(), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    // The reviewer runs fresh, so its session is a new one of the fake's.
+    const reviewSession = expect.stringMatching(/^sess-\d+$/);
+    expect(filed).toEqual([
+      {
+        from: 'f-aaa111',
+        origin: { unitId: 'f-aaa111', stage: 'review' },
+        work: [
+          // `important` first.
+          { title: 'Cover the timeout path', detail: 'Cover the timeout path, in detail', severity: 'important', file: 'src/b.ts', source: 'review', runId: reviewSession },
+          { title: 'Name the retry limit', detail: 'Name the retry limit, in detail', severity: 'nice', file: 'src/a.ts', line: 3, source: 'review', runId: reviewSession },
+        ],
+      },
+    ]);
+  });
+
+  it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {
+    const many = Array.from({ length: 8 }, (_, i) => finding('nice', `Thing ${i}`));
+    const v = review.parseReviewVerdict(approve({ findings: [finding('critical', 'Odd critical'), ...many] } as never))!;
+    const out = review.approvedFollowups(v, 'run-9');
+    expect(out).toHaveLength(MAX_DISCOVERED_PER_STEP);
+    expect(out.map((w) => w.title)).not.toContain('Odd critical');
+    expect(out.every((w) => w.source === 'review' && w.runId === 'run-9')).toBe(true);
+    const changes = review.parseReviewVerdict(JSON.stringify({ verdict: 'changes', findings: [finding('important', 'Fix it')], escalation: NO_FACTS }))!;
+    expect(review.approvedFollowups(changes, null)).toEqual([]);
   });
 });

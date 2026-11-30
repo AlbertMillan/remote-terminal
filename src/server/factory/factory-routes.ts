@@ -14,13 +14,13 @@ import { isTrackError } from '../projects/routes.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus } from './dispatcher.js';
 import { addWork, defaultIntakeDeps, IntakeError, type IntakeDeps } from './intake.js';
-import { getIntake, updateIntake, type ShapeQuestion } from './intake-store.js';
+import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
 import { listMerges, type MergeStatus } from './merge-queue-store.js';
-import { getRunState, unitIdFor } from './run-state.js';
+import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackWorkflow } from './templates.js';
-import { triageItem, TriageError } from './triage.js';
+import { backlogAction, checkFollowups, fileWork, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
 
 const logger = createLogger('factory-routes');
@@ -28,7 +28,8 @@ const logger = createLogger('factory-routes');
 /**
  * The factory's write side over HTTP (project/code-factory.md, items 3 and 6):
  * add loose work, send a planned track, answer a shaping question, settle a
- * triage item, and a compact status for the CLI. The board's richer read model
+ * triage item, file a review's follow-ups into triage, and a compact status
+ * for the CLI. The board's richer read model
  * is the Factory overlay's own (board-routes.ts).
  *
  * Two doors to the same operations:
@@ -87,8 +88,10 @@ export interface FactoryStatus {
   items: StatusItem[];
   parked: ParkedUnit[];
   merges: StatusMerge[];
-  /** Closed items, counted. */
+  /** Closed items, counted; backlogged ones are listed in `backlog`, not counted as cancelled. */
   closed: { done: number; cancelled: number };
+  /** Triage items kept for later (project/review-follow-ups.md), oldest first. */
+  backlog: { featureId: string; title: string; track: string }[];
   dispatch: DispatchStatus | null;
 }
 
@@ -148,14 +151,17 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
     featureIds: m.featureIds,
   }));
 
+  const backlogged = listBacklogged(cwd).map((b) => b.featureId);
+  const inBacklog = new Set(backlogged);
   return {
     items,
     parked: [...parkedUnits.values()],
     merges,
     closed: {
       done: all.filter((i) => i.status === 'done').length,
-      cancelled: all.filter((i) => i.status === 'cancelled').length,
+      cancelled: all.filter((i) => i.status === 'cancelled' && !inBacklog.has(i.featureId)).length,
     },
+    backlog: backlogged.map((id) => ({ featureId: id, title: titles.get(id) ?? id, track: byId.get(id)?.trackName ?? '' })),
     dispatch: getDispatcher()?.status() ?? null,
   };
 }
@@ -182,6 +188,46 @@ export function answerItem(project: RegistryProject, featureId: string, answer: 
   releaseParked(project.cwd, featureId);
   void getDispatcher()?.tick();
   return { featureId, queued: true };
+}
+
+// ---------------------------------------------------------------------------
+// Follow-ups (project/review-follow-ups.md)
+
+const FEATURE_ID = /^f-[a-z0-9]+$/;
+const STAGE = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * File a review's follow-ups into triage, deterministically: no intake model,
+ * no split or merge, at most MAX_DISCOVERED_PER_STEP per request. `from`
+ * names the features the review was of (each must be a plan feature or a
+ * factory item of this project, 404 otherwise); `unitId` and `stage`, when
+ * given, record which unit and step it reviewed. Always triage, never `open`:
+ * the user accepts each one.
+ */
+export async function fileFollowups(project: RegistryProject, body: Body, sessionId: string | null): Promise<FiledWork[]> {
+  const raw = typeof body.from === 'string' ? [body.from] : body.from;
+  if (!Array.isArray(raw) || raw.length === 0 || !raw.every((x) => typeof x === 'string' && FEATURE_ID.test(x))) {
+    throw new FactoryRouteError(400, 'from must be one or more feature ids');
+  }
+  const from = [...new Set(raw as string[])];
+  if (body.unitId !== undefined && (typeof body.unitId !== 'string' || body.unitId.length > 300 || parseUnitId(body.unitId) === null)) {
+    throw new FactoryRouteError(400, 'unitId must be a factory unit id (f-…, track:<name> or lane:<track>:<n>)');
+  }
+  if (body.stage !== undefined && (typeof body.stage !== 'string' || !STAGE.test(body.stage))) {
+    throw new FactoryRouteError(400, 'stage must be a step name');
+  }
+  const items = checkFollowups(body.items);
+  const planned = new Set(allFeatures(readProjectPlan(project).doc).map((f) => f.id));
+  const unknown = from.filter((id) => !planned.has(id) && !getItem(project.cwd, id));
+  if (unknown.length > 0) throw new FactoryRouteError(404, `${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not a feature of this project`);
+  return fileWork(project, from, items, {
+    source: 'review',
+    origin: {
+      sessionId,
+      unitId: (body.unitId as string | undefined) ?? null,
+      stage: (body.stage as string | undefined) ?? null,
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +359,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action);
+      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {
@@ -321,12 +367,55 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
+  // A backlogged item sent on: into the factory, or back to triage.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/backlog/:featureId', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const result = await backlogAction(boardProject(deps, body.cwd), request.params.featureId, body.action);
+      if (result.action === 'send') void getDispatcher()?.tick();
+      return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // A review's follow-ups from the board's "File follow-up" buttons: into triage.
+  app.post<{ Body?: unknown }>('/api/factory/followups', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      return await fileFollowups(boardProject(deps, body.cwd), body, null);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
   // --- Sessions (cr factory …) ------------------------------------------------
+
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/backlog/:featureId', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const result = await backlogAction(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action);
+      if (result.action === 'send') void getDispatcher()?.tick();
+      return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  app.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const { project, id } = agentCaller(deps, request, body.cwd);
+      return await fileFollowups(project, body, id);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
 
   app.post<{ Body?: unknown }>('/api/agent/factory/add', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const { project } = agentCaller(deps, request, body.cwd);
+      const { project, id } = agentCaller(deps, request, body.cwd);
       let from: string[] | undefined;
       if (body.discoveredFrom !== undefined) {
         const raw = body.discoveredFrom;
@@ -337,7 +426,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         from = [...new Set(list as string[])];
       }
       return await addWork(
-        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst },
+        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, sourceSessionId: id },
         deps.intake
       );
     } catch (error) {
@@ -378,7 +467,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action);
+      const result = await triageItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action, body.others);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {

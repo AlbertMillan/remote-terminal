@@ -653,6 +653,54 @@ function runMigrations(database: Database.Database): void {
     // --- end factory run telemetry ---------------------------------------------
   ];
 
+  // --- Review follow-ups (project/review-follow-ups.md) ---------------------
+  // Appended after the array rather than inside it: other tracks add their
+  // migrations at the array's end, and two branches inserting at the same spot
+  // conflict on every merge. Order still holds: these run after every entry above.
+  migrations.push(
+    {
+      // Where a filed item came from (factory/intake-store.ts IntakeOrigin): the
+      // Claude session of the run that reported it (agent_runs.session_id), the
+      // unit and step it ran, or the terminal session that filed it; and, for a
+      // review finding, its severity and the file and line it names. source_from:
+      // the features it was found on as filed (JSON), kept even where no factory
+      // item holds a `discovered-from` edge (a track built by hand). Old rows: null / [].
+      name: '034_followups_intake_source',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN source_from TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE factory_intake ADD COLUMN source_run_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_unit_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_stage TEXT;
+        ALTER TABLE factory_intake ADD COLUMN source_session_id TEXT;
+        ALTER TABLE factory_intake ADD COLUMN severity TEXT;
+        ALTER TABLE factory_intake ADD COLUMN file TEXT;
+        ALTER TABLE factory_intake ADD COLUMN line INTEGER;
+      `,
+    },
+    {
+      // Likely duplicates (factory/duplicates.ts): items reporting the same
+      // problem share a dup_group (the feature id of the group's first item).
+      // merged_sources: a JSON list of the reporters of duplicates merged into
+      // this item (triage.ts mergeDuplicates), so who reported it survives.
+      name: '035_followups_intake_dup_group',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN dup_group TEXT;
+        ALTER TABLE factory_intake ADD COLUMN merged_sources TEXT NOT NULL DEFAULT '[]';
+      `,
+    },
+    {
+      // Backlog keeps the record (triage.ts): a backlogged triage item stays
+      // a (cancelled) factory item whose intake row says 'backlog', so the
+      // board can list it and send it on later. NULL: not backlogged.
+      name: '036_followups_intake_backlog',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN status TEXT;
+        ALTER TABLE factory_intake ADD COLUMN status_at TEXT;
+      `,
+    },
+  );
+  // --- end review follow-ups -------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()
