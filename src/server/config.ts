@@ -84,13 +84,7 @@ export interface Config {
    * Settings → Factory, as written: read through `factoryReviewSettings()`
    * (factory/review-settings.ts), which fills defaults and drops bad values.
    */
-  factory?: {
-    review?: Record<string, unknown>;
-    limits?: Record<string, unknown>;
-    lanes?: Record<string, unknown>;
-    /** Settings → Factory → Seats (factory/seats.ts). */
-    seats?: Record<string, unknown>;
-  };
+  factory?: { review?: Record<string, unknown>; limits?: Record<string, unknown>; lanes?: Record<string, unknown> };
 }
 
 export interface AccountConfig {
@@ -320,17 +314,14 @@ function patchConfigFile(edit: (onDisk: Record<string, unknown>) => Record<strin
 
 /**
  * Replace the keys given in one section of `factory` (Settings → Factory: `review`,
- * `limits`, `lanes` or `seats`), on disk and in the running config. Values are the
- * caller's to check (factory/review-settings.ts, factory/limits.ts, factory/seats.ts).
- * A key given as `undefined` is removed (the seats migration drops the old keys).
+ * `limits` or `lanes`), on disk and in the running config. Values are the caller's
+ * to check (factory/review-settings.ts, factory/limits.ts).
  */
-export function setFactoryConfig(section: 'review' | 'limits' | 'lanes' | 'seats', patch: Record<string, unknown>): void {
+export function setFactoryConfig(section: 'review' | 'limits' | 'lanes', patch: Record<string, unknown>): void {
   const merge = (factory: unknown) => {
     const f = isPlainObject(factory) ? factory : {};
     const current = isPlainObject(f[section]) ? f[section] : {};
-    const next: Record<string, unknown> = { ...current, ...patch };
-    for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
-    return { ...f, [section]: next };
+    return { ...f, [section]: { ...current, ...patch } };
   };
   patchConfigFile((onDisk) => ({ ...onDisk, factory: merge(onDisk.factory) }));
   currentConfig = { ...currentConfig, factory: merge(currentConfig.factory) as Config['factory'] };

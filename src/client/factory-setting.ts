@@ -23,9 +23,6 @@ interface FactorySettingsView {
   limitRanges: Record<string, { min: number; max: number }>;
   split: 'auto' | 'never';
   trackReview: 'agent' | 'me' | 'skip';
-  /** Seats and Back-to-back (src/server/factory/seats.ts). */
-  seats?: { total: number; backToBack: boolean };
-  seatsRange?: { min: number; max: number };
 }
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -66,16 +63,10 @@ export class FactorySetting {
   }
 
   private lines = () => document.getElementById('setting-factory-large-diff') as HTMLInputElement | null;
-  private seatsInput = () => document.getElementById('setting-factory-seats-total') as HTMLInputElement | null;
-  private backToBack = () => document.getElementById('setting-factory-back-to-back') as HTMLInputElement | null;
 
   private all(): HTMLInputElement[] {
     const lines = this.lines();
-    const seats = this.seatsInput();
-    const backToBack = this.backToBack();
     return [
-      ...(seats ? [seats] : []),
-      ...(backToBack ? [backToBack] : []),
       ...this.modeRadios(),
       ...this.granularityRadios(),
       ...this.splitRadios(),
@@ -113,38 +104,19 @@ export class FactorySetting {
       if (typeof view.limits?.[key] === 'number') input.value = String(view.limits[key]);
       input.disabled = false;
     }
+    this.updateSeatsNote();
   }
 
-  private showSeats(view: FactorySettingsView): void {
-    const input = this.seatsInput();
-    if (input && view.seats) {
-      if (view.seatsRange) {
-        input.min = String(view.seatsRange.min);
-        input.max = String(view.seatsRange.max);
-      }
-      input.value = String(view.seats.total);
-      input.disabled = false;
-    }
-    const backToBack = this.backToBack();
-    if (backToBack && view.seats) {
-      backToBack.checked = view.seats.backToBack;
-      backToBack.disabled = false;
-    }
-  }
-
-  /** What changed in Seats and Back-to-back, or null. */
-  private seatChanges(saved: FactorySettingsView): Record<string, unknown> | null {
-    if (!saved.seats) return null;
-    const out: Record<string, unknown> = {};
-    const input = this.seatsInput();
-    if (input) {
-      const raw = input.value.trim();
-      // An empty or fractional field reaches the server's check, whose message names the range.
-      if (raw === '' || Number(raw) !== saved.seats.total) out.total = raw === '' ? null : Number(raw);
-    }
-    const backToBack = this.backToBack();
-    if (backToBack && backToBack.checked !== saved.seats.backToBack) out.backToBack = backToBack.checked;
-    return Object.keys(out).length > 0 ? out : null;
+  /** A per-project number above the total is shown as capped by it. */
+  updateSeatsNote(): void {
+    const note = document.getElementById('setting-factory-seats-capped');
+    if (!note) return;
+    const total = Number((document.getElementById('setting-factory-seats-total') as HTMLInputElement | null)?.value);
+    const project = Number((document.getElementById('setting-factory-seats-project') as HTMLInputElement | null)?.value);
+    note.textContent =
+      Number.isFinite(total) && Number.isFinite(project) && project > total
+        ? `Higher than the ${total} seats in total, so a project still gets at most ${total}.`
+        : '';
   }
 
   private checkRadios(radios: HTMLInputElement[], value: string): void {
@@ -184,7 +156,6 @@ export class FactorySetting {
       const loops = document.getElementById('setting-factory-fix-loops');
       if (loops) loops.textContent = String(body.fixLoopMax);
       this.showLimits(body);
-      this.showSeats(body);
       this.updateRulesEnabled();
     } catch {
       if (id !== this.loadId) return;
@@ -222,8 +193,6 @@ export class FactorySetting {
       if (raw === '' || Number(raw) !== saved.limits?.[key]) limits[key] = raw === '' ? null : Number(raw);
     }
     if (Object.keys(limits).length > 0) changes.limits = limits;
-    const seats = this.seatChanges(saved);
-    if (seats) changes.seats = seats;
     const rules: Partial<Record<RuleKey, boolean>> = {};
     for (const { key, input } of this.rules()) {
       if (input.checked !== (saved.rules?.[key] === true)) rules[key] = input.checked;
