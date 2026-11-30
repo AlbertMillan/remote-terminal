@@ -204,8 +204,3 @@ status: active
 ## Track: Factory seats
 - [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
 - [x] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
-
-## Track: Factory context controls
-- [x] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
-- [x] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
-- [x] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
