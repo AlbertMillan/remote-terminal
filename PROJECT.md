@@ -164,6 +164,8 @@ status: active
 - [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [ ] `f-7m8ykg` Dependency on the Factory context controls track
+- [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
+- [ ] `f-rtp0ek` Abandon an in-progress track merge
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
