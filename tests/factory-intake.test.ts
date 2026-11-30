@@ -267,7 +267,9 @@ describe('discovered work and triage', () => {
     expect(store.readyItems(repo).map((i) => i.featureId)).toContain(ids[0]);
 
     await triage.triageItem(project(), ids[1], 'backlog');
-    expect(store.getItem(repo, ids[1])).toBeNull();
+    // Kept as a record (review-follow-ups.md): cancelled, its intake row backlogged.
+    expect(store.getItem(repo, ids[1])?.status).toBe('cancelled');
+    expect(getIntake(repo, ids[1])?.status).toBe('backlog');
     expect(findFeature(headDoc(), ids[1])).toBeTruthy();
 
     await triage.triageItem(project(), ids[2], 'dismiss');

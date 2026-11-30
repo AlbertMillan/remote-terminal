@@ -20,7 +20,7 @@ import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackWorkflow } from './templates.js';
-import { checkFollowups, fileWork, triageItem, TriageError, type FiledWork } from './triage.js';
+import { backlogAction, checkFollowups, fileWork, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
 
 const logger = createLogger('factory-routes');
@@ -362,6 +362,18 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
+  // A backlogged item sent on: into the factory, or back to triage.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/backlog/:featureId', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const result = await backlogAction(boardProject(deps, body.cwd), request.params.featureId, body.action);
+      if (result.action === 'send') void getDispatcher()?.tick();
+      return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
   // A review's follow-ups from the board's "File follow-up" buttons: into triage.
   app.post<{ Body?: unknown }>('/api/factory/followups', async (request, reply) => {
     try {
@@ -373,6 +385,17 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   });
 
   // --- Sessions (cr factory …) ------------------------------------------------
+
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/backlog/:featureId', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const result = await backlogAction(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action);
+      if (result.action === 'send') void getDispatcher()?.tick();
+      return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
 
   app.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request, reply) => {
     try {

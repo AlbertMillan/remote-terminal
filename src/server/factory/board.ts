@@ -32,7 +32,7 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { filedInfo } from './filed-info.js';
+import { backlogList, filedInfo } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 
@@ -624,6 +624,12 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     dispatch: dispatchState(ctx.dispatch, limits),
     tokensToday,
     since,
+    backlog: backlogList(
+      opts.projectCwd,
+      nameOf,
+      (cwd, ids) => planTitles(cwd, ids, now),
+      (cwd, id) => getItem(cwd, id)?.trackName ?? ''
+    ),
   };
 }
 

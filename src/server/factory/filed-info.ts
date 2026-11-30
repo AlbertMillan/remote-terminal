@@ -1,7 +1,8 @@
-import type { FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
-import { listIntake, NO_ORIGIN, type IntakeRecord, type IntakeReporter } from './intake-store.js';
+import type { FactoryBacklogItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
+import { pathKey } from '../utils/paths.js';
+import { listBacklogged, listIntake, NO_ORIGIN, type IntakeRecord, type IntakeReporter } from './intake-store.js';
 import { sessionLiveness } from './session-claims.js';
-import { listDependencies } from './store.js';
+import { listDependencies, listItems } from './store.js';
 
 /**
  * What the board shows of a filed item (project/review-follow-ups.md): its
@@ -66,4 +67,40 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
     });
   }
   return out;
+}
+
+/**
+ * The backlog the board lists (FactorySummary.backlog): backlogged items whose
+ * line is still in the plan, oldest first. `titlesOf` is the board's title
+ * cache; an item whose line is gone is left out (there is nothing to send on).
+ */
+export function backlogList(
+  projectCwd: string | undefined,
+  nameOf: (cwd: string) => string,
+  titlesOf: (cwd: string, ids: string[]) => Map<string, string>,
+  trackOf: (cwd: string, featureId: string) => string
+): FactoryBacklogItem[] {
+  const all = listBacklogged(projectCwd);
+  type Entry = { cwd: string; ids: string[]; at: Map<string, string> };
+  const byProject = new Map<string, Entry>();
+  for (const b of all) {
+    const pk = pathKey(b.projectCwd);
+    const entry: Entry = byProject.get(pk) ?? { cwd: b.projectCwd, ids: [], at: new Map<string, string>() };
+    entry.ids.push(b.featureId);
+    entry.at.set(b.featureId, b.at);
+    byProject.set(pk, entry);
+  }
+  const out: FactoryBacklogItem[] = [];
+  for (const { cwd, ids, at } of byProject.values()) {
+    const titles = titlesOf(cwd, ids);
+    const triage = listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+    const info = filedInfo(cwd, ids, triage);
+    for (const id of ids) {
+      const title = titles.get(id);
+      const filed = info.get(id);
+      if (!title || !filed) continue;
+      out.push({ projectCwd: cwd, projectName: nameOf(cwd), featureId: id, title, trackName: trackOf(cwd, id), backloggedAt: at.get(id) ?? '', filed });
+    }
+  }
+  return out.sort((a, b) => a.backloggedAt.localeCompare(b.backloggedAt));
 }

@@ -633,6 +633,16 @@ function runMigrations(database: Database.Database): void {
         ALTER TABLE factory_intake ADD COLUMN merged_sources TEXT NOT NULL DEFAULT '[]';
       `,
     },
+    {
+      // Backlog keeps the record (triage.ts): a backlogged triage item stays
+      // a (cancelled) factory item whose intake row says 'backlog', so the
+      // board can list it and send it on later. NULL: not backlogged.
+      name: '033_followups_intake_backlog',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN status TEXT;
+        ALTER TABLE factory_intake ADD COLUMN status_at TEXT;
+      `,
+    },
   ];
 
   const appliedMigrations = database

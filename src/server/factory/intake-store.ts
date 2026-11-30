@@ -40,6 +40,9 @@ export interface IntakeOrigin {
   sessionId: string | null;
 }
 
+/** A filed item's own state beside its factory item's: kept in the backlog. */
+export type IntakeStatus = 'backlog';
+
 export const NO_ORIGIN: IntakeOrigin = { runId: null, unitId: null, stage: null, sessionId: null };
 
 /** One report of an item: who filed it, from where, and when (kept on the survivor of a merge). */
@@ -87,6 +90,10 @@ export interface IntakeRecord {
   dupGroup: string | null;
   /** Reports of the duplicates merged into it. */
   mergedSources: IntakeReporter[];
+  /** `backlog`: taken out of triage to keep for later (its item is cancelled); null otherwise. */
+  status: IntakeStatus | null;
+  /** When it got that status. */
+  statusAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -114,6 +121,8 @@ interface Row {
   line: number | null;
   dup_group: string | null;
   merged_sources: string | null;
+  status: string | null;
+  status_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +179,8 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     line: row.line,
     dupGroup: row.dup_group ?? null,
     mergedSources: reporters(json<unknown>(row.merged_sources ?? null, [])),
+    status: row.status === 'backlog' ? 'backlog' : null,
+    statusAt: row.status_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -245,6 +256,30 @@ export function setDupGroup(projectCwd: string, featureIds: string[], group: str
       `UPDATE factory_intake SET dup_group = ?, updated_at = ? WHERE project_key = ? AND feature_id IN (${featureIds.map(() => '?').join(', ')})`
     )
     .run(group, new Date(now).toISOString(), pathKey(projectCwd), ...featureIds);
+}
+
+/** Mark an item backlogged, or (null) not. */
+export function setIntakeStatus(projectCwd: string, featureId: string, status: IntakeStatus | null, now = Date.now()): void {
+  const at = new Date(now).toISOString();
+  getDatabase()
+    .prepare('UPDATE factory_intake SET status = ?, status_at = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(status, status === null ? null : at, at, pathKey(projectCwd), featureId);
+}
+
+/**
+ * Backlogged items (their factory item cancelled, the intake row `backlog`),
+ * of one project or all, oldest first.
+ */
+export function listBacklogged(projectCwd?: string): { projectCwd: string; featureId: string; at: string }[] {
+  const rows = getDatabase()
+    .prepare(
+      `SELECT f.project_cwd, i.feature_id, i.status_at FROM factory_intake i
+       JOIN factory_items f ON f.project_key = i.project_key AND f.feature_id = i.feature_id
+       WHERE i.status = 'backlog' AND f.status = 'cancelled'${projectCwd !== undefined ? ' AND i.project_key = ?' : ''}
+       ORDER BY i.status_at, i.rowid`
+    )
+    .all(...(projectCwd !== undefined ? [pathKey(projectCwd)] : [])) as { project_cwd: string; feature_id: string; status_at: string | null }[];
+  return rows.map((r) => ({ projectCwd: r.project_cwd, featureId: r.feature_id, at: r.status_at ?? '' }));
 }
 
 /** Add reports of merged duplicates to an item's own. */

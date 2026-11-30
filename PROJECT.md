@@ -192,7 +192,7 @@ status: active
 - [x] `f-l6g8m4` P1 Intake source — run, unit, stage, severity, file and line recorded on every filed item → project/review-follow-ups.md
 - [x] `f-ebhtrd` P1 Follow-ups endpoint — `POST /api/agent/factory/followups` and a board route, `cr factory followup`, skill section; always lands in triage → project/review-follow-ups.md
 - [x] `f-qccgol` P2 Duplicate groups — deterministic grouping beyond exact titles, merge duplicates → project/review-follow-ups.md
-- [ ] `f-3cchlk` P2 Backlog stays findable — backlogged triage items listed in the payload, Send to factory / Back to triage → project/review-follow-ups.md
+- [x] `f-3cchlk` P2 Backlog stays findable — backlogged triage items listed in the payload, Send to factory / Back to triage → project/review-follow-ups.md
 - [ ] `f-kioqfw` P3 Review files non-critical approve findings into triage → project/review-follow-ups.md
 
 ## Track: Factory seats

@@ -313,3 +313,67 @@ describe('duplicate groups and merge duplicates (f-qccgol)', () => {
     expect(store.getItem(project, b.featureId)?.status).toBe('cancelled');
   });
 });
+
+describe('backlog stays findable (f-3cchlk)', () => {
+  const fileOne = async (title: string) => {
+    const res = await post('/api/agent/factory/followups', { from: ['f-aaaaaa'], items: [{ title, severity: 'nice' }] }, bearer('tok-main'));
+    return res.json()[0].featureId as string;
+  };
+  const backlog = () => buildFactorySummary({ projectCwd: project }).backlog;
+
+  it('backlogs into a record the payload lists, then sends it to the factory', async () => {
+    const id = await fileOne('Name the retry limit');
+    const res = await post(`/api/factory/triage/${id}`, { cwd: project, action: 'backlog' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ action: 'backlog', item: { status: 'cancelled' } });
+    // Off the cards, onto the backlog list, its line still a pending feature.
+    const summary = buildFactorySummary({ projectCwd: project });
+    expect(summary.units.find((u) => u.unitId === id)).toBeUndefined();
+    expect(summary.backlog).toMatchObject([
+      { featureId: id, title: 'Name the retry limit', trackName: 'Inbox', projectCwd: project, filed: { source: 'review', severity: 'nice' } },
+    ]);
+    expect(findFeature(workingDoc(), id)?.feature.status).toBe('pending');
+
+    const sent = await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'send' });
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json()).toMatchObject({ featureId: id, action: 'send', item: { status: 'open', step: null } });
+    expect(store.readyItems(project).map((i) => i.featureId)).toContain(id);
+    expect(getIntake(project, id)?.status).toBeNull();
+    expect(backlog()).toEqual([]);
+    // Not in the backlog any more.
+    expect((await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'send' })).statusCode).toBe(409);
+  });
+
+  it('sends a backlogged item back to triage, through the session route too', async () => {
+    const id = await fileOne('Cover the error path');
+    await post(`/api/agent/factory/triage/${id}`, { action: 'backlog' }, bearer('tok-main'));
+    expect(backlog().map((b) => b.featureId)).toEqual([id]);
+    const res = await post(`/api/agent/factory/backlog/${id}`, { action: 'triage' }, bearer('tok-main'));
+    expect(res.statusCode).toBe(200);
+    expect(store.getItem(project, id)).toMatchObject({ status: 'triage', step: 'triage' });
+    expect(buildFactorySummary({ projectCwd: project }).units.find((u) => u.unitId === id)?.triage).toBe(true);
+    expect(backlog()).toEqual([]);
+  });
+
+  it('refuses what is not backlogged, an unknown action or item, and an item whose line is gone', async () => {
+    const id = await fileOne('Dead code in the footer');
+    expect((await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'send' })).statusCode).toBe(409);
+    await post(`/api/factory/triage/${id}`, { cwd: project, action: 'backlog' });
+    expect((await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'later' })).statusCode).toBe(400);
+    expect((await post('/api/factory/backlog/f-zzzzzz', { cwd: project, action: 'send' })).statusCode).toBe(404);
+    expect((await post(`/api/agent/factory/backlog/${id}`, { action: 'send' })).statusCode).toBe(401);
+
+    // The user deleted its line by hand: nothing to send on, and the list leaves it out.
+    writeFileSync(join(project, 'PROJECT.md'), DOC);
+    const res = await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'send' });
+    expect(res.statusCode).toBe(409);
+    expect(store.getItem(project, id)?.status).toBe('cancelled');
+  });
+
+  it('a new filing that repeats a backlogged item is marked as its duplicate', async () => {
+    const id = await fileOne('Integration tests can share a port');
+    await post(`/api/factory/triage/${id}`, { cwd: project, action: 'backlog' });
+    const res = await post('/api/agent/factory/followups', { from: ['f-aaaaaa'], items: [{ title: 'Integration tests still share a port sometimes' }] }, bearer('tok-main'));
+    expect(res.json()[0].duplicateOf).toBe(id);
+  });
+});

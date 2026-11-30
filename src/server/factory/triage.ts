@@ -6,10 +6,13 @@ import { getDatabase } from '../db/schema.js';
 import {
   addMergedSources,
   FINDING_SEVERITIES,
+  getIntake,
   insertIntake,
+  listBacklogged,
   listIntake,
   NO_ORIGIN,
   setDupGroup,
+  setIntakeStatus,
   type FindingSeverity,
   type IntakeOrigin,
   type IntakeRecord,
@@ -18,7 +21,7 @@ import {
 } from './intake-store.js';
 import { findDuplicate, type DupCandidate } from './duplicates.js';
 import { addPlanLines, INBOX_TRACK, removePlanLine, TRIAGE_STEP } from './plan-lines.js';
-import { addDependency, createItem, deleteItem, getItem, listDependencies, listItems, updateItem } from './store.js';
+import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { ITEM_TEMPLATE } from './templates.js';
 import type { FactoryItem } from './types.js';
 
@@ -243,9 +246,12 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
 /** A triage item (or a backlogged one) a new filing may repeat, with its group. */
 type PoolEntry = DupCandidate & { dupGroup: string | null };
 
-/** What new work is compared with: the project's items waiting in triage. */
+/** What new work is compared with: the project's items waiting in triage, and those in the backlog. */
 function duplicatePool(projectCwd: string, titles: Map<string, string>): PoolEntry[] {
-  const waiting = listItems({ projectCwd, status: ['triage'] }).map((i) => i.featureId);
+  const waiting = [
+    ...listItems({ projectCwd, status: ['triage'] }).map((i) => i.featureId),
+    ...listBacklogged(projectCwd).map((b) => b.featureId),
+  ];
   const intake = listIntake(projectCwd, waiting);
   return waiting.flatMap((id) => {
     const title = titles.get(id);
@@ -338,7 +344,7 @@ export class TriageError extends Error {
 export interface TriageResult {
   featureId: string;
   action: TriageAction;
-  /** The item as it now is; null once it left the factory (backlog). */
+  /** The item as it now is (a backlogged one is `cancelled`, its record kept). */
   item: FactoryItem | null;
   /** `merge`: the duplicates dismissed into this one. */
   merged?: string[];
@@ -346,8 +352,8 @@ export interface TriageResult {
 
 /**
  * Settle a triage item: `accept` queues it (shaping first, like any loose
- * work); `backlog` takes it out of the factory and leaves its line as a plain
- * pending feature; `dismiss` cancels it and removes its line; `merge` keeps
+ * work); `backlog` keeps it for later (backlogAction sends it on) and leaves
+ * its line as a plain pending feature; `dismiss` cancels it and removes its line; `merge` keeps
  * it and dismisses its duplicates (mergeDuplicates).
  */
 export async function triageItem(project: RegistryProject, featureId: string, action: unknown, others?: unknown): Promise<TriageResult> {
@@ -364,8 +370,13 @@ export async function triageItem(project: RegistryProject, featureId: string, ac
     return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'open', step: null }) };
   }
   if (act === 'backlog') {
-    deleteItem(project.cwd, featureId);
-    return { featureId, action: act, item: null };
+    // Kept as a record, not deleted: a cancelled item whose intake row says
+    // `backlog`, listed on the board until it is sent on (backlogAction).
+    // Its line stays a plain pending feature, as before.
+    if (!getIntake(project.cwd, featureId)) insertIntake({ projectCwd: project.cwd, featureId, source: 'discovered' });
+    const kept = updateItem(project.cwd, featureId, { status: 'cancelled', step: null });
+    setIntakeStatus(project.cwd, featureId, 'backlog');
+    return { featureId, action: act, item: kept };
   }
   const title = readProjectPlan(project).doc.tracks.flatMap(featuresOf).find((f) => f.id === featureId)?.title ?? featureId;
   await removePlanLine(project, featureId, title);
@@ -425,4 +436,41 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   if (left.length <= 1) setDupGroup(cwd, left, null);
   logger.info({ cwd, survivor: survivorId, merged: ids }, 'factory: merged duplicates in triage');
   return { featureId: survivorId, action: 'merge', item: getItem(cwd, survivorId), merged: ids };
+}
+
+export type BacklogAction = 'send' | 'triage';
+export const BACKLOG_ACTIONS: readonly BacklogAction[] = ['send', 'triage'];
+
+export interface BacklogResult {
+  featureId: string;
+  action: BacklogAction;
+  item: FactoryItem | null;
+}
+
+/**
+ * Take a backlogged item out of the backlog: `send` queues it in the factory
+ * (shaping first, as an accepted triage item), `triage` puts it back in
+ * triage to decide again. Refused (409) when it is not backlogged, or when
+ * its PROJECT.md line is gone or ticked: there is nothing left to build.
+ */
+export async function backlogAction(project: RegistryProject, featureId: string, action: unknown): Promise<BacklogResult> {
+  if (!(BACKLOG_ACTIONS as readonly unknown[]).includes(action)) {
+    throw new TriageError(400, `action must be one of ${BACKLOG_ACTIONS.join(', ')}`);
+  }
+  const item = getItem(project.cwd, featureId);
+  if (!item) throw new TriageError(404, `${featureId} is not a factory item of this project`);
+  if (item.status !== 'cancelled' || getIntake(project.cwd, featureId)?.status !== 'backlog') {
+    throw new TriageError(409, `${featureId} is not in the backlog (it is ${item.status})`);
+  }
+  const line = allFeatures(readProjectPlan(project).doc).find((f) => f.id === featureId);
+  if (!line || line.status === 'done') {
+    throw new TriageError(409, `${featureId} has no pending line in PROJECT.md any more; nothing to ${action === 'send' ? 'send' : 'triage'}`);
+  }
+  const act = action as BacklogAction;
+  const next =
+    act === 'send'
+      ? updateItem(project.cwd, featureId, { status: 'open', step: null })
+      : updateItem(project.cwd, featureId, { status: 'triage', step: TRIAGE_STEP });
+  setIntakeStatus(project.cwd, featureId, null);
+  return { featureId, action: act, item: next };
 }

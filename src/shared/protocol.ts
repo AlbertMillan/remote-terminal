@@ -197,6 +197,23 @@ export interface FactoryFiled {
 }
 
 /**
+ * A triage item kept for later (Backlog). Its line stays a pending feature;
+ * `POST /api/factory/backlog/:featureId {cwd, action: 'send' | 'triage'}`
+ * sends it to the factory or back to triage.
+ */
+export interface FactoryBacklogItem {
+  projectCwd: string;
+  projectName: string;
+  featureId: string;
+  title: string;
+  trackName: string;
+  /** When it was backlogged, ISO. */
+  backloggedAt: string;
+  /** `duplicates` counts the triage items of its group. */
+  filed: FactoryFiled;
+}
+
+/**
  * Why a track runs as it does: `split` (groups with no link, one lane each),
  * `declared` (the planning session's --lane flags), `linked` (every feature linked
  * to another), `one-agent` (sent that way), `never` (Settings: never split),
@@ -284,6 +301,8 @@ export interface FactorySummary {
   tokensToday: number;
   /** Start of "today" on the server, ISO. */
   since: string;
+  /** Review follow-ups: triage items kept in the backlog, oldest first. */
+  backlog: FactoryBacklogItem[];
 }
 
 /** A shaping question (JSON from the shaping pass): options and the default it would take. */

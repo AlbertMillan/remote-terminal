@@ -112,6 +112,18 @@ data class FactoryFiled(
     val duplicates: List<String> = emptyList(),
 )
 
+/** A triage item kept in the backlog; sent on with POST /api/factory/backlog/:featureId. */
+@Serializable
+data class FactoryBacklogItem(
+    val projectCwd: String,
+    val projectName: String,
+    val featureId: String,
+    val title: String,
+    val trackName: String,
+    val backloggedAt: String,
+    val filed: FactoryFiled,
+)
+
 /** One report of a filed item; every id may be null. */
 @Serializable
 data class FactoryReporter(
@@ -334,6 +346,8 @@ data class FactorySummaryPayload(
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
     val since: String,
+    /** Review follow-ups: triage items kept in the backlog, oldest first. */
+    val backlog: List<FactoryBacklogItem> = emptyList(),
 )
 
 @Serializable
