@@ -4835,7 +4835,7 @@ body {
 .fb-steps i.now { background: var(--success); }
 .fb-steps i.you { background: var(--warning); }
 .fb-steps i.verify { background: #8089b3; }
-.fb-card.queued .fb-steps i.todo:first-of-type, .fb-steps i.todo.next { background: var(--accent); }
+.fb-steps i.next { background: var(--accent); }
 .fb-card-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fb-proj { min-width: 0; font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-model {
@@ -5035,12 +5035,14 @@ body {
 .fb-stepper .done .fb-sd { background: rgba(122, 162, 247, 0.16); color: var(--accent); border: 1px solid rgba(122, 162, 247, 0.5); }
 .fb-stepper .back .fb-sd { background: rgba(247, 118, 142, 0.14); color: var(--danger); border: 1px solid rgba(247, 118, 142, 0.55); }
 .fb-stepper .now .fb-sd { background: rgba(158, 206, 106, 0.14); color: var(--success); border: 2px solid var(--success); }
+.fb-stepper .next .fb-sd { background: rgba(122, 162, 247, 0.1); color: var(--accent); border: 2px solid var(--accent); }
+.fb-stepper .next small { color: var(--accent); }
 .fb-stepper .you .fb-sd { background: rgba(224, 175, 104, 0.16); color: var(--warning); border: 2px solid var(--warning); }
 .fb-stepper .verify .fb-sd { color: #a9b1d6; border: 2px solid #8089b3; }
 .fb-stepper .skipped .fb-sd { background: transparent; color: var(--text-muted); border-color: var(--border-subtle); }
 .fb-sl { font-size: 11px; text-align: center; line-height: 1.35; overflow-wrap: anywhere; }
 .fb-sl small { font-size: 10.5px; color: #8089b3; }
-.fb-stepper :is(.now, .you, .verify) .fb-sl { font-weight: 700; }
+.fb-stepper :is(.now, .next, .you, .verify) .fb-sl { font-weight: 700; }
 .fb-stepper .now small { color: var(--success); }
 .fb-stepper .you small { color: var(--warning); }
 .fb-stepper .back small { color: var(--danger); }

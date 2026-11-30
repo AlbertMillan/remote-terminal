@@ -365,6 +365,8 @@ describe('tokens', () => {
     usage('mq-1', 200, now, 'claude-opus-5-5');
     usage(unitJobId(PROJECT, 'f-aaaaaa'), 900, new Date(T0 - 48 * 60 * MIN).toISOString(), 'claude-sonnet-5-5');
     usage('job-unrelated', 5000, now, 'claude-sonnet-5-5');
+    // A model whose calls were all cache reads (none counted) gets no chip.
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 0, now, 'claude-sonnet-5-5');
     const b = build();
     expect(b.tokensTodayByModel).toEqual([
       { model: 'claude-opus-5-5', tokens: 1200 },

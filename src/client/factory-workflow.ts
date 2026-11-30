@@ -104,7 +104,8 @@ export function modelLabel(tier: string | null): string | null {
   return tier.charAt(0).toUpperCase() + tier.slice(1);
 }
 
-export type StepState = 'done' | 'now' | 'you' | 'verify' | 'todo' | 'skipped' | 'back';
+/** `next`: the current step while no agent runs it yet (queued for a seat, ready, merging). */
+export type StepState = 'done' | 'now' | 'next' | 'you' | 'verify' | 'todo' | 'skipped' | 'back';
 
 export interface StepView {
   id: string;
@@ -134,8 +135,7 @@ export function stepViews(u: FactoryUnitSummary, counts?: FactoryStepCounts[]): 
       if (counts && runs === 0 && CONDITIONAL.has(id)) s = 'skipped';
       else s = sentBack > 0 ? 'back' : 'done';
     } else if (i === current) {
-      s = state === 'you' ? 'you' : state === 'verify' ? 'verify' : state === 'working' ? 'now' : 'todo';
-      if (s === 'todo' && sentBack > 0) s = 'back';
+      s = state === 'you' ? 'you' : state === 'verify' ? 'verify' : state === 'working' ? 'now' : 'next';
     } else s = 'todo';
     return { id, state: s, runs, sentBack };
   });

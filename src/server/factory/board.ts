@@ -211,7 +211,8 @@ interface TokenRow {
 function sumTokensBy(rows: TokenRow[], key: 'jobId' | 'model'): { key: string; tokens: number }[] {
   const sums = new Map<string, number>();
   for (const r of rows) sums.set(r[key], (sums.get(r[key]) ?? 0) + r.tokens);
-  return [...sums].map(([k, tokens]) => ({ key: k, tokens })).sort((a, b) => b.tokens - a.tokens);
+  // A model or job whose calls were all cache reads sums to 0: nothing to show for it.
+  return [...sums].filter(([, tokens]) => tokens > 0).map(([k, tokens]) => ({ key: k, tokens })).sort((a, b) => b.tokens - a.tokens);
 }
 
 function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] }): { jobId: string; tokens: number }[] {

@@ -418,7 +418,9 @@ export class FactoryBoardView {
       const chunk = picked.slice(at, at + FOLLOWUPS_PER_REQUEST);
       const res = await this.post('/api/factory/followups', {
         cwd: unit.projectCwd,
-        from: unit.featureIds,
+        // The feature the check reviewed (a track reviewed per feature), else the unit's: the
+        // follow-up's discovered-from edges name only what it was found on.
+        from: check.featureId ? [check.featureId] : unit.featureIds,
         unitId: unit.unitId,
         stage: check.step,
         items: chunk.map((i) => followupOf(check.findings[i])),
@@ -1435,7 +1437,8 @@ export function renderSeatMeter(d: FactoryBoard): SafeHtml {
 
 /** "Opus 5.5" for `claude-opus-5-5`, and its family for the chip's colour; an unknown id as recorded. */
 export function modelName(id: string): { label: string; family: string } {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/.exec(id);
+  // The version ends at a date (`-20251001`), a context suffix (`[1m]`) or the end.
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?=-|\[|$)/.exec(id);
   if (!m) return { label: id, family: '' };
   const family = m[1];
   return { label: `${family.charAt(0).toUpperCase()}${family.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`, family };

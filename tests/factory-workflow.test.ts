@@ -63,7 +63,7 @@ describe('workflow steps', () => {
   it('hides next-feature from a track and puts a merging unit on merge', () => {
     const v = stepViews(unit({ isTrack: true, unitId: 'track:T', column: 'merging', status: 'open', step: 'merge' }));
     expect(v.map((x) => x.id)).not.toContain('next-feature');
-    expect(v.at(-1)).toMatchObject({ id: 'merge', state: 'todo' });
+    expect(v.at(-1)).toMatchObject({ id: 'merge', state: 'next' });
     expect(v.slice(0, -1).every((x) => x.state === 'done')).toBe(true);
   });
 });

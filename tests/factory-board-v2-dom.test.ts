@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { FactoryBoardView, renderMarkdown } from '../src/client/factory-board.js';
+import { FactoryBoardView, modelName, renderMarkdown } from '../src/client/factory-board.js';
 import { fixRounds, renderRuns } from '../src/client/factory-metrics.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
 
@@ -502,5 +502,54 @@ describe('escalation', () => {
     await flush();
     expect([...drawer().querySelectorAll('.fb-why .fb-chip')].map((c) => c.textContent)).toEqual(['touches auth / migrations', '9 assumptions']);
     expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('Touches auth / migrations +1');
+  });
+});
+
+describe('code-review fixes', () => {
+  it('a fix after a self-review pass (verify failed) is no send-back, yours or the check\'s', () => {
+    const m: FactoryUnitMetrics = {
+      ...METRICS,
+      runs: [run(1, 'self-review', 0, 2), run(2, 'fix', 5, 8)],
+      checks: [{ id: 1, step: 'self-review', featureId: null, runId: 1, verdict: 'pass', round: 0, stuck: false, createdAt: at(2), findings: [] }],
+    };
+    expect(fixRounds(m)[0]).toMatchObject({ sentBack: false, after: '→ fix 8m · $1.50' });
+  });
+
+  it('a queued card marks its current step on the bar and in the stepper, with its place in line', async () => {
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      units: BOARD.units.map((u) => (u.key === 'f-work' ? { ...u, status: 'in_progress', runState: 'queued', queuePos: 2 } : u)),
+    };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    const bar = [...document.querySelectorAll('[data-unit-key="f-work"] .fb-steps i')].map((i) => i.className);
+    expect(bar[5]).toBe('next');
+    expect(drawer().querySelector('.fb-stepper .next small')!.textContent).toBe('queued #2 · Opus');
+  });
+
+  it('files follow-ups from the feature the review checked, not every feature of the track', async () => {
+    replies['/api/factory/followups'] = [{ index: 0, featureId: 'f-new222', filed: true }];
+    replies['/api/factory/metrics'] = {
+      ...REVIEW_METRICS,
+      checks: [{ ...REVIEW_METRICS.checks[0], featureId: 'f-s2' }],
+    };
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      units: BOARD.units.map((u) => (u.key === 'f-esc' ? { ...u, isTrack: true, unitId: 'track:Esc', featureIds: ['f-s1', 'f-s2'] } : u)),
+    };
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    await click('.fb-findings [data-fb="file-followup"]', drawer());
+    expect((posts.at(-1)!.body as { from: string[] }).from).toEqual(['f-s2']);
+  });
+
+  it('names a model id with a date or a context suffix', () => {
+    expect(modelName('claude-opus-5-5')).toEqual({ label: 'Opus 5.5', family: 'opus' });
+    expect(modelName('claude-opus-5-5[1m]')).toEqual({ label: 'Opus 5.5', family: 'opus' });
+    expect(modelName('claude-haiku-4-5-20251001')).toEqual({ label: 'Haiku 4.5', family: 'haiku' });
+    expect(modelName('claude-sonnet-4-20250514')).toEqual({ label: 'Sonnet 4', family: 'sonnet' });
+    expect(modelName('gpt-x')).toEqual({ label: 'gpt-x', family: '' });
   });
 });

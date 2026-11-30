@@ -49,6 +49,7 @@ const STEP_MARK: Record<StepView['state'], (v: StepView) => string> = {
   done: (v) => (v.runs > 1 ? String(v.runs) : '✓'),
   back: (v) => String(Math.max(v.runs, 1)),
   now: (v) => String(Math.max(v.runs, 1)),
+  next: (v) => String(v.runs + 1),
   you: () => '!',
   verify: () => '⧗',
   todo: () => '·',
@@ -64,6 +65,9 @@ function stepSub(v: StepView, u: FactoryUnitSummary): string {
       return `sent back ×${v.sentBack}`;
     case 'now':
       return `now${model ? ` · ${model}` : ''}`;
+    case 'next':
+      if (v.sentBack > 0) return `next · sent back ×${v.sentBack} so far`;
+      return u.queuePos ? `queued #${u.queuePos}${model ? ` · ${model}` : ''}` : 'next';
     case 'you':
       return 'your call';
     case 'verify':
@@ -78,7 +82,7 @@ function stepSub(v: StepView, u: FactoryUnitSummary): string {
 /** Circles, one per step: ✓ done, N runs, red ×N sent back, green now, amber your call. */
 export function renderStepper(u: FactoryUnitSummary, metrics: FactoryUnitMetrics | undefined): SafeHtml {
   const views = stepViews(u, metrics?.steps);
-  const at = views.findIndex((v) => v.state === 'now' || v.state === 'you' || v.state === 'verify' || v.state === 'todo' || (v.state === 'back' && v.runs === 0));
+  const at = views.findIndex((v) => v.state === 'now' || v.state === 'next' || v.state === 'you' || v.state === 'verify');
   const note = u.isTrack ? 'track workflow' : 'item workflow';
   const where = at >= 0 && u.column !== 'done' ? ` · step ${at + 1} of ${views.length}` : '';
   return html`<div class="fb-sec-head"><h4>Where it is</h4><span class="fb-path">${note}${where}</span></div>
@@ -106,7 +110,9 @@ export function fixRounds(metrics: FactoryUnitMetrics): Round[] {
     const own = check.runId !== null ? runs.findIndex((r) => r.runId === check.runId) : -1;
     const next = own >= 0 ? runs[own + 1] : runs.find((r) => r.startedAt > check.createdAt);
     const fixed = !!next && (next.step === 'fix' || next.step === 'review-fix');
-    const byYou = fixed && check.verdict !== 'changes';
+    // Only a reviewer's approve followed by review-fix is your send-back. A fix after a
+    // self-review `pass` ran because verify failed (FIX_STEP's `when`), not because of the check.
+    const byYou = fixed && next.step === 'review-fix' && check.verdict === 'approve';
     const after = fixed
       ? `${byYou ? 'you sent it back ' : ''}→ ${next.step} ${next.running ? 'running' : minutes(next.durationMs)}${next.costUsd > 0 ? ` · ${formatCost(next.costUsd)}` : ''}`
       : '';
