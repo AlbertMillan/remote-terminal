@@ -40,6 +40,7 @@ const VIEW = {
   },
   split: 'auto',
   trackReview: 'agent',
+  summaryModel: 'sonnet',
 };
 
 const el = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -70,6 +71,8 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-step-timeout').min).toBe('0');
     expect(radio('factory-split', 'auto').checked).toBe(true);
     expect(radio('factory-track-review', 'agent').checked).toBe(true);
+    expect(radio('factory-summary-model', 'sonnet').checked).toBe(true);
+    expect(el('setting-factory-cold-resume').value).toBe('55');
   });
 
   it('says when seats per project exceed the total', async () => {
@@ -99,9 +102,16 @@ describe('FactorySetting', () => {
     el('setting-factory-step-timeout').value = '0';
     radio('factory-split', 'never').checked = true;
     radio('factory-track-review', 'skip').checked = true;
+    radio('factory-summary-model', 'haiku').checked = true;
+    el('setting-factory-cold-resume').value = '30';
     expect(await setting.save()).toBe(true);
     expect(puts).toEqual([
-      { split: 'never', trackReview: 'skip', limits: { seatsPerProject: 1, pauseWhenParked: null, stepTimeoutMinutes: 0 } },
+      {
+        split: 'never',
+        trackReview: 'skip',
+        summaryModel: 'haiku',
+        limits: { seatsPerProject: 1, pauseWhenParked: null, stepTimeoutMinutes: 0, coldResumeAfterMinutes: 30 },
+      },
     ]);
   });
 

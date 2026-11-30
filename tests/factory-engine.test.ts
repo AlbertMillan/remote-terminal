@@ -167,12 +167,13 @@ describe('runner: one loose item', () => {
     expect(item).toMatchObject({ status: 'parked', step: 'review', claimOwner: null });
     expect(f.commits[0]).toBe('Title f-aaa111\n\nFeature: f-aaa111');
 
-    // implement and summary share the working conversation; self-review does not.
+    // Neither self-review nor the summary continue implement's conversation.
     const [impl, review, summary] = f.runs;
     expect(impl.opts.resumeSessionId).toBeUndefined();
     expect(review.opts.resumeSessionId).toBeUndefined();
     expect(review.globs).toEqual([]);
-    expect(summary.opts.resumeSessionId).toBe('sess-1');
+    expect(summary.opts.resumeSessionId).toBeUndefined();
+    expect(summary.globs).toEqual([]);
     expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement' });
     expect(impl.opts.laneKey).toBe(ALPHA);
 
@@ -348,6 +349,38 @@ describe('runner: fresh handoffs between features', () => {
     await d.idle();
     expect(f.runs[0].opts.resumeSessionId).toBe('sess-f2');
     expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with f-ttt002/);
+  });
+});
+
+describe('runner: summary', () => {
+  it("runs fresh on the setting's model from the diff, the specs, the checks and the builders' notes", async () => {
+    loose('f-aaa111');
+    const f = fake({ reply: (step) => (step === 'implement' ? '## Assumptions\n- reused the old parser' : undefined) as string });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const summary = f.runs.find((r) => r.opts.tag?.stage === 'summary')!;
+    expect(summary.opts.resumeSessionId).toBeUndefined();
+    expect(summary.opts.model).toBe('sonnet');
+    expect(summary.prompt).toContain('git diff main...HEAD');
+    expect(summary.prompt).toContain('- f-aaa111 Title f-aaa111: project/f-aaa111.md');
+    expect(summary.prompt).toContain('(`npm test`) last passed');
+    expect(summary.prompt).toContain('reused the old parser');
+    // The working session stays implement's: a later resume or Take over goes there.
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('sess-1');
+  });
+
+  it("uses Settings → Factory's summary model", async () => {
+    const { setFactoryConfig } = await import('../src/server/config.js');
+    setFactoryConfig('runs', { summaryModel: 'haiku' });
+    try {
+      loose('f-aaa111');
+      const f = fake();
+      await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+      expect(f.runs.find((r) => r.opts.tag?.stage === 'summary')?.opts.model).toBe('haiku');
+      // Only the summary: implement keeps the unit's tier (none here).
+      expect(f.runs.find((r) => r.opts.tag?.stage === 'implement')?.opts.model).toBeUndefined();
+    } finally {
+      setFactoryConfig('runs', { summaryModel: 'sonnet' });
+    }
   });
 });
 

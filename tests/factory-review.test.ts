@@ -531,6 +531,7 @@ describe('Settings → Factory', () => {
     [{ limits: 3 }],
     [{ split: 'sometimes' }],
     [{ trackReview: 'robot' }],
+    [{ summaryModel: 'gpt' }],
     // Every key is checked before any is kept.
     [{ mode: 'me', limits: { seats: 0 } }],
   ])('refuses %j and changes nothing', async (body) => {
@@ -567,6 +568,16 @@ describe('Settings → Factory', () => {
     expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
     expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
     expect(onDisk.factory.review).toBeUndefined();
+  });
+
+  it('sets the summary model, Sonnet by default', async () => {
+    const view = await (await app()).inject({ method: 'GET', url: '/api/factory/settings' });
+    expect(view.json().summaryModel).toBe('sonnet');
+    const saved = await put({ summaryModel: 'opus' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().summaryModel).toBe('opus');
+    loadConfig();
+    expect(JSON.parse(readFileSync(configPath, 'utf-8')).factory.runs).toEqual({ summaryModel: 'opus' });
   });
 
   it('sets the cold-resume threshold, 55 by default and 0 never starting fresh', async () => {

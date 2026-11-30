@@ -4,6 +4,7 @@ import type { MergeEntry } from './merge-sink.js';
 import { DONE, type Progress, type WorkflowStep } from './templates.js';
 import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
+import { factoryRunSettings } from './run-settings.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 
 /**
@@ -113,7 +114,10 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write' });
+  const result = await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write' });
+  // Its assumptions, for the summary, which runs fresh.
+  const notes = notesFromReply(result.result);
+  if (notes) ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, notesFile(f.id), notes);
   await ctx.commit(f.title, f.id);
   return { outcome: DONE };
 });
@@ -285,30 +289,69 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
   return { outcome: DONE };
 });
 
+/**
+ * The summary runs fresh, never in the working session: it is written from the diff,
+ * the specs, the checks' outcomes and the notes each build left (handoff.ts), on
+ * Settings → Factory's summary model (Sonnet by default) rather than the build's.
+ * Resuming put the whole build conversation (hundreds of thousands of tokens on a
+ * track) into a run that only has to describe its result.
+ */
 registerStepHandler('summary', async (ctx) => {
+  const { projectCwd, unitId } = ctx.unit;
+  const base = ctx.worktree.baseBranch;
   const sections = ctx.features.map((f) => `### ${f.id} ${f.title}`).join('\n');
+  const specs = ctx.features.map((f) => `- ${f.id} ${f.title}: ${f.spec ?? 'no spec; the title is the brief'}`).join('\n');
   // Shaping's choices are assumptions too: the reviewer reads them from this page.
   const shaped = ctx.progress.notes.shape
     ? `\nList these, made while shaping the item, under Assumptions as well:\n${ctx.progress.notes.shape}\n`
     : '';
-  const mockup = ctx.unit.isTrack ? '' : mockupReference(ctx.progress, ctx.unit.projectCwd, ctx.features[0].id);
+  const mockup = ctx.unit.isTrack ? '' : mockupReference(ctx.progress, projectCwd, ctx.features[0].id);
   const mockupNote = mockup
     ? `\n${mockup}\nAdd "## Mockup" with that path and every place the change departs from it.\n`
     : '';
+  const commands = ctx.deps.verifyCommands(ctx.worktree.path);
+  const fixLoops = (ctx.progress.loops.fix ?? 0) + (ctx.progress.loops['review-fix'] ?? 0);
+  const checks = [
+    commands.length
+      ? `The project's checks (${commands.map((c) => `\`${c}\``).join(', ')}) last ${
+          ctx.progress.outcomes.verify === 'fail' ? 'FAILED' : ctx.progress.outcomes.verify ? 'passed' : 'did not run'
+        }.`
+      : 'The project declares no check commands.',
+    ctx.progress.notes.verify ? `Their last failing output:\n${ctx.progress.notes.verify}` : '',
+    ctx.progress.notes['self-review'] ? `The self-review last raised:\n${ctx.progress.notes['self-review']}` : '',
+    fixLoops > 0 ? `Fix rounds run so far: ${fixLoops}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const built = ctx.features
+    .map((f) => {
+      const notes = ctx.deps.readUnitFile?.(projectCwd, unitId, notesFile(f.id));
+      return notes ? `#### ${f.id} ${f.title}\n${notes.trim()}` : '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
   const result = await ctx.agent({
-    work: true,
+    work: false,
     access: 'read',
-    prompt: `Write the summary page a reviewer reads instead of the whole diff. Reply with ONLY
-its markdown:
+    model: factoryRunSettings().summaryModel,
+    prompt: `Write the summary page a reviewer reads instead of the whole diff. The work on this branch
+was built by other sessions: read it rather than recall it.
+
+Read the diff with \`git diff ${base}...HEAD\` (\`git diff --stat ${base}...HEAD\` first) and the specs:
+${specs}
+
+${checks}
+${built ? `\nWhat the builders noted while working (their decisions and assumptions):\n${built}\n` : ''}
+Reply with ONLY the page's markdown:
 
 ## What changed
 ## Checks run (commands and results)
 ${sections}
-## Assumptions (decisions you made instead of asking)
+## Assumptions (decisions the builders made instead of asking)
 ${shaped}${mockupNote}
-Base it on \`git diff ${ctx.worktree.baseBranch}...HEAD\` and what you did. Do not edit files.`,
+Do not edit files.`,
   });
-  ctx.progress.notes.summary = ctx.deps.writeSummary(ctx.unit.projectCwd, ctx.unit.unitId, result.result);
+  ctx.progress.notes.summary = ctx.deps.writeSummary(projectCwd, unitId, result.result);
   return { outcome: DONE };
 });
 

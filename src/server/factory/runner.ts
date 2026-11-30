@@ -49,8 +49,12 @@ export type RunEnd =
   | { kind: 'deferred'; reason: string }
   | { kind: 'finished' };
 
-/** Handlers that continue the unit's working conversation; its session is theirs. */
-const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix', 'summary']);
+/**
+ * Handlers that continue the unit's working conversation; its session is theirs.
+ * Not `summary`: it runs fresh on its own model (steps.ts), and a session of its
+ * would be taken for the working one by the next resume or a Take over.
+ */
+const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix']);
 
 const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash'];

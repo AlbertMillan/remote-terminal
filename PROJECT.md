@@ -203,7 +203,7 @@ status: active
 - [x] `f-6a2n92` P1 Fresh session per track feature — handoff of spec, diff stat and the previous feature's notes → project/factory-fresh-handoffs.md
 - [ ] `f-0eoa5c` P1 Fix and review-fix fresh from findings and diff → project/factory-fresh-handoffs.md
 - [x] `f-eougcx` P2 Start fresh instead of a cold resume — `coldResumeAfterMinutes` (default 55) in Settings → Factory project/factory-fresh-handoffs.md
-- [ ] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md
+- [x] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md
 
 ## Track: Factory context controls
 - [ ] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
