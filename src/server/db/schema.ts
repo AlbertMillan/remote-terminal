@@ -701,6 +701,31 @@ function runMigrations(database: Database.Database): void {
   );
   // --- end review follow-ups -------------------------------------------------
 
+  // --- Factory context controls (project/factory-context-controls.md) --------
+  migrations.push({
+    // A build run's report parsed against its brief (factory/build-report.ts):
+    // report = the parsed JSON (sections, criteria statuses, missing headings),
+    // blocking = it stops the merge. One row per implement/features run, never
+    // deleted; reads scope to a run state by created_at, as check results do.
+    name: '045_context_build_reports',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_build_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        step TEXT NOT NULL,
+        feature_id TEXT,
+        run_id INTEGER,
+        report TEXT NOT NULL,
+        blocking INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_build_reports_unit ON factory_build_reports(project_key, unit_id, id);
+    `,
+  });
+  // --- end factory context controls ------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

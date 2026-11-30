@@ -1,0 +1,334 @@
+import { readFileSync } from 'fs';
+import type {
+  FactoryBuildReport,
+  FactoryCriterionStatus,
+  FactoryReportItem,
+} from '../../shared/protocol.js';
+import { getDatabase } from '../db/schema.js';
+import { createLogger } from '../utils/logger.js';
+import { pathKey } from '../utils/paths.js';
+import { resolveInWorktree } from '../worktrees/resolve.js';
+import type { UnitFeature } from './deps.js';
+import { extractSection } from './handoff.js';
+
+export type { FactoryBuildReport, FactoryCriterionStatus, FactoryReportItem } from '../../shared/protocol.js';
+
+const logger = createLogger('factory-report');
+
+/**
+ * Structured brief and parsed report (project/factory-context-controls.md, f-8odgyi).
+ *
+ * A build run (implement, a track's features) is briefed under fixed headings with
+ * numbered criteria C1..Cn read from its spec, and must end its reply with a report
+ * under fixed headings. The report is parsed here, never trusted as prose: a
+ * criterion it does not place, a missing heading or an Open·blocking line makes it
+ * BLOCKING, and the merge step parks on a blocking report (`reportGate()`) instead
+ * of letting it pass silently. Stored per run in `factory_build_reports` for the
+ * board's Decision drawer; like check results, never deleted.
+ */
+
+// ---------------------------------------------------------------------------
+// The brief
+
+/** A criterion of the brief: `C1`… in brief order. */
+export interface Criterion {
+  id: string;
+  text: string;
+}
+
+const MAX_CRITERIA = 12;
+const MAX_SECTION = 2500;
+const clip = (text: string, max = MAX_SECTION) => (text.length > max ? `${text.slice(0, max)}\n… (cut)` : text);
+
+/** The bullets of a markdown section body, a wrapped bullet's lines joined. */
+export function bullets(body: string | null): string[] {
+  if (!body) return [];
+  const out: string[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (item) out.push(item[1].trim());
+    else if (line.trim() && out.length > 0 && /^\s/.test(line)) out[out.length - 1] += ` ${line.trim()}`;
+  }
+  return out.filter(Boolean);
+}
+
+/** A spec file's text, read inside the worktree only; null when it cannot be. */
+export function readSpec(worktreePath: string, spec: string | null): string | null {
+  if (!spec) return null;
+  const path = resolveInWorktree(worktreePath, spec);
+  if (!path) return null;
+  try {
+    return readFileSync(path, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The feature's criteria: its own "Planned changes" line (the one naming its id),
+ * then the spec's "Verification" (or "Criteria") bullets. A feature with no spec,
+ * or a spec with neither, gets one criterion: its title.
+ */
+export function criteriaFor(feature: UnitFeature, specText: string | null): Criterion[] {
+  const texts: string[] = [];
+  if (specText) {
+    const planned = bullets(extractSection(specText, 'Planned changes')).filter((b) => b.includes(feature.id));
+    texts.push(...planned);
+    const verification =
+      extractSection(specText, 'Verification') ?? extractSection(specText, 'Criteria') ?? extractSection(specText, 'Acceptance criteria');
+    texts.push(...bullets(verification));
+  }
+  if (texts.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
+  return texts.slice(0, MAX_CRITERIA).map((text, i) => ({ id: `C${i + 1}`, text }));
+}
+
+export interface BriefInput {
+  feature: UnitFeature;
+  /** The spec's text (readSpec), or null. */
+  specText: string | null;
+  /** The project's declared check commands (QA.md, PROJECT.md `verify:`). */
+  verifyCommands: string[];
+  /** More context the step already has: a mockup reference, a track's handoff. */
+  context?: string;
+}
+
+/** The six fixed headings a build report ends with, in order. */
+export const REPORT_HEADINGS = ['Summary', 'Closed', 'Open·blocking', 'Unverified', 'Open·note', 'To review'] as const;
+
+/** The brief a build run starts from, under fixed headings, its criteria numbered. */
+export function buildBrief(b: BriefInput): { text: string; criteria: Criterion[] } {
+  const { feature, specText } = b;
+  const criteria = criteriaFor(feature, specText);
+  const goal = specText ? (extractSection(specText, 'Goal') ?? extractSection(specText, 'What and why')) : null;
+  const outOfScope = specText ? extractSection(specText, 'Out of scope') : null;
+  const commands = b.verifyCommands.length ? b.verifyCommands.map((c) => `- \`${c}\``).join('\n') : '- (the project declares no check commands: run its own test command)';
+  const text = `## What and why
+${feature.id}: ${feature.title}${goal ? `\n${clip(goal.trim())}` : ''}
+
+## Context
+${feature.spec ? `Spec: ${feature.spec} (read it first; it is approved).` : 'No spec: the title is the brief.'}${b.context ? `\n${b.context.trim()}` : ''}
+
+## Criteria
+${criteria.map((c) => `- ${c.id}: ${c.text}`).join('\n')}
+
+## Out of scope
+${outOfScope ? clip(outOfScope.trim()) : 'Anything the criteria do not ask for: no unrelated refactors.'}
+
+## How to test
+Write the tests the criteria call for, then run:
+${commands}
+
+## Constraints
+- Match the surrounding code's conventions; add no dependency.
+- Do not commit; the factory commits your work.
+- Where the spec leaves a decision open, make the sensible choice and list it under "## Assumptions".`;
+  return { text, criteria };
+}
+
+/** What the run is told to end its reply with. */
+export function reportInstruction(criteria: Criterion[]): string {
+  return `Your final message must include this report, every heading present, in this order
+("None." under one with nothing in it). Place EVERY criterion (${criteria.map((c) => c.id).join(', ')}) in
+exactly one of Closed, Open·blocking, Unverified or Open·note, starting its line with the id:
+
+## Summary
+<two or three sentences: what you changed>
+## Closed
+- C1: <met; the file and the test that shows it>
+## Open·blocking
+- C2: <not met, and what stops it>
+## Unverified
+- C3: <done, but not checked: why>
+## Open·note
+- C4: <left on purpose or partly; why it need not block>
+## To review
+- <what a reviewer should look at closely: a risky change, a judgment call>
+
+A criterion you leave out counts as Open·blocking and stops the merge.`;
+}
+
+// ---------------------------------------------------------------------------
+// The parser
+
+type SectionKey = 'closed' | 'openBlocking' | 'unverified' | 'openNote' | 'toReview';
+
+/** Heading text reduced to its letters, so `Open·blocking`, `Open - blocking` and `OPEN BLOCKING:` match. */
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
+
+const SECTIONS: { heading: (typeof REPORT_HEADINGS)[number]; key: SectionKey | 'summary'; status?: FactoryCriterionStatus }[] = [
+  { heading: 'Summary', key: 'summary' },
+  { heading: 'Closed', key: 'closed', status: 'closed' },
+  { heading: 'Open·blocking', key: 'openBlocking', status: 'open-blocking' },
+  { heading: 'Unverified', key: 'unverified', status: 'unverified' },
+  { heading: 'Open·note', key: 'openNote', status: 'open-note' },
+  { heading: 'To review', key: 'toReview' },
+];
+
+/** Worst first: a criterion placed twice takes the worse. */
+const SEVERITY: FactoryCriterionStatus[] = ['unanswered', 'open-blocking', 'unverified', 'open-note', 'closed'];
+
+/** The last body of each report heading in `text`, keyed by its normalised name. */
+function reportSections(text: string): Map<string, string> {
+  const wanted = new Set(REPORT_HEADINGS.map(norm));
+  const lines = text.split(/\r?\n/);
+  const found = new Map<string, string>();
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const key = norm(m[2]);
+    if (!wanted.has(key)) continue;
+    const body: string[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      if (/^#{1,6}\s/.test(lines[j])) break;
+      body.push(lines[j]);
+    }
+    // The last one wins: a reply that quotes the template before its own report.
+    found.set(key, body.join('\n').trim());
+  }
+  return found;
+}
+
+const isNone = (s: string) => /^(none|n\/a|nothing|-|—)\.?$/i.test(s.trim());
+
+/** `C2` when an item names a criterion of the brief, else null. */
+function criterionOf(text: string, ids: Set<string>): string | null {
+  for (const m of text.matchAll(/\bC(\d{1,2})\b/g)) {
+    const id = `C${Number(m[1])}`;
+    if (ids.has(id)) return id;
+  }
+  return null;
+}
+
+export type ParsedReport = Omit<FactoryBuildReport, 'id' | 'step' | 'featureId' | 'runId' | 'createdAt'>;
+
+/** A build run's reply as a report against its brief's criteria. Never throws. */
+export function parseReport(reply: string, criteria: Criterion[]): ParsedReport {
+  const sections = reportSections(reply ?? '');
+  const ids = new Set(criteria.map((c) => c.id));
+  const out: ParsedReport = {
+    summary: '',
+    closed: [],
+    openBlocking: [],
+    unverified: [],
+    openNote: [],
+    toReview: [],
+    criteria: [],
+    missingHeadings: [],
+    blocking: false,
+  };
+  const status = new Map<string, FactoryCriterionStatus>();
+  for (const s of SECTIONS) {
+    const body = sections.get(norm(s.heading));
+    if (body === undefined) {
+      out.missingHeadings.push(s.heading);
+      continue;
+    }
+    if (s.key === 'summary') {
+      out.summary = isNone(body) ? '' : body;
+      continue;
+    }
+    const items: FactoryReportItem[] = bullets(body)
+      .filter((t) => !isNone(t))
+      .map((t) => ({ text: t, criterion: criterionOf(t, ids) }));
+    // Prose with no bullets is still one item, not nothing.
+    if (items.length === 0 && body && !isNone(body)) items.push({ text: body, criterion: criterionOf(body, ids) });
+    out[s.key] = items;
+    if (!s.status) continue;
+    for (const item of items) {
+      if (!item.criterion) continue;
+      const before = status.get(item.criterion);
+      if (!before || SEVERITY.indexOf(s.status) < SEVERITY.indexOf(before)) status.set(item.criterion, s.status);
+    }
+  }
+  out.criteria = criteria.map((c) => ({ id: c.id, text: c.text, status: status.get(c.id) ?? 'unanswered' }));
+  out.blocking =
+    out.openBlocking.length > 0 || out.missingHeadings.length > 0 || out.criteria.some((c) => c.status === 'unanswered' || c.status === 'open-blocking');
+  return out;
+}
+
+/** Why a report blocks, one line each, for a park reason or a fix prompt. */
+export function blockingLines(r: Pick<FactoryBuildReport, 'openBlocking' | 'criteria' | 'missingHeadings'>): string[] {
+  const lines = r.openBlocking.map((i) => `open: ${i.text}`);
+  for (const c of r.criteria) if (c.status === 'unanswered') lines.push(`not answered: ${c.id} ${c.text}`);
+  if (r.missingHeadings.length) lines.push(`report headings missing: ${r.missingHeadings.join(', ')}`);
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+
+interface ReportRow {
+  id: number;
+  step: string;
+  feature_id: string | null;
+  run_id: number | null;
+  report: string;
+  created_at: string;
+}
+
+function toReport(row: ReportRow): FactoryBuildReport | null {
+  try {
+    const parsed = JSON.parse(row.report) as ParsedReport;
+    return { id: row.id, step: row.step, featureId: row.feature_id, runId: row.run_id, createdAt: row.created_at, ...parsed };
+  } catch {
+    return null;
+  }
+}
+
+export interface ReportToRecord {
+  step: string;
+  featureId: string | null;
+  /** The build run's session: its agent_runs row is looked up by it and the step. */
+  sessionId: string | null;
+  report: ParsedReport;
+}
+
+/** Store one build run's parsed report. Never throws: a build is not failed by its bookkeeping. */
+export function recordBuildReport(projectCwd: string, unitId: string, r: ReportToRecord, now = Date.now()): FactoryBuildReport | null {
+  try {
+    const db = getDatabase();
+    const run = r.sessionId
+      ? (db
+          .prepare('SELECT id FROM agent_runs WHERE session_id = ? AND stage = ? ORDER BY id DESC LIMIT 1')
+          .get(r.sessionId, r.step) as { id: number } | undefined)
+      : undefined;
+    const createdAt = new Date(now).toISOString();
+    const info = db
+      .prepare(
+        `INSERT INTO factory_build_reports (project_key, project_cwd, unit_id, step, feature_id, run_id, report, blocking, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(pathKey(projectCwd), projectCwd, unitId, r.step, r.featureId, run?.id ?? null, JSON.stringify(r.report), r.report.blocking ? 1 : 0, createdAt);
+    return { id: Number(info.lastInsertRowid), step: r.step, featureId: r.featureId, runId: run?.id ?? null, createdAt, ...r.report };
+  } catch (error) {
+    logger.warn({ error, projectCwd, unitId, step: r.step }, 'factory: could not record a build report');
+    return null;
+  }
+}
+
+/** A unit's build reports, oldest first; `since` (ISO) limits them to one run state. */
+export function listBuildReports(projectCwd: string, unitId: string, since?: string): FactoryBuildReport[] {
+  try {
+    const rows = getDatabase()
+      .prepare(
+        `SELECT id, step, feature_id, run_id, report, created_at FROM factory_build_reports
+          WHERE project_key = ? AND unit_id = ? AND created_at >= ? ORDER BY id`
+      )
+      .all(pathKey(projectCwd), unitId, since ?? '') as ReportRow[];
+    return rows.map(toReport).filter((r): r is FactoryBuildReport => r !== null);
+  } catch (error) {
+    logger.warn({ error, projectCwd, unitId }, 'factory: could not read build reports');
+    return [];
+  }
+}
+
+/**
+ * The merge gate: each feature's newest report in this run state, the blocking
+ * ones. A feature with no report (built before reports, or by a terminal session)
+ * is not held: there was no brief to answer.
+ */
+export function blockingReports(projectCwd: string, unitId: string, featureIds: string[], since?: string): FactoryBuildReport[] {
+  const latest = new Map<string, FactoryBuildReport>();
+  for (const r of listBuildReports(projectCwd, unitId, since)) if (r.featureId && featureIds.includes(r.featureId)) latest.set(r.featureId, r);
+  return [...latest.values()].filter((r) => r.blocking);
+}

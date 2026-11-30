@@ -185,7 +185,7 @@ status: active
 
 ## Track: Factory context controls
 - [x] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
-- [ ] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
+- [x] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
 - [ ] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
 
 ## Track: Factory run telemetry

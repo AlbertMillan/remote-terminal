@@ -1,0 +1,171 @@
+import { describe, it, expect } from 'vitest';
+import {
+  blockingLines,
+  buildBrief,
+  criteriaFor,
+  parseReport,
+  REPORT_HEADINGS,
+  reportInstruction,
+  type Criterion,
+} from '../src/server/factory/build-report.js';
+import { passingReport } from './helpers/build-report.js';
+
+/** Structured brief and parsed report (project/factory-context-controls.md, f-8odgyi). */
+
+const SPEC = `# Thing
+
+## Goal
+
+Make the thing fast.
+
+## Planned changes
+
+- \`f-aaaaaa\` cache the lookups (\`src/a.ts\`).
+- \`f-bbbbbb\` something else.
+
+## Verification
+
+- Unit tests for the cache,
+  including eviction.
+- \`npm test\` green.
+
+## Out of scope
+
+The UI.
+`;
+
+const feature = { id: 'f-aaaaaa', title: 'Cache lookups', spec: 'project/thing.md' };
+const criteria: Criterion[] = [
+  { id: 'C1', text: 'one' },
+  { id: 'C2', text: 'two' },
+  { id: 'C3', text: 'three' },
+  { id: 'C4', text: 'four' },
+];
+
+const report = (sections: Partial<Record<(typeof REPORT_HEADINGS)[number], string>>) =>
+  Object.entries(sections)
+    .map(([h, body]) => `## ${h}\n${body}`)
+    .join('\n');
+
+describe('the brief', () => {
+  it("takes the feature's planned-changes line and the Verification bullets as numbered criteria", () => {
+    expect(criteriaFor(feature, SPEC)).toEqual([
+      { id: 'C1', text: '`f-aaaaaa` cache the lookups (`src/a.ts`).' },
+      { id: 'C2', text: 'Unit tests for the cache, including eviction.' },
+      { id: 'C3', text: '`npm test` green.' },
+    ]);
+  });
+
+  it('falls back to the title when there is no spec', () => {
+    expect(criteriaFor({ id: 'f-c', title: 'Do it', spec: null }, null)).toEqual([{ id: 'C1', text: 'Do it: works as the title says, with tests' }]);
+  });
+
+  it('has the six fixed sections, in order, with the goal, scope and test commands', () => {
+    const { text } = buildBrief({ feature, specText: SPEC, verifyCommands: ['npm test', 'npm run lint'], context: 'A mockup: x.html' });
+    const order = ['## What and why', '## Context', '## Criteria', '## Out of scope', '## How to test', '## Constraints'].map((h) => text.indexOf(h));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(text).toContain('Make the thing fast.');
+    expect(text).toContain('- C2: Unit tests for the cache, including eviction.');
+    expect(text).toContain('The UI.');
+    expect(text).toContain('- `npm run lint`');
+    expect(text).toContain('A mockup: x.html');
+    expect(text).toContain('Spec: project/thing.md');
+  });
+
+  it('asks for every heading and names every criterion', () => {
+    const text = reportInstruction(criteria);
+    for (const h of REPORT_HEADINGS) expect(text).toContain(`## ${h}`);
+    expect(text).toContain('C1, C2, C3, C4');
+  });
+});
+
+describe('parseReport', () => {
+  it('reads every heading and places each criterion', () => {
+    const parsed = parseReport(
+      `I did the work.\n\n${report({
+        Summary: 'Cached it.',
+        Closed: '- C1: done in src/a.ts, tested\n- C2 covered by a.test.ts',
+        'Open·blocking': 'None.',
+        Unverified: '- C3: the eviction timing is not tested',
+        'Open·note': '- C4: left for later',
+        'To review': '- the TTL default',
+      })}`,
+      criteria
+    );
+    expect(parsed.summary).toBe('Cached it.');
+    expect(parsed.closed).toEqual([
+      { text: 'C1: done in src/a.ts, tested', criterion: 'C1' },
+      { text: 'C2 covered by a.test.ts', criterion: 'C2' },
+    ]);
+    expect(parsed.openBlocking).toEqual([]);
+    expect(parsed.toReview).toEqual([{ text: 'the TTL default', criterion: null }]);
+    expect(parsed.criteria.map((c) => c.status)).toEqual(['closed', 'closed', 'unverified', 'open-note']);
+    expect(parsed.missingHeadings).toEqual([]);
+    expect(parsed.blocking).toBe(false);
+  });
+
+  it('blocks on a missing heading', () => {
+    const parsed = parseReport(report({ Summary: 'x', Closed: '- C1\n- C2\n- C3\n- C4', 'Open·blocking': 'None.', Unverified: 'None.' }), criteria);
+    expect(parsed.missingHeadings).toEqual(['Open·note', 'To review']);
+    expect(parsed.blocking).toBe(true);
+    expect(blockingLines(parsed)).toEqual(['report headings missing: Open·note, To review']);
+  });
+
+  it('blocks on a criterion the report never answers', () => {
+    const parsed = parseReport(
+      report({ Summary: 'x', Closed: '- C1: ok\n- C2: ok', 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': '- C4', 'To review': 'None.' }),
+      criteria
+    );
+    expect(parsed.criteria.find((c) => c.id === 'C3')?.status).toBe('unanswered');
+    expect(parsed.blocking).toBe(true);
+    expect(blockingLines(parsed)).toEqual(['not answered: C3 three']);
+  });
+
+  it('blocks on an Open·blocking item, and a criterion placed twice takes the worse status', () => {
+    const parsed = parseReport(
+      report({
+        Summary: 'x',
+        Closed: '- C1\n- C2\n- C3\n- C4',
+        'Open·blocking': '- C2: the API refuses it',
+        Unverified: 'None.',
+        'Open·note': 'None.',
+        'To review': 'None.',
+      }),
+      criteria
+    );
+    expect(parsed.criteria.find((c) => c.id === 'C2')?.status).toBe('open-blocking');
+    expect(parsed.blocking).toBe(true);
+    expect(blockingLines(parsed)).toEqual(['open: C2: the API refuses it']);
+  });
+
+  it('matches headings however they are decorated, and reads the last report in the reply', () => {
+    const decorated = `## Open · Blocking:\n- C1 quoted template\n\n${report({ Summary: 'x', Closed: '- C1\n- C2\n- C3\n- C4' })}\n### OPEN - BLOCKING\nnone\n## Unverified\n- n/a\n## Open-note\nNone\n## To Review:\nNone.`;
+    const parsed = parseReport(decorated, criteria);
+    expect(parsed.missingHeadings).toEqual([]);
+    expect(parsed.openBlocking).toEqual([]);
+    expect(parsed.blocking).toBe(false);
+  });
+
+  it('keeps prose with no bullets as one item', () => {
+    const parsed = parseReport(
+      report({ Summary: 'x', Closed: 'C1 C2 C3 C4 all done.', 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': 'None.', 'To review': 'The cache.' }),
+      criteria
+    );
+    expect(parsed.toReview).toEqual([{ text: 'The cache.', criterion: null }]);
+    // One prose item names one criterion: the rest stay unanswered.
+    expect(parsed.criteria.filter((c) => c.status === 'unanswered').map((c) => c.id)).toEqual(['C2', 'C3', 'C4']);
+  });
+
+  it('is blocking, never throwing, on an empty reply', () => {
+    const parsed = parseReport('', criteria);
+    expect(parsed.missingHeadings).toEqual([...REPORT_HEADINGS]);
+    expect(parsed.blocking).toBe(true);
+  });
+
+  it('passes the test helper fakes use', () => {
+    const { text, criteria: cs } = buildBrief({ feature, specText: SPEC, verifyCommands: [] });
+    const prompt = `${text}\n\n${reportInstruction(cs)}`;
+    expect(parseReport(`built${passingReport(prompt)}`, cs).blocking).toBe(false);
+  });
+});

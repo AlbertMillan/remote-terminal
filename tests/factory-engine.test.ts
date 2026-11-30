@@ -27,6 +27,8 @@ const { ProjectBusyError } = await import('../src/server/projects/project-lock.j
 const runState = await import('../src/server/factory/run-state.js');
 const checks = await import('../src/server/factory/check-results.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
+const { passingReport } = await import('./helpers/build-report.js');
+const buildReports = await import('../src/server/factory/build-report.js');
 const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
@@ -46,7 +48,7 @@ afterAll(() => closeDatabase());
 let clock = T0;
 beforeEach(() => {
   clock = T0;
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results; DELETE FROM factory_build_reports');
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -63,7 +65,7 @@ interface Run {
  * Fake deps. `reply(step, n)` answers the nth agent run of a step; `hold` makes
  * every agent run wait until aborted (a long-running unit holding its seat).
  */
-function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolean; verify?: (n: number) => boolean } = {}) {
+function fake(opts: { reply?: (step: string, n: number) => string | undefined; hold?: boolean; verify?: (n: number) => boolean } = {}) {
   const runs: Run[] = [];
   const enqueued: MergeEntry[] = [];
   const events: unknown[] = [];
@@ -91,7 +93,8 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
           o.signal?.addEventListener('abort', () => reject(new RunAbortedError()), { once: true });
         });
       }
-      const result = opts.reply?.(step, n) ?? (step === 'self-review' ? '{"verdict": "pass", "findings": []}' : `${step} done`);
+      const result =
+        opts.reply?.(step, n) ?? (step === 'self-review' ? '{"verdict": "pass", "findings": []}' : `${step} done${passingReport(prompt)}`);
       return { isError: false, result, permissionDenials: 0, sessionId: o.resumeSessionId ?? `sess-${++sessions}` };
     }) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => ({ path: `C:\\wt\\${unit.unitId}`, branch: `factory/${unit.unitId}`, baseBranch: 'main' }),
@@ -201,6 +204,34 @@ describe('runner: one loose item', () => {
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'open', step: 'merge', claimOwner: null });
     // ...and dispatch does not pick it up again.
     expect(await d.tick()).toEqual([]);
+    expect(f.enqueued).toHaveLength(1);
+  });
+
+  it('parks at merge on a build report that leaves its criteria open, and merges once released (f-8odgyi)', async () => {
+    loose('f-aaa111');
+    // implement answers no criterion: every one is unanswered, every heading missing.
+    const f = fake({ reply: (step) => (step === 'implement' ? 'built it' : undefined) });
+    const first = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(first).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
+    const impl = f.runs[0];
+    // The structured brief, its numbered criteria and the report it must end with.
+    for (const heading of ['## What and why', '## Context', '## Criteria', '## Out of scope', '## How to test', '## Constraints', '## Open·blocking']) {
+      expect(impl.prompt).toContain(heading);
+    }
+    const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ step: 'implement', featureId: 'f-aaa111', blocking: true });
+    expect(stored[0].criteria.every((c) => c.status === 'unanswered')).toBe(true);
+
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    const gated = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(gated).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^build report leaves work open \(f-aaa111: not answered: C1/) });
+    expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'merge' });
+    expect(f.enqueued).toHaveLength(0);
+
+    // Released, the same reports pass: the user has read them.
+    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
     expect(f.enqueued).toHaveLength(1);
   });
 

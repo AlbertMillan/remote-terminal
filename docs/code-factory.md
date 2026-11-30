@@ -168,6 +168,34 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 - `GET /api/factory/metrics` returns the results (every send's) and per step `runCount`
   (agent_runs) and `sentBackCount` (`changes` verdicts) beside the run metrics.
 
+## Build brief and report (`factory/build-report.ts`)
+
+Spec `project/factory-context-controls.md` (f-8odgyi). Every implement and track-feature
+run is briefed under fixed headings (What and why, Context, Criteria, Out of scope, How
+to test, Constraints). Criteria `C1..Cn` are read from the spec in code: the feature's
+own *Planned changes* line (the one naming its id), then the *Verification* bullets; a
+feature with no spec gets its title. The run must answer with a report under six fixed
+headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
+every criterion by id.
+
+- **Parsed, never trusted as prose.** Headings match by their letters only
+  (`Open · Blocking:` is `Open·blocking`), and the last copy of a heading wins, so a reply
+  that quotes the template first still parses. A criterion placed twice takes the worse
+  status.
+- **Blocking** = an Open·blocking item, a criterion in no section, or a missing heading.
+  A reply with no report is blocking: nothing passes silently. Unverified and Open·note
+  never block; they are for the reviewer and the drawer.
+- **The gate is the merge step** (`reportGate()` in `steps.ts`): it parks on any feature
+  whose newest report in this run state is blocking. A feature with no report (built by a
+  terminal session, or before reports) is not held. A release lets those same reports pass
+  (`report-gate` note = their ids), because the user has read them; a newer blocking
+  report parks again. A lane is gated at its own merge; the track-review unit after it
+  has no reports of its own.
+- Stored in `factory_build_reports` (never deleted, scoped to a run state by time) and
+  served as `reports` on `GET /api/factory/metrics` for the board's Decision drawer.
+- Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
+  `passingReport(prompt)`, or every engine test parks at merge.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a

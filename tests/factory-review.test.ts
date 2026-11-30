@@ -34,6 +34,7 @@ type ReviewVerdict = import('../src/server/factory/review-step.js').ReviewVerdic
 type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
 type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
+const { passingReport } = await import('./helpers/build-report.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -52,7 +53,7 @@ const git = {
 };
 
 beforeEach(() => {
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results; DELETE FROM factory_build_reports');
   writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
   loadConfig();
   git.files = [{ path: 'src/a.ts', lines: 10 }];
@@ -108,7 +109,7 @@ function fake(opts: { review?: (n: number) => string; summary?: string } = {}) {
             ? '{"verdict": "pass", "findings": []}'
             : step === 'summary'
               ? (opts.summary ?? '## What changed\nstuff\n## Assumptions\nNone.')
-              : `${step} done`;
+              : `${step} done${passingReport(prompt)}`;
       return { isError: false, result, permissionDenials: 0, sessionId: o.resumeSessionId ?? `sess-${++sessions}` };
     }) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => ({ path: `C:\\wt\\${unit.unitId}`, branch: `factory/${unit.unitId}`, baseBranch: 'main' }),

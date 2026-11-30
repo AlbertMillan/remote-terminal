@@ -38,6 +38,7 @@ const { registerAccessGate } = await import('../src/server/auth/access-gate.js')
 const { addDirArgs } = await import('../src/server/agent/claude-run.js');
 const { projectHash } = await import('../src/server/factory/deps.js');
 const review = await import('../src/server/factory/review-step.js');
+const { passingReport } = await import('./helpers/build-report.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type StepContext = import('../src/server/factory/steps.js').StepContext;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
@@ -104,7 +105,7 @@ function claude(opts: { page?: boolean; failResume?: boolean } = {}) {
       }
       return { isError: false, result: "## What you'd do\n- Open Settings", permissionDenials: 0, sessionId: o.resumeSessionId ?? `mock-${++n}` };
     }
-    const result = stage === 'shape' ? SPEC : stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : stage === 'review' ? APPROVE : `${stage} done`;
+    const result = stage === 'shape' ? SPEC : stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : stage === 'review' ? APPROVE : `${stage} done${passingReport(prompt)}`;
     return { isError: false, result, permissionDenials: 0, sessionId: o.resumeSessionId ?? `sess-${++n}` };
   });
   return { run: run as unknown as EngineDeps['runClaude'], calls };

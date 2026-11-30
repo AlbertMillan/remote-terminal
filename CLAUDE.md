@@ -161,6 +161,9 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Factory step runs get `contextControls()` (`--autocompact` + `--settings` compaction
   hooks in the unit's prompt folder); the hook script always exits 0, or a PreCompact
   exit 2 blocks the compaction and the run grows unbounded.
+- Build runs end with a report parsed by `build-report.ts`; a blocking one (an unanswered
+  criterion, a missing heading) parks the merge step. Fake build replies in tests use
+  `passingReport()`, or they park at merge. → `docs/code-factory.md`
 - Prompt scoping is advisory; the post-run revert outside the allowed globs enforces it.
   Keep both.
 
