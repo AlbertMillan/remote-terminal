@@ -611,7 +611,7 @@ function runMigrations(database: Database.Database): void {
       // Claude session of the run that reported it (agent_runs.session_id), the
       // unit and step it ran, or the terminal session that filed it; and, for a
       // review finding, its severity and the file and line it names. Old rows: null.
-      name: '031_followups_intake_source',
+      name: '034_followups_intake_source',
       sql: `
         ALTER TABLE factory_intake ADD COLUMN source_run_id TEXT;
         ALTER TABLE factory_intake ADD COLUMN source_unit_id TEXT;
@@ -627,7 +627,7 @@ function runMigrations(database: Database.Database): void {
       // problem share a dup_group (the feature id of the group's first item).
       // merged_sources: a JSON list of the reporters of duplicates merged into
       // this item (triage.ts mergeDuplicates), so who reported it survives.
-      name: '032_followups_intake_dup_group',
+      name: '035_followups_intake_dup_group',
       sql: `
         ALTER TABLE factory_intake ADD COLUMN dup_group TEXT;
         ALTER TABLE factory_intake ADD COLUMN merged_sources TEXT NOT NULL DEFAULT '[]';
@@ -637,7 +637,7 @@ function runMigrations(database: Database.Database): void {
       // Backlog keeps the record (triage.ts): a backlogged triage item stays
       // a (cancelled) factory item whose intake row says 'backlog', so the
       // board can list it and send it on later. NULL: not backlogged.
-      name: '033_followups_intake_backlog',
+      name: '036_followups_intake_backlog',
       sql: `
         ALTER TABLE factory_intake ADD COLUMN status TEXT;
         ALTER TABLE factory_intake ADD COLUMN status_at TEXT;
