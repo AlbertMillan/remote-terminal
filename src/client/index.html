@@ -269,7 +269,8 @@
             <!-- On a phone the CSS shows ↻ in place of the label (styles.css, .fb-refresh). -->
             <button type="button" class="btn-secondary fb-refresh" data-fb="refresh" aria-label="Refresh"><span class="fb-refresh-label">Refresh</span></button>
             <button type="button" class="btn-secondary" data-fb="add">Add work</button>
-            <button type="button" class="btn-secondary" data-fb="settings">Settings</button>
+            <!-- Hidden on a phone (styles.css): the seat meter opens Settings there. -->
+            <button type="button" class="btn-secondary fb-settings-btn" data-fb="settings">Settings</button>
             <button type="button" class="btn-primary" data-fb="back">Back</button>
           </div>
         </div>

@@ -305,8 +305,13 @@ export class FactoryBoardView {
       addDrawer()?.classList.remove('fb-dropping');
       this.attachImages(filesFromTransfer(event.dataTransfer));
     });
-    root?.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.drawer) {
+    // On the document: a click re-renders the drawer and drops the focus to <body>, outside
+    // the board, where a listener on the board never hears the key. Settings, open over the
+    // board, takes its own Escape.
+    document.addEventListener('keydown', (event) => {
+      const settings = document.getElementById('settings-modal');
+      const settingsOpen = !!settings && !settings.classList.contains('hidden');
+      if (event.key === 'Escape' && this.visible && this.drawer && !settingsOpen) {
         this.drawer = null;
         this.render();
       }
@@ -992,9 +997,13 @@ export class FactoryBoardView {
   private renderUnit(u: FactoryBoardUnit, view: UnitView, tab: UnitTab | null): SafeHtml {
     const isLane = u.lane !== null && u.lane !== undefined;
     const metrics = this.metrics.get(u.key);
-    const kind = isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
+    const kind = u.triage
+      ? u.filed?.source === 'review' ? 'Triage · follow-up from a review' : u.filed?.source === 'intake' ? 'Triage · added by you' : 'Triage · filed by an agent run'
+      : isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
+    // A duplicate group's ids together, as its card copies them.
+    const copyIds = u.triage ? [u.featureIds[0], ...(u.filed?.duplicates ?? [])].join(' ') : copyIdOf(u);
     const model = modelLabel(u.modelTier);
-    const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIdOf(u), u.isTrack ? u.unitId : (u.featureIds[0] ?? u.unitId))}</div>
+    const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIds, u.isTrack ? u.unitId : `${u.featureIds[0] ?? u.unitId}${u.triage && u.filed?.duplicates.length ? ` +${u.filed.duplicates.length}` : ''}`)}</div>
       <h3>${u.title}</h3>
       <div class="fb-chips">
         <span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'your call' : cardHeadline(u)}</span>
@@ -1174,7 +1183,7 @@ export class FactoryBoardView {
   private inlineSummary(u: FactoryBoardUnit): SafeHtml {
     const text = this.summaries.get(u.key);
     if (text === undefined) void this.loadSummary(u);
-    return html`<h4>Summary</h4>${text === undefined ? html`<p class="fb-path">Loading…</p>` : html`<div class="fb-md">${renderMarkdown(text)}</div>`}`;
+    return html`<h4>Worker's report</h4>${text === undefined ? html`<p class="fb-path">Loading…</p>` : html`<div class="fb-md">${renderMarkdown(text)}</div>`}`;
   }
 
   private renderQuestions(u: FactoryBoardUnit): SafeHtml {

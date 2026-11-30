@@ -5075,7 +5075,7 @@ body {
 .fb-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .fb-stats > div { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; background: var(--bg-secondary); border: 1px solid var(--border-subtle); border-radius: 9px; }
 .fb-stats b { font-size: 16px; }
-.fb-runs { display: grid; grid-template-columns: 40px minmax(60px, 96px) 40px 52px 54px minmax(0, 1fr); gap: 0 10px; align-items: center; font-size: 12px; }
+.fb-runs { display: grid; grid-template-columns: 40px minmax(60px, 96px) 52px 52px 54px minmax(0, 1fr); gap: 0 10px; align-items: center; font-size: 12px; }
 .fb-runs > span { padding: 5px 0; border-top: 1px solid #292e42; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-runs > .fb-th { border-top: 0; font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
 .fb-runs > .fb-gap { grid-column: 2 / 7; border-top: 0; padding: 1px 0; font-size: 11px; font-style: italic; color: #8089b3; }
@@ -5134,6 +5134,12 @@ body {
   .factory-board-view .project-log-header .fb-refresh { width: 36px; padding: 6px 0; font-size: 16px; line-height: 1; }
   .fb-refresh .fb-refresh-label { display: none; }
   .fb-refresh::before { content: '\21BB'; }
+  /* Board v2 on a phone: the seat meter opens Settings, so the header keeps one row of
+     buttons; the drawer clears the fixed menu button; the runs table scrolls sideways. */
+  .factory-board-view .project-log-header .fb-settings-btn { display: none; }
+  .fb-drawer { top: 4px; right: 4px; bottom: 4px; width: calc(100% - 8px); padding: 60px 14px 16px; }
+  .fb-runs { overflow-x: auto; grid-template-columns: 40px 84px 52px 48px 50px 210px; }
+  .fb-stats { grid-template-columns: 1fr 1fr; }
 }
 
 /* Settings: the placement radios only mean something while the panel is on. */

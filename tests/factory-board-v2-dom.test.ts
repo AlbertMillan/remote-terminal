@@ -254,6 +254,20 @@ describe('cards', () => {
 });
 
 describe('the drawer', () => {
+  it('closes on Escape even after a click left the focus outside the board, but not while Settings is open', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<div id="settings-modal"></div>');
+    await view.show('f-work');
+    await flush();
+    await click('[data-fb="tab"][data-tab="runs"]', drawer());
+    (document.activeElement as HTMLElement | null)?.blur();
+    const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    esc();
+    expect(drawer().classList.contains('hidden')).toBe(false);
+    document.getElementById('settings-modal')!.classList.add('hidden');
+    esc();
+    expect(drawer().classList.contains('hidden')).toBe(true);
+  });
+
   it('fetches the metrics when it opens, not on a board push', async () => {
     await view.show();
     await flush();
@@ -361,6 +375,8 @@ describe('triage', () => {
       ['filed by an agent · f-work · implement', 'f-tri2'],
     ]);
     expect(drawer().textContent).toContain('src/net/fetch.ts:42');
+    expect(drawer().querySelector('.fb-dhead .fb-path')!.textContent).toContain('Triage · follow-up from a review');
+    expect(drawer().querySelector<HTMLElement>('.fb-dhead .fb-copy')!.dataset.copy).toBe('f-tri1 f-tri2');
     await click('[data-fb="triage"][data-action="merge"]', drawer());
     expect(posts.at(-1)).toEqual({ url: '/api/factory/triage/f-tri1', body: { cwd: CWD, action: 'merge' } });
   });
