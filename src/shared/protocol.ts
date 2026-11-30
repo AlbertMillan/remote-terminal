@@ -372,7 +372,7 @@ export interface FactoryCheckResult {
   runId: number | null;
   verdict: 'pass' | 'approve' | 'changes';
   findings: FactoryCheckFinding[];
-  /** Fix loops the unit had completed when it ran (the progress loop counters, summed). */
+  /** Fix passes (fix, review-fix) the unit had finished when it ran; never reset within a run state. */
   round: number;
   /** The runner parked the unit on it: a finding came back unchanged after a fix. */
   stuck: boolean;

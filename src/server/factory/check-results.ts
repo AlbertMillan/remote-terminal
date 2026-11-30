@@ -150,7 +150,7 @@ export interface CheckToRecord {
   sessionId: string | null;
   verdict: FactoryCheckResult['verdict'];
   findings: FactoryCheckFinding[];
-  /** Fix loops the unit had completed (progress.loops, summed): equal on two results means no fix ran between. */
+  /** Fix passes the unit had finished (progress.fixRounds, never reset): equal on two results means no fix ran between. */
   round: number;
 }
 
@@ -243,7 +243,7 @@ export function stuckOn(projectCwd: string, unitId: string, current: FactoryChec
     (r) => r.step === current.step && r.featureId === current.featureId && r.id < current.id
   );
   const previous = earlier[earlier.length - 1];
-  if (!previous || previous.verdict !== 'changes' || previous.stuck || previous.round === current.round) return [];
+  if (!previous || previous.verdict !== 'changes' || previous.stuck || current.round <= previous.round) return [];
   return repeatedFindings(previous.findings, current.findings);
 }
 

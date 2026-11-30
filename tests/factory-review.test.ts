@@ -21,7 +21,8 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../src/server
 const store = await import('../src/server/factory/store.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const runState = await import('../src/server/factory/run-state.js');
-const review = await import('../src/server/factory/review-step.js');
+const { releaseParked } = await import('../src/server/factory/dispatcher.js');
+const review =await import('../src/server/factory/review-step.js');
 const checks = await import('../src/server/factory/check-results.js');
 const settingsMod = await import('../src/server/factory/review-settings.js');
 const limitsMod = await import('../src/server/factory/limits.js');
@@ -390,6 +391,18 @@ describe('changes → fix → re-review', () => {
     expect(results[0].findings).toEqual([
       { severity: 'important', title: 'missing null check', file: 'src/a.ts', line: 3, detail: 'missing null check' },
     ]);
+  });
+
+  it('after the loop-cap park and a release, the re-run review is not stuck before a fix runs', async () => {
+    // The cap resets the review-fix loop count: the loop check must not read that as a new round.
+    const f = fake({ review: (n) => (n <= 4 ? changes(ROUNDS[Math.min(n, 3) - 1]) : approve()) });
+    const unit = looseUnit();
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/^review: escalated: 2 fix loops/) });
+    releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+    expect(store.claimItem(ALPHA, 'f-aaa111', OWNER, T0).ok).toBe(true);
+    const end = await runUnit(unit, f.deps, { signal: signal() });
+    expect(end.kind === 'parked' ? parkReason() : '').not.toMatch(/stuck/);
+    expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(3);
   });
 
   it('escalates once the reviewer still asks for changes after two fix loops', async () => {

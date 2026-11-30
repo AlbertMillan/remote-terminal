@@ -627,7 +627,7 @@ function runMigrations(database: Database.Database): void {
     {
       // Every self-review and review verdict as data (factory/check-results.ts):
       // findings JSON [{severity, title, file, line, detail}], the check's
-      // agent run, round = fix loops completed before it (equal rounds: no fix
+      // agent run, round = fix passes finished before it (progress.fixRounds; equal: no fix
       // ran between two checks), and stuck = the runner parked on it (the same
       // finding came back after a fix). Never deleted, like the ledger; reads scope to a
       // run state by created_at.

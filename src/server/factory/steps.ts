@@ -236,8 +236,20 @@ function balancedObject(text: string, start: number): string | null {
  * reply's bare strings, or a finding with no severity, read as `important`.
  */
 export function parseVerdict(text: string): { verdict: 'pass' | 'changes'; findings: FactoryCheckFinding[] } | null {
-  const starts = [...text.matchAll(/\{\s*"verdict"/g)].map((m) => m.index);
-  for (const start of starts.reverse()) {
+  // The object around each `"verdict"` key, last first, in any key order: walk back to
+  // the few `{` before the key (bounded, so a long reply stays linear) and keep the first
+  // that parses with a verdict in it.
+  const keys = [...text.matchAll(/"verdict"\s*:/g)].map((m) => m.index);
+  const starts: number[] = [];
+  for (const key of keys.reverse()) {
+    let at = key;
+    for (let tries = 0; tries < 64; tries++) {
+      at = text.lastIndexOf('{', at - 1);
+      if (at < 0) break;
+      starts.push(at);
+    }
+  }
+  for (const start of starts) {
     const candidate = balancedObject(text, start);
     if (!candidate) continue;
     try {

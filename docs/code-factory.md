@@ -110,7 +110,7 @@ costs below are what the flags are for.
 Every self-review and review verdict is stored as data in `factory_check_results`
 (spec `project/factory-run-telemetry.md`): `{verdict, findings[]}`, a finding being
 `{severity: critical|important|nice, title, file, line, detail}`, with the check's
-`agent_runs` id, the feature (`unitFeatureOf()`), `round` (the unit's fix loops so far)
+`agent_runs` id, the feature (`unitFeatureOf()`), `round` (`progress.fixRounds`: fix passes so far, never reset, unlike `loops`)
 and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.notes`
 `self-review`/`review`) still carry the formatted text the fix prompts read today.
 
@@ -119,7 +119,7 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
   detail's first sentence. The reviewer's verdict is otherwise still strict.
 - **Stuck = the same finding back after a fix**, not a round count: the previous result
   of the same step and feature, in the same run state, also said `changes`, a fix ran
-  between (`round` differs) and a non-`nice` finding has the same file and a title
+  between (`round` grew) and a non-`nice` finding has the same file and a title
   sharing ≥ 60% of its words. Four rounds of four different problems are progress
   (the Device pairing unit) and must not trip it; `FIX_LOOP_MAX` stays the outer bound.
   The runner parks on the check step and marks the row `stuck`, so a release re-runs

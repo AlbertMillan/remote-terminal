@@ -172,6 +172,13 @@ describe('parseVerdict', () => {
       ],
     });
   });
+  it('finds the verdict whatever the key order, after any number of findings', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ title: `Problem ${i}`, file: 'a.ts', line: null, detail: 'x' }));
+    const text = `Review done.\n${JSON.stringify({ findings: many, verdict: 'changes' })}`;
+    const parsed = parseVerdict(text);
+    expect(parsed?.verdict).toBe('changes');
+    expect(parsed?.findings).toHaveLength(12);
+  });
   it('returns null when there is none', () => {
     expect(parseVerdict('looks fine to me')).toBeNull();
     expect(parseVerdict('{"verdict": "maybe"}')).toBeNull();

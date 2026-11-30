@@ -53,7 +53,10 @@ export type RunEnd =
 /** Handlers that continue the unit's working conversation; its session is theirs. */
 const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix', 'summary']);
 
-const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
+/** Handlers that fix what a check found: each finished one bumps `progress.fixRounds`. */
+const FIX_HANDLERS = new Set(['fix', 'review-fix']);
+
+const WRITE_TOOLS =['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash'];
 
 const INTERRUPTED = `Your previous attempt at this step was interrupted before it finished (the run was
@@ -263,7 +266,7 @@ export async function runUnit(
             {
               step: step.id,
               featureId: unitFeatureOf(ref, progress),
-              round: Object.values(progress.loops).reduce((sum, n) => sum + n, 0),
+              round: progress.fixRounds,
               ...check,
             },
             deps.now()
@@ -278,6 +281,7 @@ export async function runUnit(
       if (ac.signal.aborted) {
         if ('outcome' in result && !result.requeue) {
           recordOutcome(template, progress, step.id, result.outcome);
+          if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
           progress.current = null;
           save();
         }
@@ -307,6 +311,7 @@ export async function runUnit(
 
       if ('outcome' in result) {
         recordOutcome(template, progress, step.id, result.outcome);
+        if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
         save();
         if (result.requeue) {
           // It waits on something now (an overlapping item): back to the queue,
