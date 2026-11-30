@@ -229,8 +229,46 @@ describe('runner: one loose item', () => {
     expect(stepsRun(f.runs)).toEqual(['implement', 'self-review', 'fix', 'self-review', 'summary']);
     const fix = f.runs[2];
     expect(fix.prompt).toContain('FAIL tests/x.test.ts');
-    expect(fix.opts.resumeSessionId).toBe('sess-1');
+    // Fresh with the findings and the diff, not resumed from implement's conversation.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(fix.prompt).toContain('- f-aaa111 Title f-aaa111: project/f-aaa111.md');
+    expect(fix.prompt).toContain('git diff --stat main...HEAD');
+    expect(fix.prompt).toContain('src/a.ts | 3 +++');
+    // Its session (sess-3: self-review ran in sess-2) is the unit's working one from then on.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('sess-3');
     expect(f.verifyRuns()).toBe(2);
+  });
+
+  it('gives fix the self-review findings as data, with severity, file and line', async () => {
+    loose('f-aaa111');
+    const f = fake({
+      reply: (step, n) =>
+        (step === 'self-review' && n === 1
+          ? '{"verdict": "changes", "findings": [{"severity": "critical", "title": "Off by one", "file": "src/a.ts", "line": 7, "detail": "The loop skips the last item."}]}'
+          : undefined) as string,
+    });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const fix = f.runs.find((r) => r.opts.tag?.stage === 'fix')!;
+    expect(fix.prompt).toContain('- [critical] Off by one (src/a.ts:7): The loop skips the last item.');
+  });
+
+  it('resumes the session of a fix that was cut short', async () => {
+    loose('f-aaa111');
+    runState.ensureRunState(ALPHA, 'f-aaa111');
+    const progress = runState.getRunState(ALPHA, 'f-aaa111')!.progress;
+    for (const s of ['shape', 'implement', 'verify']) progress.outcomes[s] = s === 'verify' ? 'fail' : 'done';
+    progress.outcomes['self-review'] = 'pass';
+    progress.notes.verify = '$ npm test\nFAIL tests/x.test.ts';
+    progress.current = 'fix';
+    progress.notes['session-fix'] = 'fix:0';
+    runState.saveRunState(ALPHA, 'f-aaa111', { progress, lastCommit: 'sha1' });
+    const f = fake();
+    f.state.lastSession = 'sess-fix';
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.tag?.stage).toBe('fix');
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-fix');
+    expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with the fix[\s\S]*FAIL tests\/x\.test\.ts/);
   });
 
   it('parks after two fix loops that do not settle the review', async () => {

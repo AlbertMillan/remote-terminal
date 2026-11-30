@@ -7,7 +7,9 @@ import { loadReviewCriteria } from './review-criteria.js';
 import { unitJobId, type UnitFeature } from './deps.js';
 import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
 import {
+  checkFindings,
   registerStepHandler,
+  runFix,
   optionalFeature,
   REVIEW_FEATURE_NOTE,
   stepHandler,
@@ -474,16 +476,13 @@ async function review(ctx: StepContext): Promise<StepResult> {
 }
 
 async function reviewFix(ctx: StepContext): Promise<StepResult> {
-  const findings = ctx.progress.notes[REVIEW_NOTE] ?? '(the reviewer gave no detail)';
-  await ctx.agent({
-    work: true,
-    access: 'write',
-    prompt: `The reviewer asked for changes before this can merge:
-${findings}
-
-Fix these, re-run the tests and lint, and stay inside the spec. Do not commit; the factory commits your work.`,
-  });
-  await ctx.commit(`fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`);
+  // The reviewer's stored findings (its step is `review` in both templates), else its note.
+  const findings = checkFindings(ctx, 'review', ctx.progress.notes[REVIEW_NOTE]) ?? '(the reviewer gave no detail)';
+  await runFix(
+    ctx,
+    [`The reviewer asked for changes before this can merge:\n${findings}`],
+    `fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`
+  );
   return { outcome: DONE };
 }
 

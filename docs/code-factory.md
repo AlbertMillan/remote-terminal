@@ -89,6 +89,13 @@ costs below are what the flags are for.
   `<dataDir>/prompts/<unit>/`: never a file the agent writes in the worktree, which
   `commitAll` commits whole. A feature cut short still resumes its own session (the
   `session-feature` note names whose it is): its work in progress is there.
+- **Fix and review-fix run fresh** (`runFix()` in `steps.ts`): the specs by path, the
+  diff stat since the base and the findings, read from the check's stored result
+  (`latestCheckResult()` for this run state and feature, `formatFinding()` lines with
+  severity, file and line), falling back to the step's note when none is stored; verify's
+  failure stays `progress.notes.verify`. By then the build's conversation held every
+  feature (531–586k tokens measured on one fix). The fix's session becomes the working
+  one; a fix cut short resumes it (`session-fix` = `<step>:<fixRounds>`).
 - **Cold resume.** A resume whose session's last run (`agent_runs.ended_at`, else
   `started_at`) ended more than `factory.limits.coldResumeAfterMinutes` ago (default 55,
   0 = always resume) runs the step's full prompt fresh instead: the prompt cache has

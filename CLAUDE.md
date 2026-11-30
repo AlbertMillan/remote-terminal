@@ -153,7 +153,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   or keep `ToolSearch` in `--tools`, or every MCP tool loads eagerly.
 - A work step **resumes the unit's session**; a failed resume re-runs fresh, but
   `RunAbortedError` is re-thrown so a cancel never re-runs. Fresh instead: each track
-  feature after the first (handoff, `factory/handoff.ts`), a session idle past
+  feature after the first (handoff, `factory/handoff.ts`), fix and review-fix (stored
+  findings + diff, `runFix()`; a step cut short resumes its own), a session idle past
   `coldResumeAfterMinutes`, and the summary, which is no work handler, or its session
   becomes the one the next step resumes. Handoffs and notes live under
   `<dataDir>/prompts/<unit>/`, never the worktree (`commitAll`). → `docs/code-factory.md`

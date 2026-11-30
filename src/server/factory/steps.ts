@@ -4,8 +4,9 @@ import type { MergeEntry } from './merge-sink.js';
 import { DONE, type Progress, type WorkflowStep } from './templates.js';
 import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
-import { formatFinding, normaliseFinding, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
+import { formatFinding, latestCheckResult, normaliseFinding, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
 import { factoryRunSettings } from './run-settings.js';
+import { getRunState } from './run-state.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 
 /**
@@ -353,19 +354,76 @@ finding. "line" is null when there is none.`,
   return { outcome: 'pass' };
 });
 
+/** `progress.notes` key: the fix attempt (`<step>:<fixRounds>`) the working session was started for. */
+export const SESSION_FIX_NOTE = 'session-fix';
+
+/**
+ * A check's findings as prompt lines, from its stored result (check-results.ts) for
+ * this unit's run state and feature; `fallback` (the step's note) when none is
+ * stored, as for a unit whose check ran before results were recorded.
+ */
+export function checkFindings(ctx: StepContext, checkStep: string, fallback: string | undefined): string | null {
+  const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;
+  const result = latestCheckResult(ctx.unit.projectCwd, ctx.unit.unitId, checkStep, unitFeatureOf(ctx.unit, ctx.progress), since);
+  if (result && result.verdict === 'changes' && result.findings.length > 0) {
+    return result.findings.map((f) => `- ${formatFinding(f)}`).join('\n');
+  }
+  return fallback?.trim() || null;
+}
+
+/**
+ * Fix and review-fix run fresh (project/factory-fresh-handoffs.md, f-0eoa5c): the
+ * findings and the current diff, not the build's conversation, which by then held
+ * every feature (531–586k tokens of context measured on one fix). The session it
+ * starts becomes the unit's working one. A fix cut short resumes its own session:
+ * its edits so far are there.
+ */
+export async function runFix(ctx: StepContext, findings: string[], commitMessage: string): Promise<void> {
+  const base = ctx.worktree.baseBranch;
+  const what = ctx.unit.isTrack
+    ? `the track "${ctx.unit.trackName}"${ctx.unit.lane != null ? ` (lane ${ctx.unit.lane})` : ''}`
+    : `feature ${ctx.features[0].id}: ${ctx.features[0].title}`;
+  const specs = ctx.features.map((f) => `- ${f.id} ${f.title}: ${f.spec ?? 'no spec; the title is the brief'}`).join('\n');
+  const diffStat = ((await ctx.deps.diffStat?.(ctx.worktree.path, base)) ?? '').trim();
+  const prompt = `You are fixing ${what} in this worktree, in a fresh session: the work was built by
+earlier sessions and is committed on this branch. Specs (read the parts the findings touch):
+${specs}
+
+Changed since the base (\`git diff --stat ${base}...HEAD\`):
+${diffStat || '(nothing)'}
+
+Read \`git diff ${base}...HEAD -- <file>\` for each file the findings name before you change it.
+
+${findings.join('\n\n')}
+
+Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
+  const attempt = `${ctx.step.id}:${ctx.progress.fixRounds}`;
+  const continuing = ctx.progress.notes[SESSION_FIX_NOTE] === attempt;
+  if (!continuing) {
+    ctx.progress.notes[SESSION_FIX_NOTE] = attempt;
+    ctx.saveProgress();
+    ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, HANDOFF_FILE, prompt);
+  }
+  await ctx.agent({
+    prompt,
+    resumePrompt: `Carry on with the fix.\n\n${findings.join('\n\n')}\n\nFix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`,
+    fresh: !continuing,
+    work: true,
+    access: 'write',
+  });
+  await ctx.commit(commitMessage);
+}
+
 registerStepHandler('fix', async (ctx) => {
   const parts: string[] = [];
   if (ctx.progress.outcomes.verify === 'fail' && ctx.progress.notes.verify) {
     parts.push(`The project's checks fail:\n${ctx.progress.notes.verify}`);
   }
-  if (ctx.progress.outcomes['self-review'] === 'changes' && ctx.progress.notes['self-review']) {
-    parts.push(`A review of your branch found:\n${ctx.progress.notes['self-review']}`);
+  if (ctx.progress.outcomes['self-review'] === 'changes') {
+    const found = checkFindings(ctx, 'self-review', ctx.progress.notes['self-review']);
+    if (found) parts.push(`A review of the branch found:\n${found}`);
   }
-  const prompt = `${parts.join('\n\n')}
-
-Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
-  await ctx.agent({ prompt, work: true, access: 'write' });
-  await ctx.commit(`fix: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`);
+  await runFix(ctx, parts, `fix: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`);
   return { outcome: DONE };
 });
 

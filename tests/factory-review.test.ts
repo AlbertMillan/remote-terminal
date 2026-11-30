@@ -371,10 +371,13 @@ describe('changes → fix → re-review', () => {
     const steps = f.runs.map((r) => r.opts.tag?.stage);
     expect(steps).toEqual(['implement', 'self-review', 'summary', 'review', 'review-fix', 'self-review', 'summary', 'review']);
     const fix = f.runs.find((r) => r.opts.tag?.stage === 'review-fix')!;
-    expect(fix.prompt).toContain('src/a.ts:3: handle the empty list');
+    // The reviewer's stored result, as structured findings, not its note's prose.
+    expect(fix.prompt).toContain('- [important] handle the empty list (src/a.ts:3)');
     expect(fix.globs).toEqual(['**']);
-    // The working conversation carries on into the fix.
-    expect(fix.opts.resumeSessionId).toBe('sess-1');
+    // Fresh from the findings and the diff, not the build's conversation.
+    expect(fix.opts.resumeSessionId).toBeUndefined();
+    expect(fix.prompt).toContain('You are fixing feature f-aaa111');
+    expect(fix.prompt).toContain('git diff main...HEAD -- <file>');
     expect(f.commits).toContain('fix review: Title f-aaa111');
   });
 
