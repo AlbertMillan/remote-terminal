@@ -75,7 +75,8 @@ tier for a loose item).
 project may use, pause while this many units wait for you, the 5-hour and weekly plan-usage
 caps, and the runaway token guard. There are no per-project values. The constants in
 `limits.ts` stay as defaults. Lowering a limit never stops a running unit. Seats one project
-may use also caps how many lanes of one track run at once.
+may use also caps how many lanes of one track run at once. (Since replaced by one global
+Seats setting held only while an agent runs: project/factory-seats.md.)
 
 ## Planned changes
 

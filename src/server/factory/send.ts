@@ -12,7 +12,7 @@ import { getDispatcher } from './dispatcher.js';
 import { INBOX_TRACK } from './plan-lines.js';
 import { factoryLaneSettings, factoryReviewSettings } from './review-settings.js';
 import { groupLanes, type LaneFeature, type LaneLink } from './lanes.js';
-import { factoryLimits } from './limits.js';
+import { factorySeatSettings } from './seats.js';
 import { MODEL_TIERS } from './shape-step.js';
 import { deleteRunState, ensureRunState, getRunState, laneRunStates, saveRunState, unitIdFor } from './run-state.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
@@ -339,7 +339,7 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
       lanes,
       split,
       links,
-      atOnce: Math.min(lanes.length || 1, factoryLimits().seatsPerProject),
+      atOnce: Math.min(lanes.length || 1, factorySeatSettings().total),
     },
   };
 }

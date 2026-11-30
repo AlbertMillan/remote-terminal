@@ -20,7 +20,9 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const store = await import('../src/server/factory/store.js');
 const { LEASE_EXPIRY_MS, LEASE_RENEW_MS } = await import('../src/server/factory/types.js');
-const { RunAbortedError } = await import('../src/server/agent/claude-run.js');
+const { RunAbortedError, runSeated, refillSeats, seatState } = await import('../src/server/agent/claude-run.js');
+const { setFactoryConfig } = await import('../src/server/config.js');
+const { DEFAULT_SEAT_SETTINGS } = await import('../src/server/factory/seats.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const { Dispatcher, releaseParked, DEFER_MS } = await import('../src/server/factory/dispatcher.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
@@ -43,9 +45,16 @@ beforeAll(() => {
 });
 afterAll(() => closeDatabase());
 
+/** Settings → Factory → Seats, as the pool and the dispatcher read it. */
+function setSeats(total: number, backToBack = DEFAULT_SEAT_SETTINGS.backToBack) {
+  setFactoryConfig('seats', { total, backToBack });
+  refillSeats();
+}
+
 let clock = T0;
 beforeEach(() => {
   clock = T0;
+  setSeats(DEFAULT_SEAT_SETTINGS.total);
   getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results');
 });
 afterEach(() => {
@@ -63,7 +72,15 @@ interface Run {
  * Fake deps. `reply(step, n)` answers the nth agent run of a step; `hold` makes
  * every agent run wait until aborted (a long-running unit holding its seat).
  */
-function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolean; verify?: (n: number) => boolean } = {}) {
+function fake(
+  opts: {
+    reply?: (step: string, n: number) => string;
+    hold?: boolean;
+    verify?: (n: number) => boolean;
+    /** Every verify command waits for this before it answers. */
+    verifyGate?: Promise<void>;
+  } = {}
+) {
   const runs: Run[] = [];
   const enqueued: MergeEntry[] = [];
   const events: unknown[] = [];
@@ -80,8 +97,21 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     lastEnded: null as number | null,
   };
   let sessions = 0;
+  const agents = { now: 0, max: 0 };
+  // Seat runs go through the real seat pool (claude-run.ts), as runClaude's do.
+  const seated = <T,>(cwd: string, o: RunOptions, body: () => Promise<T>): Promise<T> => {
+    const counted = async () => {
+      agents.max = Math.max(agents.max, ++agents.now);
+      try {
+        return await body();
+      } finally {
+        agents.now--;
+      }
+    };
+    return o.seat ? runSeated(counted, o.seat, cwd, o.signal) : counted();
+  };
   const deps: EngineDeps = {
-    runClaude: vi.fn(async (cwd: string, prompt: string, globs: string[], o: RunOptions = {}) => {
+    runClaude: vi.fn((cwd: string, prompt: string, globs: string[], o: RunOptions = {}) => seated(cwd, o, async () => {
       runs.push({ cwd, prompt, globs, opts: o });
       const step = o.tag?.stage ?? '?';
       const n = runs.filter((r) => r.opts.tag?.stage === step).length;
@@ -93,7 +123,7 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
       }
       const result = opts.reply?.(step, n) ?? (step === 'self-review' ? '{"verdict": "pass", "findings": []}' : `${step} done`);
       return { isError: false, result, permissionDenials: 0, sessionId: o.resumeSessionId ?? `sess-${++sessions}` };
-    }) as unknown as EngineDeps['runClaude'],
+    })) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => ({ path: `C:\\wt\\${unit.unitId}`, branch: `factory/${unit.unitId}`, baseBranch: 'main' }),
     dirtyFiles: async () => state.dirty,
     commit: async (_path, message) => {
@@ -105,6 +135,7 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     verifyCommands: () => ['npm test'],
     runCommand: async () => {
       verifyRuns++;
+      if (opts.verifyGate) await opts.verifyGate;
       const ok = opts.verify ? opts.verify(verifyRuns) : true;
       return { ok, output: ok ? '' : 'FAIL tests/x.test.ts' };
     },
@@ -127,7 +158,7 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     stepTimeoutMs: () => 60_000,
     now: () => clock,
   };
-  return { deps, runs, enqueued, events, commits, ticks, state, verifyRuns: () => verifyRuns };
+  return { deps, runs, enqueued, events, commits, ticks, state, agents, verifyRuns: () => verifyRuns };
 }
 
 const stepsRun = (runs: Run[]) => runs.map((r) => r.opts.tag?.stage);
@@ -179,7 +210,9 @@ describe('runner: one loose item', () => {
     expect(impl.opts.tag).toMatchObject({ projectCwd: ALPHA, kind: 'factory', stage: 'implement', featureId: 'f-aaa111' });
     // Every run of a loose item works on its one feature.
     expect(f.runs.map((r) => r.opts.tag?.featureId)).toEqual(['f-aaa111', 'f-aaa111', 'f-aaa111']);
-    expect(impl.opts.laneKey).toBe(ALPHA);
+    // Admitted by seat (held only while it runs), not by the project's lane.
+    expect(impl.opts.seat).toEqual({ holder: 'c:\\projects\\alpha|f-aaa111', warm: false });
+    expect(impl.opts.laneKey).toBeUndefined();
 
     releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
     expect(store.getItem(ALPHA, 'f-aaa111')?.status).toBe('open');
@@ -697,6 +730,57 @@ describe('resume after a reclaim', () => {
   });
 });
 
+describe('back-to-back', () => {
+  it('asks for a seat warm after its first agent call of a claim, and cold again on the next claim', async () => {
+    loose('f-aaa111');
+    const f = fake();
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    // implement, then self-review and summary right behind it: its cache is warm.
+    expect(f.runs.map((r) => [r.opts.tag?.stage, r.opts.seat])).toEqual([
+      ['implement', { holder: 'c:\\projects\\alpha|f-aaa111', warm: false }],
+      ['self-review', { holder: 'c:\\projects\\alpha|f-aaa111', warm: true }],
+      ['summary', { holder: 'c:\\projects\\alpha|f-aaa111', warm: true }],
+    ]);
+
+    // Parked: the chain ended. Sent back with changes and claimed again, its first call is cold.
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'changes' }, f.deps);
+    const again = fake();
+    await runUnit(claimed('f-aaa111'), again.deps, { signal: signal() });
+    const warm = again.runs.map((r) => r.opts.seat?.warm);
+    expect(warm.length).toBeGreaterThan(1);
+    expect(warm[0]).toBe(false);
+    expect(warm.slice(1).every(Boolean)).toBe(true);
+  });
+
+  it('a warm unit gets the next free seat ahead of units that have not started', async () => {
+    setSeats(1);
+    let releaseFirst!: () => void;
+    const first = runSeated(() => new Promise<void>((r) => (releaseFirst = r)), { holder: 'busy' }, 'C:\\wt\\busy');
+    const order: string[] = [];
+    const ask = (holder: string, warm: boolean) => runSeated(async () => void order.push(holder), { holder, warm }, `C:\\wt\\${holder}`);
+    const runs = [ask('cold-1', false), ask('cold-2', false), ask('warm', true)];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seatState().waiting).toEqual(['warm', 'cold-1', 'cold-2']);
+    releaseFirst();
+    await Promise.all([first, ...runs]);
+    expect(order).toEqual(['warm', 'cold-1', 'cold-2']);
+  });
+
+  it('with Back-to-back off, seats go in the order they were asked for', async () => {
+    setSeats(1, false);
+    let releaseFirst!: () => void;
+    const first = runSeated(() => new Promise<void>((r) => (releaseFirst = r)), { holder: 'busy' }, 'C:\\wt\\busy');
+    const order: string[] = [];
+    const ask = (holder: string, warm: boolean) => runSeated(async () => void order.push(holder), { holder, warm }, `C:\\wt\\${holder}`);
+    const runs = [ask('cold-1', false), ask('warm', true), ask('cold-2', false)];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seatState().waiting).toEqual(['cold-1', 'warm', 'cold-2']);
+    releaseFirst();
+    await Promise.all([first, ...runs]);
+    expect(order).toEqual(['cold-1', 'warm', 'cold-2']);
+  });
+});
+
 describe('runaway guard', () => {
   it('parks a unit past its token budget between steps, and notifies', async () => {
     loose('f-aaa111');
@@ -748,41 +832,81 @@ describe('dispatcher limits', () => {
     expect(store.listItems({ status: ['in_progress'] })).toHaveLength(0);
   });
 
-  it('runs at most 2 units of one project at a time', async () => {
+  it('runs units of one project side by side, each agent in its own worktree, up to Seats', async () => {
     for (const id of ['f-a00001', 'f-a00002', 'f-a00003']) loose(id);
     loose('f-b00001', BETA);
     const f = fake({ hold: true });
     const d = new Dispatcher(f.deps);
-    await d.tick();
-    const running = store.listItems({ status: ['in_progress'] });
-    expect(running.filter((i) => i.projectCwd === ALPHA)).toHaveLength(2);
-    expect(running.filter((i) => i.projectCwd === BETA)).toHaveLength(1);
+    expect(await d.tick()).toHaveLength(3);
+    await vi.waitFor(() => expect(seatState().used).toBe(3));
+    // No per-project share and no lane depth 1: three agents of alpha run at once.
+    expect(seatState().holders.filter((h) => h.startsWith('c:\\projects\\alpha|'))).toHaveLength(3);
+    expect(f.agents.max).toBe(3);
     await d.stop();
   });
 
-  it('reads the limits again on every pass, and lowering one stops no running unit', async () => {
+  it('reads Seats again on every pass, and lowering it stops no running agent', async () => {
     for (const id of ['f-a00001', 'f-a00002', 'f-a00003']) loose(id);
-    let limits = { ...DEFAULT_FACTORY_LIMITS, seatsPerProject: 1 };
+    setSeats(1);
     const f = fake({ hold: true });
-    const d = new Dispatcher(f.deps, () => limits);
+    const d = new Dispatcher(f.deps);
     expect(await d.tick()).toHaveLength(1);
     expect(await d.tick()).toHaveLength(0);
-    limits = { ...limits, seatsPerProject: 3 };
+    setSeats(3);
     expect(await d.tick()).toHaveLength(2);
-    limits = { ...limits, seatsPerProject: 1, seats: 1 };
+    await vi.waitFor(() => expect(seatState().used).toBe(3));
+    setSeats(1);
     expect(await d.tick()).toHaveLength(0);
+    expect(seatState().used).toBe(3);
     expect(store.listItems({ status: ['in_progress'] })).toHaveLength(3);
     await d.stop();
   });
 
-  it('counts a dead run still holding its lease as a seat until it expires', async () => {
+  it('gives a claim a dead run still holds no seat: seats count running agents', async () => {
     loose('f-a00001');
     loose('f-a00002');
     loose('f-a00003');
     expect(store.claimItem(ALPHA, 'f-a00001', { owner: 'run:dead', kind: 'run' }, clock).ok).toBe(true);
     const f = fake({ hold: true });
     const d = new Dispatcher(f.deps);
-    expect(await d.tick()).toHaveLength(1);
+    expect(await d.tick()).toHaveLength(2);
+    await d.stop();
+  });
+
+  it('runs at most N agents at once across projects', async () => {
+    for (const [id, cwd] of [
+      ['f-a00001', ALPHA],
+      ['f-b00001', BETA],
+      ['f-c00001', GAMMA],
+      ['f-a00002', ALPHA],
+      ['f-b00002', BETA],
+    ] as const) {
+      loose(id, cwd);
+    }
+    setSeats(2);
+    const f = fake();
+    const d = new Dispatcher(f.deps);
+    d.start(60_000);
+    // Review by me parks each unit after its agent steps; pauseWhenParked (3) then stops dispatch.
+    await vi.waitFor(() => expect(store.listItems({ status: ['parked'] }).length).toBeGreaterThanOrEqual(3), { timeout: 4000 });
+    await d.stop();
+    expect(f.agents.max).toBe(2);
+  });
+
+  it('holds no seat while a unit verifies: another unit runs its agent meanwhile', async () => {
+    loose('f-a00001');
+    loose('f-b00001', BETA);
+    setSeats(1);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const f = fake({ verifyGate: gate });
+    const d = new Dispatcher(f.deps);
+    d.start(60_000);
+    // The first unit reaches verify, giving its seat back; the second is claimed and runs.
+    await vi.waitFor(() => expect(f.verifyRuns()).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(f.runs.some((r) => r.opts.tag?.jobId?.endsWith('f-b00001'))).toBe(true));
+    expect(f.agents.max).toBe(1);
+    open();
     await d.stop();
   });
 
@@ -838,7 +962,8 @@ describe('dispatcher limits', () => {
     const reading = (pct: number) => ({ usedPercentage: pct, resetsAt: future, observedAt: '', loginUuid: 'u' });
 
     // A unit already running when the cap is reached.
-    const d = new Dispatcher(f.deps, { ...DEFAULT_FACTORY_LIMITS, seatsPerProject: 1, seats: 1 });
+    setSeats(1);
+    const d = new Dispatcher(f.deps);
     expect(await d.tick()).toHaveLength(1);
     f.state.planUsage = { fiveHour: reading(85), sevenDay: reading(10) };
     await d.idle();
@@ -860,7 +985,8 @@ describe('dispatcher limits', () => {
     loose('f-low001', ALPHA, 3);
     loose('f-hi0001', ALPHA, 1);
     const f = fake({ hold: true });
-    const d = new Dispatcher(f.deps, { ...DEFAULT_FACTORY_LIMITS, seats: 1 });
+    setSeats(1);
+    const d = new Dispatcher(f.deps);
     await d.tick();
     expect(store.getItem(ALPHA, 'f-hi0001')?.status).toBe('in_progress');
     expect(store.getItem(ALPHA, 'f-low001')?.status).toBe('open');
