@@ -70,6 +70,7 @@ function unit(key: string, over: Partial<FactoryBoardUnit> = {}): FactoryBoardUn
       links: [],
       reportBlocking: false,
       reportGate: [],
+      reportsSince: null,
       ...over.detail,
     },
   };
@@ -632,6 +633,20 @@ describe('build reports (f-4g7aor)', () => {
     expect(order[0]).toBe('fb-stepper');
     expect(order[1]).toContain('fb-reports-sec');
     expect(order[2]).toContain('fb-round');
+  });
+
+  it("leaves out an earlier send's reports, as the gate and the card marker do", async () => {
+    replies['/api/factory/metrics'] = { ...METRICS, reports: [BLOCKING, report(4, 'f-s2')] };
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      // This run state began after report 3 (at(23)) and before report 4 (at(24)).
+      units: BOARD.units.map((u) => (u.key === 'f-work' ? { ...u, featureIds: ['f-work', 'f-s2'], detail: { ...u.detail, reportsSince: new Date(Date.parse(at(23)) + 30_000).toISOString() } } : u)),
+    };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    expect([...drawer().querySelectorAll<HTMLElement>('.fb-rep')].map((r) => r.dataset.report)).toEqual(['4']);
+    expect(drawer().querySelector('.fb-reports-sec .fb-sec-head')!.textContent).not.toContain('blocking');
   });
 
   it('draws no report section for a unit with no reports, or a server that sends none', async () => {

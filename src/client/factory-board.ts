@@ -1067,7 +1067,7 @@ export class FactoryBoardView {
           ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}
         </div>`);
     }
-    parts.push(renderBuildReports(u, metrics));
+    parts.push(renderBuildReports(u, metrics, u.detail.reportsSince ?? null));
     parts.push(html`<section class="fb-sec">${renderFixRounds(metrics, this.roundsOpen, this.metricsError.get(u.key))}</section>`);
 
     if (u.features.length > 0) {

@@ -427,7 +427,10 @@ describe('build reports on the board (f-4g7aor)', () => {
     item('f-aaaaaa');
     store.claimItem(PROJECT, 'f-aaaaaa', { owner: 'run:1', kind: 'run' }, T0);
     progress('f-aaaaaa', { ...shaped, current: 'verify' });
-    expect(unitOf(build(), 'f-aaaaaa')?.detail).toMatchObject({ reportBlocking: false, reportGate: [] });
+    expect(unitOf(build(), 'f-aaaaaa')?.detail).toMatchObject({ reportBlocking: false, reportGate: [], reportsSince: new Date(T0).toISOString() });
+    // An earlier send's blocking report (before this run state) holds nothing.
+    record('f-aaaaaa', 'f-aaaaaa', true, T0 - MIN);
+    expect(unitOf(build(), 'f-aaaaaa')?.detail.reportBlocking).toBe(false);
     record('f-aaaaaa', 'f-aaaaaa', true, T0 + MIN);
     expect(unitOf(build(), 'f-aaaaaa')?.detail.reportBlocking).toBe(true);
     record('f-aaaaaa', 'f-aaaaaa', false, T0 + 2 * MIN);

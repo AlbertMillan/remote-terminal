@@ -338,6 +338,28 @@ export function blockingReports(projectCwd: string, unitId: string, featureIds: 
   return [...latest.values()].filter((r) => r.blocking);
 }
 
+/**
+ * blockingReports() as a yes/no, from the table's `feature_id` and `blocking` columns
+ * alone: the board asks it for every unit on every push, so it parses no report JSON.
+ * Never throws (false).
+ */
+export function hasBlockingReport(projectCwd: string, unitId: string, featureIds: string[], since?: string): boolean {
+  try {
+    const rows = getDatabase()
+      .prepare(
+        `SELECT feature_id, blocking FROM factory_build_reports
+          WHERE project_key = ? AND unit_id = ? AND created_at >= ? ORDER BY id`
+      )
+      .all(pathKey(projectCwd), unitId, since ?? '') as { feature_id: string | null; blocking: number }[];
+    const latest = new Map<string, boolean>();
+    for (const r of rows) if (r.feature_id && featureIds.includes(r.feature_id)) latest.set(r.feature_id, r.blocking === 1);
+    return [...latest.values()].some(Boolean);
+  } catch (error) {
+    logger.warn({ error, projectCwd, unitId }, 'factory: could not read build reports');
+    return false;
+  }
+}
+
 /** `progress.notes` key: the blocking reports (ids, comma-joined) the merge last parked on (steps.ts `reportGate()`). */
 export const REPORT_GATE_NOTE = 'report-gate';
 /** How `reportGate()`'s park reason starts; the board tells that park from any other at merge by it. */

@@ -423,6 +423,11 @@ export interface FactoryUnitDetail {
   reportBlocking: boolean;
   /** Parked at merge on blocking build reports (steps.ts `reportGate()`): their ids. Empty otherwise. */
   reportGate: number[];
+  /**
+   * When its run state began: the gate and `reportBlocking` read only reports since then,
+   * and the drawer does too, so an earlier send's report never shows as holding it. Null with no run state.
+   */
+  reportsSince: string | null;
 }
 
 /** Ledger tokens one model spent today in factory runs and merge resolvers. */

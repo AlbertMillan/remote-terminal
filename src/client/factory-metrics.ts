@@ -211,12 +211,15 @@ export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: strin
 /**
  * Each feature's newest build report (factory/build-report.ts), in the unit's
  * feature order; one with no feature after them. The merge gate reads the same
- * "newest per feature", so this is what holds or passes the merge.
+ * "newest per feature" since the run state began (`since`, the unit's
+ * `detail.reportsSince`), so this is what holds or passes the merge; an earlier
+ * send's reports are left out.
  * `?? []`: a server from before reports sends none.
  */
-export function newestReports(metrics: FactoryUnitMetrics, featureIds: string[]): FactoryBuildReport[] {
+export function newestReports(metrics: FactoryUnitMetrics, featureIds: string[], since: string | null = null): FactoryBuildReport[] {
   const latest = new Map<string, FactoryBuildReport>();
   for (const r of metrics.reports ?? []) {
+    if (since && r.createdAt < since) continue;
     const key = r.featureId ?? '';
     const before = latest.get(key);
     if (!before || r.id > before.id) latest.set(key, r);
@@ -283,9 +286,9 @@ function renderReport(r: FactoryBuildReport, many: boolean): SafeHtml {
  * highlighted. Nothing while there is no report (a unit built before reports, or
  * by a terminal session) or the metrics still load: Fix rounds says "Loading".
  */
-export function renderBuildReports(u: FactoryUnitSummary, metrics: FactoryUnitMetrics | undefined): SafeHtml {
+export function renderBuildReports(u: FactoryUnitSummary, metrics: FactoryUnitMetrics | undefined, since: string | null = null): SafeHtml {
   if (!metrics) return html``;
-  const reports = newestReports(metrics, u.featureIds);
+  const reports = newestReports(metrics, u.featureIds, since);
   if (reports.length === 0) return html``;
   const blocking = reports.filter((r) => r.blocking).length;
   const many = reports.length > 1 || u.isTrack;
