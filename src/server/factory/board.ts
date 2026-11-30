@@ -27,7 +27,7 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
-import { isTrackReviewWorkflow, isTrackWorkflow, templateFor } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
@@ -174,17 +174,15 @@ const UNFINISHED: MergeStatus[] = ['queued', 'holding', 'running'];
  * merge entries' ids — never by `project_cwd`: runs execute in worktrees, so the
  * ledger records those folders, not the project's.
  */
-function tokenRowsSince(since: string, project?: { cwd: string; mergeIds: string[] }): TokenRow[] {
+function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] }): { jobId: string; tokens: number }[] {
   try {
-    // One query per build, by job and model: the report's per-unit list and the header's
-    // per-model chips both sum it, so a pushed summary costs no second ledger read.
     const rows = getDatabase()
       .prepare(
-        `SELECT job_id AS jobId, model, SUM(${TOKEN_SUM}) AS tokens FROM usage_messages
+        `SELECT job_id AS jobId, SUM(${TOKEN_SUM}) AS tokens FROM usage_messages
           WHERE (job_id LIKE 'factory:%' OR job_id LIKE 'mq-%') AND ts >= ?
-          GROUP BY job_id, model`
+          GROUP BY job_id ORDER BY tokens DESC`
       )
-      .all(since) as TokenRow[];
+      .all(since) as { jobId: string; tokens: number }[];
     if (!project) return rows;
     const prefix = unitJobId(project.cwd, '');
     const merges = new Set(project.mergeIds);
@@ -192,23 +190,6 @@ function tokenRowsSince(since: string, project?: { cwd: string; mergeIds: string
   } catch {
     return [];
   }
-}
-
-interface TokenRow {
-  jobId: string;
-  model: string;
-  tokens: number;
-}
-
-/** Rows summed by one key, most first. */
-function sumTokensBy(rows: TokenRow[], key: 'jobId' | 'model'): { key: string; tokens: number }[] {
-  const sums = new Map<string, number>();
-  for (const r of rows) sums.set(r[key], (sums.get(r[key]) ?? 0) + r.tokens);
-  return [...sums].map(([k, tokens]) => ({ key: k, tokens })).sort((a, b) => b.tokens - a.tokens);
-}
-
-function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] }): { jobId: string; tokens: number }[] {
-  return sumTokensBy(tokenRowsSince(since, project), 'jobId').map((r) => ({ jobId: r.key, tokens: r.tokens }));
 }
 
 /** Items that reached done since an ISO time; filtered in SQL, as done items only accumulate. */
@@ -529,7 +510,6 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
     filed: triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
-    workflowSteps: templateFor(lead.workflow)?.steps.map((s) => s.id) ?? [],
   };
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
@@ -635,9 +615,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   mergeList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: mergeList.map((m) => m.id) } : undefined;
-  const tokenRows = tokenRowsSince(since, scope);
-  const tokensToday = tokenRows.reduce((sum, r) => sum + r.tokens, 0);
-  const tokensTodayByModel = sumTokensBy(tokenRows, 'model').map((r) => ({ model: r.key, tokens: r.tokens }));
+  const tokensToday = tokensSince(since, scope).reduce((sum, r) => sum + r.tokens, 0);
 
   return {
     units,
@@ -645,7 +623,6 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     counts: countUnits(units),
     dispatch: dispatchState(ctx.dispatch, limits),
     tokensToday,
-    tokensTodayByModel,
     since,
     backlog: backlogList(
       opts.projectCwd,
