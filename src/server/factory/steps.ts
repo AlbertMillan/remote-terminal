@@ -5,6 +5,8 @@ import { DONE, type Progress, type WorkflowStep } from './templates.js';
 import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
 import { formatFinding, normaliseFinding, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
+import { factoryRunSettings } from './run-settings.js';
+import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 
 /**
  * Step handlers: what each template step does. Templates name a handler, so a
@@ -22,6 +24,16 @@ export interface AgentRequest {
    */
   work: boolean;
   resumePrompt?: string;
+  /**
+   * With `work`: start a new conversation even when the unit has one, and make it
+   * the unit's working session from here on. `prompt` must carry everything the
+   * step needs (a handoff), since nothing before it is in the context. A resume
+   * of a session gone cold (Settings → Factory, coldResumeAfterMinutes) is
+   * turned into this too.
+   */
+  fresh?: boolean;
+  /** The model for this run, over the unit's tier (summary's Settings → Factory model). */
+  model?: string;
   /** `read` can run commands but every edit it makes is reverted. */
   access: 'write' | 'read';
   /**
@@ -133,7 +145,10 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write', featureId: f.id });
+  const result = await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write', featureId: f.id });
+  // Its assumptions, for the summary, which runs fresh.
+  // Written even when empty: a file left by an earlier send of the unit must not pass for this run's.
+  ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
   await ctx.commit(f.title, f.id);
   return { outcome: DONE };
 });
@@ -167,10 +182,17 @@ registerStepHandler('track-features', async (ctx) => {
   return { outcome: DONE };
 });
 
+/**
+ * `progress.notes` key: the feature the unit's working session was started for. A
+ * feature cut short resumes its own session (the work in progress is in it); any
+ * other starts fresh from a handoff (handoff.ts) instead of the whole track's history.
+ */
+export const SESSION_FEATURE_NOTE = 'session-feature';
+
 async function buildFeature(ctx: StepContext, f: UnitFeature): Promise<void> {
   const all = ctx.features;
-  const first = ctx.progress.featuresDone.length === 0;
-  const plan = all.map((x) => `- ${x.id} ${x.title}${ctx.progress.featuresDone.includes(x.id) ? ' (done)' : ''}`).join('\n');
+  const done = ctx.progress.featuresDone;
+  const plan = all.map((x) => `- ${x.id} ${x.title}${done.includes(x.id) ? ' (done)' : ''}`).join('\n');
   const where =
     ctx.unit.lane != null
       ? `lane ${ctx.unit.lane} of the track "${ctx.unit.trackName}" in this worktree (the track's other lanes run
@@ -184,14 +206,41 @@ ${plan}
 Do only the feature named below now; the next ones come after it is committed.
 
 `;
-  await ctx.agent({
-    prompt: `${intro}${implementPrompt(f)}`,
-    // The conversation already holds the track; it needs only the next feature.
-    resumePrompt: first ? undefined : `${f.id} is next.\n\n${implementPrompt(f)}`,
+  const { projectCwd, unitId } = ctx.unit;
+  const previousId = done[done.length - 1];
+  const previous = previousId ? (all.find((x) => x.id === previousId) ?? { id: previousId, title: previousId, spec: null }) : null;
+  let handoff = '';
+  if (previous) {
+    const diffStat = (await ctx.deps.diffStat?.(ctx.worktree.path, ctx.worktree.baseBranch)) ?? '';
+    handoff = buildHandoff({
+      feature: f,
+      all,
+      done,
+      baseBranch: ctx.worktree.baseBranch,
+      diffStat,
+      previousNotes: ctx.deps.readUnitFile?.(projectCwd, unitId, notesFile(previous.id)) ?? null,
+      previousFeature: previous,
+    });
+  }
+  const continuing = ctx.progress.notes[SESSION_FEATURE_NOTE] === f.id;
+  const prompt = `${intro}${handoff ? `${handoff}\n\n` : ''}${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`;
+  if (!continuing) {
+    ctx.progress.notes[SESSION_FEATURE_NOTE] = f.id;
+    ctx.saveProgress();
+    ctx.deps.writeUnitFile?.(projectCwd, unitId, HANDOFF_FILE, prompt);
+  }
+  const result = await ctx.agent({
+    prompt,
+    // Cut short: its own session already holds this feature and its work so far.
+    resumePrompt: `Carry on with ${f.id}.\n\n${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`,
+    fresh: !continuing,
     work: true,
     access: 'write',
     featureId: f.id,
   });
+  // Written even when empty: a file left by an earlier send of the track (its run state is
+  // deleted on send, the prompt folder is not) must never reach the next feature's handoff.
+  ctx.deps.writeUnitFile?.(projectCwd, unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
 }
 
 registerStepHandler('verify', async (ctx) => {
@@ -320,30 +369,69 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
   return { outcome: DONE };
 });
 
+/**
+ * The summary runs fresh, never in the working session: it is written from the diff,
+ * the specs, the checks' outcomes and the notes each build left (handoff.ts), on
+ * Settings → Factory's summary model (Sonnet by default) rather than the build's.
+ * Resuming put the whole build conversation (hundreds of thousands of tokens on a
+ * track) into a run that only has to describe its result.
+ */
 registerStepHandler('summary', async (ctx) => {
+  const { projectCwd, unitId } = ctx.unit;
+  const base = ctx.worktree.baseBranch;
   const sections = ctx.features.map((f) => `### ${f.id} ${f.title}`).join('\n');
+  const specs = ctx.features.map((f) => `- ${f.id} ${f.title}: ${f.spec ?? 'no spec; the title is the brief'}`).join('\n');
   // Shaping's choices are assumptions too: the reviewer reads them from this page.
   const shaped = ctx.progress.notes.shape
     ? `\nList these, made while shaping the item, under Assumptions as well:\n${ctx.progress.notes.shape}\n`
     : '';
-  const mockup = ctx.unit.isTrack ? '' : mockupReference(ctx.progress, ctx.unit.projectCwd, ctx.features[0].id);
+  const mockup = ctx.unit.isTrack ? '' : mockupReference(ctx.progress, projectCwd, ctx.features[0].id);
   const mockupNote = mockup
     ? `\n${mockup}\nAdd "## Mockup" with that path and every place the change departs from it.\n`
     : '';
+  const commands = ctx.deps.verifyCommands(ctx.worktree.path);
+  const fixLoops = (ctx.progress.loops.fix ?? 0) + (ctx.progress.loops['review-fix'] ?? 0);
+  const checks = [
+    commands.length
+      ? `The project's checks (${commands.map((c) => `\`${c}\``).join(', ')}) last ${
+          ctx.progress.outcomes.verify === 'fail' ? 'FAILED' : ctx.progress.outcomes.verify ? 'passed' : 'did not run'
+        }.`
+      : 'The project declares no check commands.',
+    ctx.progress.notes.verify ? `Their last failing output:\n${ctx.progress.notes.verify}` : '',
+    ctx.progress.notes['self-review'] ? `The self-review last raised:\n${ctx.progress.notes['self-review']}` : '',
+    fixLoops > 0 ? `Fix rounds run so far: ${fixLoops}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const built = ctx.features
+    .map((f) => {
+      const notes = ctx.deps.readUnitFile?.(projectCwd, unitId, notesFile(f.id));
+      return notes ? `#### ${f.id} ${f.title}\n${notes.trim()}` : '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
   const result = await ctx.agent({
-    work: true,
+    work: false,
     access: 'read',
-    prompt: `Write the summary page a reviewer reads instead of the whole diff. Reply with ONLY
-its markdown:
+    model: factoryRunSettings().summaryModel,
+    prompt: `Write the summary page a reviewer reads instead of the whole diff. The work on this branch
+was built by other sessions: read it rather than recall it.
+
+Read the diff with \`git diff ${base}...HEAD\` (\`git diff --stat ${base}...HEAD\` first) and the specs:
+${specs}
+
+${checks}
+${built ? `\nWhat the builders noted while working (their decisions and assumptions):\n${built}\n` : ''}
+Reply with ONLY the page's markdown:
 
 ## What changed
 ## Checks run (commands and results)
 ${sections}
-## Assumptions (decisions you made instead of asking)
+## Assumptions (decisions the builders made instead of asking)
 ${shaped}${mockupNote}
-Base it on \`git diff ${ctx.worktree.baseBranch}...HEAD\` and what you did. Do not edit files.`,
+Report the checks from what is stated above; do not run the tests or checks again. Do not edit files.`,
   });
-  ctx.progress.notes.summary = ctx.deps.writeSummary(ctx.unit.projectCwd, ctx.unit.unitId, result.result);
+  ctx.progress.notes.summary = ctx.deps.writeSummary(projectCwd, unitId, result.result);
   return { outcome: DONE };
 });
 
