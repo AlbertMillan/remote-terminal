@@ -42,6 +42,17 @@ export interface IntakeOrigin {
 
 export const NO_ORIGIN: IntakeOrigin = { runId: null, unitId: null, stage: null, sessionId: null };
 
+/** One report of an item: who filed it, from where, and when (kept on the survivor of a merge). */
+export interface IntakeReporter {
+  /** The item that report was filed as (the survivor's own id for its own report). */
+  featureId: string;
+  source: IntakeSource;
+  origin: IntakeOrigin;
+  /** The features it was found on (its `discovered-from` edges when it was filed). */
+  fromFeatures: string[];
+  at: string;
+}
+
 /** A question shaping cannot proceed without: options to pick from and the one it would take. */
 export interface ShapeQuestion {
   question: string;
@@ -72,6 +83,10 @@ export interface IntakeRecord {
   /** The file (and line) a finding names, repo-relative. */
   file: string | null;
   line: number | null;
+  /** Its likely-duplicate group (factory/duplicates.ts): the group's first item's id; null alone. */
+  dupGroup: string | null;
+  /** Reports of the duplicates merged into it. */
+  mergedSources: IntakeReporter[];
   createdAt: string;
   updatedAt: string;
 }
@@ -97,6 +112,8 @@ interface Row {
   severity: string | null;
   file: string | null;
   line: number | null;
+  dup_group: string | null;
+  merged_sources: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -111,6 +128,20 @@ function json<T>(text: string | null, fallback: T): T {
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+
+function reporters(v: unknown): IntakeReporter[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter(
+    (r): r is IntakeReporter =>
+      r !== null && typeof r === 'object' && typeof (r as IntakeReporter).featureId === 'string' && typeof (r as IntakeReporter).at === 'string'
+  ).map((r) => ({
+    featureId: r.featureId,
+    source: (SOURCES as readonly unknown[]).includes(r.source) ? r.source : 'intake',
+    origin: { ...NO_ORIGIN, ...(r.origin && typeof r.origin === 'object' ? r.origin : {}) },
+    fromFeatures: strings(r.fromFeatures),
+    at: r.at,
+  }));
+}
 
 function toRecord(projectCwd: string, row: Row): IntakeRecord {
   const files = row.files === null ? null : strings(json<unknown>(row.files, []));
@@ -137,6 +168,8 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     severity: (FINDING_SEVERITIES as readonly (string | null)[]).includes(row.severity) ? (row.severity as FindingSeverity) : null,
     file: row.file,
     line: row.line,
+    dupGroup: row.dup_group ?? null,
+    mergedSources: reporters(json<unknown>(row.merged_sources ?? null, [])),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -192,6 +225,37 @@ export function getIntake(projectCwd: string, featureId: string): IntakeRecord |
     .prepare('SELECT * FROM factory_intake WHERE project_key = ? AND feature_id = ?')
     .get(pathKey(projectCwd), featureId) as Row | undefined;
   return row ? toRecord(projectCwd, row) : null;
+}
+
+/** The intake rows of these items (all of the project's when omitted), by feature id. */
+export function listIntake(projectCwd: string, featureIds?: string[]): Map<string, IntakeRecord> {
+  if (featureIds && featureIds.length === 0) return new Map();
+  const where = featureIds ? ` AND feature_id IN (${featureIds.map(() => '?').join(', ')})` : '';
+  const rows = getDatabase()
+    .prepare(`SELECT * FROM factory_intake WHERE project_key = ?${where}`)
+    .all(pathKey(projectCwd), ...(featureIds ?? [])) as Row[];
+  return new Map(rows.map((r) => [r.feature_id, toRecord(projectCwd, r)]));
+}
+
+/** Put these items in a likely-duplicate group (null takes them out). */
+export function setDupGroup(projectCwd: string, featureIds: string[], group: string | null, now = Date.now()): void {
+  if (featureIds.length === 0) return;
+  getDatabase()
+    .prepare(
+      `UPDATE factory_intake SET dup_group = ?, updated_at = ? WHERE project_key = ? AND feature_id IN (${featureIds.map(() => '?').join(', ')})`
+    )
+    .run(group, new Date(now).toISOString(), pathKey(projectCwd), ...featureIds);
+}
+
+/** Add reports of merged duplicates to an item's own. */
+export function addMergedSources(projectCwd: string, featureId: string, added: IntakeReporter[], now = Date.now()): void {
+  const current = getIntake(projectCwd, featureId);
+  if (!current) return;
+  const known = new Set(current.mergedSources.map((r) => r.featureId));
+  const next = [...current.mergedSources, ...added.filter((r) => r.featureId !== featureId && !known.has(r.featureId))];
+  getDatabase()
+    .prepare('UPDATE factory_intake SET merged_sources = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(JSON.stringify(next), new Date(now).toISOString(), pathKey(projectCwd), featureId);
 }
 
 /** How long a finished (done or cancelled) item keeps its attachments: its spec still names them. */

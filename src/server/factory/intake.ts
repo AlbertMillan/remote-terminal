@@ -9,6 +9,7 @@ import type { RegistryProject } from '../projects/registry.js';
 import { unitJobId } from './deps.js';
 import { getDispatcher } from './dispatcher.js';
 import { insertIntake } from './intake-store.js';
+import { groupFiledDuplicates } from './triage.js';
 import { isObject, jsonReply } from './json-reply.js';
 import { addPlanLines, INBOX_TRACK, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem } from './store.js';
@@ -287,6 +288,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
   });
 
   logger.info({ cwd: project.cwd, track, ids, triage, attachments: attachments.length }, 'factory intake: filed');
+  if (triage) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
   if (!triage) void getDispatcher()?.tick();
   return {
     features: features.map((f, i) => ({

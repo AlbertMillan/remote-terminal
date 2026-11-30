@@ -1,11 +1,24 @@
 import { createLogger } from '../utils/logger.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { readProjectPlan } from '../projects/project-plan.js';
-import { featuresOf } from '../projects/project-doc-format.js';
+import { allFeatures, featuresOf } from '../projects/project-doc-format.js';
 import { getDatabase } from '../db/schema.js';
-import { FINDING_SEVERITIES, insertIntake, type FindingSeverity, type IntakeOrigin, type IntakeSource } from './intake-store.js';
+import {
+  addMergedSources,
+  FINDING_SEVERITIES,
+  insertIntake,
+  listIntake,
+  NO_ORIGIN,
+  setDupGroup,
+  type FindingSeverity,
+  type IntakeOrigin,
+  type IntakeRecord,
+  type IntakeReporter,
+  type IntakeSource,
+} from './intake-store.js';
+import { findDuplicate, type DupCandidate } from './duplicates.js';
 import { addPlanLines, INBOX_TRACK, removePlanLine, TRIAGE_STEP } from './plan-lines.js';
-import { addDependency, createItem, deleteItem, getItem, updateItem } from './store.js';
+import { addDependency, createItem, deleteItem, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { ITEM_TEMPLATE } from './templates.js';
 import type { FactoryItem } from './types.js';
 
@@ -174,7 +187,9 @@ export interface FiledWork {
  * never-throwing door for steps.
  */
 export async function fileWork(project: RegistryProject, from: string[], work: DiscoveredWork[], filing: Filing): Promise<FiledWork[]> {
-  const inbox = readProjectPlan(project).doc.tracks.find((t) => t.name === INBOX_TRACK);
+  const doc = readProjectPlan(project).doc;
+  const inbox = doc.tracks.find((t) => t.name === INBOX_TRACK);
+  const pool = duplicatePool(project.cwd, new Map(allFeatures(doc).map((f) => [f.id, f.title])));
   const known = new Map((inbox ? featuresOf(inbox) : []).map((f) => [f.title.toLowerCase(), f.id]));
   const results: FiledWork[] = [];
   const fresh: { index: number; work: DiscoveredWork }[] = [];
@@ -190,6 +205,7 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
       fresh.map(({ work: w }) => ({ title: w.title, priority: w.priority ?? null }))
     );
     const parents = from.filter((id) => getItem(project.cwd, id) !== null);
+    const filed: DupCandidate[] = fresh.map(({ work: w }, i) => ({ featureId: ids[i], title: w.title, detail: w.detail, file: w.file ?? null }));
     // All the rows or none: dispatch and the board never see an item without its intake row.
     getDatabase().transaction(() =>
       fresh.forEach(({ index, work: w }, i) => {
@@ -215,12 +231,75 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
         for (const parent of parents) {
           addDependency({ projectCwd: project.cwd, fromFeature: ids[i], toFeature: parent, type: 'discovered-from' });
         }
-        results.push({ index, featureId: ids[i], filed: true });
+        const twin = groupAsDuplicate(project.cwd, filed[i], pool);
+        results.push({ index, featureId: ids[i], filed: true, ...(twin ? { duplicateOf: twin } : {}) });
       })
     )();
     logger.info({ cwd: project.cwd, from, ids, source: filing.source }, 'factory: filed work into triage');
   }
   return results.sort((a, b) => a.index - b.index);
+}
+
+/** A triage item (or a backlogged one) a new filing may repeat, with its group. */
+type PoolEntry = DupCandidate & { dupGroup: string | null };
+
+/** What new work is compared with: the project's items waiting in triage. */
+function duplicatePool(projectCwd: string, titles: Map<string, string>): PoolEntry[] {
+  const waiting = listItems({ projectCwd, status: ['triage'] }).map((i) => i.featureId);
+  const intake = listIntake(projectCwd, waiting);
+  return waiting.flatMap((id) => {
+    const title = titles.get(id);
+    const row = intake.get(id);
+    return title ? [{ featureId: id, title, detail: row?.detail ?? null, file: row?.file ?? null, dupGroup: row?.dupGroup ?? null }] : [];
+  });
+}
+
+/**
+ * Put a just-filed item in the group of the first pool entry it looks like
+ * (factory/duplicates.ts), and add it to the pool for the next one. Returns
+ * the entry it repeats, or undefined.
+ */
+function groupAsDuplicate(projectCwd: string, item: DupCandidate, pool: PoolEntry[]): string | undefined {
+  const twin = findDuplicate(item, pool) as PoolEntry | null;
+  const group = twin ? (twin.dupGroup ?? twin.featureId) : null;
+  if (twin && group) {
+    if (!twin.dupGroup) {
+      setDupGroup(projectCwd, [twin.featureId], group);
+      twin.dupGroup = group;
+    }
+    setDupGroup(projectCwd, [item.featureId], group);
+  }
+  pool.push({ ...item, dupGroup: group });
+  return twin?.featureId;
+}
+
+/** Group items intake just filed into triage (`cr factory add --from`) with what waits there. */
+export function groupFiledDuplicates(project: RegistryProject, filed: { featureId: string; title: string }[]): void {
+  try {
+    const titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+    const ids = new Set(filed.map((f) => f.featureId));
+    const pool = duplicatePool(project.cwd, titles).filter((p) => !ids.has(p.featureId));
+    const intake = listIntake(project.cwd, [...ids]);
+    for (const f of filed) {
+      groupAsDuplicate(project.cwd, { featureId: f.featureId, title: f.title, detail: intake.get(f.featureId)?.detail ?? null, file: null }, pool);
+    }
+  } catch (error) {
+    // Grouping is a hint: a failure never fails the filing.
+    logger.warn({ cwd: project.cwd, error: (error as Error).message }, 'factory: could not group duplicates');
+  }
+}
+
+/** An item's own report, from its intake row and its `discovered-from` edges. */
+export function reporterOf(projectCwd: string, featureId: string, row: IntakeRecord | null | undefined): IntakeReporter {
+  return {
+    featureId,
+    source: row?.source ?? 'intake',
+    origin: row?.origin ?? NO_ORIGIN,
+    fromFeatures: listDependencies(projectCwd, featureId)
+      .filter((d) => d.fromFeature === featureId && d.type === 'discovered-from')
+      .map((d) => d.toFeature),
+    at: row?.createdAt ?? '',
+  };
 }
 
 /**
@@ -243,8 +322,8 @@ export async function fileDiscovered(
   }
 }
 
-export type TriageAction = 'accept' | 'backlog' | 'dismiss';
-export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss'];
+export type TriageAction = 'accept' | 'backlog' | 'dismiss' | 'merge';
+export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss', 'merge'];
 
 export class TriageError extends Error {
   constructor(
@@ -261,14 +340,17 @@ export interface TriageResult {
   action: TriageAction;
   /** The item as it now is; null once it left the factory (backlog). */
   item: FactoryItem | null;
+  /** `merge`: the duplicates dismissed into this one. */
+  merged?: string[];
 }
 
 /**
  * Settle a triage item: `accept` queues it (shaping first, like any loose
  * work); `backlog` takes it out of the factory and leaves its line as a plain
- * pending feature; `dismiss` cancels it and removes its line.
+ * pending feature; `dismiss` cancels it and removes its line; `merge` keeps
+ * it and dismisses its duplicates (mergeDuplicates).
  */
-export async function triageItem(project: RegistryProject, featureId: string, action: unknown): Promise<TriageResult> {
+export async function triageItem(project: RegistryProject, featureId: string, action: unknown, others?: unknown): Promise<TriageResult> {
   if (!(TRIAGE_ACTIONS as readonly unknown[]).includes(action)) {
     throw new TriageError(400, `action must be one of ${TRIAGE_ACTIONS.join(', ')}`);
   }
@@ -276,6 +358,7 @@ export async function triageItem(project: RegistryProject, featureId: string, ac
   if (!item) throw new TriageError(404, `${featureId} is not a factory item of this project`);
   if (item.status !== 'triage') throw new TriageError(409, `${featureId} is not waiting in triage (it is ${item.status})`);
   const act = action as TriageAction;
+  if (act === 'merge') return mergeDuplicates(project, featureId, others);
   if (act === 'accept') {
     // Off the triage step: the runner starts it at its workflow's first step.
     return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'open', step: null }) };
@@ -287,4 +370,59 @@ export async function triageItem(project: RegistryProject, featureId: string, ac
   const title = readProjectPlan(project).doc.tracks.flatMap(featuresOf).find((f) => f.id === featureId)?.title ?? featureId;
   await removePlanLine(project, featureId, title);
   return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'cancelled' }) };
+}
+
+/**
+ * Merge duplicates into `survivorId` (which stays in triage): each other item
+ * is dismissed (cancelled, its line removed), and its report, the reports
+ * already merged into it and its `discovered-from` edges move to the
+ * survivor, so who reported the problem is not lost. `others` names them;
+ * omitted, every other triage item of the survivor's duplicate group.
+ */
+async function mergeDuplicates(project: RegistryProject, survivorId: string, others: unknown): Promise<TriageResult> {
+  const cwd = project.cwd;
+  const own = listIntake(cwd, [survivorId]).get(survivorId);
+  const group = own?.dupGroup ?? null;
+  const groupOf = (ids: string[]) => {
+    const rows = listIntake(cwd, ids);
+    return ids.filter((id) => group !== null && rows.get(id)?.dupGroup === group);
+  };
+  const waiting = () => listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+  let ids: string[];
+  if (others === undefined || others === null) {
+    ids = groupOf(waiting()).filter((id) => id !== survivorId);
+    if (ids.length === 0) throw new TriageError(409, `${survivorId} has no duplicates waiting in triage`);
+  } else {
+    if (!Array.isArray(others) || others.length === 0 || !others.every((x) => typeof x === 'string' && /^f-[a-z0-9]+$/.test(x))) {
+      throw new TriageError(400, 'others must be feature ids');
+    }
+    ids = [...new Set(others as string[])].filter((id) => id !== survivorId);
+    if (ids.length === 0) throw new TriageError(400, 'name at least one other item to merge');
+  }
+  // Every refusal before any write.
+  for (const id of ids) {
+    const item = getItem(cwd, id);
+    if (!item) throw new TriageError(404, `${id} is not a factory item of this project`);
+    if (item.status !== 'triage') throw new TriageError(409, `${id} is not waiting in triage (it is ${item.status})`);
+  }
+  const rows = listIntake(cwd, ids);
+  const titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+  for (const id of ids) {
+    const row = rows.get(id);
+    const report = reporterOf(cwd, id, row);
+    addMergedSources(cwd, survivorId, [report, ...(row?.mergedSources ?? [])]);
+    for (const parent of report.fromFeatures) {
+      if (parent !== survivorId && getItem(cwd, parent)) {
+        addDependency({ projectCwd: cwd, fromFeature: survivorId, toFeature: parent, type: 'discovered-from' });
+      }
+    }
+    await removePlanLine(project, id, titles.get(id) ?? id);
+    updateItem(cwd, id, { status: 'cancelled' });
+    setDupGroup(cwd, [id], null);
+  }
+  // A group of one is no group.
+  const left = groupOf(waiting());
+  if (left.length <= 1) setDupGroup(cwd, left, null);
+  logger.info({ cwd, survivor: survivorId, merged: ids }, 'factory: merged duplicates in triage');
+  return { featureId: survivorId, action: 'merge', item: getItem(cwd, survivorId), merged: ids };
 }

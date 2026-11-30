@@ -622,6 +622,17 @@ function runMigrations(database: Database.Database): void {
         ALTER TABLE factory_intake ADD COLUMN line INTEGER;
       `,
     },
+    {
+      // Likely duplicates (factory/duplicates.ts): items reporting the same
+      // problem share a dup_group (the feature id of the group's first item).
+      // merged_sources: a JSON list of the reporters of duplicates merged into
+      // this item (triage.ts mergeDuplicates), so who reported it survives.
+      name: '032_followups_intake_dup_group',
+      sql: `
+        ALTER TABLE factory_intake ADD COLUMN dup_group TEXT;
+        ALTER TABLE factory_intake ADD COLUMN merged_sources TEXT NOT NULL DEFAULT '[]';
+      `,
+    },
   ];
 
   const appliedMigrations = database

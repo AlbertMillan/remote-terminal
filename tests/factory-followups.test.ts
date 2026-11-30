@@ -22,6 +22,7 @@ const store = await import('../src/server/factory/store.js');
 const { getIntake } = await import('../src/server/factory/intake-store.js');
 const triage = await import('../src/server/factory/triage.js');
 const { registerFactoryRoutes } = await import('../src/server/factory/factory-routes.js');
+const { buildFactorySummary } = await import('../src/server/factory/board.js');
 const { isInside, pathKey } = await import('../src/server/utils/paths.js');
 const { parseProjectDoc, findFeature } = await import('../src/server/projects/project-doc-format.js');
 type FactoryRouteDeps = import('../src/server/factory/factory-routes.js').FactoryRouteDeps;
@@ -40,7 +41,7 @@ const TOKENS: Record<string, string> = { 'tok-main': 'sess-main', 'tok-other': '
 
 function deps(): FactoryRouteDeps {
   return {
-    intake: { ask: async () => JSON.stringify({ features: [{ title: 'Found while testing' }] }) },
+    intake: { ask: async () => JSON.stringify({ features: [{ title: 'Found a flaky footer test while testing' }] }) },
     send: { ensureTrackBranch: async () => ({}) as never, commitPlanning: async () => null, readSpec: () => null },
     findProject: (cwd) => (cwd === project ? { cwd: project } : null),
     projectForCwd: (cwd) => (isInside(project, cwd) ? { cwd: project } : isInside(other, cwd) ? { cwd: other } : null),
@@ -225,5 +226,90 @@ describe('follow-ups endpoint (f-ebhtrd)', () => {
     expect(res.statusCode).toBe(200);
     expect(getIntake(project, res.json()[0].featureId)).toMatchObject({ source: 'review', origin: { sessionId: null, unitId: 'f-aaaaaa' } });
     expect((await post('/api/factory/followups', { cwd: other, from: ['f-aaaaaa'], items: [one('X')] })).statusCode).toBe(404);
+  });
+});
+
+describe('duplicate groups and merge duplicates (f-qccgol)', () => {
+  const real = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'followups', 'duplicates.json'), 'utf-8')).items as {
+    featureId: string;
+    title: string;
+    detail: string | null;
+  }[];
+  const pick = (id: string) => {
+    const r = real.find((i) => i.featureId === id) as { title: string; detail: string | null };
+    return { title: r.title, detail: r.detail ?? undefined };
+  };
+  const file = async (items: unknown[], token = 'tok-main') => {
+    const res = await post('/api/agent/factory/followups', { from: ['f-aaaaaa'], items }, bearer(token));
+    expect(res.statusCode).toBe(200);
+    return res.json() as { featureId: string; duplicateOf?: string }[];
+  };
+
+  it('groups the real port-race reports as they are filed, and leaves an unrelated one alone', async () => {
+    const [first] = await file([pick('f-6w9s3y')]);
+    const [second, unrelated] = await file([pick('f-8eh29h'), pick('f-dwmn07')]);
+    expect(second.duplicateOf).toBe(first.featureId);
+    expect(unrelated.duplicateOf).toBeUndefined();
+    // The third names the first by its id in the other project: grouped by its words and file instead.
+    const [third] = await file([{ title: 'Integration tests: a mid-test connection reset', detail: 'same port race in crates/daemon/tests/sidecar.rs' }]);
+    expect(third.duplicateOf).toBe(first.featureId);
+    expect(getIntake(project, first.featureId)?.dupGroup).toBe(first.featureId);
+    expect(getIntake(project, third.featureId)?.dupGroup).toBe(first.featureId);
+    expect(getIntake(project, unrelated.featureId)?.dupGroup).toBeNull();
+
+    const board = buildFactorySummary({ projectCwd: project });
+    const card = board.units.find((u) => u.unitId === first.featureId);
+    expect(card?.filed).toMatchObject({
+      source: 'review',
+      dupGroup: first.featureId,
+      duplicates: [second.featureId, third.featureId],
+      reporters: [{ featureId: first.featureId, source: 'review', sessionId: 'sess-main', fromFeatures: ['f-aaaaaa'] }],
+    });
+    expect(board.units.find((u) => u.unitId === unrelated.featureId)?.filed?.duplicates).toEqual([]);
+    expect(board.units.find((u) => u.unitId === 'f-aaaaaa')?.filed).toBeNull();
+  });
+
+  it('groups work intake files into triage (cr factory add --from) with what waits there', async () => {
+    const [first] = await file([{ title: 'Flaky footer test again', detail: null }]);
+    const res = await post('/api/agent/factory/add', { text: 'x', discoveredFrom: ['f-aaaaaa'] }, bearer('tok-main'));
+    const id = res.json().features[0].featureId;
+    // The fake intake files "Found a flaky footer test while testing": three words shared.
+    expect(getIntake(project, id)?.dupGroup).toBe(first.featureId);
+  });
+
+  it('merges a group into one survivor, keeping every report and found-on edge', async () => {
+    store.createItem({ projectCwd: project, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'item' });
+    const [a] = await file([pick('f-dwmn07')]);
+    const res = await post('/api/agent/factory/followups', { from: ['f-bbbbbb'], items: [pick('f-klcqxh')] }, bearer('tok-main'));
+    const [b] = res.json();
+    expect(b.duplicateOf).toBe(a.featureId);
+
+    const merged = await post(`/api/factory/triage/${a.featureId}`, { cwd: project, action: 'merge' });
+    expect(merged.statusCode).toBe(200);
+    expect(merged.json()).toMatchObject({ featureId: a.featureId, action: 'merge', merged: [b.featureId], item: { status: 'triage' } });
+    expect(store.getItem(project, b.featureId)?.status).toBe('cancelled');
+    expect(findFeature(workingDoc(), b.featureId)).toBeNull();
+    expect(findFeature(workingDoc(), a.featureId)).toBeTruthy();
+    const survivor = getIntake(project, a.featureId);
+    expect(survivor?.mergedSources).toMatchObject([{ featureId: b.featureId, source: 'review', fromFeatures: ['f-bbbbbb'], origin: { sessionId: 'sess-main' } }]);
+    // A group of one is no group; the found-on edge moved to the survivor.
+    expect(survivor?.dupGroup).toBeNull();
+    expect(store.listDependencies(project, a.featureId).map((d) => d.toFeature).sort()).toEqual(['f-aaaaaa', 'f-bbbbbb']);
+    const card = buildFactorySummary({ projectCwd: project }).units.find((u) => u.unitId === a.featureId);
+    expect(card?.filed?.reporters.map((r) => r.featureId)).toEqual([a.featureId, b.featureId]);
+
+    // Nothing left to merge; others named explicitly must wait in triage.
+    expect((await post(`/api/factory/triage/${a.featureId}`, { cwd: project, action: 'merge' })).statusCode).toBe(409);
+    expect((await post(`/api/factory/triage/${a.featureId}`, { cwd: project, action: 'merge', others: [b.featureId] })).statusCode).toBe(409);
+    expect((await post(`/api/factory/triage/${a.featureId}`, { cwd: project, action: 'merge', others: ['f-nope00'] })).statusCode).toBe(404);
+    expect((await post(`/api/factory/triage/${a.featureId}`, { cwd: project, action: 'merge', others: 'x' })).statusCode).toBe(400);
+  });
+
+  it('merges named items even outside a group, through the session route too', async () => {
+    const [a, b] = await file([{ title: 'Alpha thing' }, { title: 'Beta other' }]);
+    expect(b.duplicateOf).toBeUndefined();
+    const res = await post(`/api/agent/factory/triage/${a.featureId}`, { action: 'merge', others: [b.featureId] }, bearer('tok-main'));
+    expect(res.statusCode).toBe(200);
+    expect(store.getItem(project, b.featureId)?.status).toBe('cancelled');
   });
 });

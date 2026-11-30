@@ -92,6 +92,38 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
+    /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
+    val filed: FactoryFiled? = null,
+)
+
+// ---- Review follow-ups (project/review-follow-ups.md) ----
+
+/** A filed triage item: `source` intake, discovered or review; `severity` critical, important or nice. */
+@Serializable
+data class FactoryFiled(
+    val source: String,
+    val severity: String? = null,
+    val file: String? = null,
+    val line: Int? = null,
+    /** Its own report first, then those of the duplicates merged into it. */
+    val reporters: List<FactoryReporter> = emptyList(),
+    val dupGroup: String? = null,
+    /** The other triage items of its duplicate group: shown as ×(n + 1). */
+    val duplicates: List<String> = emptyList(),
+)
+
+/** One report of a filed item; every id may be null. */
+@Serializable
+data class FactoryReporter(
+    val featureId: String,
+    val source: String,
+    val fromFeatures: List<String> = emptyList(),
+    val unitId: String? = null,
+    val stage: String? = null,
+    val runId: String? = null,
+    val sessionId: String? = null,
+    val sessionName: String? = null,
+    val at: String = "",
 )
 
 /** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
