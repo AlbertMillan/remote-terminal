@@ -200,7 +200,7 @@ status: active
 - [ ] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
 
 ## Track: Factory fresh handoffs
-- [ ] `f-6a2n92` P1 Fresh session per track feature — handoff of spec, diff stat and the previous feature's notes → project/factory-fresh-handoffs.md
+- [x] `f-6a2n92` P1 Fresh session per track feature — handoff of spec, diff stat and the previous feature's notes → project/factory-fresh-handoffs.md
 - [ ] `f-0eoa5c` P1 Fix and review-fix fresh from findings and diff → project/factory-fresh-handoffs.md
 - [ ] `f-eougcx` P2 Start fresh instead of a cold resume — `coldResumeAfterMinutes` (default 55) in Settings → Factory project/factory-fresh-handoffs.md
 - [ ] `f-nmv2og` P3 Summary fresh from the diff on a configurable model → project/factory-fresh-handoffs.md

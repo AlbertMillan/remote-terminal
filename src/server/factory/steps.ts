@@ -4,6 +4,7 @@ import type { MergeEntry } from './merge-sink.js';
 import { DONE, type Progress, type WorkflowStep } from './templates.js';
 import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
+import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 
 /**
  * Step handlers: what each template step does. Templates name a handler, so a
@@ -21,6 +22,16 @@ export interface AgentRequest {
    */
   work: boolean;
   resumePrompt?: string;
+  /**
+   * With `work`: start a new conversation even when the unit has one, and make it
+   * the unit's working session from here on. `prompt` must carry everything the
+   * step needs (a handoff), since nothing before it is in the context. A resume
+   * of a session gone cold (Settings → Factory, coldResumeAfterMinutes) is
+   * turned into this too.
+   */
+  fresh?: boolean;
+  /** The model for this run, over the unit's tier (summary's Settings → Factory model). */
+  model?: string;
   /** `read` can run commands but every edit it makes is reverted. */
   access: 'write' | 'read';
 }
@@ -136,10 +147,17 @@ registerStepHandler('track-features', async (ctx) => {
   return { outcome: DONE };
 });
 
+/**
+ * `progress.notes` key: the feature the unit's working session was started for. A
+ * feature cut short resumes its own session (the work in progress is in it); any
+ * other starts fresh from a handoff (handoff.ts) instead of the whole track's history.
+ */
+export const SESSION_FEATURE_NOTE = 'session-feature';
+
 async function buildFeature(ctx: StepContext, f: UnitFeature): Promise<void> {
   const all = ctx.features;
-  const first = ctx.progress.featuresDone.length === 0;
-  const plan = all.map((x) => `- ${x.id} ${x.title}${ctx.progress.featuresDone.includes(x.id) ? ' (done)' : ''}`).join('\n');
+  const done = ctx.progress.featuresDone;
+  const plan = all.map((x) => `- ${x.id} ${x.title}${done.includes(x.id) ? ' (done)' : ''}`).join('\n');
   const where =
     ctx.unit.lane != null
       ? `lane ${ctx.unit.lane} of the track "${ctx.unit.trackName}" in this worktree (the track's other lanes run
@@ -153,13 +171,39 @@ ${plan}
 Do only the feature named below now; the next ones come after it is committed.
 
 `;
-  await ctx.agent({
-    prompt: `${intro}${implementPrompt(f)}`,
-    // The conversation already holds the track; it needs only the next feature.
-    resumePrompt: first ? undefined : `${f.id} is next.\n\n${implementPrompt(f)}`,
+  const { projectCwd, unitId } = ctx.unit;
+  const previousId = done[done.length - 1];
+  const previous = previousId ? (all.find((x) => x.id === previousId) ?? { id: previousId, title: previousId, spec: null }) : null;
+  let handoff = '';
+  if (previous) {
+    const diffStat = (await ctx.deps.diffStat?.(ctx.worktree.path, ctx.worktree.baseBranch)) ?? '';
+    handoff = buildHandoff({
+      feature: f,
+      all,
+      done,
+      baseBranch: ctx.worktree.baseBranch,
+      diffStat,
+      previousNotes: ctx.deps.readUnitFile?.(projectCwd, unitId, notesFile(previous.id)) ?? null,
+      previousFeature: previous,
+    });
+  }
+  const continuing = ctx.progress.notes[SESSION_FEATURE_NOTE] === f.id;
+  const prompt = `${intro}${handoff ? `${handoff}\n\n` : ''}${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`;
+  if (!continuing) {
+    ctx.progress.notes[SESSION_FEATURE_NOTE] = f.id;
+    ctx.saveProgress();
+    ctx.deps.writeUnitFile?.(projectCwd, unitId, HANDOFF_FILE, prompt);
+  }
+  const result = await ctx.agent({
+    prompt,
+    // Cut short: its own session already holds this feature and its work so far.
+    resumePrompt: `Carry on with ${f.id}.\n\n${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`,
+    fresh: !continuing,
     work: true,
     access: 'write',
   });
+  const notes = notesFromReply(result.result);
+  if (notes) ctx.deps.writeUnitFile?.(projectCwd, unitId, notesFile(f.id), notes);
 }
 
 registerStepHandler('verify', async (ctx) => {

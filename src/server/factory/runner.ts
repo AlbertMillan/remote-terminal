@@ -174,6 +174,7 @@ export async function runUnit(
       }
       // Read per call: shaping sets a loose item's tier mid-run (a sender's choice stays).
       const tier = (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier;
+      const model = req.model ?? tier;
       const base = {
         allowedTools: req.access === 'write' ? WRITE_TOOLS : READ_TOOLS,
         timeoutMs: deps.stepTimeoutMs(),
@@ -181,12 +182,12 @@ export async function runUnit(
         failOnDenial: false,
         laneKey: cwd,
         tag: { projectCwd: cwd, kind: 'factory' as const, jobId, stage: stepId },
-        ...(tier ? { model: tier } : {}),
+        ...(model ? { model } : {}),
       };
       // `read` access reverts every edit; `write` may change the whole worktree.
       const globs = req.access === 'write' ? ['**'] : [];
       let result: ClaudeRunResult;
-      if (req.work && sessionId) {
+      if (req.work && sessionId && !req.fresh) {
         try {
           result = await deps.runClaude(worktree.path, note + (req.resumePrompt ?? req.prompt), globs, {
             ...base,

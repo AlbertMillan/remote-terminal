@@ -73,6 +73,8 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     lastSession: null as string | null,
     planUsage: null as EngineDeps['planUsage'] extends (c: string) => infer R ? R : never,
     dirty: [] as string[],
+    /** The unit's own files (handoff.ts), by `<unit>/<name>`. */
+    files: new Map<string, string>(),
   };
   let sessions = 0;
   const deps: EngineDeps = {
@@ -109,6 +111,12 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     tokensUsed: () => state.tokens,
     lastSessionOf: () => state.lastSession,
     writeSummary: () => 'summary.md',
+    diffStat: async () => ' src/a.ts | 3 +++\n 1 file changed, 3 insertions(+)',
+    readUnitFile: (_cwd, unit, name) => state.files.get(`${unit}/${name}`) ?? null,
+    writeUnitFile: (_cwd, unit, name, content) => {
+      state.files.set(`${unit}/${name}`, content);
+      return `prompts/${unit}/${name}`;
+    },
     planUsage: () => state.planUsage,
     mergeSink: () => ({ enqueue: (e) => enqueued.push(e) }),
     notify: (e) => events.push(e),
@@ -254,7 +262,7 @@ describe('runner: one loose item', () => {
 });
 
 describe('runner: a track as one agent', () => {
-  it('works the features in order in one conversation, one commit and one tick each', async () => {
+  it('works the features in order, each in a fresh session, one commit and one tick each', async () => {
     for (const id of ['f-ttt001', 'f-ttt002', 'f-ttt003']) trackItem(id);
     const f = fake();
     const d = new Dispatcher(f.deps);
@@ -264,10 +272,11 @@ describe('runner: a track as one agent', () => {
     // One seat for the whole track.
     expect(started).toHaveLength(1);
     expect(stepsRun(f.runs).slice(0, 3)).toEqual(['features', 'features', 'features']);
-    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
-    expect(f.runs[1].opts.resumeSessionId).toBe('sess-1');
-    expect(f.runs[2].opts.resumeSessionId).toBe('sess-1');
-    expect(f.runs[1].prompt).toMatch(/^f-ttt002 is next/);
+    // No feature carries the one before it: each starts a session of its own.
+    for (const run of f.runs.slice(0, 3)) expect(run.opts.resumeSessionId).toBeUndefined();
+    expect(f.runs[0].prompt).not.toContain('## Handoff');
+    expect(f.runs[1].prompt).toContain('## Handoff');
+    expect(f.runs[1].prompt).toContain('Implement feature f-ttt002');
     expect(f.ticks).toEqual(['f-ttt001', 'f-ttt002', 'f-ttt003']);
     expect(f.commits.slice(0, 3)).toEqual([
       'Title f-ttt001\n\nFeature: f-ttt001',
@@ -284,6 +293,59 @@ describe('runner: a track as one agent', () => {
     expect(f.enqueued).toEqual([
       expect.objectContaining({ kind: 'track', trackName: 'Factory', featureIds: ['f-ttt001', 'f-ttt002', 'f-ttt003'] }),
     ]);
+  });
+});
+
+describe('runner: fresh handoffs between features', () => {
+  const NOTES_REPLY = `Built it.
+
+## Assumptions
+- kept the old cache key
+
+## Notes for the next feature
+- the parser lives in src/parse.ts now
+- left: the error message wording`;
+
+  it('hands a later feature its spec, the other specs, the diff stat and the previous notes', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    const f = fake({ reply: (step, n) => (step === 'features' && n === 1 ? NOTES_REPLY : undefined) as string });
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+
+    const [first, second] = f.runs;
+    expect(second.opts.resumeSessionId).toBeUndefined();
+    expect(second.prompt).toContain('Spec: project/f-ttt002.md');
+    expect(second.prompt).toContain('- f-ttt001 Title f-ttt001 (done): project/f-ttt001.md');
+    expect(second.prompt).toContain('git diff --stat main...HEAD');
+    expect(second.prompt).toContain('src/a.ts | 3 +++');
+    expect(second.prompt).toContain('Notes from the previous feature (f-ttt001 Title f-ttt001)');
+    expect(second.prompt).toContain('the parser lives in src/parse.ts now');
+    expect(second.prompt).toContain('kept the old cache key');
+    // Every feature is asked for the notes the next one reads.
+    for (const run of [first, second]) expect(run.prompt).toContain('## Notes for the next feature');
+    // Kept under the unit's prompt folder, never in the worktree.
+    expect(f.state.files.get('track:Factory/notes-f-ttt001.md')).toContain('src/parse.ts');
+    expect(f.state.files.get('track:Factory/handoff.md')).toBe(second.prompt);
+    // The second feature's session is the unit's working session from then on.
+    expect(runState.getRunState(ALPHA, 'track:Factory')?.sessionId).toBe('sess-2');
+  });
+
+  it('resumes the session of a feature that was cut short, not the one before it', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    runState.ensureRunState(ALPHA, 'track:Factory');
+    const progress = runState.getRunState(ALPHA, 'track:Factory')!.progress;
+    progress.featuresDone = ['f-ttt001'];
+    progress.current = 'features';
+    progress.notes['session-feature'] = 'f-ttt002';
+    runState.saveRunState(ALPHA, 'track:Factory', { progress, lastCommit: 'sha1' });
+    const f = fake();
+    f.state.lastSession = 'sess-f2';
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-f2');
+    expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with f-ttt002/);
   });
 });
 
