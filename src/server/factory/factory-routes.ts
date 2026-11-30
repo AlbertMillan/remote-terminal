@@ -14,7 +14,7 @@ import { isTrackError } from '../projects/routes.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus } from './dispatcher.js';
 import { addWork, defaultIntakeDeps, IntakeError, type IntakeDeps } from './intake.js';
-import { getIntake, updateIntake, type ShapeQuestion } from './intake-store.js';
+import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
 import { listMerges, type MergeStatus } from './merge-queue-store.js';
 import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
@@ -88,8 +88,10 @@ export interface FactoryStatus {
   items: StatusItem[];
   parked: ParkedUnit[];
   merges: StatusMerge[];
-  /** Closed items, counted. */
+  /** Closed items, counted; backlogged ones are listed in `backlog`, not counted as cancelled. */
   closed: { done: number; cancelled: number };
+  /** Triage items kept for later (project/review-follow-ups.md), oldest first. */
+  backlog: { featureId: string; title: string; track: string }[];
   dispatch: DispatchStatus | null;
 }
 
@@ -149,14 +151,17 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
     featureIds: m.featureIds,
   }));
 
+  const backlogged = listBacklogged(cwd).map((b) => b.featureId);
+  const inBacklog = new Set(backlogged);
   return {
     items,
     parked: [...parkedUnits.values()],
     merges,
     closed: {
       done: all.filter((i) => i.status === 'done').length,
-      cancelled: all.filter((i) => i.status === 'cancelled').length,
+      cancelled: all.filter((i) => i.status === 'cancelled' && !inBacklog.has(i.featureId)).length,
     },
+    backlog: backlogged.map((id) => ({ featureId: id, title: titles.get(id) ?? id, track: byId.get(id)?.trackName ?? '' })),
     dispatch: getDispatcher()?.status() ?? null,
   };
 }

@@ -125,8 +125,8 @@ describe('intake source (f-l6g8m4)', () => {
     expect(store.getItem(project, id)?.status).toBe('triage');
   });
 
-  it('keeps only valid optional fields from an agent reply', () => {
-    const text = '```discovered\n[{"title": "A", "severity": "huge", "file": "a.ts", "line": 0}, {"title": "B", "line": 3}]\n```';
+  it('keeps only valid optional fields from an agent reply, and never its priority', () => {
+    const text = '```discovered\n[{"title": "A", "severity": "huge", "file": "a.ts", "line": 0}, {"title": "B", "line": 3, "priority": 1}]\n```';
     expect(triage.parseDiscovered(text)).toEqual([
       { title: 'A', detail: null, file: 'a.ts' },
       { title: 'B', detail: null },
@@ -194,8 +194,12 @@ describe('follow-ups endpoint (f-ebhtrd)', () => {
       line: 3,
       origin: { sessionId: 'sess-main', unitId: 'f-aaaaaa', stage: 'review', runId: null },
     });
-    // Only f-aaaaaa is a factory item: the edge goes there; f-bbbbbb is a plan feature only.
+    // Only f-aaaaaa is a factory item: the edge goes there; f-bbbbbb is a plan feature only,
+    // and still recorded as what the follow-up was found on.
     expect(store.listDependencies(project, a)).toMatchObject([{ fromFeature: a, toFeature: 'f-aaaaaa', type: 'discovered-from' }]);
+    expect(getIntake(project, a)?.fromFeatures).toEqual(['f-aaaaaa', 'f-bbbbbb']);
+    const card = buildFactorySummary({ projectCwd: project }).units.find((u) => u.unitId === a);
+    expect(card?.filed?.reporters[0].fromFeatures).toEqual(['f-aaaaaa', 'f-bbbbbb']);
     expect(findFeature(workingDoc(), b)?.feature.priority).toBe(1);
     expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-aaaaaa']);
   });
@@ -348,6 +352,11 @@ describe('backlog stays findable (f-3cchlk)', () => {
       { featureId: id, title: 'Name the retry limit', trackName: 'Inbox', projectCwd: project, filed: { source: 'review', severity: 'nice' } },
     ]);
     expect(findFeature(workingDoc(), id)?.feature.status).toBe('pending');
+
+    // cr factory status lists it, and does not count it as cancelled.
+    const status = (await app.inject({ method: 'GET', url: '/api/agent/factory/status', headers: bearer('tok-main') })).json();
+    expect(status.backlog).toEqual([{ featureId: id, title: 'Name the retry limit', track: 'Inbox' }]);
+    expect(status.closed.cancelled).toBe(0);
 
     const sent = await post(`/api/factory/backlog/${id}`, { cwd: project, action: 'send' });
     expect(sent.statusCode).toBe(200);

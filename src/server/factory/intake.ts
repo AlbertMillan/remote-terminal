@@ -268,6 +268,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       mockupFirst: f.mockupFirst,
       attachments,
       origin: { sessionId: input.sourceSessionId ?? null },
+      fromFeatures: from,
     });
     for (const parent of from) {
       addDependency({ projectCwd: project.cwd, fromFeature: ids[i], toFeature: parent, type: 'discovered-from' });

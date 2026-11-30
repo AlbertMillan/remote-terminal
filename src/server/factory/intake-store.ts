@@ -82,6 +82,8 @@ export interface IntakeRecord {
   answer: string | null;
   shapeSessionId: string | null;
   origin: IntakeOrigin;
+  /** The features it was filed as found on, whether or not they are factory items. */
+  fromFeatures: string[];
   severity: FindingSeverity | null;
   /** The file (and line) a finding names, repo-relative. */
   file: string | null;
@@ -116,6 +118,7 @@ interface Row {
   source_unit_id: string | null;
   source_stage: string | null;
   source_session_id: string | null;
+  source_from: string | null;
   severity: string | null;
   file: string | null;
   line: number | null;
@@ -174,6 +177,7 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
       stage: row.source_stage,
       sessionId: row.source_session_id,
     },
+    fromFeatures: strings(json<unknown>(row.source_from ?? null, [])),
     severity: (FINDING_SEVERITIES as readonly (string | null)[]).includes(row.severity) ? (row.severity as FindingSeverity) : null,
     file: row.file,
     line: row.line,
@@ -195,6 +199,7 @@ export interface NewIntake {
   detail?: string | null;
   attachments?: string[];
   origin?: Partial<IntakeOrigin>;
+  fromFeatures?: string[];
   severity?: FindingSeverity | null;
   file?: string | null;
   line?: number | null;
@@ -207,8 +212,8 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
   getDatabase()
     .prepare(
       `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, attachments,
-         source_run_id, source_unit_id, source_stage, source_session_id, severity, file, line, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         source_run_id, source_unit_id, source_stage, source_session_id, source_from, severity, file, line, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       pathKey(input.projectCwd),
@@ -222,6 +227,7 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
       origin.unitId ?? null,
       origin.stage ?? null,
       origin.sessionId ?? null,
+      JSON.stringify(input.fromFeatures ?? []),
       input.severity ?? null,
       input.file ?? null,
       input.line ?? null,
@@ -246,6 +252,20 @@ export function listIntake(projectCwd: string, featureIds?: string[]): Map<strin
     .prepare(`SELECT * FROM factory_intake WHERE project_key = ?${where}`)
     .all(pathKey(projectCwd), ...(featureIds ?? [])) as Row[];
   return new Map(rows.map((r) => [r.feature_id, toRecord(projectCwd, r)]));
+}
+
+/**
+ * An item's own report: its row's source and origin, and the features it was
+ * found on, as filed and as its `discovered-from` edges have them (`edges`).
+ */
+export function ownReport(featureId: string, row: IntakeRecord | null | undefined, edges: string[]): IntakeReporter {
+  return {
+    featureId,
+    source: row?.source ?? 'intake',
+    origin: row?.origin ?? NO_ORIGIN,
+    fromFeatures: [...new Set([...(row?.fromFeatures ?? []), ...edges])],
+    at: row?.createdAt ?? '',
+  };
 }
 
 /** Put these items in a likely-duplicate group (null takes them out). */

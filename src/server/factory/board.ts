@@ -627,7 +627,9 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     backlog: backlogList(
       opts.projectCwd,
       nameOf,
-      (cwd, ids) => planTitles(cwd, ids, now),
+      // No ids "wanted": a backlogged item whose line was deleted would make every
+      // build re-read PROJECT.md (TITLES_MISS_MS). Its title is cached from its triage card.
+      (cwd) => planTitles(cwd, [], now),
       (cwd, id) => getItem(cwd, id)?.trackName ?? ''
     ),
   };

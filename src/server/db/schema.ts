@@ -662,9 +662,12 @@ function runMigrations(database: Database.Database): void {
       // Where a filed item came from (factory/intake-store.ts IntakeOrigin): the
       // Claude session of the run that reported it (agent_runs.session_id), the
       // unit and step it ran, or the terminal session that filed it; and, for a
-      // review finding, its severity and the file and line it names. Old rows: null.
+      // review finding, its severity and the file and line it names. source_from:
+      // the features it was found on as filed (JSON), kept even where no factory
+      // item holds a `discovered-from` edge (a track built by hand). Old rows: null / [].
       name: '034_followups_intake_source',
       sql: `
+        ALTER TABLE factory_intake ADD COLUMN source_from TEXT NOT NULL DEFAULT '[]';
         ALTER TABLE factory_intake ADD COLUMN source_run_id TEXT;
         ALTER TABLE factory_intake ADD COLUMN source_unit_id TEXT;
         ALTER TABLE factory_intake ADD COLUMN source_stage TEXT;

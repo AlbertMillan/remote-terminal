@@ -1,6 +1,6 @@
 import type { FactoryBacklogItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
 import { pathKey } from '../utils/paths.js';
-import { listBacklogged, listIntake, NO_ORIGIN, type IntakeRecord, type IntakeReporter } from './intake-store.js';
+import { listBacklogged, listIntake, ownReport, type IntakeRecord, type IntakeReporter } from './intake-store.js';
 import { sessionLiveness } from './session-claims.js';
 import { listDependencies, listItems } from './store.js';
 
@@ -48,13 +48,7 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
   };
   for (const id of featureIds) {
     const row: IntakeRecord | undefined = rows.get(id);
-    const own: IntakeReporter = {
-      featureId: id,
-      source: row?.source ?? 'intake',
-      origin: row?.origin ?? NO_ORIGIN,
-      fromFeatures: from.get(id) ?? [],
-      at: row?.createdAt ?? '',
-    };
+    const own: IntakeReporter = ownReport(id, row, from.get(id) ?? []);
     const group = row?.dupGroup ?? null;
     out.set(id, {
       source: own.source,

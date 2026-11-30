@@ -10,7 +10,7 @@ import {
   insertIntake,
   listBacklogged,
   listIntake,
-  NO_ORIGIN,
+  ownReport,
   setDupGroup,
   setIntakeStatus,
   type FindingSeverity,
@@ -105,7 +105,8 @@ export function checkDiscovered(raw: unknown): DiscoveredWork[] {
     const title = oneLine(e.title);
     if (!title || title.length > MAX_TITLE) continue;
     const detail = typeof e.detail === 'string' && e.detail.trim() ? e.detail.trim().slice(0, MAX_DETAIL) : null;
-    const extra = optionalFields(e, false) as Partial<DiscoveredWork>;
+    // An agent's own find never sets its priority: the user does, in triage.
+    const { priority: _priority, ...extra } = optionalFields(e, false) as Partial<DiscoveredWork>;
     if (!out.some((o) => o.title.toLowerCase() === title.toLowerCase())) out.push({ title, detail, ...extra });
   }
   return out;
@@ -229,6 +230,7 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
           source: w.source ?? filing.source,
           detail: w.detail,
           origin: { ...filing.origin, ...(w.runId ? { runId: w.runId } : {}) },
+          fromFeatures: from,
           severity: w.severity ?? null,
           file: w.file ?? null,
           line: w.line ?? null,
@@ -299,15 +301,10 @@ export function groupFiledDuplicates(project: RegistryProject, filed: { featureI
 
 /** An item's own report, from its intake row and its `discovered-from` edges. */
 export function reporterOf(projectCwd: string, featureId: string, row: IntakeRecord | null | undefined): IntakeReporter {
-  return {
-    featureId,
-    source: row?.source ?? 'intake',
-    origin: row?.origin ?? NO_ORIGIN,
-    fromFeatures: listDependencies(projectCwd, featureId)
-      .filter((d) => d.fromFeature === featureId && d.type === 'discovered-from')
-      .map((d) => d.toFeature),
-    at: row?.createdAt ?? '',
-  };
+  const edges = listDependencies(projectCwd, featureId)
+    .filter((d) => d.fromFeature === featureId && d.type === 'discovered-from')
+    .map((d) => d.toFeature);
+  return ownReport(featureId, row, edges);
 }
 
 /**
@@ -375,9 +372,13 @@ export async function triageItem(project: RegistryProject, featureId: string, ac
     // Kept as a record, not deleted: a cancelled item whose intake row says
     // `backlog`, listed on the board until it is sent on (backlogAction).
     // Its line stays a plain pending feature, as before.
-    if (!getIntake(project.cwd, featureId)) insertIntake({ projectCwd: project.cwd, featureId, source: 'discovered' });
-    const kept = updateItem(project.cwd, featureId, { status: 'cancelled', step: null });
-    setIntakeStatus(project.cwd, featureId, 'backlog');
+    // One transaction: a cancelled item without its backlog mark would vanish from the list.
+    const kept = getDatabase().transaction(() => {
+      if (!getIntake(project.cwd, featureId)) insertIntake({ projectCwd: project.cwd, featureId, source: 'discovered' });
+      const next = updateItem(project.cwd, featureId, { status: 'cancelled', step: null });
+      setIntakeStatus(project.cwd, featureId, 'backlog');
+      return next;
+    })();
     return { featureId, action: act, item: kept };
   }
   const title = readProjectPlan(project).doc.tracks.flatMap(featuresOf).find((f) => f.id === featureId)?.title ?? featureId;
@@ -469,10 +470,11 @@ export async function backlogAction(project: RegistryProject, featureId: string,
     throw new TriageError(409, `${featureId} has no pending line in PROJECT.md any more; nothing to ${action === 'send' ? 'send' : 'triage'}`);
   }
   const act = action as BacklogAction;
-  const next =
-    act === 'send'
-      ? updateItem(project.cwd, featureId, { status: 'open', step: null })
-      : updateItem(project.cwd, featureId, { status: 'triage', step: TRIAGE_STEP });
-  setIntakeStatus(project.cwd, featureId, null);
+  const next = getDatabase().transaction(() => {
+    const patch = act === 'send' ? { status: 'open' as const, step: null } : { status: 'triage' as const, step: TRIAGE_STEP };
+    const item = updateItem(project.cwd, featureId, patch);
+    setIntakeStatus(project.cwd, featureId, null);
+    return item;
+  })();
   return { featureId, action: act, item: next };
 }
