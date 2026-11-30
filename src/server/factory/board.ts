@@ -12,6 +12,7 @@ import type {
   FactoryCounts,
   FactoryDispatchState,
   FactoryFeatureProgress,
+  FactoryFiled,
   FactoryMergeSummary,
   FactoryQuestion,
   FactoryReport,
@@ -31,6 +32,7 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
+import { backlogList, filedInfo } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
@@ -318,6 +320,8 @@ interface BuildContext {
   /** Per project: feature ids of open items still blocking, by the waiting feature. */
   blockers: Map<string, Map<string, string[]>>;
   merges: Map<string, MergeRecord[]>;
+  /** Per project: triage items' filed info (filed-info.ts), by feature id. */
+  filed: Map<string, Map<string, FactoryFiled>>;
 }
 
 function blockersOf(projectCwd: string, open: Set<string>): Map<string, string[]> {
@@ -495,6 +499,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     claim: claimOf(items),
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
+    filed: triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
     runState: null,
     queuePos: null,
   };
@@ -567,7 +572,10 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
 
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
+  const filed = new Map<string, Map<string, FactoryFiled>>();
   for (const [pk, cwd] of projects) {
+    const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
+    if (waiting.length > 0) filed.set(pk, filedInfo(cwd, waiting));
     const open = new Set(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => i.featureId));
     blockers.set(pk, blockersOf(cwd, open));
     merges.set(pk, listMerges(cwd));
@@ -582,6 +590,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     nameOf,
     blockers,
     merges,
+    filed,
   };
 
   const built = groupUnits(items).map((g) => buildUnit(g, ctx));
@@ -609,6 +618,14 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     dispatch: dispatchState(ctx.dispatch, ctx.seats),
     tokensToday,
     since,
+    backlog: backlogList(
+      opts.projectCwd,
+      nameOf,
+      // No ids "wanted": a backlogged item whose line was deleted would make every
+      // build re-read PROJECT.md (TITLES_MISS_MS). Its title is cached from its triage card.
+      (cwd) => planTitles(cwd, [], now),
+      (cwd, id) => getItem(cwd, id)?.trackName ?? ''
+    ),
     seats: ctx.seats.seats,
     limits: limitInfos(
       {
