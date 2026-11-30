@@ -486,6 +486,26 @@ describe('routes', () => {
     expect(outside.statusCode).toBe(404);
   });
 
+  it("serves a unit's run metrics on demand, and refuses a request without a unit", async () => {
+    const a = await app();
+    expect((await a.inject({ method: 'GET', url: `/api/factory/metrics?cwd=${encodeURIComponent(PROJECT)}` })).statusCode).toBe(400);
+    getDatabase()
+      .prepare(
+        `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, feature_id, started_at, ended_at, resumed)
+         VALUES ('s-metrics', ?, 'factory', ?, 'implement', 'f-aaaaaa', '2026-11-28T10:00:00.000Z', '2026-11-28T10:05:00.000Z', 0)`
+      )
+      .run(PROJECT, unitJobId(PROJECT, 'f-aaaaaa'));
+    const res = await a.inject({ method: 'GET', url: `/api/factory/metrics?cwd=${encodeURIComponent(PROJECT)}&unit=f-aaaaaa` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      unitId: 'f-aaaaaa',
+      runs: [{ step: 'implement', featureId: 'f-aaaaaa', sessionMode: 'fresh', calls: 0, durationMs: 300_000 }],
+      totals: { runs: 1, costUsd: 0 },
+      checks: [],
+      steps: [{ step: 'implement', runCount: 1, sentBackCount: 0 }],
+    });
+  });
+
   it('checks summary paths lexically, UNC refused', () => {
     expect(summaryPathAllowed('\\\\evil\\share\\factory\\x.md', dataDir)).toBe(false);
     expect(summaryPathAllowed(join(dataDir, 'factory', '..', 'config.json'), dataDir)).toBe(false);
