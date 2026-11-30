@@ -146,7 +146,10 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 
 ### Agent runs — `agent/claude-run.ts`
 
-- Runs queue **per project lane**; lane-less runs share the default lane.
+- Runs queue **per project lane**; lane-less runs share the default lane. Factory step
+  runs take a **seat** instead (`RunOptions.seat`, added by the runner's wrapped
+  `deps.runClaude`), held only while the agent runs and serialised per worktree; a step
+  that calls `runClaude` around the runner gets no seat and runs unbounded.
 - `spawned_at` = process start, `started_at` = admission; the gap is queue wait, not work.
 - Every run passes `--tools` (from `builtinToolsFor()`), `--strict-mcp-config` and
   `--disable-slash-commands`. Enabling MCP for a stage: scope `--mcp-config` to one server

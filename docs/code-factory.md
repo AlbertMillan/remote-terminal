@@ -55,12 +55,39 @@ costs below are what the flags are for.
   project's other runs while its entry holds the merge slot; intake has one too. Runs
   with no lane (session-log generator, migration) share the default lane on purpose:
   background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`
-  (Settings → Sessions, *Agent runs at once per project*; default 1). It is a second cap
-  under `seatsPerProject`: the dispatcher claims up to that many units in a project, but
-  their steps then run only this many at a time, the rest claimed and queued (the step
-  timeout counts from spawn, not from queueing). A queued run starts against the depth in
-  force when a slot frees, and a raise from Settings calls `refillLanes()`, so it starts
-  every run it makes room for. Covered by `tests/run-queue.test.ts`.
+  (Settings → Sessions; default 1). A queued run starts against the depth in force when a
+  slot frees, and a raise from Settings calls `refillLanes()`, so it starts every run it
+  makes room for. Covered by `tests/run-queue.test.ts`.
+- **Factory steps take a seat, not a lane slot** (`runSeated`, `RunOptions.seat`; spec
+  `project/factory-seats.md`). Lane depth 1 per project made a project's units queue
+  behind each other: one day RustProjects ran 98 runs with zero overlap, the lane busy
+  496 of 497 minutes, and units waiting over an hour resumed with a cold cache. Seats
+  (Settings → Factory, `factory.seats.total`, default 3) is how many factory agents run
+  at once across every project, and a unit holds one **only while its agent runs**:
+  verify, commits, the merge hand-off and queue time hold none. Seat runs are still
+  serialised per run folder (the worktree), since two agents in one checkout would trip
+  over each other's git state; units of one project in different worktrees run side by
+  side. Every step's agent call goes through the runner's wrapped `deps.runClaude`, which
+  adds the seat (holder = the board's unit key), so a new step handler gets one without
+  asking. Intake, the merge resolver and the session log never take a seat.
+- **The dispatcher claims by free seats**: a new unit while agents running + agents
+  waiting + claimed units that have not asked for a seat yet (still preparing their
+  worktree) is under Seats. Without that last term a unit installing dependencies looks
+  like a free seat and a pass claims one more every tick. A seat freed mid-unit (the unit
+  went on to verify) calls the dispatcher at once (`onSeatFreed`), not at its next
+  15 s interval. A claim a dead run still holds takes no seat: seats are live processes,
+  not claims. Old configs: `factory.limits.seats` is read until `migrateSeatSettings()`
+  (factory boot) moves it to `factory.seats.total` and drops `seats`/`seatsPerProject`.
+  Covered by `tests/factory-seats.test.ts` and the dispatcher tests in
+  `tests/factory-engine.test.ts`.
+- **Back-to-back** (`factory.seats.backToBack`, default on): once one agent call of a
+  claim has finished, the unit's next call asks as `warm` and the pool admits warm
+  waiters ahead of cold ones (each group in arrival order), so a unit coming back from
+  verify resumes its session while the prompt cache still holds it instead of queueing
+  behind units that have not started. The flag lives in that one `runUnit`, so the
+  priority lasts one step chain: a park, requeue, hand-off or lost claim ends it, and the
+  next claim's first call is cold. A whole track is one long chain on purpose (the spec's
+  fairness bound); turning it off restores plain arrival order at the next free seat.
 - **`spawned_at` vs `started_at`.** `started_at` is admission; `spawned_at` is when the
   process actually began. The gap is queue wait, and reporting it as execution made work
   behind another run look hung. The step timeout is armed at spawn, so queue time never

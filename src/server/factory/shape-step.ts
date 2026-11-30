@@ -215,7 +215,6 @@ async function run(ctx: StepContext, prompt: string, resume: string | null): Pro
     timeoutMs: ctx.deps.stepTimeoutMs(),
     signal: ctx.signal,
     failOnDenial: false,
-    laneKey: cwd,
     tag: { projectCwd: cwd, kind: 'factory' as const, jobId: unitJobId(cwd, ctx.unit.unitId), stage: ctx.step.id },
     model: SHAPE_MODEL,
   };

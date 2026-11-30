@@ -19,9 +19,8 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const store = await import('../src/server/factory/store.js');
 const runState = await import('../src/server/factory/run-state.js');
-const { RunAbortedError } = await import('../src/server/agent/claude-run.js');
+const { RunAbortedError, runSeated, refillSeats } = await import('../src/server/agent/claude-run.js');
 const { Dispatcher, releaseParked } = await import('../src/server/factory/dispatcher.js');
-const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 const { trackFactoryWork } = await import('../src/server/factory/track-work.js');
 const { unitOf, takeOver } = await import('../src/server/factory/takeover.js');
 const { strongestModel, laneBranchName, laneFolderName, laneKeyFeature } = await import('../src/server/factory/lanes.js');
@@ -41,9 +40,16 @@ beforeAll(() => {
 });
 afterAll(() => closeDatabase());
 
+/** Settings → Factory → Seats (factory/seats.ts), as the pool and the dispatcher read it. */
+function setSeats(total: number) {
+  setFactoryConfig('seats', { total });
+  refillSeats();
+}
+
 let clock = T0;
 beforeEach(() => {
   clock = T0;
+  setSeats(3);
   getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges');
 });
 
@@ -55,7 +61,8 @@ function holding(opts: { hold?: boolean } = { hold: true }) {
   const prepared: UnitRef[] = [];
   const models: (string | undefined)[] = [];
   const deps: EngineDeps = {
-    runClaude: vi.fn(async (_cwd: string, prompt: string, _globs: string[], o: RunOptions = {}) => {
+    // Through the real seat pool, as runClaude's seat runs go.
+    runClaude: vi.fn((cwd: string, prompt: string, _globs: string[], o: RunOptions = {}) => runSeated(async () => {
       models.push(o.model);
       prompts.push(prompt);
       if (opts.hold) {
@@ -66,7 +73,7 @@ function holding(opts: { hold?: boolean } = { hold: true }) {
       }
       const result = o.tag?.stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : `done${passingReport(prompt)}`;
       return { isError: false, result, permissionDenials: 0, sessionId: 's' };
-    }) as unknown as EngineDeps['runClaude'],
+    }, o.seat ?? { holder: 'test' }, cwd, o.signal)) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => {
       prepared.push(unit);
       return { path: `C:\\wt\\${unit.unitId}`, branch: `factory/${unit.unitId}`, baseBranch: 'track/x' };
@@ -141,7 +148,7 @@ describe('dispatcher: claims by lane', () => {
     laneItem('f-bbb111', 2);
     laneItem('f-bbb222', 2);
     const f = holding();
-    const d = new Dispatcher(f.deps, { ...DEFAULT_FACTORY_LIMITS, seatsPerProject: 3 });
+    const d = new Dispatcher(f.deps);
     const started = await d.tick();
     expect(started).toHaveLength(2);
     const byUnit = Object.fromEntries(f.prepared.map((u) => [u.unitId, u]));
@@ -152,16 +159,16 @@ describe('dispatcher: claims by lane', () => {
     await d.stop();
   });
 
-  it('runs no more lanes of one track at once than one project may use', async () => {
+  it('runs no more lanes of one track at once than there are seats', async () => {
     laneItem('f-aaa111', 1);
     laneItem('f-bbb111', 2);
     laneItem('f-ccc111', 3);
     const f = holding();
-    let limits = { ...DEFAULT_FACTORY_LIMITS, seatsPerProject: 1 };
-    const d = new Dispatcher(f.deps, () => limits);
+    setSeats(1);
+    const d = new Dispatcher(f.deps);
     expect(await d.tick()).toHaveLength(1);
     expect(store.listItems({ status: ['open'] })).toHaveLength(2);
-    limits = { ...limits, seatsPerProject: 2 };
+    setSeats(2);
     expect(await d.tick()).toHaveLength(1);
     expect(store.listItems({ status: ['open'] }).map((i) => i.featureId)).toEqual(['f-ccc111']);
     await d.stop();
