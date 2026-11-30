@@ -101,6 +101,12 @@ export interface EngineDeps {
    */
   readUnitFile?(projectCwd: string, unitId: string, name: string): string | null;
   writeUnitFile?(projectCwd: string, unitId: string, name: string, content: string): string;
+  /**
+   * When the newest run of this session (in this unit) ended, in ms, or null when
+   * none is recorded: the cold-resume check (runner.ts). A run that never recorded
+   * its end counts from its start. Optional: without it every resume is warm.
+   */
+  lastRunEndedAt?(jobId: string, sessionId: string): number | null;
   planUsage(projectCwd: string): PlanUsageSnapshot | null;
   mergeSink(): MergeSink;
   /**
@@ -347,6 +353,17 @@ export function defaultEngineDeps(): EngineDeps {
       const path = join(dir, name);
       writeFileSync(path, content, 'utf-8');
       return path;
+    },
+
+    lastRunEndedAt(jobId, sessionId) {
+      const row = getDatabase()
+        .prepare(
+          `SELECT COALESCE(ended_at, started_at) AS at FROM agent_runs WHERE job_id = ? AND session_id = ?
+            ORDER BY id DESC LIMIT 1`
+        )
+        .get(jobId, sessionId) as { at: string | null } | undefined;
+      const ms = row?.at ? Date.parse(row.at) : NaN;
+      return Number.isFinite(ms) ? ms : null;
     },
 
     planUsage(projectCwd) {

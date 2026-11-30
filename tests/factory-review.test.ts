@@ -525,6 +525,8 @@ describe('Settings → Factory', () => {
     [{ limits: { mergeVerifyTimeoutMinutes: 1441 } }],
     [{ limits: { intakeTimeoutMinutes: 0 } }],
     [{ limits: { intakeTimeoutMinutes: 61 } }],
+    [{ limits: { coldResumeAfterMinutes: -1 } }],
+    [{ limits: { coldResumeAfterMinutes: 1441 } }],
     [{ limits: { madeUp: 3 } }],
     [{ limits: 3 }],
     [{ split: 'sometimes' }],
@@ -565,6 +567,15 @@ describe('Settings → Factory', () => {
     expect(onDisk.factory.limits).toEqual({ seats: 5, seatsPerProject: 1 });
     expect(onDisk.factory.lanes).toEqual({ split: 'never', trackReview: 'me' });
     expect(onDisk.factory.review).toBeUndefined();
+  });
+
+  it('sets the cold-resume threshold, 55 by default and 0 never starting fresh', async () => {
+    expect(limitsMod.factoryLimits().coldResumeAfterMinutes).toBe(55);
+    const res = await put({ limits: { coldResumeAfterMinutes: 0 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().limitRanges.coldResumeAfterMinutes).toEqual({ min: 0, max: 1440 });
+    loadConfig();
+    expect(limitsMod.factoryLimits().coldResumeAfterMinutes).toBe(0);
   });
 
   it('sets the step timeout, 0 being no time limit, read by the next run', async () => {

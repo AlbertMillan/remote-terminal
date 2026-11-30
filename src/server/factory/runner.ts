@@ -163,6 +163,21 @@ export async function runUnit(
     // Work the current step's agent replies listed as discovered (triage.ts).
     let discovered: DiscoveredWork[] = [];
 
+    // A session whose last run ended past the threshold has lost its prompt cache:
+    // resuming it re-reads the whole conversation at full price, so the step runs its
+    // full prompt (which carries the handoff) in a fresh session instead.
+    const coldAfterMs = limits.coldResumeAfterMinutes * 60_000;
+    const isCold = (session: string, stepId: string): boolean => {
+      if (coldAfterMs <= 0 || !deps.lastRunEndedAt) return false;
+      const ended = deps.lastRunEndedAt(jobId, session);
+      if (ended == null || deps.now() - ended <= coldAfterMs) return false;
+      logger.info(
+        { cwd, unit: ref.unitId, step: stepId, idleMinutes: Math.round((deps.now() - ended) / 60_000) },
+        'factory: session is cold; starting fresh instead of resuming'
+      );
+      return true;
+    };
+
     const agent = async (stepId: string, req: AgentRequest): Promise<ClaudeRunResult> => {
       let note = stepId === interruptedStep ? INTERRUPTED : '';
       if (note) interruptedStep = null;
@@ -187,7 +202,7 @@ export async function runUnit(
       // `read` access reverts every edit; `write` may change the whole worktree.
       const globs = req.access === 'write' ? ['**'] : [];
       let result: ClaudeRunResult;
-      if (req.work && sessionId && !req.fresh) {
+      if (req.work && sessionId && !req.fresh && !isCold(sessionId, stepId)) {
         try {
           result = await deps.runClaude(worktree.path, note + (req.resumePrompt ?? req.prompt), globs, {
             ...base,

@@ -674,6 +674,13 @@
               </label>
               <input type="number" id="setting-factory-intake-timeout" data-limit="intakeTimeoutMinutes" step="1" disabled>
             </div>
+            <div class="setting-item">
+              <label for="setting-factory-cold-resume">
+                Start a fresh session instead of resuming one idle this many minutes
+                <div class="setting-description">A step that would continue a unit's session starts a new one with a handoff instead, once that session's last run ended this long ago: its prompt cache has expired, so resuming re-reads the whole conversation at full price. 0 always resumes.</div>
+              </label>
+              <input type="number" id="setting-factory-cold-resume" data-limit="coldResumeAfterMinutes" step="5" disabled>
+            </div>
           </div>
           <div class="settings-section">
             <div class="settings-section-title">Splitting tracks</div>

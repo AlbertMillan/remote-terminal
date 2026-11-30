@@ -75,6 +75,7 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
     dirty: [] as string[],
     /** The unit's own files (handoff.ts), by `<unit>/<name>`. */
     files: new Map<string, string>(),
+    lastEnded: null as number | null,
   };
   let sessions = 0;
   const deps: EngineDeps = {
@@ -117,6 +118,7 @@ function fake(opts: { reply?: (step: string, n: number) => string; hold?: boolea
       state.files.set(`${unit}/${name}`, content);
       return `prompts/${unit}/${name}`;
     },
+    lastRunEndedAt: () => state.lastEnded,
     planUsage: () => state.planUsage,
     mergeSink: () => ({ enqueue: (e) => enqueued.push(e) }),
     notify: (e) => events.push(e),
@@ -346,6 +348,47 @@ describe('runner: fresh handoffs between features', () => {
     await d.idle();
     expect(f.runs[0].opts.resumeSessionId).toBe('sess-f2');
     expect(f.runs[0].prompt).toMatch(/was interrupted[\s\S]*Carry on with f-ttt002/);
+  });
+});
+
+describe('runner: cold resume', () => {
+  function interrupted() {
+    loose('f-aaa111');
+    expect(store.claimItem(ALPHA, 'f-aaa111', { owner: 'run:dead', kind: 'run' }, clock).ok).toBe(true);
+    runState.ensureRunState(ALPHA, 'f-aaa111');
+    const progress = runState.getRunState(ALPHA, 'f-aaa111')!.progress;
+    progress.outcomes.shape = 'done';
+    progress.current = 'implement';
+    runState.saveRunState(ALPHA, 'f-aaa111', { progress, lastCommit: 'sha0' });
+    store.releaseClaim(ALPHA, 'f-aaa111', { owner: 'run:dead', kind: 'run' }, clock);
+    const f = fake();
+    f.state.lastSession = 'sess-old';
+    return f;
+  }
+
+  it('starts fresh with the full prompt once the session went cold', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 56 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.tag?.stage).toBe('implement');
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(f.runs[0].prompt).toContain('Implement feature f-aaa111');
+    // Told its edits are still there, as any interrupted step is.
+    expect(f.runs[0].prompt).toMatch(/^Your previous attempt at this step was interrupted/);
+  });
+
+  it('resumes a session whose last run ended within the threshold', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 54 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-old');
+  });
+
+  it('never starts fresh for age when the threshold is 0', async () => {
+    const f = interrupted();
+    f.state.lastEnded = clock - 10 * 24 * 60 * 60_000;
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal(), limits: { ...DEFAULT_FACTORY_LIMITS, coldResumeAfterMinutes: 0 } });
+    expect(f.runs[0].opts.resumeSessionId).toBe('sess-old');
   });
 });
 

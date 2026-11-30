@@ -42,6 +42,13 @@ export interface FactoryLimits {
   mergeVerifyTimeoutMinutes: number;
   /** Kill the intake run that turns a request into features after this many minutes. */
   intakeTimeoutMinutes: number;
+  /**
+   * A step that would resume the unit's session starts a fresh one (with its full
+   * prompt and handoff) once that session's last run ended this many minutes ago:
+   * its prompt cache has expired, so the resume re-reads the whole conversation
+   * at full price. 0 never starts fresh for age.
+   */
+  coldResumeAfterMinutes: number;
 }
 
 export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
@@ -54,6 +61,7 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
   stepTimeoutMinutes: 60,
   mergeVerifyTimeoutMinutes: 5,
   intakeTimeoutMinutes: 2,
+  coldResumeAfterMinutes: 55,
 };
 
 /** The range each limit may be set to: what Settings → Factory refuses outside of. */
@@ -68,6 +76,7 @@ export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: numbe
   mergeVerifyTimeoutMinutes: { min: 0, max: 1440 },
   // No 0: a run with no limit that never answers holds the request open for good.
   intakeTimeoutMinutes: { min: 1, max: 60 },
+  coldResumeAfterMinutes: { min: 0, max: 1440 },
 };
 
 export const LIMIT_KEYS = Object.keys(DEFAULT_FACTORY_LIMITS) as (keyof FactoryLimits)[];
