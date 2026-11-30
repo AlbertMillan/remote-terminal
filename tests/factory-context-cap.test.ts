@@ -50,7 +50,7 @@ describe('the context cap setting', () => {
   });
 
   it('is checked by Settings → Factory: 0 or 100k–1M, whole tokens', () => {
-    expect(checkSettingsPatch({ contextCap: 400_000 })).toEqual({ patch: { review: {}, limits: {}, lanes: {}, runs: { contextCap: 400_000 } } });
+    expect(checkSettingsPatch({ contextCap: 400_000 })).toEqual({ patch: { review: {}, limits: {}, lanes: {}, runs: { contextCap: 400_000 }, seats: {} } });
     expect(checkSettingsPatch({ contextCap: 0 })).toMatchObject({ patch: { runs: { contextCap: 0 } } });
     for (const bad of [99_999, 1_000_001, 150_000.5, null, '300000']) {
       expect(checkSettingsPatch({ contextCap: bad })).toMatchObject({ error: expect.stringMatching(/contextCap/) });
