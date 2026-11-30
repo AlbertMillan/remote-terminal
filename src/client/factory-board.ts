@@ -29,6 +29,7 @@ import type {
   FactoryCheckResult,
   FactoryCheckSeverity,
   FactoryFiled,
+  FactoryLimitInfo,
   FactoryReporter,
   FactoryUnitMetrics,
 } from '../shared/protocol.js';
@@ -1151,14 +1152,15 @@ export class FactoryBoardView {
   private renderDecision(u: FactoryBoardUnit): SafeHtml {
     const metrics = this.metrics.get(u.key);
     const review = metrics ? latestReview(metrics) : undefined;
-    const why = (u.detail.parkReason ?? '').split('\n')[0].replace(/^review: (escalated: )?/, '').trim();
+    const reasons = escalationReasons(u.detail.parkReason);
     // Sorted by severity, each keeping its index in the check: File follow-up names it by that.
     const findings = review
       ? review.findings.map((f, index) => ({ f, index })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity])
       : [];
     const count = (s: FactoryCheckSeverity) => findings.filter((x) => x.f.severity === s).length;
     const open = review ? fileable(review, this.filedFindings) : [];
-    return html`<div class="fb-verdict"><b>${u.escalated ? 'Escalated to you' : 'Waiting for your review'}</b>${why ? html`: ${why}` : ''}</div>
+    return html`<div class="fb-sec-head"><h4 class="fb-warn-h">${u.escalated ? "Why it's your call" : 'Waiting for your review'}</h4></div>
+      ${reasons.length > 0 && html`<div class="fb-chips fb-why">${reasons.map((r) => html`<span class="fb-chip y">${r}</span>`)}</div>`}
       ${review
         ? html`<div class="fb-sec-head"><h4>Reviewer</h4><span class="fb-verd${review.verdict === 'changes' ? ' back' : ''}">${review.verdict}</span>
             <span class="fb-path">${count('critical')} critical · ${count('important')} important · ${count('nice')} nice</span>
@@ -1378,23 +1380,56 @@ function columnCount(col: BoardColumn, units: FactoryBoardUnit[], n: number): st
 }
 
 /**
- * The seat meter: a dot per seat, filled while in use, hollow while free. Its tooltip
- * holds what else limits the factory (a pause, plan-usage caps); a click opens Settings.
+ * The reasons a review was escalated, one per chip. The reviewer step joins them with
+ * "; " on the park reason's first line (`review: escalated: a; b`, factory/review-step.ts),
+ * followed by the verdict; no payload carries them apart.
+ */
+export function escalationReasons(parkReason: string | null): string[] {
+  const first = (parkReason ?? '').split('\n')[0].replace(/^review: (escalated: )?/, '').trim();
+  return first ? first.split(/;\s+/).map((r) => r.trim()).filter(Boolean) : [];
+}
+
+/** "12/15" for a limit row, the value alone when nothing is measured against it. */
+function limitLine(l: FactoryLimitInfo): string {
+  const pct = l.key === 'fiveHourCapPct' || l.key === 'weeklyCapPct' ? '%' : '';
+  return `${l.label}: ${l.used !== null ? `${l.used}${pct} of ` : ''}${l.value}${pct}${l.limiting ? ' (holding work back)' : ''}`;
+}
+
+/**
+ * The seat meter (Factory seats, factory/board-seats.ts): a dot per seat, filled while an
+ * agent holds it, hollow while free, a dashed red one per agent waiting. Its tooltip says
+ * who waits behind whom and lists every other limit; a click opens Settings.
  */
 export function renderSeatMeter(d: FactoryBoard): SafeHtml {
-  const { seats, running, paused, started, capped } = d.dispatch;
-  const used = Math.min(running, seats);
+  const { paused, started } = d.dispatch;
+  const seats = d.seats ?? { used: Math.min(d.dispatch.running, d.dispatch.seats), total: d.dispatch.seats, waiting: [], holders: [] };
+  const used = Math.min(seats.used, seats.total);
   const dots: SafeHtml[] = [];
-  for (let i = 0; i < seats; i++) dots.push(html`<i class="${i < used ? 'used' : 'free'}"></i>`);
-  const limits = [
-    `Seats ${used}/${seats}`,
+  for (let i = 0; i < seats.total; i++) dots.push(html`<i class="${i < used ? 'used' : 'free'}"></i>`);
+  for (let i = 0; i < seats.waiting.length; i++) dots.push(html`<i class="wait"></i>`);
+  const title = (key: string) => d.units.find((u) => u.key === key)?.title ?? key;
+  const limiting = (d.limits ?? []).filter((l) => l.key !== 'seats' && l.limiting);
+  const lines = [
+    seats.waiting.length > 0
+      ? `${seats.waiting.map(title).join(', ')} waiting behind ${seats.holders.map(title).join(', ') || 'the seats in use'}.`
+      : '',
     paused ? `Paused: ${paused}` : '',
-    ...Object.values(capped).map((why) => `Capped by plan usage: ${why}`),
     started ? '' : 'The dispatcher is off in this server',
+    ...(d.limits ?? []).map(limitLine),
+    ...Object.values(d.dispatch.capped).map((why) => `Capped by plan usage: ${why}`),
   ].filter(Boolean);
-  const state = paused || !started ? 'held' : Object.keys(capped).length > 0 ? 'capped' : 'ok';
-  return html`<button type="button" class="fb-seats ${state}" data-fb="settings" title="${limits.join('\n')}" aria-label="${limits.join('. ')}. Open Settings">
-      <span class="fb-seat-dots">${dots}</span><b>Seats ${used}/${seats}</b><span>${paused ? '· paused' : !started ? '· dispatcher off' : Object.keys(capped).length > 0 ? `· ${Object.keys(capped).length} capped` : '· none waiting'}</span>
+  const state = seats.waiting.length > 0 ? 'waiting' : paused || !started ? 'held' : limiting.length > 0 ? 'capped' : 'ok';
+  const text = paused
+    ? '· paused'
+    : !started
+      ? '· dispatcher off'
+      : seats.waiting.length > 0
+        ? `· ${seats.waiting.length} waiting`
+        : limiting.length > 0
+          ? `· ${limiting[0].label.toLowerCase()} holds work`
+          : '· none waiting';
+  return html`<button type="button" class="fb-seats ${state}" data-fb="settings" title="${lines.join('\n')}" aria-label="Seats ${used}/${seats.total}. ${lines.join(' ')} Open Settings">
+      <span class="fb-seat-dots">${dots}</span><b>Seats ${used}/${seats.total}</b><span>${text}</span>
     </button>`;
 }
 

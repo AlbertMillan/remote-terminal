@@ -44,33 +44,44 @@ export function boardColumn(u: FactoryUnitSummary): BoardColumn {
 /** The card's dot: working (green), queued (blue hollow), between steps (grey), your call (amber). */
 export type CardState = 'working' | 'queued' | 'verify' | 'you' | 'merge' | 'done' | 'ready';
 
+/**
+ * The dot comes from the server's `runState` (factory/board-seats.ts: an agent holds a
+ * seat, waits for one, or the unit is between runs); the column only settles what it
+ * doesn't cover (done, merging, ready). A summary from before seats has no runState:
+ * then status and step stand in.
+ */
 export function cardState(u: FactoryUnitSummary): CardState {
   if (u.column === 'done') return 'done';
-  if (u.needsYou) return 'you';
+  if (u.needsYou || u.runState === 'yourCall') return 'you';
   if (u.column === 'merging') return 'merge';
   if (u.column === 'ready') return 'ready';
+  if (u.runState === 'working') return 'working';
+  if (u.runState === 'queued') return 'queued';
+  if (u.runState === 'between') return 'verify';
   if (u.step === 'verify') return 'verify';
   return u.status === 'in_progress' ? 'working' : 'queued';
 }
 
-/** "Working · features", "Queued · review", "Between steps · verify", or why it is your call. */
+/** "Working · features", "Queued #1 · review", "Between steps · verify", or why it is your call. */
 export function cardHeadline(u: FactoryUnitSummary): string {
   const claimed = claimStatus(u);
   if (claimed) return claimed;
   const step = u.step ?? (u.column === 'intake' ? 'shape' : 'start');
+  const pos = u.queuePos ? ` #${u.queuePos}` : '';
   switch (cardState(u)) {
     case 'working':
       return `Working · ${step}`;
     case 'queued':
-      return `Queued · ${step}`;
+      return `Queued${pos} · ${step}`;
     case 'verify':
-      return 'Between steps · verify';
+      return `Between steps · ${step}`;
     case 'you':
       return youReason(u);
     case 'merge':
       return u.mergeStatus === 'parked' ? 'Merge parked' : 'Merge queue';
     case 'ready':
-      return u.waitsFor.length > 0 ? `Waits for ${u.waitsFor.join(', ')}` : 'Ready';
+      if (u.waitsFor.length > 0) return `Waits for ${u.waitsFor.join(', ')}`;
+      return u.queuePos ? `Ready · #${u.queuePos} for a seat` : 'Ready';
     case 'done':
       return 'Merged';
   }
@@ -78,8 +89,12 @@ export function cardHeadline(u: FactoryUnitSummary): string {
 
 /** Why a unit waits for you, in a few words: the first line of its reason, the step prefix dropped. */
 export function youReason(u: FactoryUnitSummary): string {
-  const line = (u.reason ?? '').split('\n')[0].replace(/^review: (escalated: )?/, '').trim();
-  if (line) return line.charAt(0).toUpperCase() + line.slice(1);
+  // An escalation joins its reasons with "; " (review-step.ts): the card names the first, the drawer all.
+  const reasons = (u.reason ?? '').split('\n')[0].replace(/^review: (escalated: )?/, '').trim().split(/;\s+/).filter(Boolean);
+  if (reasons.length > 0) {
+    const line = `${reasons[0]}${reasons.length > 1 ? ` +${reasons.length - 1}` : ''}`;
+    return line.charAt(0).toUpperCase() + line.slice(1);
+  }
   return u.escalated ? 'Escalated to you' : `Waits for you at ${u.step ?? u.column}`;
 }
 

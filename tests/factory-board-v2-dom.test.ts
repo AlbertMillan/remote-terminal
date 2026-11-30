@@ -446,3 +446,61 @@ describe('File follow-up', () => {
     expect(drawer().querySelector('[data-index="all"]')).toBeNull();
   });
 });
+
+describe('seats (Factory seats payload)', () => {
+  const seated = (): FactoryBoard => ({
+    ...BOARD,
+    units: BOARD.units.map((u) =>
+      u.key === 'f-work'
+        ? { ...u, runState: 'working', queuePos: null }
+        : u.key === 'track:Search'
+          ? { ...u, status: 'in_progress', runState: 'queued', queuePos: 1 }
+          : u
+    ),
+    seats: { used: 1, total: 1, waiting: ['track:Search'], holders: ['f-work'] },
+    limits: [
+      { key: 'seats', label: 'Seats', value: 1, used: 1, settingPath: 'factory.limits.seats', limiting: true, waiters: ['track:Search'] },
+      { key: 'pauseWhenParked', label: 'Pause when parked', value: 15, used: 2, settingPath: 'factory.limits.pauseWhenParked', limiting: false, waiters: [] },
+      { key: 'fiveHourCapPct', label: '5-hour window', value: 85, used: 40, settingPath: 'factory.limits.fiveHourCapPct', limiting: false, waiters: [] },
+    ],
+  });
+
+  it('the meter draws a dashed dot per waiting agent and says who waits behind whom', async () => {
+    replies['/api/factory/board'] = seated();
+    await view.show();
+    await flush();
+    const meter = document.querySelector<HTMLElement>('.fb-seats')!;
+    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'wait']);
+    expect(meter.classList.contains('waiting')).toBe(true);
+    expect(meter.textContent).toContain('Seats 1/1');
+    expect(meter.textContent).toContain('· 1 waiting');
+    expect(meter.title).toContain('Search waiting behind Unit f-work.');
+    expect(meter.title).toContain('Pause when parked: 2 of 15');
+    expect(meter.title).toContain('5-hour window: 40% of 85%');
+  });
+
+  it('cards take their dot from runState and their place in line from queuePos', async () => {
+    replies['/api/factory/board'] = seated();
+    await view.show();
+    await flush();
+    const card = (key: string) => document.querySelector<HTMLElement>(`[data-unit-key="${key}"]`)!;
+    expect(card('f-work').querySelector('.fb-dot')!.className).toBe('fb-dot working');
+    expect(card('track:Search').querySelector('.fb-dot')!.className).toBe('fb-dot queued');
+    expect(card('track:Search').querySelector('.fb-st-text')!.textContent).toBe('Queued #1 · features');
+  });
+});
+
+describe('escalation', () => {
+  it('lists each reason as a chip under "Why it\'s your call"; the card names the first', async () => {
+    const reason = 'review: escalated: touches auth / migrations; 9 assumptions';
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      units: BOARD.units.map((u) => (u.key === 'f-esc' ? { ...u, reason, detail: { ...u.detail, parkReason: `${reason}\n\nReviewer: approve` } } : u)),
+    };
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    expect([...drawer().querySelectorAll('.fb-why .fb-chip')].map((c) => c.textContent)).toEqual(['touches auth / migrations', '9 assumptions']);
+    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('Touches auth / migrations +1');
+  });
+});

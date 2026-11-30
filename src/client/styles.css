@@ -5110,6 +5110,8 @@ body {
 .fb-backlog { list-style: none; padding: 0 !important; margin: 8px 0 0; }
 .fb-backlog li { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 13px; }
 .fb-backlog .fb-acts { margin-top: 2px; }
+.fb-drawer .fb-sec-head h4.fb-warn-h { color: var(--warning); }
+.fb-why { margin-bottom: 4px; }
 .fb-md code, .fb-drawer code { font-family: var(--font-mono); font-size: 0.88em; background: var(--border-subtle); border-radius: 4px; padding: 1px 4px; }
 
 @media (max-width: 640px) {

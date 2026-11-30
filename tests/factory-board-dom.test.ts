@@ -249,7 +249,7 @@ describe('drawers', () => {
     await open('f-esc');
     await flush();
     const text = drawer().textContent!;
-    expect(text).toContain('Escalated to you');
+    expect(text).toContain("Why it's your call");
     expect(text).toContain('touches auth/access-gate.ts');
     expect(text).toContain('Reviewer: approve');
     expect(drawer().querySelector('.fb-md h4')!.textContent).toBe('Summary');
