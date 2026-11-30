@@ -116,8 +116,8 @@ registerStepHandler('implement', async (ctx) => {
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
   const result = await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write' });
   // Its assumptions, for the summary, which runs fresh.
-  const notes = notesFromReply(result.result);
-  if (notes) ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, notesFile(f.id), notes);
+  // Written even when empty: a file left by an earlier send of the unit must not pass for this run's.
+  ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
   await ctx.commit(f.title, f.id);
   return { outcome: DONE };
 });
@@ -206,8 +206,9 @@ Do only the feature named below now; the next ones come after it is committed.
     work: true,
     access: 'write',
   });
-  const notes = notesFromReply(result.result);
-  if (notes) ctx.deps.writeUnitFile?.(projectCwd, unitId, notesFile(f.id), notes);
+  // Written even when empty: a file left by an earlier send of the track (its run state is
+  // deleted on send, the prompt folder is not) must never reach the next feature's handoff.
+  ctx.deps.writeUnitFile?.(projectCwd, unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
 }
 
 registerStepHandler('verify', async (ctx) => {
@@ -349,7 +350,7 @@ Reply with ONLY the page's markdown:
 ${sections}
 ## Assumptions (decisions the builders made instead of asking)
 ${shaped}${mockupNote}
-Do not edit files.`,
+Report the checks from what is stated above; do not run the tests or checks again. Do not edit files.`,
   });
   ctx.progress.notes.summary = ctx.deps.writeSummary(projectCwd, unitId, result.result);
   return { outcome: DONE };

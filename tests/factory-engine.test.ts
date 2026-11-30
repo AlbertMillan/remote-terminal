@@ -334,6 +334,17 @@ describe('runner: fresh handoffs between features', () => {
     expect(runState.getRunState(ALPHA, 'track:Factory')?.sessionId).toBe('sess-2');
   });
 
+  it('never hands on notes an earlier send of the track left', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    const f = fake();
+    f.state.files.set('track:Factory/notes-f-ttt001.md', '### Notes\n- STALE from the last send');
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.runs[1].prompt).not.toContain('STALE');
+    expect(f.runs[1].prompt).not.toContain('Notes from the previous feature');
+  });
+
   it('resumes the session of a feature that was cut short, not the one before it', async () => {
     for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
     runState.ensureRunState(ALPHA, 'track:Factory');
@@ -364,6 +375,7 @@ describe('runner: summary', () => {
     expect(summary.prompt).toContain('- f-aaa111 Title f-aaa111: project/f-aaa111.md');
     expect(summary.prompt).toContain('(`npm test`) last passed');
     expect(summary.prompt).toContain('reused the old parser');
+    expect(summary.prompt).toContain('do not run the tests or checks again');
     // The working session stays implement's: a later resume or Take over goes there.
     expect(runState.getRunState(ALPHA, 'f-aaa111')?.sessionId).toBe('sess-1');
   });

@@ -38,7 +38,8 @@ export function extractSection(text: string, heading: string): string | null {
   const want = heading.trim().toLowerCase();
   for (let i = 0; i < lines.length; i++) {
     const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
-    if (!m || m[2].toLowerCase() !== want) continue;
+    // Tolerates the decoration agents add: "## Notes for the next feature:" or "**…**".
+    if (!m || m[2].replace(/[*_:\s]+$/g, '').replace(/^[*_\s]+/, '').toLowerCase() !== want) continue;
     const level = m[1].length;
     const body: string[] = [];
     for (let j = i + 1; j < lines.length; j++) {

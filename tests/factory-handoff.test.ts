@@ -10,6 +10,11 @@ describe('extractSection', () => {
     expect(extractSection(text, 'Notes for the next feature')).toBe('- c');
   });
 
+  it('tolerates a trailing colon and bold heading text', () => {
+    expect(extractSection('## Notes for the next feature:\n- a', 'Notes for the next feature')).toBe('- a');
+    expect(extractSection('## **Assumptions**\n- b', 'Assumptions')).toBe('- b');
+  });
+
   it('is null when the reply has no such section or it is empty', () => {
     expect(extractSection('nothing here', 'Assumptions')).toBeNull();
     expect(extractSection('## Assumptions\n\n## Next', 'Assumptions')).toBeNull();
