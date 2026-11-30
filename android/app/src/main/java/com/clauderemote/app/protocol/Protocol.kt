@@ -92,8 +92,6 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
-    /** Its workflow's step ids in order (server templates.ts); empty for an unknown workflow. */
-    val workflowSteps: List<String> = emptyList(),
 )
 
 /** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
@@ -303,14 +301,8 @@ data class FactorySummaryPayload(
     val counts: FactoryCounts,
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
-    /** tokensToday per model, most first. */
-    val tokensTodayByModel: List<FactoryModelTokens> = emptyList(),
     val since: String,
 )
-
-/** Ledger tokens one model spent today in factory runs. */
-@Serializable
-data class FactoryModelTokens(val model: String, val tokens: Long)
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)
