@@ -5,9 +5,12 @@ import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { isClaimAction, renderClaimActions, runClaimAction } from './factory-claims.js';
 import { formatCost, formatTokens, shortAge } from './format.js';
 import { copyText } from './clipboard.js';
-import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, modelLabel, stepBar } from './factory-workflow.js';
-import { clock, renderFixRounds, renderRuns, renderStepper } from './factory-metrics.js';
+import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, modelLabel, stepBar, unitModel } from './factory-workflow.js';
+import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
+import { renderMarkdown } from './factory-markdown.js';
+// Re-exported: the board's tests and older callers import them from here.
+export { renderInline, renderMarkdown } from './factory-markdown.js';
 import {
   assignmentOf,
   canSplitByHand,
@@ -113,67 +116,6 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // Private mode: the report then counts from this visit only.
   }
-}
-
-/**
- * A line's inline markdown: `code` and **bold** (also __bold__), everything
- * escaped. An unclosed marker stays as typed.
- */
-export function renderInline(text: string): SafeHtml {
-  const parts: SafeHtml[] = [];
-  const re = /`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__/g;
-  let at = 0;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > at) parts.push(html`${text.slice(at, m.index)}`);
-    parts.push(m[1] !== undefined ? html`<code>${m[1]}</code>` : html`<b>${m[2] ?? m[3]}</b>`);
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) parts.push(html`${text.slice(at)}`);
-  return joinHtml(parts);
-}
-
-/**
- * A summary page's markdown, as blocks: headings, bullets, paragraphs and
- * fenced code, with inline code and bold (renderInline). The page is the agent's
- * own short text, so this is all it needs; everything is escaped (html``),
- * nothing is trusted.
- */
-export function renderMarkdown(text: string): SafeHtml {
-  const out: SafeHtml[] = [];
-  let list: string[] = [];
-  let code: string[] | null = null;
-  const flush = () => {
-    if (list.length > 0) out.push(html`<ul>${list.map((li) => html`<li>${renderInline(li)}</li>`)}</ul>`);
-    list = [];
-  };
-  for (const line of text.split(/\r?\n/)) {
-    if (code) {
-      if (/^```/.test(line)) {
-        out.push(html`<pre class="fb-pre">${code.join('\n')}</pre>`);
-        code = null;
-      } else code.push(line);
-      continue;
-    }
-    if (/^```/.test(line)) {
-      flush();
-      code = [];
-      continue;
-    }
-    const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (heading) {
-      flush();
-      out.push(html`<h4>${renderInline(heading[1])}</h4>`);
-    } else if (bullet) {
-      list.push(bullet[1]);
-    } else if (line.trim()) {
-      flush();
-      out.push(html`<p>${renderInline(line)}</p>`);
-    } else flush();
-  }
-  flush();
-  if (code) out.push(html`<pre class="fb-pre">${code.join('\n')}</pre>`);
-  return joinHtml(out);
 }
 
 /**
@@ -617,7 +559,7 @@ export class FactoryBoardView {
       }
       case 'release':
         if (!unit || !featureId) return;
-        return this.act('Released for another round', () =>
+        return this.act(reportGated(unit) ? 'Released to merge' : 'Released for another round', () =>
           this.post(`/api/factory/items/${featureId}/release`, { cwd: unit.projectCwd })
         );
       case 'answer': {
@@ -935,7 +877,8 @@ export class FactoryBoardView {
     if (u.triage) return this.renderTriageCard(u);
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
     const state = cardState(u);
-    const model = modelLabel(u.modelTier);
+    const tier = unitModel(u);
+    const model = modelLabel(tier);
     const simple = state === 'done' || state === 'ready';
     return html`<div class="fb-card ${state}${u.stalled ? ' stalled' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
@@ -944,7 +887,7 @@ export class FactoryBoardView {
       ${!simple && stepBar(u)}
       ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
       ${splitLine(u) && html`<span class="fb-lanes-of${u.lane !== null && u.lane !== undefined ? '' : ' one'}">${splitLine(u)}</span>`}
-      <span class="fb-card-foot">${!simple && model && html`<span class="fb-model ${u.modelTier ?? ''}">${model}</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
+      <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
     </div>`;
   }
 
@@ -1005,12 +948,13 @@ export class FactoryBoardView {
       : isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
     // A duplicate group's ids together, as its card copies them.
     const copyIds = u.triage ? [u.featureIds[0], ...(u.filed?.duplicates ?? [])].join(' ') : copyIdOf(u);
-    const model = modelLabel(u.modelTier);
+    const tier = unitModel(u);
+    const model = modelLabel(tier);
     const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIds, u.isTrack ? u.unitId : `${u.featureIds[0] ?? u.unitId}${u.triage && u.filed?.duplicates.length ? ` +${u.filed.duplicates.length}` : ''}`)}</div>
       <h3>${u.title}</h3>
       <div class="fb-chips">
         <span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'your call' : cardHeadline(u)}</span>
-        ${model && html`<span class="fb-chip fb-model ${u.modelTier ?? ''}">${u.isTrack ? `1 agent${isLane ? ', own worktree' : ''} · ` : ''}${model}</span>`}
+        ${model && html`<span class="fb-chip fb-model ${tier ?? ''}">${u.isTrack ? `1 agent${isLane ? ', own worktree' : ''} · ` : ''}${model}</span>`}
         ${metrics && metrics.totals.runs > 0 && html`<span class="fb-chip">${formatCost(metrics.totals.costUsd)}${metrics.totals.unpriced ? ' + unpriced' : ''} · ${metrics.totals.runs} runs</span>`}
         ${u.reviewer === 'agent' && html`<span class="fb-chip v">reviewer agent checking</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
@@ -1087,12 +1031,12 @@ export class FactoryBoardView {
 
     this.ensureMetrics(u);
     const tabs: [UnitTab, string][] = [['overview', 'Overview'], ['runs', 'Runs']];
-    if (hasDecision(u)) tabs.unshift(['decision', 'Decision']);
+    if (hasDecision(u) || reportGated(u)) tabs.unshift(['decision', 'Decision']);
     const picked = tab && tabs.some(([t]) => t === tab) ? tab : tabs[0][0];
     const nav = html`<nav class="fb-tabnav" role="tablist">${tabs.map(
       ([t, label]) => html`<button type="button" role="tab" class="fb-tab${t === picked ? ' on' : ''}" aria-selected="${String(t === picked)}" data-fb="tab" data-tab="${t}">${label}</button>`
     )}</nav>`;
-    const body = picked === 'runs' ? renderRuns(this.metrics.get(u.key), this.metricsError.get(u.key)) : picked === 'decision' ? this.renderDecision(u) : this.renderOverview(u);
+    const body = picked === 'runs' ? renderRuns(this.metrics.get(u.key), this.metricsError.get(u.key)) : picked === 'decision' ? (reportGated(u) ? this.renderGateDecision(u) : this.renderDecision(u)) : this.renderOverview(u);
     return html`${head}${nav}<div class="fb-tabbody">${body}</div>`;
   }
 
@@ -1113,6 +1057,8 @@ export class FactoryBoardView {
     } else if (u.column === 'merging') {
       const m = this.data?.merges.find((x) => x.id === u.mergeId);
       parts.push(m ? this.renderMerge(m, false) : html`<p class="fb-path">Handed to the merge queue.</p>`);
+    } else if (reportGated(u)) {
+      parts.push(html`<div class="fb-verdict"><b>Parked before merge</b>: its build report leaves work open. Decision says which criteria block.</div>`);
     } else if (u.status === 'parked' && !hasDecision(u)) {
       parts.push(html`<div class="fb-verdict"><b>Parked</b> at ${u.step ?? 'setup'}</div>
         ${u.detail.parkReason && html`<pre class="fb-pre">${u.detail.parkReason}</pre>`}
@@ -1121,6 +1067,7 @@ export class FactoryBoardView {
           ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}
         </div>`);
     }
+    parts.push(renderBuildReports(u, metrics, u.detail.reportsSince ?? null));
     parts.push(html`<section class="fb-sec">${renderFixRounds(metrics, this.roundsOpen, this.metricsError.get(u.key))}</section>`);
 
     if (u.features.length > 0) {
@@ -1145,6 +1092,16 @@ export class FactoryBoardView {
     if (cancellable(u)) extra.push(this.viewButton('cancel', isLane ? 'Cancel lane' : u.isTrack ? 'Cancel track' : 'Cancel item'));
     if (extra.length > 0) parts.push(html`<div class="fb-acts">${extra}</div>`);
     return joinHtml(parts);
+  }
+
+  /** Decision, when the report gate parked the merge: which criteria block, and Release to merge anyway. */
+  private renderGateDecision(u: FactoryBoardUnit): SafeHtml {
+    return html`${renderReportGate(u.detail.reportGate, this.metrics.get(u.key), u.detail.parkReason, this.metricsError.get(u.key))}
+      <div class="fb-acts">
+        <button type="button" class="btn-primary" data-fb="release" ${this.busy ? 'disabled' : ''}>Release to merge</button>
+        ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}
+        ${cancellable(u) && this.viewButton('cancel', u.isTrack ? 'Cancel track' : 'Cancel item')}
+      </div>`;
   }
 
   /**
@@ -1254,6 +1211,14 @@ export class FactoryBoardView {
 /** A review waits for you: the drawer opens on Decision. */
 export function hasDecision(u: FactoryBoardUnit): boolean {
   return u.column === 'review' && u.needsYou && !u.triage && u.detail.questions.length === 0;
+}
+
+/**
+ * The merge is parked on blocking build reports (steps.ts `reportGate()`): the drawer
+ * opens on Decision. `?? []`: a server from before the field sends none.
+ */
+export function reportGated(u: FactoryBoardUnit): boolean {
+  return u.status === 'parked' && (u.detail.reportGate ?? []).length > 0;
 }
 
 /** The newest reviewer verdict (a whole track's review included); self-reviews are the Overview's. */

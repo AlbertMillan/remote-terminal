@@ -18,6 +18,7 @@ import {
   type StepResult,
 } from './steps.js';
 import { getItem } from './store.js';
+import { REVIEWER_MODEL } from './run-settings.js';
 import { mockupReference } from './mockup-files.js';
 import { DONE, FIX_LOOP_MAX } from './templates.js';
 import { normaliseFinding, titleFrom, type FactoryCheckFinding, type FactoryCheckSeverity } from './check-results.js';
@@ -379,7 +380,7 @@ const REVIEW_NOTE = 'review';
 
 /** Read-only: it may run git and the tests, and every edit it makes is reverted. */
 const REVIEWER_TOOLS = ['Read', 'Glob', 'Grep', 'Bash'];
-export const REVIEWER_MODEL = 'opus';
+export { REVIEWER_MODEL };
 export const REVIEWER_EFFORT = 'high';
 
 const VERDICT_SHAPE = `{

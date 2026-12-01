@@ -5115,6 +5115,37 @@ body {
 .fb-drawer .fb-sec-head h4.fb-warn-h { color: var(--warning); }
 .fb-why { margin-bottom: 4px; }
 .fb-md code, .fb-drawer code { font-family: var(--font-mono); font-size: 0.88em; background: var(--border-subtle); border-radius: 4px; padding: 1px 4px; }
+/* Build reports (f-4g7aor): the card's marker, the Overview's four boxes, the report gate's Decision. */
+.fb-rep-mark {
+  flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; color: var(--danger); background: rgba(247, 118, 142, 0.12); border: 1px solid rgba(247, 118, 142, 0.45);
+}
+.fb-rep-mark::before { content: '\2691'; margin-right: 4px; font-size: 10px; }
+.fb-rep { display: flex; flex-direction: column; gap: 7px; padding: 8px 0 10px; border-top: 1px solid var(--border-subtle); }
+.fb-sec-head + .fb-rep { border-top: 0; padding-top: 2px; }
+.fb-rep-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.fb-rep-flag { padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: var(--danger); background: rgba(247, 118, 142, 0.14); }
+.fb-rep-warn { color: var(--danger); }
+.fb-rep-summary { font-size: 13px; line-height: 1.45; }
+.fb-rep-summary > :first-child { margin-top: 0; }
+.fb-rep-summary > :last-child { margin-bottom: 0; }
+.fb-rep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.fb-rep-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 9px 11px; border-radius: 9px; background: var(--bg-secondary); border: 1px solid #343a52; }
+.fb-rep-box > b { font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.fb-rep-box.closed { border-color: rgba(158, 206, 106, 0.4); }
+.fb-rep-box.closed > b { color: var(--success); }
+.fb-rep-box.blocking > b { color: #9aa5ce; }
+.fb-rep-box.blocking.hot { border-color: rgba(247, 118, 142, 0.6); background: rgba(247, 118, 142, 0.07); }
+.fb-rep-box.blocking.hot > b { color: var(--danger); }
+.fb-rep-box.unverified { border-color: rgba(224, 175, 104, 0.4); }
+.fb-rep-box.unverified > b { color: var(--warning); }
+.fb-rep-box.note > b { color: #7aa2f7; }
+.fb-rep-item { font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.fb-rep-box .fb-muted { font-size: 12px; }
+.fb-rep-kind { display: inline-block; margin-right: 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--danger); }
+.fb-rep-review { display: flex; flex-direction: column; gap: 3px; }
+.fb-rep-items { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; border-radius: 9px; border: 1px solid rgba(247, 118, 142, 0.6); background: rgba(247, 118, 142, 0.07); }
+.fb-gate .fb-rep-item { font-size: 13px; }
 
 @media (max-width: 640px) {
   .factory-toast { max-width: calc(100% - 24px); top: auto; bottom: 14px; }
@@ -5144,6 +5175,8 @@ body {
   .fb-drawer { top: 4px; right: 4px; bottom: 4px; width: calc(100% - 8px); padding: 60px 14px 16px; }
   .fb-runs { overflow-x: auto; grid-template-columns: 40px 84px 52px 48px 50px 210px; }
   .fb-stats { grid-template-columns: 1fr 1fr; }
+  /* A report's boxes stack: two columns leave ~150px each for a sentence. */
+  .fb-rep-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Settings: the placement radios only mean something while the panel is on. */

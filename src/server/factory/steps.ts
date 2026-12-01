@@ -16,6 +16,8 @@ import {
   readSpec,
   recordBuildReport,
   reportInstruction,
+  REPORT_GATE_NOTE,
+  REPORT_GATE_REASON,
   type Criterion,
 } from './build-report.js';
 
@@ -539,8 +541,7 @@ registerStepHandler('merge', async (ctx) => {
   };
 });
 
-/** `progress.notes` key: the blocking reports (ids) the merge last parked on. */
-export const REPORT_GATE_NOTE = 'report-gate';
+export { REPORT_GATE_NOTE };
 
 /**
  * Why the merge waits for the user: a feature's newest build report in this run
@@ -557,5 +558,5 @@ export function reportGate(ctx: StepContext): string | null {
   ctx.saveProgress();
   const lines = blocking.flatMap((r) => blockingLines(r).map((l) => `${r.featureId}: ${l}`));
   const shown = lines.slice(0, 6).join('; ') + (lines.length > 6 ? `; … (${lines.length} in all)` : '');
-  return `build report leaves work open (${shown}); release to merge anyway`;
+  return `${REPORT_GATE_REASON} (${shown}); release to merge anyway`;
 }

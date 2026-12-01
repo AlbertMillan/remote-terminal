@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { FactoryBoardView, modelName, renderMarkdown } from '../src/client/factory-board.js';
 import { fixRounds, renderRuns } from '../src/client/factory-metrics.js';
-import type { FactoryBoard, FactoryBoardUnit, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
+import type { FactoryBoard, FactoryBoardUnit, FactoryBuildReport, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
 
 /**
  * Board v2 (project/factory-board-v2.md): the header's seat meter, the cards, and
@@ -66,6 +68,9 @@ function unit(key: string, over: Partial<FactoryBoardUnit> = {}): FactoryBoardUn
       baseBranch: 'main',
       lastCommit: 'abcdef1234567',
       links: [],
+      reportBlocking: false,
+      reportGate: [],
+      reportsSince: null,
       ...over.detail,
     },
   };
@@ -551,5 +556,171 @@ describe('code-review fixes', () => {
     expect(modelName('claude-haiku-4-5-20251001')).toEqual({ label: 'Haiku 4.5', family: 'haiku' });
     expect(modelName('claude-sonnet-4-20250514')).toEqual({ label: 'Sonnet 4', family: 'sonnet' });
     expect(modelName('gpt-x')).toEqual({ label: 'gpt-x', family: '' });
+  });
+});
+
+describe('build reports (f-4g7aor)', () => {
+  const item = (text: string, criterion: string | null = null) => ({ text, criterion });
+  function report(id: number, featureId: string, over: Partial<FactoryBuildReport> = {}): FactoryBuildReport {
+    return {
+      id,
+      step: 'implement',
+      featureId,
+      runId: null,
+      createdAt: at(20 + id),
+      summary: `Report ${id}: adds **retry** to \`fetch()\``,
+      closed: [item('C1 retries on 503', 'C1')],
+      openBlocking: [],
+      unverified: [item('Android build not run')],
+      openNote: [item('Filed f-x1 for later')],
+      toReview: [],
+      criteria: [
+        { id: 'C1', text: 'Retries on 503', status: 'closed' },
+        { id: 'C2', text: 'Stops after three tries', status: 'closed' },
+      ],
+      missingHeadings: [],
+      blocking: false,
+      ...over,
+    };
+  }
+  const BLOCKING = report(3, 'f-work', {
+    openBlocking: [item('C2 has no limit yet', 'C2')],
+    criteria: [
+      { id: 'C1', text: 'Retries on 503', status: 'closed' },
+      { id: 'C2', text: 'Stops after three tries', status: 'open-blocking' },
+      { id: 'C3', text: 'Logs each retry', status: 'unanswered' },
+    ],
+    blocking: true,
+  });
+  const gated = (over: Partial<FactoryBoardUnit> = {}) =>
+    unit('f-work', {
+      status: 'parked', step: 'merge', needsYou: true, runState: 'yourCall',
+      reason: 'build report leaves work open (f-work: open: C2 has no limit yet)',
+      ...over,
+      detail: {
+        parkReason: 'build report leaves work open (f-work: open: C2 has no limit yet; f-work: not answered: C3 Logs each retry); release to merge anyway',
+        reportBlocking: true,
+        reportGate: [3],
+      } as FactoryBoardUnit['detail'],
+    });
+
+  it("Overview: each feature's newest report, Summary first, then Closed / Open·blocking / Unverified / Open·note", async () => {
+    // f-work's first report is superseded by its third; f-s2 has one of its own.
+    replies['/api/factory/metrics'] = { ...METRICS, reports: [report(1, 'f-work'), report(2, 'f-s2'), BLOCKING] };
+    replies['/api/factory/board'] = { ...BOARD, units: BOARD.units.map((u) => (u.key === 'f-work' ? { ...u, featureIds: ['f-work', 'f-s2'] } : u)) };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    const sec = drawer().querySelector<HTMLElement>('.fb-reports-sec')!;
+    expect(sec.querySelector('.fb-sec-head')!.textContent).toContain('newest per feature · 1 blocking');
+    const reps = [...sec.querySelectorAll<HTMLElement>('.fb-rep')];
+    expect(reps.map((r) => r.dataset.report)).toEqual(['3', '2']);
+    const first = reps[0];
+    expect(first.classList.contains('blocking')).toBe(true);
+    expect(first.querySelector('.fb-rep-flag')!.textContent).toBe('blocking');
+    // The summary comes before the boxes, with its inline markdown.
+    expect(first.children[1].classList.contains('fb-rep-summary')).toBe(true);
+    expect(first.querySelector('.fb-rep-summary code')!.textContent).toBe('fetch()');
+    const boxes = [...first.querySelectorAll<HTMLElement>('.fb-rep-box')];
+    expect(boxes.map((b) => b.querySelector('b')!.textContent)).toEqual(['Closed · 1', 'Open · blocking · 2', 'Unverified · 1', 'Open · note · 1']);
+    // Blocking ones are highlighted: the open item and the criterion nowhere in the report.
+    expect(boxes[1].classList.contains('hot')).toBe(true);
+    expect([...boxes[1].querySelectorAll('.fb-rep-item')].map((i) => i.textContent)).toEqual(['OpenC2 has no limit yet', 'Not answeredC3 Logs each retry']);
+    expect(reps[1].classList.contains('blocking')).toBe(false);
+    expect(reps[1].querySelector('.fb-rep-box.blocking')!.classList.contains('hot')).toBe(false);
+    // The stepper, then the reports, then the fix rounds.
+    const order = [...drawer().querySelectorAll('.fb-stepper, .fb-reports-sec, .fb-round')].map((e) => e.className);
+    expect(order[0]).toBe('fb-stepper');
+    expect(order[1]).toContain('fb-reports-sec');
+    expect(order[2]).toContain('fb-round');
+  });
+
+  it("leaves out an earlier send's reports, as the gate and the card marker do", async () => {
+    replies['/api/factory/metrics'] = { ...METRICS, reports: [BLOCKING, report(4, 'f-s2')] };
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      // This run state began after report 3 (at(23)) and before report 4 (at(24)).
+      units: BOARD.units.map((u) => (u.key === 'f-work' ? { ...u, featureIds: ['f-work', 'f-s2'], detail: { ...u.detail, reportsSince: new Date(Date.parse(at(23)) + 30_000).toISOString() } } : u)),
+    };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    expect([...drawer().querySelectorAll<HTMLElement>('.fb-rep')].map((r) => r.dataset.report)).toEqual(['4']);
+    expect(drawer().querySelector('.fb-reports-sec .fb-sec-head')!.textContent).not.toContain('blocking');
+  });
+
+  it('draws no report section for a unit with no reports, or a server that sends none', async () => {
+    await view.show('f-work');
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-stepper')).not.toBeNull();
+    expect(drawer().querySelector('.fb-reports-sec')).toBeNull();
+  });
+
+  it('Decision, when the report gate parked the merge: which criteria block, and Release to merge', async () => {
+    replies['/api/factory/metrics'] = { ...METRICS, reports: [report(1, 'f-work'), BLOCKING] };
+    replies['/api/factory/board'] = { ...BOARD, units: BOARD.units.map((u) => (u.key === 'f-work' ? gated() : u)) };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-tab.on')!.textContent).toBe('Decision');
+    const body = drawer().querySelector<HTMLElement>('.fb-tabbody')!;
+    expect(body.querySelector('h4')!.textContent).toBe('The build report leaves work open');
+    const gate = body.querySelectorAll<HTMLElement>('.fb-gate');
+    expect([...gate].map((g) => g.dataset.report)).toEqual(['3']);
+    expect([...gate[0].querySelectorAll('.fb-rep-item')].map((i) => i.textContent)).toEqual(['OpenC2 has no limit yet', 'Not answeredC3 Logs each retry']);
+    expect(body.querySelector('[data-fb="approve"]')).toBeNull();
+    await click('[data-fb="release"]', body);
+    expect(posts.at(-1)).toEqual({ url: '/api/factory/items/f-work/release', body: { cwd: CWD } });
+    expect(document.querySelector('.fb-notice')!.textContent).toBe('Released to merge');
+    // The Overview says why it waits and leaves the button to Decision.
+    await click('[data-fb="tab"][data-tab="overview"]', drawer());
+    expect(drawer().querySelector('.fb-tabbody .fb-verdict')!.textContent).toContain('Parked before merge');
+    expect(drawer().querySelector('.fb-tabbody [data-fb="release"]')).toBeNull();
+  });
+
+  it('Decision falls back to the park reason while the reports are not there', async () => {
+    replies['/api/factory/metrics'] = { ...METRICS, reports: [] };
+    replies['/api/factory/board'] = { ...BOARD, units: BOARD.units.map((u) => (u.key === 'f-work' ? gated() : u)) };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-tabbody .fb-pre')!.textContent).toContain('not answered: C3');
+    expect(drawer().querySelector('.fb-tabbody [data-fb="release"]')).not.toBeNull();
+  });
+
+  it('marks a card whose newest report is blocking, and no other', async () => {
+    replies['/api/factory/board'] = { ...BOARD, units: BOARD.units.map((u) => (u.key === 'f-work' ? gated() : u)) };
+    await view.show();
+    await flush();
+    const mark = document.querySelector<HTMLElement>('[data-unit-key="f-work"] .fb-rep-mark')!;
+    expect(mark.textContent).toBe('report');
+    expect(mark.title).toContain('leaves work open');
+    expect(document.querySelectorAll('.fb-rep-mark').length).toBe(1);
+  });
+
+  it('stacks the report boxes in one column at phone width', () => {
+    const css = readFileSync(join(__dirname, '..', 'src', 'client', 'styles.css'), 'utf8');
+    const phone = [...css.matchAll(/@media \(max-width: 640px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+    expect(phone).toMatch(/\.fb-rep-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  });
+});
+
+describe('the model chip (f-6n164m)', () => {
+  it('shows the summary model during a summary run, falling back to the tier', async () => {
+    replies['/api/factory/board'] = {
+      ...BOARD,
+      units: BOARD.units.map((u) => (u.key === 'f-work' ? { ...u, step: 'summary', modelTier: 'opus', runModel: 'haiku' } : u)),
+    };
+    await view.show('f-work');
+    await flush();
+    await flush();
+    const chip = document.querySelector<HTMLElement>('[data-unit-key="f-work"] .fb-model')!;
+    expect(chip.textContent).toBe('Haiku');
+    expect(chip.classList.contains('haiku')).toBe(true);
+    expect(drawer().querySelector('.fb-chips .fb-model')!.textContent).toBe('Haiku');
+    expect(drawer().querySelector('.fb-stepper .now small')!.textContent).toBe('now · Haiku');
+    // The track has no runModel (a server from before it): its tier.
+    expect(document.querySelector('[data-unit-key="track:Search"] .fb-model')!.textContent).toBe('Sonnet');
   });
 });

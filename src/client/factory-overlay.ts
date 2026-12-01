@@ -76,7 +76,8 @@ export function cardStatus(unit: FactoryUnitSummary): string {
   if (unit.triage) return 'triage: accept, backlog or dismiss';
   if (unit.needsYou && unit.escalated) return unit.reason?.replace(/^review: /, '') ?? 'escalated to you';
   if (unit.needsYou) return unit.reason ?? `waits for you at ${unit.step ?? unit.column}`;
-  const model = unit.modelTier ? ` · ${unit.modelTier}` : '';
+  const tier = unit.runModel ?? unit.modelTier;
+  const model = tier ? ` · ${tier}` : '';
   switch (unit.column) {
     case 'intake':
       return `shaping${model}`;

@@ -1,7 +1,9 @@
 import { html, joinHtml, type SafeHtml } from './html-utils.js';
 import { formatCost, formatTokens } from './format.js';
-import { modelLabel, runsAgent, stepViews, type StepView } from './factory-workflow.js';
+import { modelLabel, runsAgent, stepViews, unitModel, type StepView } from './factory-workflow.js';
+import { renderInline, renderMarkdown } from './factory-markdown.js';
 import type {
+  FactoryBuildReport,
   FactoryCheckFinding,
   FactoryCheckResult,
   FactoryRunMetrics,
@@ -11,7 +13,8 @@ import type {
 
 /**
  * The drawer parts drawn from GET /api/factory/metrics (project/factory-board-v2.md):
- * the Overview's stepper and fix rounds, and the Runs tab. The board fetches the
+ * the Overview's stepper, build reports and fix rounds, the Runs tab, and the
+ * Decision tab of a merge the report gate parked. The board fetches the
  * metrics when a drawer opens, never on a board push (factory-board.ts).
  * `sessionMode` is debug only and shown nowhere here.
  */
@@ -57,7 +60,9 @@ const STEP_MARK: Record<StepView['state'], (v: StepView) => string> = {
 };
 
 function stepSub(v: StepView, u: FactoryUnitSummary): string {
-  const model = runsAgent(v.id) ? modelLabel(u.modelTier) : null;
+  // The current step (now / next) may run on its own model (the summary's, the reviewer's); the rest on the tier.
+  const current = v.state === 'now' || v.state === 'next';
+  const model = runsAgent(v.id) ? modelLabel(current ? unitModel(u) : u.modelTier) : null;
   switch (v.state) {
     case 'done':
       return v.id === 'verify' ? 'pass' : v.runs > 1 ? `${v.runs} runs` : 'done';
@@ -199,4 +204,118 @@ export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: strin
       ${joinHtml(rows)}
     </div>
     <p class="fb-path fb-note">Bar: grey is context carried in, blue is grown in the run (amber past 300k, the red line). Gaps are time waiting for verify or a seat.</p>`;
+}
+
+// --- Build reports ---------------------------------------------------------------
+
+/**
+ * Each feature's newest build report (factory/build-report.ts), in the unit's
+ * feature order; one with no feature after them. The merge gate reads the same
+ * "newest per feature" since the run state began (`since`, the unit's
+ * `detail.reportsSince`), so this is what holds or passes the merge; an earlier
+ * send's reports are left out.
+ * `?? []`: a server from before reports sends none.
+ */
+export function newestReports(metrics: FactoryUnitMetrics, featureIds: string[], since: string | null = null): FactoryBuildReport[] {
+  const latest = new Map<string, FactoryBuildReport>();
+  for (const r of metrics.reports ?? []) {
+    if (since && r.createdAt < since) continue;
+    const key = r.featureId ?? '';
+    const before = latest.get(key);
+    if (!before || r.id > before.id) latest.set(key, r);
+  }
+  const order = (r: FactoryBuildReport) => {
+    const i = r.featureId ? featureIds.indexOf(r.featureId) : -1;
+    return i >= 0 ? i : featureIds.length;
+  };
+  return [...latest.values()].sort((a, b) => order(a) - order(b) || a.id - b.id);
+}
+
+/** One reason a report blocks: an Open·blocking item, a criterion nowhere in the report, or headings it left out. */
+export interface BlockingLine {
+  kind: 'open' | 'unanswered' | 'missing';
+  /** `C2`, when it names a criterion of the brief. */
+  criterion: string | null;
+  text: string;
+}
+
+/** Why a report blocks, as the server's blockingLines() (build-report.ts) reads it. */
+export function blockingItems(r: FactoryBuildReport): BlockingLine[] {
+  const out: BlockingLine[] = r.openBlocking.map((i) => ({ kind: 'open', criterion: i.criterion, text: i.text }));
+  for (const c of r.criteria) if (c.status === 'unanswered') out.push({ kind: 'unanswered', criterion: c.id, text: c.text });
+  if (r.missingHeadings.length > 0) out.push({ kind: 'missing', criterion: null, text: `Report headings missing: ${r.missingHeadings.join(', ')}` });
+  return out;
+}
+
+const BLOCK_LABEL: Record<BlockingLine['kind'], string> = { open: 'Open', unanswered: 'Not answered', missing: 'Missing' };
+
+function blockingLine(l: BlockingLine): SafeHtml {
+  // An unanswered criterion's text is the brief's, so its id goes in front; an item's text names its own.
+  return html`<span class="fb-rep-item block"><span class="fb-rep-kind">${BLOCK_LABEL[l.kind]}</span>${l.kind === 'unanswered' && html`<b class="fb-mono">${l.criterion ?? ''}</b> `}${renderInline(l.text)}</span>`;
+}
+
+type GroupKey = 'closed' | 'openBlocking' | 'unverified' | 'openNote';
+/** The mockup's order: what is done, what blocks, what nobody checked, what is only noted. */
+const GROUPS: { key: GroupKey; head: string; cls: string }[] = [
+  { key: 'closed', head: 'Closed', cls: 'closed' },
+  { key: 'openBlocking', head: 'Open · blocking', cls: 'blocking' },
+  { key: 'unverified', head: 'Unverified', cls: 'unverified' },
+  { key: 'openNote', head: 'Open · note', cls: 'note' },
+];
+
+function reportBox(r: FactoryBuildReport, g: (typeof GROUPS)[number]): SafeHtml {
+  // Open·blocking also lists what blocks without being an item: unanswered criteria, missing headings.
+  const lines: SafeHtml[] =
+    g.key === 'openBlocking' ? blockingItems(r).map(blockingLine) : r[g.key].map((i) => html`<span class="fb-rep-item">${renderInline(i.text)}</span>`);
+  const hot = g.key === 'openBlocking' && lines.length > 0;
+  return html`<div class="fb-rep-box ${g.cls}${hot ? ' hot' : ''}"><b>${g.head} · ${lines.length}</b>${lines.length > 0 ? joinHtml(lines) : html`<span class="fb-muted">None.</span>`}</div>`;
+}
+
+function renderReport(r: FactoryBuildReport, many: boolean): SafeHtml {
+  return html`<div class="fb-rep${r.blocking ? ' blocking' : ''}" data-report="${String(r.id)}">
+    <div class="fb-rep-head">${many && r.featureId && html`<span class="fb-mono">${r.featureId}</span>`}<span class="fb-path">${r.step} · ${clock(r.createdAt)}</span>${r.blocking && html`<span class="fb-rep-flag">blocking</span>`}</div>
+    ${r.summary ? html`<div class="fb-md fb-rep-summary">${renderMarkdown(r.summary)}</div>` : html`<p class="fb-path">No summary given.</p>`}
+    <div class="fb-rep-grid">${GROUPS.map((g) => reportBox(r, g))}</div>
+    ${r.toReview.length > 0 && html`<div class="fb-rep-review"><span class="fb-path">To review</span>${r.toReview.map((i) => html`<span class="fb-rep-item">${renderInline(i.text)}</span>`)}</div>`}
+  </div>`;
+}
+
+/**
+ * The Overview's build reports: each feature's newest, its Summary first, then the
+ * criteria grouped Closed / Open·blocking / Unverified / Open·note, blocking ones
+ * highlighted. Nothing while there is no report (a unit built before reports, or
+ * by a terminal session) or the metrics still load: Fix rounds says "Loading".
+ */
+export function renderBuildReports(u: FactoryUnitSummary, metrics: FactoryUnitMetrics | undefined, since: string | null = null): SafeHtml {
+  if (!metrics) return html``;
+  const reports = newestReports(metrics, u.featureIds, since);
+  if (reports.length === 0) return html``;
+  const blocking = reports.filter((r) => r.blocking).length;
+  const many = reports.length > 1 || u.isTrack;
+  const note = `${many ? 'newest per feature' : 'newest'}${blocking > 0 ? ` · ${blocking} blocking` : ''}`;
+  return html`<section class="fb-sec fb-reports-sec"><div class="fb-sec-head"><h4>Build report${many ? 's' : ''}</h4><span class="fb-path${blocking > 0 ? ' fb-rep-warn' : ''}">${note}</span></div>
+    ${reports.map((r) => renderReport(r, many))}</section>`;
+}
+
+/**
+ * The Decision tab of a merge the report gate parked (steps.ts `reportGate()`):
+ * which reports block and why, one line per criterion or item. `gate` holds the
+ * report ids the merge parked on; the actions are the caller's.
+ */
+export function renderReportGate(gate: number[], metrics: FactoryUnitMetrics | undefined, parkReason: string | null, error?: string): SafeHtml {
+  const head = html`<div class="fb-sec-head"><h4 class="fb-warn-h">The build report leaves work open</h4></div>
+    <p class="fb-path">The merge waits for you. Release it to merge anyway, once you have read why it holds.</p>`;
+  const reports = metrics ? (metrics.reports ?? []).filter((r) => gate.includes(r.id)) : [];
+  if (reports.length === 0) {
+    // Not loaded, or the rows are gone: the park reason names the same lines, cut short.
+    if (!metrics && !error) return html`${head}<p class="fb-path">Loading the report…</p>`;
+    return html`${head}${error && html`<p class="fb-path">${error}</p>`}${parkReason && html`<pre class="fb-pre">${parkReason}</pre>`}`;
+  }
+  return html`${head}${reports.map((r) => {
+    const lines = blockingItems(r);
+    return html`<div class="fb-rep blocking fb-gate" data-report="${String(r.id)}">
+      <div class="fb-rep-head">${r.featureId && html`<span class="fb-mono">${r.featureId}</span>`}<span class="fb-path">${r.step} · ${clock(r.createdAt)} · ${lines.length} blocking</span></div>
+      <div class="fb-rep-items">${lines.map(blockingLine)}</div>
+    </div>`;
+  })}`;
 }

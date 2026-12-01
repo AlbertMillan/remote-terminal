@@ -409,6 +409,25 @@ export interface FactoryReport {
 export interface FactoryUnitSummary {
   /** Its workflow's step ids in order, from the server's template (factory/templates.ts); empty for an unknown workflow. */
   workflowSteps: string[];
+  /**
+   * The model its current step runs on when that is not `modelTier`: the summary on
+   * Settings → Factory's summary model, the review on the reviewer's (run-settings.ts
+   * `stepModel()`). Null otherwise; the model chip falls back to `modelTier`.
+   */
+  runModel: string | null;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
+export interface FactoryUnitDetail {
+  /** A feature's newest build report in this run state is blocking (factory/build-report.ts): the card's marker. */
+  reportBlocking: boolean;
+  /** Parked at merge on blocking build reports (steps.ts `reportGate()`): their ids. Empty otherwise. */
+  reportGate: number[];
+  /**
+   * When its run state began: the gate and `reportBlocking` read only reports since then,
+   * and the drawer does too, so an earlier send's report never shows as holding it. Null with no run state.
+   */
+  reportsSince: string | null;
 }
 
 /** Ledger tokens one model spent today in factory runs and merge resolvers. */

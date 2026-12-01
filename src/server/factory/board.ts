@@ -38,6 +38,8 @@ import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
 import type { PlanUsageSnapshot } from '../usage/plan-limits.js';
 import { limitInfos, runStateOf, seatBoard, type SeatBoard } from './board-seats.js';
+import { hasBlockingReport, reportGateIds } from './build-report.js';
+import { stepModel } from './run-settings.js';
 
 const logger = createLogger('factory-board');
 
@@ -523,6 +525,8 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     runState: null,
     queuePos: null,
     workflowSteps: templateFor(lead.workflow)?.steps.map((s) => s.id) ?? [],
+    // Parked, no run is on: the chip falls back to the tier (a review waiting for you is not the reviewer's run).
+    runModel: status === 'parked' ? null : stepModel(step),
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {
@@ -535,6 +539,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     baseBranch: state?.baseBranch ?? null,
     lastCommit: state?.lastCommit ?? null,
     links: splitNote?.links ?? [],
+    // Done or in triage, no merge is ahead of it: skip the query.
+    reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
+    reportsSince: state?.createdAt ?? null,
+    reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
   };
   return { ...unit, detail };
 }
