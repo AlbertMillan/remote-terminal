@@ -168,6 +168,7 @@ status: active
 - [x] `f-wv16t5` Overlay header shows modelTier during summary runs
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
 - [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
+- [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
