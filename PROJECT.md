@@ -169,9 +169,6 @@ status: active
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
 - [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
 - [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
-- [ ] `f-f4e1ee` Make laned features start strictly in declared lane order
-- [ ] `f-54trix` Allow cancelling a single feature of a laned track without cancelling its whole lane
-- [ ] `f-g8b3s3` Keep dependents blocked when their --after blocker is cancelled
 - [ ] `f-75ioti` Offer a way to resolve dependents stuck behind a cancelled blocker
 - [ ] `f-2p0xvt` Whole-lane cancel has no explicit entry point
 - [ ] `f-8ntxkf` Check Delete track and other `unitOf` callers against any new `unitOf` semantics
