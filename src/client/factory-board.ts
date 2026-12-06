@@ -62,7 +62,7 @@ import type {
 export const LAST_OPENED_KEY = 'factoryBoardLastOpened';
 
 /** A unit drawer's view; `lanes` is Split by hand (factory-lanes.ts). */
-type UnitView = 'main' | 'summary' | 'diff' | 'changes' | 'cancel' | 'lanes';
+type UnitView = 'main' | 'summary' | 'diff' | 'changes' | 'cancel' | 'lanes' | 'resolve';
 
 /** The tabs of a unit's main view (project/factory-board-v2.md); Decision only while a review waits for you. */
 type UnitTab = 'overview' | 'runs' | 'decision';
@@ -595,6 +595,24 @@ export class FactoryBoardView {
         // Merge keeps this item and dismisses the duplicates waiting with it (server triage.ts).
         return this.act(label, () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb }));
       }
+      case 'resolve': {
+        // Closes it as already done outside the factory: its line is ticked, the note says how (server triage.ts).
+        if (!unit || !featureId) return;
+        this.captureDrafts();
+        const note = (this.drafts.get(`resolve:${unit.key}`) ?? '').trim();
+        if (!note) {
+          this.notice = { text: 'Say how it was resolved first (e.g. "fixed in 61d487e").', error: true };
+          return this.render();
+        }
+        return this.act(
+          `Resolved: ${note}`,
+          () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: 'resolve', note }),
+          () => {
+            this.drafts.delete(`resolve:${unit.key}`);
+            if (this.drawer?.kind === 'unit') this.drawer.view = 'main';
+          }
+        );
+      }
       case 'open-backlog':
         this.drawer = { kind: 'backlog' };
         this.notice = null;
@@ -886,6 +904,7 @@ export class FactoryBoardView {
       <span class="fb-title">${u.title}</span>
       ${!simple && stepBar(u)}
       ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
+      ${u.resolution && html`<span class="fb-sub fb-resolved">Resolved: ${u.resolution}</span>`}
       ${splitLine(u) && html`<span class="fb-lanes-of${u.lane !== null && u.lane !== undefined ? '' : ' one'}">${splitLine(u)}</span>`}
       <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
     </div>`;
@@ -959,7 +978,8 @@ export class FactoryBoardView {
         ${u.reviewer === 'agent' && html`<span class="fb-chip v">reviewer agent checking</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
       </div>
-      ${u.stalled && html`<div class="fb-verdict">Stalled: ${u.stalled}</div>`}`;
+      ${u.stalled && html`<div class="fb-verdict">Stalled: ${u.stalled}</div>`}
+      ${u.resolution && html`<div class="fb-verdict fb-resolved">Resolved: ${u.resolution}</div>`}`;
 
     if (view === 'summary') {
       const text = this.summaries.get(u.key);
@@ -978,6 +998,18 @@ export class FactoryBoardView {
         <textarea class="fb-textarea" rows="6" data-draft="changes:${u.key}" placeholder="The fix step reads this as the review's findings">${this.drafts.get(`changes:${u.key}`) ?? ''}</textarea>
         <div class="fb-acts">
           <button type="button" class="btn-primary" data-fb="send-changes" ${this.busy ? 'disabled' : ''}>Send back</button>
+          ${this.viewButton('main', 'Cancel')}
+        </div>`;
+    }
+
+    if (view === 'resolve' && u.triage) {
+      return html`${head}<h4>Resolve as already done</h4>
+        <p class="fb-path">For work already fixed outside the factory. Its PROJECT.md line is kept and ticked, and it moves to Done.</p>
+        <label class="fb-label">How was it resolved?
+          <input type="text" class="fb-input" maxlength="500" data-draft="resolve:${u.key}" value="${this.drafts.get(`resolve:${u.key}`) ?? ''}" placeholder="fixed in 61d487e">
+        </label>
+        <div class="fb-acts">
+          <button type="button" class="btn-primary" data-fb="resolve" ${this.busy ? 'disabled' : ''}>Resolve</button>
           ${this.viewButton('main', 'Cancel')}
         </div>`;
     }
@@ -1016,11 +1048,12 @@ export class FactoryBoardView {
               <div class="fb-chips">${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}${filed.file && html`<span class="fb-chip fb-mono">${filedPlace(filed)}</span>`}</div>`}
             ${n > 1 && html`<div class="fb-verdict fb-dups"><b>×${n} likely duplicates</b>: ${[u.featureIds[0], ...filed.duplicates].join(', ')}. Merging keeps this one, with every report, and dismisses the others.</div>`}`
         : html`<p>An agent filed this while working on something else.</p>`}
-        <p class="fb-path">Accept it into the factory, move it to the backlog, or dismiss it.</p>
+        <p class="fb-path">Accept it into the factory, move it to the backlog, resolve it if it is already done, or dismiss it (its line is deleted).</p>
         <div class="fb-acts">
           ${n > 1 && html`<button type="button" class="btn-primary fb-amber" data-fb="triage" data-action="merge" ${this.busy ? 'disabled' : ''}>Merge ${n} reports into one</button>`}
           <button type="button" class="btn-primary" data-fb="triage" data-action="accept">Accept</button>
           <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
+          <button type="button" class="btn-secondary" data-fb="view" data-view="resolve">Resolve…</button>
           <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
         </div>`;
     }

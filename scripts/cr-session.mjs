@@ -24,6 +24,9 @@
  *   node "$CLAUDE_REMOTE_CLI" factory status
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
+ *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <feature-id>
+ *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
  *
  * `factory` drives the code factory (project/code-factory.md) for this
  * session's project: `add` files loose work into the Inbox (`--from` files it
@@ -44,6 +47,11 @@
  * `cancel` stops a unit's agent (refused while a terminal session holds it),
  * closes its items with their PROJECT.md lines unticked, and removes a loose
  * item's worktree and branch; a track keeps its worktree.
+ * `resolve`, `accept`, `backlog`, `dismiss` and `merge` settle triage items
+ * (project/triage-resolve.md): `resolve` closes work already done outside the
+ * factory (its line kept and ticked, the note required; several ids in one
+ * call, all or none), `dismiss` deletes the PROJECT.md line, `merge` keeps the
+ * survivor and dismisses its duplicates. A started session is refused all five.
  *
  * `land` with no track lands the track whose worktree this session is in, and
  * closes this session to do it. `update` merges the base branch into that
@@ -85,11 +93,16 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
-  node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>`;
+  node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
+  node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <feature-id>
+  node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
 
 const REVIEWS = ['track', 'feature'];
 /** Subcommands that act on one factory unit by name (claimRequest). */
 const CLAIM_SUBS = ['take', 'return', 'done', 'cancel'];
+/** Subcommands that settle triage items (triageRequest). */
+const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge'];
 
 /**
  * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
@@ -147,7 +160,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: [],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs add, send, followup or status');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, resolve, accept, backlog, dismiss or merge)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -237,6 +250,61 @@ async function followupBody(flags, stdin) {
   }
   body.items = [item];
   return body;
+}
+
+const FEATURE_ID = /^f-[a-z0-9]+$/;
+
+/**
+ * `factory resolve|accept|backlog|dismiss|merge <id>...`: settle triage items
+ * through the triage route, the first id in the path. `resolve` takes several
+ * ids (one call: all or none) and a required `--note`; `merge` takes its
+ * survivor and `--others <id>,...` (omitted: its whole duplicate group); the
+ * rest one id each. Checked here before any request; the server checks again.
+ */
+function triageRequest(argv, headers) {
+  const [sub, ...rest] = argv;
+  const ids = [];
+  let note;
+  let others;
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--(note|others)(?:=(.*))?$/.exec(rest[i]);
+    if (m) {
+      if (m[1] === 'note' && sub !== 'resolve') throw new UsageError(`factory ${sub} does not take --note`);
+      if (m[1] === 'others' && sub !== 'merge') throw new UsageError(`factory ${sub} does not take --others`);
+      const value = m[2] !== undefined ? m[2] : rest[++i];
+      if (value === undefined) throw new UsageError(`--${m[1]} needs a value`);
+      if (m[1] === 'note') note = value;
+      else others = [...(others ?? []), ...value.split(',').map((v) => v.trim()).filter(Boolean)];
+    } else if (rest[i].startsWith('--')) {
+      throw new UsageError(`factory ${sub} does not take ${rest[i].split('=')[0]}`);
+    } else {
+      ids.push(...rest[i].split(',').map((v) => v.trim()).filter(Boolean));
+    }
+  }
+  if (ids.length === 0) throw new UsageError(`factory ${sub} needs a feature id`);
+  const bad = [...ids, ...(others ?? [])].find((id) => !FEATURE_ID.test(id));
+  if (bad) throw new UsageError(`not a feature id: ${bad}`);
+  if (sub !== 'resolve' && ids.length > 1) {
+    throw new UsageError(sub === 'merge' ? 'factory merge takes one survivor; name the others with --others' : `factory ${sub} takes one feature id`);
+  }
+  const body = { action: sub };
+  if (sub === 'resolve') {
+    if (note === undefined || !note.trim()) throw new UsageError('factory resolve needs --note "<how it was resolved>" (e.g. "fixed in 61d487e")');
+    body.note = note;
+    if (ids.length > 1) body.others = ids.slice(1);
+  }
+  if (sub === 'merge' && others !== undefined) {
+    if (others.length === 0) throw new UsageError('--others takes a comma-separated list of feature ids');
+    body.others = others;
+  }
+  return {
+    path: `/api/agent/factory/triage/${ids[0]}`,
+    request: {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  };
 }
 
 /**
@@ -344,7 +412,9 @@ export async function main({
     try {
       ({ path, request } = CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
-        : await factoryRequest(argv.slice(1), stdin, headers));
+        : TRIAGE_SUBS.includes(argv[1])
+          ? triageRequest(argv.slice(1), headers)
+          : await factoryRequest(argv.slice(1), stdin, headers));
     } catch (error) {
       if (error instanceof UsageError) return fail(`${error.message}\n${USAGE}`, 2);
       throw error;

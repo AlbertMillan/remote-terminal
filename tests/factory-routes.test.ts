@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -49,7 +49,7 @@ let dirty: string[] | null;
 /** Spec texts the send reads, by path. */
 let specs: Record<string, string>;
 
-const TOKENS: Record<string, string> = { 'tok-main': 'sess-main', 'tok-wt': 'sess-wt', 'tok-lost': 'sess-lost' };
+const TOKENS: Record<string, string> = { 'tok-main': 'sess-main', 'tok-wt': 'sess-wt', 'tok-lost': 'sess-lost', 'tok-kid': 'sess-kid' };
 
 function deps(): FactoryRouteDeps {
   const wt = join(project, '.wt-alpha');
@@ -67,7 +67,12 @@ function deps(): FactoryRouteDeps {
     projectForCwd: (cwd) => (isInside(project, cwd) ? { cwd: project } : isInside(other, cwd) ? { cwd: other } : null),
     sessionForToken: (token) => TOKENS[token] ?? null,
     getSession: (id) =>
-      ({ 'sess-main': { id, cwd: project }, 'sess-wt': { id, cwd: wt } } as Record<string, SessionMetadata>)[id] ?? null,
+      ({
+        'sess-main': { id, cwd: project },
+        'sess-wt': { id, cwd: wt },
+        // A session sess-main started (spawned_by): refused every triage action.
+        'sess-kid': { id, cwd: project, spawnedBy: 'sess-main' },
+      } as Record<string, SessionMetadata>)[id] ?? null,
     trackOfFolder: (cwd) => (cwd === wt ? 'Alpha' : null),
   };
 }
@@ -402,5 +407,110 @@ describe('/api/agent/factory/* (sessions)', () => {
 
     const answer = await post('/api/agent/factory/items/f-bbbbbb/answer', { answer: 'x' }, bearer('tok-main'));
     expect(answer.statusCode).toBe(409);
+  });
+});
+
+describe('triage resolve (project/triage-resolve.md)', () => {
+  const plan = () => readFileSync(join(project, 'PROJECT.md'), 'utf8');
+  const triage = (...ids: string[]) =>
+    ids.forEach((id) => store.createItem({ projectCwd: project, featureId: id, trackName: 'Alpha', workflow: 'item', status: 'triage', step: 'triage' }));
+  const resolve = (id: string, body: Record<string, unknown>, token = 'tok-main') =>
+    post(`/api/agent/factory/triage/${id}`, { action: 'resolve', ...body }, bearer(token));
+
+  it('keeps the line, ticks it, sets the item done and stores the note; a ticked line stays ticked', async () => {
+    triage('f-bbbbbb', 'f-aaaaaa');
+    const res = await resolve('f-bbbbbb', { note: '  fixed in 61d487e ', others: ['f-aaaaaa'] });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ featureId: 'f-bbbbbb', action: 'resolve', resolved: ['f-bbbbbb', 'f-aaaaaa'], item: { status: 'done', step: null } });
+    expect(plan()).toContain('- [x] `f-bbbbbb` P1 Build it → project/alpha.md');
+    expect(plan()).toContain('- [x] `f-aaaaaa` Done already');
+    expect(plan()).toContain('- [ ] `f-cccccc` Test it');
+    for (const id of ['f-bbbbbb', 'f-aaaaaa']) {
+      expect(store.getItem(project, id)).toMatchObject({ status: 'done', step: null, claimOwner: null, leaseExpiresAt: null });
+      const row = intakeStore.getIntake(project, id);
+      expect(row?.resolutionNote).toBe('fixed in 61d487e');
+      expect(row?.resolvedAt).toBeTruthy();
+      expect(row?.status).toBeNull();
+    }
+  });
+
+  it('closes an item whose line is gone, and keeps an existing intake row', async () => {
+    triage('f-gone11');
+    intakeStore.insertIntake({ projectCwd: project, featureId: 'f-gone11', source: 'review', detail: 'seen in a.ts' });
+    const before = plan();
+    const res = await resolve('f-gone11', { note: 'already fixed by f-lcysg1' });
+    expect(res.statusCode).toBe(200);
+    expect(plan()).toBe(before);
+    expect(intakeStore.getIntake(project, 'f-gone11')).toMatchObject({ source: 'review', detail: 'seen in a.ts', resolutionNote: 'already fixed by f-lcysg1' });
+  });
+
+  it('refuses the whole call when one id is unknown (404) or not in triage (409), changing nothing', async () => {
+    triage('f-bbbbbb');
+    store.createItem({ projectCwd: project, featureId: 'f-cccccc', trackName: 'Alpha', workflow: 'item' });
+    const before = plan();
+    expect((await resolve('f-bbbbbb', { note: 'x', others: ['f-zzzzzz'] })).statusCode).toBe(404);
+    const busy = await resolve('f-bbbbbb', { note: 'x', others: ['f-cccccc'] });
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().error).toContain('f-cccccc');
+    expect((await resolve('f-zzzzzz', { note: 'x', others: ['f-bbbbbb'] })).statusCode).toBe(404);
+    expect((await resolve('f-bbbbbb', { note: 'x', others: ['not-an-id'] })).statusCode).toBe(400);
+    expect(plan()).toBe(before);
+    expect(store.getItem(project, 'f-bbbbbb')?.status).toBe('triage');
+    expect(intakeStore.getIntake(project, 'f-bbbbbb')).toBeNull();
+  });
+
+  it('requires a one-line note of at most 500 characters (400)', async () => {
+    triage('f-bbbbbb');
+    const before = plan();
+    for (const note of [undefined, '', '   ', 7, 'two\nlines', 'x'.repeat(501)]) {
+      expect((await resolve('f-bbbbbb', note === undefined ? {} : { note })).statusCode).toBe(400);
+    }
+    expect(plan()).toBe(before);
+    expect(store.getItem(project, 'f-bbbbbb')?.status).toBe('triage');
+  });
+
+  it('refuses a non-triage item (409)', async () => {
+    store.createItem({ projectCwd: project, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'item' });
+    expect((await resolve('f-bbbbbb', { note: 'fixed' })).statusCode).toBe(409);
+    store.updateItem(project, 'f-bbbbbb', { status: 'done' });
+    expect((await resolve('f-bbbbbb', { note: 'fixed' })).statusCode).toBe(409);
+  });
+
+  it('refuses a started session every triage action (403)', async () => {
+    triage('f-bbbbbb');
+    const before = plan();
+    for (const action of ['resolve', 'accept', 'backlog', 'dismiss', 'merge']) {
+      const res = await post('/api/agent/factory/triage/f-bbbbbb', { action, note: 'fixed', others: ['f-cccccc'] }, bearer('tok-kid'));
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toMatch(/started session/);
+    }
+    expect(plan()).toBe(before);
+    expect(store.getItem(project, 'f-bbbbbb')?.status).toBe('triage');
+  });
+
+  it('takes resolve on the board route too', async () => {
+    triage('f-cccccc');
+    expect((await post('/api/factory/triage/f-cccccc', { cwd: project, action: 'resolve' })).statusCode).toBe(400);
+    const res = await post('/api/factory/triage/f-cccccc', { cwd: project, action: 'resolve', note: 'fixed in abc1234' });
+    expect(res.statusCode).toBe(200);
+    expect(plan()).toContain('- [x] `f-cccccc` Test it');
+    expect(intakeStore.getIntake(project, 'f-cccccc')?.resolutionNote).toBe('fixed in abc1234');
+  });
+
+  it('takes a resolved item out of its duplicate group, ungrouping a group of one', async () => {
+    triage('f-bbbbbb', 'f-cccccc');
+    for (const id of ['f-bbbbbb', 'f-cccccc']) intakeStore.insertIntake({ projectCwd: project, featureId: id, source: 'discovered' });
+    intakeStore.setDupGroup(project, ['f-bbbbbb', 'f-cccccc'], 'f-bbbbbb');
+    expect((await resolve('f-bbbbbb', { note: 'fixed' })).statusCode).toBe(200);
+    expect(intakeStore.getIntake(project, 'f-bbbbbb')?.dupGroup).toBeNull();
+    expect(intakeStore.getIntake(project, 'f-cccccc')?.dupGroup).toBeNull();
+  });
+
+  it('lets the main session still dismiss and backlog through the agent route', async () => {
+    triage('f-bbbbbb', 'f-cccccc');
+    expect((await post('/api/agent/factory/triage/f-bbbbbb', { action: 'backlog' }, bearer('tok-main'))).statusCode).toBe(200);
+    expect(intakeStore.getIntake(project, 'f-bbbbbb')?.status).toBe('backlog');
+    expect((await post('/api/agent/factory/triage/f-cccccc', { action: 'dismiss' }, bearer('tok-main'))).statusCode).toBe(200);
+    expect(plan()).not.toContain('f-cccccc');
   });
 });

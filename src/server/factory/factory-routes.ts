@@ -359,7 +359,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others);
+      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {
@@ -467,7 +467,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action, body.others);
+      const caller = agentCaller(deps, request, body.cwd);
+      // Agents must not close another agent's work (as `factory cancel`).
+      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
+      const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {
