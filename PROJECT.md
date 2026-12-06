@@ -224,3 +224,6 @@ status: active
 ## Track: Factory board v2 follow-ups
 - [x] `f-4g7aor` Show build reports in the board v2 unit drawer with a blocking marker on cards
 - [x] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
+
+## Track: Triage from the CLI
+- [ ] P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
