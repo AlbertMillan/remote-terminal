@@ -173,6 +173,8 @@ status: active
 - [ ] `f-54trix` Allow cancelling a single feature of a laned track without cancelling its whole lane
 - [ ] `f-g8b3s3` Keep dependents blocked when their --after blocker is cancelled
 - [ ] `f-75ioti` Offer a way to resolve dependents stuck behind a cancelled blocker
+- [ ] `f-2p0xvt` Whole-lane cancel has no explicit entry point
+- [ ] `f-8ntxkf` Check Delete track and other `unitOf` callers against any new `unitOf` semantics
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
