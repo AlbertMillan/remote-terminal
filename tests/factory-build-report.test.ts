@@ -3,7 +3,10 @@ import {
   blockingLines,
   buildBrief,
   criteriaFor,
+  fixReportInstruction,
   parseReport,
+  reportMarker,
+  splitFeatureReports,
   REPORT_HEADINGS,
   reportInstruction,
   type Criterion,
@@ -171,6 +174,23 @@ describe('parseReport', () => {
     const parsed = parseReport('', criteria);
     expect(parsed.missingHeadings).toEqual([...REPORT_HEADINGS]);
     expect(parsed.blocking).toBe(true);
+  });
+
+  it('asks a fix for one report per blocking feature and splits the reply by marker (f-7q99xf)', () => {
+    const blocking = [
+      { featureId: 'f-aaaaaa', criteria: [{ id: 'C1', text: 'one', status: 'unanswered' as const }] },
+      { featureId: 'f-bbbbbb', criteria: [{ id: 'C1', text: 'uno', status: 'open-blocking' as const }] },
+    ];
+    const ask = fixReportInstruction(blocking);
+    expect(ask).toContain(`"${reportMarker('f-bbbbbb')}"`);
+    expect(fixReportInstruction(blocking.slice(0, 1))).not.toContain('Start this report');
+
+    const reply = `fixed\n${reportMarker('f-aaaaaa')}\nA\n${reportMarker('f-bbbbbb')}\nB`;
+    const chunks = splitFeatureReports(reply, ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc']);
+    expect(chunks.get('f-aaaaaa')).toBe('A\n');
+    expect(chunks.get('f-bbbbbb')).toBe('B\n');
+    expect(chunks.get('f-cccccc')).toBe('');
+    expect(splitFeatureReports('whole', ['f-aaaaaa']).get('f-aaaaaa')).toBe('whole');
   });
 
   it('passes the test helper fakes use', () => {

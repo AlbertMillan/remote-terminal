@@ -12,8 +12,10 @@ import {
   blockingLines,
   blockingReports,
   buildBrief,
+  fixReportInstruction,
   parseReport,
   readSpec,
+  splitFeatureReports,
   recordBuildReport,
   reportInstruction,
   REPORT_GATE_NOTE,
@@ -425,6 +427,11 @@ Read \`git diff ${base}...HEAD -- <file>\` for each file the findings name befor
 ${findings.join('\n\n')}
 
 Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
+  // A blocking build report stays the feature's newest until a later run reports on
+  // it: ask this run for one, so a fix that closes the criteria clears the gate.
+  const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;
+  const blocking = blockingReports(ctx.unit.projectCwd, ctx.unit.unitId, ctx.unit.featureIds, since);
+  const reportAsk = blocking.length > 0 ? `\n\n${fixReportInstruction(blocking)}` : '';
   const attempt = `${ctx.step.id}:${ctx.progress.fixRounds}`;
   const continuing = ctx.progress.notes[SESSION_FIX_NOTE] === attempt;
   if (!continuing) {
@@ -432,13 +439,24 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
     ctx.saveProgress();
     ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, HANDOFF_FILE, prompt);
   }
-  await ctx.agent({
-    prompt,
-    resumePrompt: `Carry on with the fix.\n\n${findings.join('\n\n')}\n\nFix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`,
+  const result = await ctx.agent({
+    prompt: prompt + reportAsk,
+    resumePrompt: `Carry on with the fix.\n\n${findings.join('\n\n')}\n\nFix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}${reportAsk}`,
     fresh: !continuing,
     work: true,
     access: 'write',
   });
+  if (blocking.length > 0) {
+    const chunks = splitFeatureReports(result.result, blocking.map((r) => r.featureId ?? ''));
+    for (const r of blocking) {
+      recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
+        step: ctx.step.id,
+        featureId: r.featureId,
+        sessionId: result.sessionId,
+        report: parseReport(chunks.get(r.featureId ?? '') ?? '', r.criteria.map((c) => ({ id: c.id, text: c.text }))),
+      }, ctx.deps.now());
+    }
+  }
   await ctx.commit(commitMessage);
 }
 

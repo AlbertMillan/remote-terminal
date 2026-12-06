@@ -251,6 +251,51 @@ export function parseReport(reply: string, criteria: Criterion[]): ParsedReport 
   return out;
 }
 
+/** The marker line a fix run's per-feature report starts with when several features are open. */
+export const reportMarker = (featureId: string) => `## Report for ${featureId}`;
+
+/**
+ * What a fix run is told to end with when earlier build reports block the merge: one
+ * report per blocking feature, against that feature's criteria (the stored report's),
+ * so a fix that closes them supersedes the blocking report (blockingReports() reads
+ * each feature's newest).
+ */
+export function fixReportInstruction(blocking: Pick<FactoryBuildReport, 'featureId' | 'criteria'>[]): string {
+  const single = blocking.length === 1;
+  const parts = blocking.map((r) => {
+    const criteria = r.criteria.map((c) => ({ id: c.id, text: c.text }));
+    const list = criteria.map((c) => `- ${c.id}: ${c.text}`).join('\n');
+    return `${single ? '' : `Start this report with the line "${reportMarker(r.featureId ?? '')}".\n`}Criteria of ${r.featureId}:\n${list}\n\n${reportInstruction(criteria)}`;
+  });
+  return `Earlier build reports left work open. Re-check every criterion against the code as it now stands and end with ${
+    single ? 'a report' : 'one report per feature'
+  }, so the merge gate can see what the fix closed.\n\n${parts.join('\n\n')}`;
+}
+
+/**
+ * A fix run's reply as one chunk per feature: split at each feature's marker line. With
+ * one feature the whole reply is its report. A feature with no marker gets an empty
+ * chunk (so its report is blocking: nothing answered).
+ */
+export function splitFeatureReports(reply: string, featureIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (featureIds.length === 1) {
+    out.set(featureIds[0], reply ?? '');
+    return out;
+  }
+  const lines = (reply ?? '').split(/\r?\n/);
+  let current: string | null = null;
+  for (const line of lines) {
+    const hit = featureIds.find((id) => line.trim().toLowerCase() === reportMarker(id).toLowerCase());
+    if (hit) {
+      current = hit;
+      out.set(hit, '');
+    } else if (current) out.set(current, `${out.get(current)}${line}\n`);
+  }
+  for (const id of featureIds) if (!out.has(id)) out.set(id, '');
+  return out;
+}
+
 /** Why a report blocks, one line each, for a park reason or a fix prompt. */
 export function blockingLines(r: Pick<FactoryBuildReport, 'openBlocking' | 'criteria' | 'missingHeadings'>): string[] {
   const lines = r.openBlocking.map((i) => `open: ${i.text}`);

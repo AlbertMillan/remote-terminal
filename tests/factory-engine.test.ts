@@ -268,6 +268,46 @@ describe('runner: one loose item', () => {
     expect(f.enqueued).toHaveLength(1);
   });
 
+  it('a fix run that closes a blocking build report clears the merge gate (f-7q99xf)', async () => {
+    loose('f-aaa111');
+    const closing = '\n## Summary\nFixed.\n## Closed\n- C1: done, tested\n## Open·blocking\nNone.\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.';
+    const f = fake({
+      verify: (n) => n > 1,
+      reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' ? `fixed${closing}` : undefined),
+    });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const fix = f.runs.find((r) => r.opts.tag?.stage === 'fix')!;
+    // The fix is asked to report against the blocking report's criteria.
+    expect(fix.prompt).toContain('must include this report');
+    expect(fix.prompt).toContain('Criteria of f-aaa111:\n- C1:');
+    const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
+    expect(stored.map((r) => [r.step, r.blocking])).toEqual([['implement', true], ['fix', false]]);
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toEqual([]);
+
+    // Nothing left to park on at merge once the review is released.
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+  });
+
+  it('a fix run whose report leaves a criterion open keeps the merge gate (f-7q99xf)', async () => {
+    loose('f-aaa111');
+    const f = fake({
+      verify: (n) => n > 1,
+      reply: (step) => (step === 'implement' || step === 'fix' ? 'no report' : undefined),
+    });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toHaveLength(1);
+  });
+
+  it('a fix run with no blocking report asks for none', async () => {
+    loose('f-aaa111');
+    const f = fake({ verify: (n) => n > 1 });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const fix = f.runs.find((r) => r.opts.tag?.stage === 'fix')!;
+    expect(fix.prompt).not.toContain('must include this report');
+    expect(buildReports.listBuildReports(ALPHA, 'f-aaa111').map((r) => r.step)).toEqual(['implement']);
+  });
+
   it('parks at merge, not handed off, when the sink refuses the entry', async () => {
     loose('f-aaa111');
     const f = fake();
