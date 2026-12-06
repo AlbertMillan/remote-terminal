@@ -226,4 +226,4 @@ status: active
 - [x] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
 
 ## Track: Triage from the CLI
-- [ ] P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+- [ ] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
