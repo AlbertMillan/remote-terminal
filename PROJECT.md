@@ -176,6 +176,9 @@ status: active
 - [ ] `f-2p0xvt` Whole-lane cancel has no explicit entry point
 - [ ] `f-8ntxkf` Check Delete track and other `unitOf` callers against any new `unitOf` semantics
 - [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
+- [ ] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
+- [ ] `f-2kme58` Let factory cancel cancel a single feature of a laned track
+- [ ] `f-p5ecoi` Keep dependents blocked when their --after blocker is cancelled
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
