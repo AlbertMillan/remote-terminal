@@ -309,6 +309,28 @@ describe('drawers', () => {
     }
   });
 
+  it('resolves a triage item with a note asked for inline, refusing an empty one', async () => {
+    await open('f-triage');
+    await click('[data-fb="view"][data-view="resolve"]', drawer());
+    const field = drawer().querySelector<HTMLInputElement>('input[data-draft="resolve:f-triage"]');
+    expect(field).not.toBeNull();
+    // Empty: refused here, nothing sent.
+    const posts = calls.filter((c) => c.method === 'POST').length;
+    await click('[data-fb="resolve"]', drawer());
+    expect(calls.filter((c) => c.method === 'POST').length).toBe(posts);
+    expect(drawer().querySelector('.fb-notice.error')!.textContent).toContain('Say how it was resolved');
+    drawer().querySelector<HTMLInputElement>('input[data-draft="resolve:f-triage"]')!.value = ' fixed in 61d487e ';
+    await click('[data-fb="resolve"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/triage/f-triage', method: 'POST', body: { cwd: CWD, action: 'resolve', note: 'fixed in 61d487e' } });
+  });
+
+  it('shows how a resolved item was closed, on its Done card and in its drawer', async () => {
+    responses['/api/factory/board'] = { ...BOARD, units: [...UNITS, unit('f-fixed', { column: 'done', status: 'done', resolution: 'fixed in 61d487e' })] };
+    await open('f-fixed');
+    expect(document.querySelector('[data-column="done"] [data-unit-key="f-fixed"]')!.textContent).toContain('Resolved: fixed in 61d487e');
+    expect(drawer().textContent).toContain('Resolved: fixed in 61d487e');
+  });
+
   it("shows a running track's features in order, the current one marked", async () => {
     await open('track:History search');
     const items = [...drawer().querySelectorAll('.fb-features li')].map((li) => [li.className, li.textContent!.replace(/\s+/g, ' ').trim()]);

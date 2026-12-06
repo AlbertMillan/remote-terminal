@@ -64,6 +64,7 @@
       "lane": null,
       "split": { "reason": "linked", "lanes": 0 },
       "filed": null,
+      "resolution": null,
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["features", "verify", "self-review", "fix", "summary", "review", "review-fix", "next-feature", "merge"],
@@ -110,6 +111,7 @@
         "dupGroup": "f-r3view",
         "duplicates": ["f-dup222"]
       },
+      "resolution": null,
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["shape", "mockup", "implement", "verify", "self-review", "fix", "summary", "review", "review-fix", "merge"],

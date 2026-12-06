@@ -258,3 +258,62 @@ describe('factory cancel', () => {
     }
   });
 });
+
+describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.md)', () => {
+  const url = (res: Awaited<ReturnType<typeof run>>) => res.fetchImpl.mock.calls[0][0];
+
+  it('resolves several ids in one call: the first in the path, the rest as others, with the note', async () => {
+    const res = await run(['factory', 'resolve', 'f-aaaaaa', 'f-bbbbbb,f-cccccc', '--note', 'fixed in 61d487e']);
+    expect(res.code).toBe(0);
+    expect(url(res)).toBe('http://127.0.0.1:4399/api/agent/factory/triage/f-aaaaaa');
+    expect(res.fetchImpl.mock.calls[0][1].method).toBe('POST');
+    expect(bodyOf(res.fetchImpl)).toEqual({ action: 'resolve', note: 'fixed in 61d487e', others: ['f-bbbbbb', 'f-cccccc'] });
+    const one = await run(['factory', 'resolve', 'f-aaaaaa', '--note=already fixed by f-lcysg1']);
+    expect(bodyOf(one.fetchImpl)).toEqual({ action: 'resolve', note: 'already fixed by f-lcysg1' });
+  });
+
+  it('accepts, backlogs and dismisses one id each', async () => {
+    for (const action of ['accept', 'backlog', 'dismiss']) {
+      const res = await run(['factory', action, 'f-aaaaaa']);
+      expect(res.code, action).toBe(0);
+      expect(url(res)).toBe('http://127.0.0.1:4399/api/agent/factory/triage/f-aaaaaa');
+      expect(bodyOf(res.fetchImpl)).toEqual({ action });
+    }
+  });
+
+  it('merges into a survivor, with --others or its whole group', async () => {
+    const res = await run(['factory', 'merge', 'f-aaaaaa', '--others', 'f-bbbbbb,f-cccccc']);
+    expect(url(res)).toBe('http://127.0.0.1:4399/api/agent/factory/triage/f-aaaaaa');
+    expect(bodyOf(res.fetchImpl)).toEqual({ action: 'merge', others: ['f-bbbbbb', 'f-cccccc'] });
+    const group = await run(['factory', 'merge', 'f-aaaaaa']);
+    expect(bodyOf(group.fetchImpl)).toEqual({ action: 'merge' });
+  });
+
+  it('refuses bad usage before any request', async () => {
+    for (const argv of [
+      ['factory', 'resolve', 'f-aaaaaa'],
+      ['factory', 'resolve', 'f-aaaaaa', '--note', '  '],
+      ['factory', 'resolve', '--note', 'fixed'],
+      ['factory', 'resolve', 'nope', '--note', 'fixed'],
+      ['factory', 'resolve', 'f-aaaaaa', '--note'],
+      ['factory', 'accept', 'f-aaaaaa', 'f-bbbbbb'],
+      ['factory', 'accept', 'f-aaaaaa', '--note', 'x'],
+      ['factory', 'dismiss'],
+      ['factory', 'backlog', 'f-aaaaaa', '--others', 'f-bbbbbb'],
+      ['factory', 'merge', 'f-aaaaaa', 'f-bbbbbb'],
+      ['factory', 'merge', 'f-aaaaaa', '--others', 'bad id'],
+      ['factory', 'merge', 'f-aaaaaa', '--track', 'X'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl, argv.join(' ')).not.toHaveBeenCalled();
+    }
+  });
+
+  it("prints the server's refusal and exits 1", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'f-bbbbbb is not waiting in triage (it is open)' }), { status: 409 }));
+    const res = await run(['factory', 'resolve', 'f-aaaaaa', 'f-bbbbbb', '--note', 'fixed'], { fetchImpl: fetchImpl as never });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('not waiting in triage');
+  });
+});

@@ -9,6 +9,7 @@ import { withProjectLock } from '../projects/project-lock.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
 import {
   addFeature,
+  findFeature,
   generateFeatureId,
   parseProjectDoc,
   removeFeature,
@@ -143,5 +144,47 @@ export function removePlanLine(project: RegistryProject, featureId: string, titl
     const write = () =>
       editPlanFile(target.project.cwd, docRel, `plan: dismiss "${title}"`, (doc) => removeFeature(doc, featureId));
     return target.copy ? withProjectLock(project.cwd, `dismissing ${featureId}`, write) : write();
+  });
+}
+
+/**
+ * Tick features' lines (`[x]`, resolved triage items) wherever the plan holds
+ * them, one commit per plan file. A line already ticked, or missing, is left
+ * as it is. Under the project lock when any is in a worktree's copy (try-only:
+ * a busy project throws ProjectBusyError, a 409, before anything is written).
+ * Returns the ids whose line it ticked.
+ */
+export function tickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<string[]> {
+  return serialized(project.cwd, async () => {
+    const plan = readProjectPlan(project);
+    const docRel = docRelOf(project);
+    const byFile = new Map<string, { cwd: string; ids: string[]; copy: boolean }>();
+    for (const id of featureIds) {
+      const target = planFileFor(project, plan, { featureId: id });
+      const key = pathKey(target.project.cwd);
+      const entry = byFile.get(key) ?? { cwd: target.project.cwd, ids: [], copy: target.copy !== null };
+      entry.ids.push(id);
+      byFile.set(key, entry);
+    }
+    const write = async (): Promise<string[]> => {
+      const ticked = new Set<string>();
+      for (const { cwd, ids } of byFile.values()) {
+        await editPlanFile(cwd, docRel, message, (doc) => {
+          let changed = false;
+          for (const id of ids) {
+            const found = findFeature(doc, id);
+            if (found && found.feature.status !== 'done') {
+              found.feature.status = 'done';
+              ticked.add(id);
+              changed = true;
+            }
+          }
+          return changed;
+        });
+      }
+      return featureIds.filter((id) => ticked.has(id));
+    };
+    const anyCopy = [...byFile.values()].some((f) => f.copy);
+    return anyCopy ? withProjectLock(project.cwd, `resolving ${featureIds.join(', ')}`, write) : write();
   });
 }

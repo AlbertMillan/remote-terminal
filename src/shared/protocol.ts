@@ -153,6 +153,8 @@ export interface FactoryUnitSummary {
   split: FactoryTrackSplit | null;
   /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
   filed: FactoryFiled | null;
+  /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
+  resolution: string | null;
 
   // --- Factory seats (project/factory-seats.md) ---------------------------------
   /** Where it is with its seat; null once done. See FactoryRunState. */

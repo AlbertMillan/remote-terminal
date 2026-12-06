@@ -98,6 +98,8 @@ data class FactoryUnitSummary(
     val runModel: String? = null,
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
+    /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
+    val resolution: String? = null,
 
     // --- Factory seats (project/factory-seats.md) ---
     /** working, queued, between or yourCall; null once done. */

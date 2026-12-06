@@ -426,7 +426,7 @@ node "$CLAUDE_REMOTE_CLI" factory status
 
 Prints the open items (step, what each waits for), parked units with their
 reason or shaping question, and pending merges. The user answers questions and
-settles triage on the board; don't answer a shaping question for them.
+settles triage on the board (or asks you to: see below); don't answer a shaping question for them.
 
 **Take factory work into a terminal**, only when the user asks:
 
@@ -455,6 +455,26 @@ It stops the unit's agent, closes its items (their PROJECT.md lines stay
 unticked) and removes a loose item's worktree and branch; a track keeps its
 worktree. Refused (409) while a terminal session holds the unit: `return` it
 first. Refused once its merge is running.
+
+**Settle triage**, only when the user asks:
+
+```bash
+node "$CLAUDE_REMOTE_CLI" factory resolve f-ab12cd f-cd34ef --note "fixed in 61d487e"
+node "$CLAUDE_REMOTE_CLI" factory accept f-ab12cd       # or backlog / dismiss
+node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
+```
+
+- `resolve` is for work **already fixed outside the factory** (your own
+  commit, earlier work): each item becomes done and its PROJECT.md line is kept
+  and ticked. `--note` is required (one line: the commit, or the feature that
+  fixed it). Several ids go in one call: one id that is not in triage refuses
+  the whole call, nothing changed.
+- `accept` sends it into the factory; `backlog` keeps it for later, its line
+  pending; `dismiss` **deletes** its PROJECT.md line (use `resolve` for done work,
+  or the tick is lost); `merge` keeps the survivor and dismisses its duplicates
+  (`--others` omitted: its whole duplicate group).
+- Refused (409) for an item not waiting in triage. Sessions you started are
+  refused all of these (403).
 
 ## Limits
 

@@ -24,7 +24,7 @@ status: active
 - [x] `f-k4w9zd` P2 Drop any file into a session — web drop/paste uploads any type (20 MB), keeps its name under <dataDir>/uploads, pastes every path → project/file-uploads.md
 - [x] `f-slr9eh` P2 Click a file path in the terminal to open it — server-checked links, served in place, the browser or device opens it → project/clickable-file-paths.md
 - [x] `f-2f96b5` P2 Pick or create a project folder in New Session — Tab-complete paths, search known projects, create folders anywhere under the user folder, `~/NodeProjects` default → project/new-session-folder-picker.md
-- [ ] P2 Revive running sessions after Build & restart — the old server records and parks them, the new one resumes them at boot → project/revive-after-build-restart.md
+- [ ] `f-ytt7yj` P2 Revive running sessions after Build & restart — the old server records and parks them, the new one resumes them at boot → project/revive-after-build-restart.md
 
 ## Track: Session history actions
 - [x] `f-vo32tl` Resume and Fork buttons on session-history entries
@@ -158,9 +158,9 @@ status: active
 - [x] `f-c0rdf6` Opening the board on a unit doesn't select that unit's stage
 - [x] `f-qvmbmh` Unreachable mockup-approve handler in MockupDrawer → project/mockup-approve-handler.md
 - [ ] `f-7zspo2` Fast test suite has load-sensitive failures
-- [x] Hold a factory merge while main has uncommitted edits to a planning file the branch also changes; park with git's own words when a merge fails
-- [x] Attach images to Add work: uploaded, recorded on each filed feature, listed in the shaped spec for every step → project/factory-add-attachments.md
-- [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
+- [x] `f-x5f0kg` Hold a factory merge while main has uncommitted edits to a planning file the branch also changes; park with git's own words when a merge fails
+- [x] `f-oetxoz` Attach images to Add work: uploaded, recorded on each filed feature, listed in the shaped spec for every step → project/factory-add-attachments.md
+- [ ] `f-f6211t` Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
 - [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
@@ -176,17 +176,17 @@ status: active
 - [x] `f-2plxcw` P3 Start now — `POST /api/factory/items/:id/start` claims a ready item for a free seat ahead of priority; button on Ready rows → project/factory-page-redesign.md
 
 ## Track: Factory board: back to columns
-- [x] P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
-- [x] P2 Phone button tuning — at ≤640px header and drawer buttons 36px tall, Refresh as an icon, status chips on their own line → project/factory-board-columns.md
+- [x] `f-v3k525` P1 Revert the redesign — `git revert -m 1 ce0eff0` and `033c1d5`; six columns and the overlay drawer return, Start now and Undo go; image attachments in Add work re-applied → project/factory-board-columns.md
+- [x] `f-nmrgw6` P2 Phone button tuning — at ≤640px header and drawer buttons 36px tall, Refresh as an icon, status chips on their own line → project/factory-board-columns.md
 
 ## Track: Factory track lanes
-- [x] P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
-- [x] P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
-- [x] P1 Lane worktrees and merges — each lane branches from the track branch and merges back through the queue; ticks at that merge; track worktree merge-only while lanes run → project/factory-track-lanes.md
-- [x] P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md
-- [x] P2 Track review after the last lane — combined diff reviewed under the review mode, then Land as usual → project/factory-track-lanes.md
-- [x] P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
-- [x] P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
+- [x] `f-jn8n26` P1 Limits in Settings — every `FactoryLimits` value a global setting (seats total and per project, pause when waiting, plan-usage caps, runaway guard), read on each dispatch pass → project/factory-track-lanes.md
+- [x] `f-x8lrbk` P1 Lanes in the store and dispatcher — `factory_items.lane`, `lane:<track>:<n>` units claimed by lane, Land/Update refuse while any lane runs → project/factory-track-lanes.md
+- [x] `f-f4ioxa` P1 Lane worktrees and merges — each lane branches from the track branch and merges back through the queue; ticks at that merge; track worktree merge-only while lanes run → project/factory-track-lanes.md
+- [x] `f-n7j489` P1 Split on send — unlinked feature groups become lanes with no approval step; Settings switch, `--lane`/`--after`/`--one-agent`, ▾ Send as one agent → project/factory-track-lanes.md
+- [x] `f-64wcs4` P2 Track review after the last lane — combined diff reviewed under the review mode, then Land as usual → project/factory-track-lanes.md
+- [x] `f-5cw175` P2 Lanes on the board — lane cards, why a track split or stayed whole, split by hand while in Ready with warnings → project/factory-track-lanes.md
+- [x] `f-nzhlwa` P2 Protocol — lane fields in `shared/protocol.ts`, the fixture and `Protocol.kt` → project/factory-track-lanes.md
 
 ## Track: Factory run telemetry
 - [x] `f-rkzy95` P1 Haiku price and feature id per run — `claude-haiku-5-5` in `prices.ts`; every features run records the feature id it works on → project/factory-run-telemetry.md
@@ -226,4 +226,4 @@ status: active
 - [x] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
 
 ## Track: Triage from the CLI
-- [ ] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+- [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md

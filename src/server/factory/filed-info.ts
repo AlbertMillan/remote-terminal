@@ -63,6 +63,13 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
   return out;
 }
 
+/** The resolve notes of those of `featureIds` resolved from triage (triage.ts), by feature id. */
+export function resolutionNotes(projectCwd: string, featureIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, row] of listIntake(projectCwd, featureIds)) if (row.resolutionNote) out.set(id, row.resolutionNote);
+  return out;
+}
+
 /**
  * The backlog the board lists (FactorySummary.backlog): backlogged items whose
  * line is still in the plan, oldest first. `titlesOf` is the board's title

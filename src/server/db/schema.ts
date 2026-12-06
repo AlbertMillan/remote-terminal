@@ -726,6 +726,18 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory context controls ------------------------------------------
 
+  // --- Triage resolve (project/triage-resolve.md) ----------------------------
+  migrations.push({
+    // A triage item resolved as already done outside the factory (triage.ts):
+    // the required note saying how ("fixed in 61d487e") and when. NULL: not resolved.
+    name: '046_triage_resolve',
+    sql: `
+      ALTER TABLE factory_intake ADD COLUMN resolution_note TEXT;
+      ALTER TABLE factory_intake ADD COLUMN resolved_at TEXT;
+    `,
+  });
+  // --- end triage resolve ----------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

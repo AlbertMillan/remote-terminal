@@ -231,6 +231,20 @@ describe('board columns', () => {
     expect(b.counts.done).toBe(1);
   });
 
+  it('says how a resolved triage item was closed, and nothing for one the factory merged', async () => {
+    const intake = await import('../src/server/factory/intake-store.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    item('f-aaaaaa');
+    item('f-bbbbbb');
+    intake.insertIntake({ projectCwd: PROJECT, featureId: 'f-aaaaaa', source: 'discovered' }, T0);
+    intake.setResolution(PROJECT, 'f-aaaaaa', 'fixed in 61d487e', T0);
+    for (const id of ['f-aaaaaa', 'f-bbbbbb']) store.updateItem(PROJECT, id, { status: 'done' }, T0 - MIN);
+    const b = build();
+    expect(unitOf(b, 'f-aaaaaa')).toMatchObject({ column: 'done', resolution: 'fixed in 61d487e' });
+    expect(unitOf(b, 'f-bbbbbb')).toMatchObject({ column: 'done', resolution: null });
+    getDatabase().exec('DELETE FROM factory_intake');
+  });
+
   it('shows a track as one unit with per-feature progress', () => {
     item('f-h1aaaa', { workflow: 'track', trackName: 'History search' });
     item('f-h2bbbb', { workflow: 'track', trackName: 'History search' });
