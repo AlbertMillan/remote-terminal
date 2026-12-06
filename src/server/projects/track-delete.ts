@@ -22,6 +22,7 @@ import {
 import { deleteTrackBranchRows, listTrackBranches, type TrackBranch } from './track-store.js';
 import { readProjectPlan } from './project-plan.js';
 import { isInstalling } from './project-deps.js';
+import { mergeInProgress, mergeInProgressMessage } from './track-plan.js';
 import { guessTrackWork, type GuessedCommit, type GuessedFile, type RecordedClaim } from './track-attribution.js';
 import { deletePeerNotes } from '../sessions/prompt-file.js';
 import { listItems } from '../factory/store.js';
@@ -579,6 +580,10 @@ export async function executeTrackDelete(
       'Dependencies are still installing in this track’s worktree — delete it once that has finished',
       409
     );
+  }
+  // A session resolving an Update from main's conflicts is working there.
+  if (plan.branch && existsSync(plan.branch.worktreePath) && (await mergeInProgress(plan.branch.worktreePath))) {
+    throw new TrackDeleteError(mergeInProgressMessage(plan.branch.worktreePath, 'be deleted'), 409);
   }
   const chosen = await choose(project.cwd, plan, choices);
   const pre = await preflight(project.cwd, plan, chosen); // 2.

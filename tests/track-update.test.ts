@@ -369,6 +369,148 @@ describe('updateTrackFromMain', () => {
   });
 });
 
+/**
+ * A session updating its own track (keepConflict): a conflict is left in
+ * progress for it, plan already back, and continueTrackUpdate commits it.
+ */
+describe('a conflict kept for the track’s session', () => {
+  /** Both sides edit shared.ts; the branch also revises one spec and never touches the other (the trap). */
+  async function conflicted() {
+    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    commitFile(t.worktreePath, 'project/alpha.md', '# Alpha\n\nRevised in the track.\n', 'revise spec');
+    const ticked = read(t.worktreePath, 'PROJECT.md').replace('- [ ] `f-aaaaaa`', '- [x] `f-aaaaaa`');
+    commitFile(t.worktreePath, 'PROJECT.md', ticked, 'tick');
+    commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
+    commitFile(repo, 'shared.ts', 'main side\n', 'main edit');
+    commitFile(repo, 'src/main.ts', 'export const m = 1;\n', 'code on main');
+    const head = git(t.worktreePath, 'rev-parse', 'HEAD');
+    const section = alphaSection(t.worktreePath);
+    const result = await tracks.updateTrackFromMain(project(), 'Alpha', { keepConflict: true });
+    return { t, head, section, result };
+  }
+
+  it('leaves the merge in progress, naming the unmerged paths and both sides', async () => {
+    const { t, head, result } = await conflicted();
+
+    expect(result.mergeSha).toBeNull();
+    expect(result.conflict).toEqual({
+      paths: ['shared.ts'],
+      ours: { branch: t.branch, sha: head },
+      theirs: { branch: 'main', sha: git(repo, 'rev-parse', 'main') },
+    });
+    expect(result.detail).toMatch(/conflicts in shared\.ts\. The merge is left in progress/);
+    expect(result.detail).toContain('update --continue');
+    expect(git(t.worktreePath, 'rev-parse', 'MERGE_HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+    expect(read(t.worktreePath, 'shared.ts')).toContain('<<<<<<<');
+  });
+
+  it('puts the plan back before reporting: the section, the revised spec and the untouched one', async () => {
+    const { t, section } = await conflicted();
+
+    expect(alphaSection(t.worktreePath)).toBe(section);
+    expect(read(t.worktreePath, 'PROJECT.md')).toContain('## Track: Beta');
+    expect(read(t.worktreePath, 'project/alpha.md')).toBe('# Alpha\n\nRevised in the track.\n');
+    expect(read(t.worktreePath, 'project/alpha-notes.md')).toBe('# Alpha notes\n\nNever touched.\n');
+    // Only the real conflict is unmerged; the plan files are staged as restored.
+    expect(git(t.worktreePath, 'diff', '--name-only', '--diff-filter=U')).toBe('shared.ts');
+    const status = git(t.worktreePath, 'status', '--porcelain');
+    expect(status).not.toMatch(/^D. project\//m);
+  });
+
+  it('refuses a second update while the merge is in progress, and Land too, saying merge in progress', async () => {
+    const { t } = await conflicted();
+
+    await expect(tracks.updateTrackFromMain(project(), 'Alpha')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/merge is already in progress.*update --continue.*git merge --abort/s),
+    });
+    const landError = await tracks.landTrack(project(), 'Alpha', NO_SESSIONS).then(
+      () => null,
+      (e: { status: number; message: string }) => e
+    );
+    expect(landError).toMatchObject({ status: 409, message: expect.stringContaining('merge in progress') });
+    expect(landError?.message).not.toContain('uncommitted changes');
+    expect(git(t.worktreePath, 'rev-parse', 'MERGE_HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+  });
+
+  it('--continue refuses while a path is unmerged, and leaves the merge in progress', async () => {
+    const { t } = await conflicted();
+
+    await expect(tracks.continueTrackUpdate(project(), 'Alpha')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('still unmerged: shared.ts'),
+    });
+    expect(git(t.worktreePath, 'rev-parse', 'MERGE_HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+  });
+
+  it('--continue refuses a conflict marker left in a staged file', async () => {
+    const { t, head } = await conflicted();
+    git(t.worktreePath, 'add', '--', 'shared.ts'); // markers and all
+
+    await expect(tracks.continueTrackUpdate(project(), 'Alpha')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('still hold conflict markers: shared.ts'),
+    });
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(t.worktreePath, 'rev-parse', 'MERGE_HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+  });
+
+  it('--continue refuses a resolution that is not staged', async () => {
+    const { t } = await conflicted();
+    git(t.worktreePath, 'add', '--', 'shared.ts');
+    writeFileSync(join(t.worktreePath, 'shared.ts'), 'both sides\n'); // fixed, but not added again
+
+    await expect(tracks.continueTrackUpdate(project(), 'Alpha')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('not staged'),
+    });
+  });
+
+  it('--continue commits the resolved merge with the track’s section and specs intact', async () => {
+    const { t, head, section } = await conflicted();
+    writeFileSync(join(t.worktreePath, 'shared.ts'), 'both sides\n');
+    git(t.worktreePath, 'add', '--', 'shared.ts');
+    // Whatever the session did to the plan while resolving, the restore holds.
+    git(t.worktreePath, 'rm', '-q', '--', 'project/alpha-notes.md');
+
+    const result = await tracks.continueTrackUpdate(project(), 'Alpha');
+
+    expect(result.conflict).toBeUndefined();
+    expect(result.mergeSha).toBe(git(t.worktreePath, 'rev-parse', 'HEAD'));
+    expect(result.lockfileChanged).toBe(false);
+    expect(result.detail).toContain('from main into the track');
+    expect(git(t.worktreePath, 'log', '-1', '--format=%s')).toBe('Merge main into track: Alpha');
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD^1')).toBe(head);
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD^2')).toBe(git(repo, 'rev-parse', 'main'));
+    expect(read(t.worktreePath, 'shared.ts')).toBe('both sides\n');
+    expect(read(t.worktreePath, 'src/main.ts')).toBe('export const m = 1;\n');
+    expect(alphaSection(t.worktreePath)).toBe(section);
+    expect(read(t.worktreePath, 'project/alpha.md')).toBe('# Alpha\n\nRevised in the track.\n');
+    expect(read(t.worktreePath, 'project/alpha-notes.md')).toBe('# Alpha notes\n\nNever touched.\n');
+    expect(git(t.worktreePath, 'status', '--porcelain')).toBe('');
+    expect(await tracks.behindMain(project(), t)).toEqual({ behind: 0, wouldConflict: [] });
+  });
+
+  it('--continue with no merge in progress refuses (409) and changes nothing', async () => {
+    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const head = git(t.worktreePath, 'rev-parse', 'HEAD');
+    await expect(tracks.continueTrackUpdate(project(), 'Alpha')).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('no merge in progress'),
+    });
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('keeps today’s abort-and-refuse without keepConflict (the board’s button)', async () => {
+    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
+    commitFile(repo, 'shared.ts', 'main side\n', 'main edit');
+    await expect(updateAndInstall(project(), 'Alpha')).rejects.toMatchObject({ status: 409 });
+    expect(() => git(t.worktreePath, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).toThrow();
+  });
+});
+
 describe('updateAndInstall', () => {
   /** The fakes: what was installed where, and which projects were announced. */
   function fakes(

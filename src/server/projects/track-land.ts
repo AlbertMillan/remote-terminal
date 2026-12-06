@@ -3,7 +3,7 @@ import { withProjectLock } from './project-lock.js';
 import { buildProject, type BuildResult } from './project-build.js';
 import { isServerRoot, recheckBuildState, restartHint } from '../server-restart.js';
 import { TrackBranchError, getActiveTrackBranch } from './track-branches.js';
-import { behindMain, updateTrackFromMain, type UpdateResult } from './track-update.js';
+import { behindMain, continueTrackUpdate, updateTrackFromMain, type UpdateResult } from './track-update.js';
 import { landPreflight, landTrack, type LandDeps, type LandResult } from './track-land-core.js';
 import { installDependencies, needsInstall, type InstallResult } from './project-deps.js';
 import { broadcastProjectsChanged } from '../websocket/connections.js';
@@ -74,6 +74,14 @@ export interface UpdateAndInstallDeps {
   announce(projectCwd: string): void;
 }
 
+/** How a session's Update runs (updateAndInstall); the board's button passes neither. */
+export interface UpdateMode {
+  /** Leave a conflict in progress in the worktree for the session, instead of refusing. */
+  keepConflict?: boolean;
+  /** Finish a merge left that way: `update --continue`. */
+  continueMerge?: boolean;
+}
+
 const defaultUpdateDeps: UpdateAndInstallDeps = {
   install: (worktreePath) => installDependencies(worktreePath, undefined, { refresh: true }),
   announce: broadcastProjectsChanged,
@@ -94,14 +102,25 @@ const defaultUpdateDeps: UpdateAndInstallDeps = {
  *
  * Boards hear of a merge as soon as it is committed, not after the install.
  * A failed install keeps the merge and says what to do in `detail`.
+ *
+ * `mode.keepConflict` (a session updating its own track) leaves a conflict in
+ * progress and returns it, with no install and no announcement;
+ * `mode.continueMerge` finishes such a merge (continueTrackUpdate) and then
+ * goes on as a normal Update. The lock is held only for each call, never
+ * while the session resolves.
  */
 export async function updateAndInstall(
   project: RegistryProject,
   track: string,
-  deps: UpdateAndInstallDeps = defaultUpdateDeps
+  deps: UpdateAndInstallDeps = defaultUpdateDeps,
+  mode: UpdateMode = {}
 ): Promise<UpdateResult & { install: InstallResult | null }> {
-  const { updated, why, pending } = await withProjectLock(project.cwd, `updating "${track}" from main`, async () => {
-    const updated = await updateTrackFromMain(project, track);
+  const what = mode.continueMerge ? `finishing "${track}"’s update from main` : `updating "${track}" from main`;
+  const { updated, why, pending } = await withProjectLock(project.cwd, what, async () => {
+    const updated = mode.continueMerge
+      ? await continueTrackUpdate(project, track)
+      : await updateTrackFromMain(project, track, { keepConflict: mode.keepConflict });
+    if (updated.conflict) return { updated, why: null, pending: null };
     const worktree = getActiveTrackBranch(project.cwd, track)?.worktreePath;
     const why: 'lockfile' | 'incomplete' | null = !worktree
       ? null
@@ -113,6 +132,7 @@ export async function updateAndInstall(
     const pending = worktree && why ? installSafely(deps, worktree) : null;
     return { updated, why, pending };
   });
+  if (updated.conflict) return { ...updated, install: null };
   if (updated.mergeSha) deps.announce(project.cwd);
 
   const install = pending ? await pending : null;

@@ -259,8 +259,14 @@ runs a plain `git merge main`, which deletes the track's plan.
   own track with no body, or with `{ track }` its own or one a session it started works in;
   anything else is 400 or 403.
 - **One phase.** Nothing closes, so there is no `202`: the reply is `200 { track,
-  mergeSha, install, detail }`, or the refusal (install, uncommitted code,
-  conflict, a busy project lock) as the CLI's error. The CLI prints `detail`.
+  conflicted: false, mergeSha, install, detail }`, or the refusal (install, uncommitted
+  code, a busy project lock) as the CLI's error. The CLI prints `detail`.
+- **A conflict on the caller's own track** is left in progress for it (`keepConflict`,
+  `docs/track-branches.md`): `200 { conflicted: true, paths, ours, theirs, detail }`, the
+  plan already put back. The CLI prints the paths and sides and exits 1. The session
+  resolves with git, then `update --continue` (`{ continue: true }`) commits it. A parent
+  naming a child's track still gets the 409 and an aborted merge: the conflict would sit
+  under a session that did not ask for it.
 - **Dependencies.** When the merge changed a lockfile, or the worktree's install is
   missing or incomplete, the reply waits for a reinstall, so neither the agent nor the user
   has to notice. The skill tells the agent to pass a 10-minute Bash timeout. The install

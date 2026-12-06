@@ -302,9 +302,25 @@ node "$CLAUDE_REMOTE_CLI" update
   it refuses with "still installing" (wait a minute and retry); once it has
   finished it reports, and retries an install that failed.
 - Then run the tests: the track now has main's code too.
-- A conflict refusal names the files and changes nothing. Make those files
-  agree on the track branch (commit the fix here) and update again, or tell
-  the user. Never resolve it by merging main by hand.
+- **On a conflict** it exits 1 and leaves the merge in progress in this
+  worktree, printing the conflicted files and both sides (the track's commit
+  and main's). The track's plan is already put back. Resolve each file with
+  normal git: edit it so no `<<<<<<<`/`=======`/`>>>>>>>` line is left, then
+  `git add` it (or `git rm` it). Then run:
+
+  ```bash
+  node "$CLAUDE_REMOTE_CLI" update --continue
+  ```
+
+  It refuses, leaving the merge as it is, while a file is unmerged, still
+  holds a marker, or a change is unstaged; fix what it names and run it again.
+  It commits the merge and reports like `update` (reinstall included: keep the
+  10-minute timeout). **Never** `git commit`, `git merge --continue` or reset
+  the merge yourself: those skip putting the plan back. To give up, run
+  `git merge --abort` and tell the user. Land, Delete and factory merges into
+  the track wait or refuse until it is finished.
+- Updating a track a session you started works in (`--track`) refuses on a
+  conflict instead, naming the files and changing nothing.
 - `update --track "<name>"` updates a track a session you started works in.
   Do it only when the user asks, as for `land --track`: it changes files under
   that session while it may be working.

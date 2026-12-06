@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
@@ -13,6 +13,8 @@ import { LOCKFILES, isInstalling } from './project-deps.js';
 import {
   commitWorktreePlanning,
   docRelOf,
+  hasConflictMarkers,
+  mergeInProgress,
   mergeTrapAdvice,
   nameFiles,
   specFolderOf,
@@ -206,8 +208,11 @@ export interface UpdateOptions {
   resolve?: (conflict: MergeConflict) => Promise<void>;
 }
 
+/** A conflict left in progress in the track's worktree for its session (UpdateResult.conflict). */
+export type KeptConflict = Omit<MergeConflict, 'cwd'>;
+
 export interface UpdateResult {
-  /** The merge commit on the track branch, or null when it was already up to date. */
+  /** The merge commit on the track branch, or null when it was already up to date or conflicted. */
   mergeSha: string | null;
   /**
    * The merge brought in a different lockfile, so the worktree's
@@ -215,6 +220,12 @@ export interface UpdateResult {
    */
   lockfileChanged: boolean | null;
   detail: string;
+  /**
+   * Set only with `keepConflict`: the merge stopped on conflicts and is still
+   * in progress in the worktree, the plan already put back. `detail` says how
+   * to finish it (continueTrackUpdate).
+   */
+  conflict?: KeptConflict;
 }
 
 /**
@@ -237,16 +248,25 @@ export interface UpdateResult {
  *    lands.
  * Any other conflict aborts the merge, leaving the worktree as it was, and
  * refuses naming the paths. The fix goes on either side, then Update again;
- * a plain `git merge` in a session would walk into the trap above.
+ * a plain `git merge` in a session would walk into the trap above. With
+ * `keepConflict` (a session updating its own track) the merge is left in
+ * progress instead, plan already back, and the result's `conflict` names
+ * the paths and both sides: the session resolves them with git, then
+ * continueTrackUpdate commits.
  *
- * Refuses, like Land, on factory work running on the track, a running install
- * and uncommitted code in the worktree (uncommitted planning is committed
- * first). The caller holds the project lock. Never pushes, never runs tests.
+ * Refuses, like Land, on factory work running on the track, a running install,
+ * a merge already in progress and uncommitted code in the worktree
+ * (uncommitted planning is committed first). The caller holds the project
+ * lock. Never pushes, never runs tests.
  *
  * Says whether the merge changed a lockfile (`lockfileChanged`), and leaves
  * the reinstall to its caller (updateAndInstall), outside the lock.
  */
-export async function updateTrackFromMain(project: RegistryProject, trackName: string): Promise<UpdateResult> {
+export async function updateTrackFromMain(
+  project: RegistryProject,
+  trackName: string,
+  opts: { keepConflict?: boolean } = {}
+): Promise<UpdateResult> {
   const { track, docRel } = await updatePreflight(project, trackName);
   const base = track.baseBranch;
   const wt = track.worktreePath;
@@ -262,8 +282,147 @@ export async function updateTrackFromMain(project: RegistryProject, trackName: s
   const preMerge = (await git(wt, ['rev-parse', 'HEAD']))?.trim();
   if (!preMerge) throw new TrackBranchError(`Could not read the track branch's HEAD in ${wt}`, 500);
 
-  await mergeBaseIntoCheckout(wt, { trackName, branch: track.branch, docRel, base, baseSha, preMerge });
+  const kept = await mergeBaseIntoCheckout(wt, {
+    trackName,
+    branch: track.branch,
+    docRel,
+    base,
+    baseSha,
+    preMerge,
+    keepConflict: opts.keepConflict,
+  });
+  if (kept) {
+    const conflict: KeptConflict = { paths: kept.paths, ours: kept.ours, theirs: kept.theirs };
+    logger.info({ cwd: project.cwd, track: trackName, base, paths: conflict.paths }, 'track update left mid-merge for its session');
+    return { mergeSha: null, lockfileChanged: null, detail: keptConflictDetail(kept), conflict };
+  }
   return updateResult(project, wt, { trackName, base, baseSha, behind, preMerge, docRel });
+}
+
+/** What a session is told when its Update stopped on conflicts left in progress. */
+function keptConflictDetail(c: MergeConflict): string {
+  return (
+    `Merging ${c.theirs.branch} (${c.theirs.sha.slice(0, 7)}) into ${c.ours.branch} (${c.ours.sha.slice(0, 7)}) ` +
+    `conflicts in ${nameFiles(c.paths, 50)}. The merge is left in progress in ${c.cwd}, with the track's plan ` +
+    'already put back. Resolve each file (remove every conflict marker), `git add` it (or `git rm` it), then run ' +
+    '`update --continue`, which commits the merge. Do not run `git commit` or `git merge --continue` yourself; ' +
+    'to give up, run `git merge --abort`.'
+  );
+}
+
+/**
+ * Finish an Update from main that stopped on conflicts and was left in
+ * progress for the track's session (`keepConflict`). Refuses, leaving the
+ * merge as it is, while a path is unmerged, a file the merge conflicted on
+ * still holds a conflict marker, or a resolution is not staged. Then puts the
+ * plan back again (idempotent, so it holds whatever the session did to the
+ * plan doc or specs), commits `Merge <base> into track: <name>` and reports as
+ * a normal Update. The caller holds the project lock, only for this call.
+ */
+export async function continueTrackUpdate(project: RegistryProject, trackName: string): Promise<UpdateResult> {
+  const track = getActiveTrackBranch(project.cwd, trackName);
+  if (!track) throw new TrackBranchError('This track has no branch to update', 404);
+  const docRel = docRelOf(project);
+  const base = track.baseBranch;
+  const working = trackFactoryWork(project.cwd, trackName);
+  if (working.length > 0) throw new TrackBranchError(trackFactoryWorkMessage('update', working), 409);
+  if (isInstalling(track.worktreePath)) {
+    throw new TrackBranchError('Dependencies are still installing in this track’s worktree — try again shortly', 409);
+  }
+  const wt = track.worktreePath;
+  const baseSha = (await git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']))?.trim();
+  if (!baseSha) {
+    throw new TrackBranchError(
+      `There is no merge in progress in the track worktree (${wt}) to continue. Run \`update\` to merge ${base} in.`,
+      409
+    );
+  }
+  // Only Update's own merge: anything else in progress was never planned for here.
+  if ((await git(wt, ['merge-base', '--is-ancestor', baseSha, `${base}^{commit}`])) === null) {
+    throw new TrackBranchError(
+      `The merge in progress in ${wt} is not of ${base} (MERGE_HEAD ${baseSha.slice(0, 7)}), so ` +
+        '`update --continue` cannot finish it. Finish or abort it with git.',
+      409
+    );
+  }
+  const preMerge = (await git(wt, ['rev-parse', 'HEAD']))?.trim();
+  if (!preMerge) throw new TrackBranchError(`Could not read the track branch's HEAD in ${wt}`, 500);
+
+  const unmerged = await unmergedPaths(wt);
+  if (unmerged.length > 0) {
+    throw new TrackBranchError(
+      `These files are still unmerged: ${nameFiles(unmerged, 50)}. Resolve each, \`git add\` it ` +
+        '(or `git rm` it), then run `update --continue` again. The merge is still in progress.',
+      409
+    );
+  }
+  const marked = await markersLeft(wt, preMerge, baseSha);
+  if (marked.length > 0) {
+    throw new TrackBranchError(
+      `These files still hold conflict markers: ${nameFiles(marked, 50)}. Resolve them, \`git add\` them, ` +
+        'then run `update --continue` again. The merge is still in progress.',
+      409
+    );
+  }
+
+  // The plan back, as at the merge: the session may have touched the doc or a spec.
+  const plan = await planToRestore(wt, docRel, trackName, baseSha);
+  try {
+    await restorePlan(wt, docRel, baseSha, plan);
+  } catch (error) {
+    throw new TrackBranchError(
+      `Could not put the track's plan back: ${(error as Error).message}. The merge is still in progress.`,
+      500
+    );
+  }
+  const unstaged = ((await git(wt, ['diff', '--name-only'])) ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (unstaged.length > 0) {
+    throw new TrackBranchError(
+      `These changes are not staged, so the merge would leave them out: ${nameFiles(unstaged, 50)}. ` +
+        '`git add` them (or discard them), then run `update --continue` again. The merge is still in progress.',
+      409
+    );
+  }
+
+  const behind = Number((await git(wt, ['rev-list', '--count', `${preMerge}..${baseSha}`]))?.trim()) || 0;
+  const committed = await git(wt, [
+    ...COMMIT_IDENTITY,
+    'commit',
+    '-q',
+    '--no-verify',
+    '-m',
+    `Merge ${base} into track: ${trackName}`,
+  ]);
+  if (committed === null) {
+    // Never abort here: that would throw away the session's resolution.
+    throw new TrackBranchError(`Could not commit the merge in ${wt}. The merge is still in progress.`, 500);
+  }
+  return updateResult(project, wt, { trackName, base, baseSha, behind, preMerge, docRel });
+}
+
+/**
+ * The files of the merge in progress that still hold a conflict marker: those
+ * changed on both sides since the merge-base (where git can have conflicted),
+ * whose working copy has a marker that neither side's copy has (so a file
+ * that legitimately holds marker-like lines is not refused).
+ */
+async function markersLeft(wt: string, ours: string, theirs: string): Promise<string[]> {
+  const mb = (await git(wt, ['merge-base', ours, theirs]))?.trim();
+  if (!mb) return [];
+  const changed = async (rev: string) =>
+    new Set(((await git(wt, ['diff', '--name-only', '-z', '--no-renames', mb, rev])) ?? '').split('\0').filter(Boolean));
+  const [mine, base] = [await changed(ours), await changed(theirs)];
+  const left: string[] = [];
+  for (const path of mine) {
+    if (!base.has(path)) continue;
+    const abs = resolveInWorktree(wt, path);
+    if (!abs || !existsSync(abs)) continue;
+    if (!hasConflictMarkers(readFileSync(abs, 'utf-8'))) continue;
+    const side = async (rev: string) => hasConflictMarkers((await git(wt, ['show', `${rev}:${path}`])) ?? '');
+    if ((await side(ours)) || (await side(theirs))) continue;
+    left.push(path);
+  }
+  return left;
 }
 
 /**
@@ -291,6 +450,14 @@ async function updatePreflight(
   }
   await reattachIfMissing(project, track);
   const wt = track.worktreePath;
+  // A conflict left for the session (keepConflict): never a second merge on top.
+  if (await mergeInProgress(wt)) {
+    throw new TrackBranchError(
+      `A merge is already in progress in the track worktree (${wt}). Resolve it, \`git add\` each file, ` +
+        'then run `update --continue` in the track’s session; or undo it with `git merge --abort` there.',
+      409
+    );
+  }
   const worktreeCode = await commitWorktreePlanning(
     wt,
     docRel,
@@ -316,24 +483,67 @@ interface CheckoutMerge {
   /** HEAD of the checkout before the merge. */
   preMerge: string;
   resolve?: (conflict: MergeConflict) => Promise<void>;
+  /**
+   * Leave a conflict the resolver (if any) did not settle in progress and
+   * return it, instead of aborting and refusing: a session updating its own
+   * track resolves it, then continueTrackUpdate commits.
+   */
+  keepConflict?: boolean;
 }
 
-/**
- * Steps 2–6 of Update from main in a checkout of the track branch (its
- * worktree, or the merge queue's scratch checkout): merge the base in, put
- * the plan back, hand conflicts to `resolve` when given, commit. Any failure
- * aborts the merge, leaving the checkout as it was, and throws.
- */
-async function mergeBaseIntoCheckout(wt: string, o: CheckoutMerge): Promise<void> {
-  const { trackName, docRel, base, baseSha, preMerge } = o;
-  // 2. The plan as the branch has it: its section, and the specs it links to
-  // that the base lacks (the ones the move took off main).
+/** Step 2: the plan as the branch's HEAD has it, to put back after a merge of `baseSha`. */
+interface PlanToRestore {
+  section: Track | undefined;
+  /** The section's specs the base lacks (the ones the move took off main), present at HEAD. */
+  specs: string[];
+}
+
+async function planToRestore(wt: string, docRel: string, trackName: string, baseSha: string): Promise<PlanToRestore> {
   const section = await sectionAt(wt, 'HEAD', docRel, trackName);
   const specs: string[] = [];
   for (const spec of await specsOffBase(wt, baseSha, specsOf(section))) {
     if (!resolveInWorktree(wt, spec)) continue;
     if ((await git(wt, ['cat-file', '-e', `HEAD:${spec}`])) !== null) specs.push(spec);
   }
+  return { section, specs };
+}
+
+/**
+ * Step 4, during a merge of `baseSha`: the plan doc becomes the base's with
+ * this track's section, and each spec is restored from HEAD, all staged.
+ * Idempotent, so `--continue` runs it again. Throws when a step fails.
+ */
+async function restorePlan(wt: string, docRel: string, baseSha: string, plan: PlanToRestore): Promise<void> {
+  const { section, specs } = plan;
+  const mainText = await git(wt, ['show', `${baseSha}:${docRel}`]);
+  if (section || mainText !== null) {
+    const doc = parseProjectDoc(mainText ?? '');
+    if (section) replaceTrack(doc, section);
+    const abs = join(wt, docRel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, renderProjectDoc(doc), 'utf-8');
+    if ((await git(wt, ['add', '--', docRel])) === null) throw new Error(`Could not stage ${docRel}`);
+  }
+  // The base lacks each of these, so git either deleted it (the branch left
+  // it alone) or conflicted on it (the branch revised it): the branch's
+  // copy is the only one there is.
+  for (const spec of specs) {
+    if ((await git(wt, ['checkout', 'HEAD', '--', spec])) === null) throw new Error(`Could not restore ${spec}`);
+  }
+}
+
+/**
+ * Steps 2–6 of Update from main in a checkout of the track branch (its
+ * worktree, or the merge queue's scratch checkout): merge the base in, put
+ * the plan back, hand conflicts to `resolve` when given, commit. Any failure
+ * aborts the merge, leaving the checkout as it was, and throws — except a
+ * conflict with `keepConflict`, which is left in progress and returned.
+ * Null once the merge is committed.
+ */
+async function mergeBaseIntoCheckout(wt: string, o: CheckoutMerge): Promise<MergeConflict | null> {
+  const { trackName, docRel, base, baseSha, preMerge } = o;
+  // 2. The plan as the branch has it.
+  const plan = await planToRestore(wt, docRel, trackName, baseSha);
 
   // 3. Merge, leaving the result uncommitted.
   await git(wt, [...COMMIT_IDENTITY, 'merge', '--no-ff', '--no-commit', baseSha]);
@@ -344,21 +554,7 @@ async function mergeBaseIntoCheckout(wt: string, o: CheckoutMerge): Promise<void
 
   try {
     // 4. The plan back.
-    const mainText = await git(wt, ['show', `${baseSha}:${docRel}`]);
-    if (section || mainText !== null) {
-      const doc = parseProjectDoc(mainText ?? '');
-      if (section) replaceTrack(doc, section);
-      const abs = join(wt, docRel);
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, renderProjectDoc(doc), 'utf-8');
-      if ((await git(wt, ['add', '--', docRel])) === null) throw new Error(`Could not stage ${docRel}`);
-    }
-    // The base lacks each of these, so git either deleted it (the branch left
-    // it alone) or conflicted on it (the branch revised it): the branch's
-    // copy is the only one there is.
-    for (const spec of specs) {
-      if ((await git(wt, ['checkout', 'HEAD', '--', spec])) === null) throw new Error(`Could not restore ${spec}`);
-    }
+    await restorePlan(wt, docRel, baseSha, plan);
 
     // 5. Anything still unmerged is a real conflict. The merge queue hands it
     // to its resolver first (while the merge is still in progress, after the
@@ -383,6 +579,10 @@ async function mergeBaseIntoCheckout(wt: string, o: CheckoutMerge): Promise<void
       }
       unmerged = await unmergedPaths(wt);
     }
+    // A session updating its own track resolves the rest itself, plan already back.
+    if (unmerged.length > 0 && o.keepConflict) {
+      return { cwd: wt, paths: unmerged, ours: { branch: o.branch, sha: preMerge }, theirs: { branch: base, sha: baseSha } };
+    }
     if (unmerged.length > 0) {
       await abortMerge(wt, base);
       throw new TrackBranchError(
@@ -403,6 +603,7 @@ async function mergeBaseIntoCheckout(wt: string, o: CheckoutMerge): Promise<void
       `Merge ${base} into track: ${trackName}`,
     ]);
     if (committed === null) throw new Error('Could not commit the merge');
+    return null;
   } catch (error) {
     if (error instanceof TrackBranchError) throw error;
     await abortMerge(wt, base);
