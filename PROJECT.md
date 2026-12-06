@@ -175,6 +175,7 @@ status: active
 - [ ] `f-75ioti` Offer a way to resolve dependents stuck behind a cancelled blocker
 - [ ] `f-2p0xvt` Whole-lane cancel has no explicit entry point
 - [ ] `f-8ntxkf` Check Delete track and other `unitOf` callers against any new `unitOf` semantics
+- [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
