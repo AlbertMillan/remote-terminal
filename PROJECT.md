@@ -175,7 +175,6 @@ status: active
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 - [ ] `f-2kme58` Let factory cancel cancel a single feature of a laned track
 - [ ] `f-p5ecoi` Keep dependents blocked when their --after blocker is cancelled
-- [ ] `f-1rbnoz` Dependents of a cancelled feature stay blocked
 - [ ] `f-s6zmje` Surface dependents stuck behind a cancelled blocker in the UI
 
 ## Track: Factory page redesign
