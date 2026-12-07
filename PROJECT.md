@@ -173,7 +173,7 @@ status: active
 - [ ] `f-2p0xvt` Whole-lane cancel has no explicit entry point
 - [ ] `f-8ntxkf` Check Delete track and other `unitOf` callers against any new `unitOf` semantics
 - [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
-- [ ] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
+- [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 - [ ] `f-2kme58` Let factory cancel cancel a single feature of a laned track
 - [ ] `f-p5ecoi` Keep dependents blocked when their --after blocker is cancelled
 - [ ] `f-1rbnoz` Dependents of a cancelled feature stay blocked

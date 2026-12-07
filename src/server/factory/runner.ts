@@ -184,7 +184,11 @@ export async function runUnit(
   let currentStep: string | null = null;
 
   try {
-    const features = deps.features(cwd, ref.featureIds);
+    // A lane is worked in its own order (its `blocks` edges, as the dispatcher claimed
+    // it), which may differ from the plan's; a whole track and an item in plan order.
+    const planned = deps.features(cwd, ref.featureIds);
+    const features =
+      ref.lane != null ? [...planned].sort((a, b) => ref.featureIds.indexOf(a.id) - ref.featureIds.indexOf(b.id)) : planned;
     const title = ref.isTrack ? ref.trackName : features[0]?.title ?? ref.unitId;
     const worktree: UnitWorktree = await deps.prepareWorktree(ref, title, ac.signal);
 

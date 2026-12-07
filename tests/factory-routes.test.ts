@@ -210,8 +210,12 @@ describe('/api/factory/send: lanes (project/factory-track-lanes.md)', () => {
     expect(plan.links).toEqual([{ kind: 'file', from: 'f-eeeeee', to: 'f-gggggg', detail: 'src/client/plan-usage-chip.ts' }]);
     const lanes = Object.fromEntries(store.listItems({ projectCwd: project }).map((i) => [i.featureId, i.lane]));
     expect(lanes).toEqual({ 'f-eeeeee': 1, 'f-ffffff': 2, 'f-gggggg': 1 });
-    // Every one is ready at once: Ready waits only for a seat.
-    expect(store.readyItems(project)).toHaveLength(3);
+    // Each lane's order is an edge (lanes.ts chainEdges): its first feature of each is
+    // ready at once, waiting only for a seat; the dispatcher claims a lane whole.
+    expect(store.listDependencies(project).map((d) => [d.fromFeature, d.toFeature, d.type, d.inferred])).toEqual([
+      ['f-gggggg', 'f-eeeeee', 'blocks', true],
+    ]);
+    expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-eeeeee', 'f-ffffff']);
   });
 
   it('keeps the track whole when sent as one agent', async () => {
@@ -229,8 +233,12 @@ describe('/api/factory/send: lanes (project/factory-track-lanes.md)', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().plan).toMatchObject({ split: 'declared', lanes: [{ lane: 1, featureIds: ['f-ffffff', 'f-eeeeee'] }, { lane: 2 }] });
-    expect(store.listDependencies(project).map((d) => [d.fromFeature, d.toFeature, d.type])).toEqual([['f-gggggg', 'f-eeeeee', 'blocks']]);
-    expect(store.readyItems(project).map((i) => i.featureId).sort()).toEqual(['f-eeeeee', 'f-ffffff']);
+    // The declared wait, then lane 1's order as declared (f-eeeeee after f-ffffff).
+    expect(store.listDependencies(project).map((d) => [d.fromFeature, d.toFeature, d.type, d.inferred])).toEqual([
+      ['f-gggggg', 'f-eeeeee', 'blocks', false],
+      ['f-eeeeee', 'f-ffffff', 'blocks', true],
+    ]);
+    expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-ffffff']);
   });
 
   it('splits by hand while in Ready: renumbers in plan order, holds, and drops in-lane edges', async () => {

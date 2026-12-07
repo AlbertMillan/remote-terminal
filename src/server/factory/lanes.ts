@@ -229,3 +229,78 @@ export function groupLanes(open: LaneFeature[]): LaneSplit {
   }
   return { groups: [...groups.values()], links };
 }
+
+/**
+ * A lane's order as `blocks` edges, `[waiting, waited-on]`: each feature waits on the
+ * one before it. Stored (send.ts, marked inferred so a split by hand can tell them
+ * from declared `--after` edges), so a blocked feature holds the rest of its lane with
+ * no special case, and the runner reads the order back (store.ts `orderByBlocks`).
+ */
+export function chainEdges(lanes: string[][]): [string, string][] {
+  return lanes.flatMap((lane) => lane.slice(1).map((id, i): [string, string] => [id, lane[i]]));
+}
+
+/**
+ * Cut each lane before every feature after its first that waits (`waits`, as
+ * `[waiting, waited-on]`) on a feature of another lane: a new lane starts there. A
+ * lane starts only once every feature in it may (dispatcher.ts), so a wait in its
+ * middle would hold the features before it too, and two lanes waiting on each other's
+ * middles would never start. The cut keeps the order: `chainEdges` of the lanes as
+ * given still runs from each new lane's first feature to the one before it.
+ */
+export function cutLanes(lanes: string[][], waits: [string, string][]): string[][] {
+  const laneOf = new Map<string, number>();
+  lanes.forEach((lane, n) => lane.forEach((id) => laneOf.set(id, n)));
+  const waitsAcross = new Set(waits.filter(([from, to]) => laneOf.get(from) !== laneOf.get(to)).map(([from]) => from));
+  const out: string[][] = [];
+  for (const lane of lanes) {
+    let piece: string[] = [];
+    for (const id of lane) {
+      if (piece.length > 0 && waitsAcross.has(id)) {
+        out.push(piece);
+        piece = [];
+      }
+      piece.push(id);
+    }
+    if (piece.length > 0) out.push(piece);
+  }
+  return out;
+}
+
+/**
+ * Lanes that wait on each other in a loop, by `edges` (`[waiting, waited-on]`) between
+ * their features: their 1-based numbers in the loop's order, the first repeated last;
+ * null when there is none. Such lanes would never start.
+ */
+export function laneLoop(lanes: string[][], edges: [string, string][]): number[] | null {
+  const laneOf = new Map<string, number>();
+  lanes.forEach((lane, n) => lane.forEach((id) => laneOf.set(id, n)));
+  const waitsOn = lanes.map(() => new Set<number>());
+  for (const [from, to] of edges) {
+    const a = laneOf.get(from);
+    const b = laneOf.get(to);
+    if (a !== undefined && b !== undefined && a !== b) waitsOn[a].add(b);
+  }
+  const state = lanes.map(() => 0); // 0 unseen, 1 on the path, 2 done
+  const path: number[] = [];
+  const visit = (n: number): number[] | null => {
+    state[n] = 1;
+    path.push(n);
+    for (const m of waitsOn[n]) {
+      if (state[m] === 1) return [...path.slice(path.indexOf(m)), m].map((x) => x + 1);
+      if (state[m] === 0) {
+        const found = visit(m);
+        if (found) return found;
+      }
+    }
+    path.pop();
+    state[n] = 2;
+    return null;
+  };
+  for (let n = 0; n < lanes.length; n++) {
+    if (state[n] !== 0) continue;
+    const found = visit(n);
+    if (found) return found;
+  }
+  return null;
+}

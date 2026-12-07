@@ -126,9 +126,19 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const CLOSED_SQL = CLOSED_STATUSES.map((s) => `'${s}'`).join(', ');
 
 /**
+ * A `blocks` edge's blocker `b` no longer holds its waiter `w`: closed, or merged into
+ * their track. A merged lane's items stay open (the track-review workflow, templates.ts)
+ * until the track lands, so an edge between two lanes would otherwise wait on its
+ * blocker until Land, which waits on the waiting lane: a deadlock. Only a waiter of the
+ * same track: the blocker's code is on that track's branch, not yet on main.
+ */
+const SATISFIED_SQL = `(b.status IN (${CLOSED_SQL}) OR (b.workflow = 'track-review' AND b.track_name = w.track_name))`;
+
+/**
  * Every item that has an open blocker, as (project_key, feature_id).
  *
- * Direct: a `blocks` edge to an item not yet closed. Inherited: a child of a
+ * Direct: a `blocks` edge to an item not yet closed or merged into the waiter's
+ * track (SATISFIED_SQL). Inherited: a child of a
  * blocked parent that is itself still open (`parent-child`, followed down any
  * depth); a done or cancelled parent passes nothing on, or its children would
  * wait on a blocker their closed parent no longer cares about. `UNION`, not
@@ -140,7 +150,8 @@ const BLOCKED_CTE = `
     SELECT d.project_key, d.from_feature
       FROM factory_deps d
       JOIN factory_items b ON b.project_key = d.project_key AND b.feature_id = d.to_feature
-     WHERE d.type = 'blocks' AND b.status NOT IN (${CLOSED_SQL})
+      JOIN factory_items w ON w.project_key = d.project_key AND w.feature_id = d.from_feature
+     WHERE d.type = 'blocks' AND NOT ${SATISFIED_SQL}
     UNION
     SELECT d.project_key, d.from_feature
       FROM factory_deps d
@@ -156,6 +167,59 @@ function isBlocked(projectKey: string, featureId: string): boolean {
        SELECT 1 FROM blocked WHERE project_key = ? AND feature_id = ? LIMIT 1`
     )
     .get(projectKey, featureId);
+}
+
+/** The items a `blocks` edge still holds this one on (BLOCKED_CTE's direct rule). */
+function openBlockers(projectKey: string, featureId: string): string[] {
+  const rows = getDatabase()
+    .prepare(
+      `SELECT d.to_feature AS id
+         FROM factory_deps d
+         JOIN factory_items b ON b.project_key = d.project_key AND b.feature_id = d.to_feature
+         JOIN factory_items w ON w.project_key = d.project_key AND w.feature_id = d.from_feature
+        WHERE d.project_key = ? AND d.from_feature = ? AND d.type = 'blocks' AND NOT ${SATISFIED_SQL}`
+    )
+    .all(projectKey, featureId) as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Blocked by something other than the items of `within`, which are claimed with it
+ * (a lane's own order edges). An item with no direct open blocker but blocked all
+ * the same inherits it from a parent (`parent-child`), which `within` never excuses.
+ */
+function isBlockedOutside(projectKey: string, featureId: string, within: readonly string[]): boolean {
+  const direct = openBlockers(projectKey, featureId);
+  if (direct.some((id) => !within.includes(id))) return true;
+  return direct.length === 0 && isBlocked(projectKey, featureId);
+}
+
+/** Those of `featureIds` blocked by an item outside them: a lane that cannot start yet. */
+export function blockedOutside(projectCwd: string, featureIds: readonly string[]): string[] {
+  const key = pathKey(projectCwd);
+  return featureIds.filter((id) => isBlockedOutside(key, id, featureIds));
+}
+
+/**
+ * `featureIds` in the order their `blocks` edges among themselves give (a lane's
+ * order, send.ts), a blocker before what waits on it; ties keep the given order.
+ */
+export function orderByBlocks(projectCwd: string, featureIds: readonly string[]): string[] {
+  const set = new Set(featureIds);
+  const waitsOn = new Map<string, string[]>(featureIds.map((id) => [id, []]));
+  for (const d of listDependencies(projectCwd)) {
+    if (d.type === 'blocks' && set.has(d.fromFeature) && set.has(d.toFeature)) waitsOn.get(d.fromFeature)?.push(d.toFeature);
+  }
+  const out: string[] = [];
+  const placed = new Set<string>();
+  while (out.length < featureIds.length) {
+    // A cycle can't be stored (addDependency refuses one); the fallback only ends the loop.
+    const next = featureIds.find((id) => !placed.has(id) && (waitsOn.get(id) ?? []).every((b) => placed.has(b)))
+      ?? featureIds.find((id) => !placed.has(id)) as string;
+    out.push(next);
+    placed.add(next);
+  }
+  return out;
 }
 
 function getRow(projectKey: string, featureId: string): ItemRow | undefined {
@@ -499,12 +563,16 @@ export function readyItems(projectCwd?: string): FactoryItem[] {
  * The check and the write share one IMMEDIATE transaction and the UPDATE
  * repeats the "unclaimed" condition, so two claimers can never both win,
  * even from two connections.
+ *
+ * `within`: the items claimed together with this one (a lane, dispatcher.ts). A
+ * `blocks` edge to one of them doesn't stop the claim: it is the lane's own order.
  */
 export function claimItem(
   projectCwd: string,
   featureId: string,
   claimant: Claimant,
-  now = Date.now()
+  now = Date.now(),
+  within: readonly string[] = []
 ): ClaimResult {
   const key = pathKey(projectCwd);
   const db = getDatabase();
@@ -530,7 +598,9 @@ export function claimItem(
         };
       }
       if (row.status !== 'open') return { ok: false, reason: 'not-open' };
-      if (isBlocked(key, featureId)) return { ok: false, reason: 'blocked' };
+      if (within.length > 0 ? isBlockedOutside(key, featureId, within) : isBlocked(key, featureId)) {
+        return { ok: false, reason: 'blocked' };
+      }
 
       const info = db
         .prepare(

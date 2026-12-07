@@ -46,6 +46,12 @@ blocker". Ways to keep a track whole: ▾ → *Send as one agent* for one send, 
 --after f-c=f-a` sets the lanes and cross-lane `blocks` edges, and the automatic split doesn't
 run. `--one-agent` keeps the track whole. Without either, the same automatic split as ▶ applies.
 
+**A lane works its features strictly in its order** (added for f-gxnpus, 2026-12-07). The order
+is stored as `blocks` edges, a lane is claimed whole or not at all, and send cuts a lane where a
+feature after its first waits on another lane, refusing lanes that wait on each other in a loop.
+An edge between lanes clears once its blocker has merged into the track. Details in
+`docs/code-factory.md`, "Track lanes".
+
 **Splitting by hand is optional and limited to Ready.** While none of a track's units has
 started, the drawer can move a feature between lanes or hold it out of the send. It warns when
 features that would run at the same time share a file (expect the resolver) or when one lane

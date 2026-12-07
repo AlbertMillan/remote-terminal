@@ -363,7 +363,11 @@ node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --one-agent
   with one `--lane <id>,<id>…` per lane (every open feature in exactly one; each
   lane works its features in that order) and `--after <waiting>=<waited-on>`
   for a lane that needs another's feature merged first; then nothing is split
-  automatically. `--one-agent` keeps the track whole. Features that share files
+  automatically. A lane starts only once none of its features waits on another
+  lane, so where a feature after a lane's first has an `--after`, the server cuts
+  the lane there into a new one (`plan.lanes` shows the lanes after the cut).
+  Lanes that wait on each other in a loop are refused (400, naming them): move a
+  feature or drop an `--after`. `--one-agent` keeps the track whole. Features that share files
   in different lanes still merge, through the resolver; split only work that is
   really independent. If you take over a lane, never tick its features in
   `PROJECT.md`: the merge into the track ticks them, and a lane's own edits to
