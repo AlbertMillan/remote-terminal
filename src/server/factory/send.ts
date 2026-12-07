@@ -236,6 +236,15 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   if (declared && declaredLanes) {
     const loop = laneLoop(declaredLanes, [...declared.after, ...chainEdges(declared.lanes)]);
     if (loop) throw new SendError(400, loopMessage(loop, declaredLanes));
+    // One lane is a whole track: one agent works it in PROJECT.md's order, with no order
+    // edges. Refused rather than reordered, so the plan keeps showing what runs first.
+    const planOrder = open.map((f) => f.id);
+    if (declaredLanes.length === 1 && declaredLanes[0].join() !== planOrder.join()) {
+      throw new SendError(
+        400,
+        `One lane runs in PROJECT.md's order (${planOrder.join(', ')}), not the order sent (${declaredLanes[0].join(', ')}): reorder the track's lines in PROJECT.md, or drop --lane`
+      );
+    }
   }
 
   // One unit per track at a time. Features sent beside a unit still in the

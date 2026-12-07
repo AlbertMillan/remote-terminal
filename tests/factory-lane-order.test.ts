@@ -204,6 +204,25 @@ describe('send: declared lanes', () => {
     await expect(loop).rejects.toThrow(/lane 1 \(f-aaa111, f-aaa222\) waits on lane 2 \(f-ccc111, f-ccc222\), which waits on lane 1/);
     expect(store.listItems({ projectCwd: project })).toEqual([]);
   });
+
+  it('refuses one lane out of the plan order, naming both orders, and writes nothing', async () => {
+    plan(['f-aaa111', 'f-bbb111']);
+    const out = send([['f-bbb111', 'f-aaa111']]);
+    await expect(out).rejects.toMatchObject({ status: 400 });
+    await expect(out).rejects.toThrow(/PROJECT\.md's order \(f-aaa111, f-bbb111\), not the order sent \(f-bbb111, f-aaa111\): reorder/);
+    expect(store.listItems({ projectCwd: project })).toEqual([]);
+  });
+
+  it('takes one lane in the plan order and runs it whole', async () => {
+    plan(['f-aaa111', 'f-bbb111']);
+    const { plan: sent } = await send([['f-aaa111', 'f-bbb111']]);
+    expect(sent).toMatchObject({ split: 'declared', lanes: [] });
+    expect(store.listItems({ projectCwd: project }).map((i) => [i.featureId, i.lane])).toEqual([
+      ['f-aaa111', null],
+      ['f-bbb111', null],
+    ]);
+    expect(store.listDependencies(project)).toEqual([]);
+  });
 });
 
 describe('dispatcher: a lane is claimed whole', () => {
