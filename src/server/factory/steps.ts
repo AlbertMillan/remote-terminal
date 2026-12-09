@@ -13,6 +13,7 @@ import {
   blockingReports,
   buildBrief,
   fixReportInstruction,
+  mergeFixReport,
   parseReport,
   readSpec,
   splitFeatureReports,
@@ -453,7 +454,7 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
         step: ctx.step.id,
         featureId: r.featureId,
         sessionId: result.sessionId,
-        report: parseReport(chunks.get(r.featureId ?? '') ?? '', r.criteria.map((c) => ({ id: c.id, text: c.text }))),
+        report: mergeFixReport(r, chunks.get(r.featureId ?? '') ?? ''),
       }, ctx.deps.now());
     }
   }

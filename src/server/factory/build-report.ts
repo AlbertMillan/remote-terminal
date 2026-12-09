@@ -254,22 +254,62 @@ export function parseReport(reply: string, criteria: Criterion[]): ParsedReport 
 /** The marker line a fix run's per-feature report starts with when several features are open. */
 export const reportMarker = (featureId: string) => `## Report for ${featureId}`;
 
+type BlockingInput = Pick<FactoryBuildReport, 'featureId' | 'criteria' | 'openBlocking' | 'missingHeadings'>;
+
+/** The criteria a blocking report left open, with their original ids (C3, C5…), not renumbered. */
+export function openCriteria(r: Pick<FactoryBuildReport, 'criteria'>): Criterion[] {
+  return r.criteria.filter((c) => c.status === 'unanswered' || c.status === 'open-blocking').map((c) => ({ id: c.id, text: c.text }));
+}
+
 /**
  * What a fix run is told to end with when earlier build reports block the merge: one
- * report per blocking feature, against that feature's criteria (the stored report's),
- * so a fix that closes them supersedes the blocking report (blockingReports() reads
- * each feature's newest).
+ * report per blocking feature, against only the items that report left open. The
+ * answers are merged into the stored report (mergeFixReport), so a fix that closes
+ * them supersedes it (blockingReports() reads each feature's newest).
  */
-export function fixReportInstruction(blocking: Pick<FactoryBuildReport, 'featureId' | 'criteria'>[]): string {
+export function fixReportInstruction(blocking: BlockingInput[]): string {
   const single = blocking.length === 1;
   const parts = blocking.map((r) => {
-    const criteria = r.criteria.map((c) => ({ id: c.id, text: c.text }));
-    const list = criteria.map((c) => `- ${c.id}: ${c.text}`).join('\n');
-    return `${single ? '' : `Start this report with the line "${reportMarker(r.featureId ?? '')}".\n`}Criteria of ${r.featureId}:\n${list}\n\n${reportInstruction(criteria)}`;
+    const open = openCriteria(r);
+    const notes: string[] = [];
+    if (r.missingHeadings.length) notes.push(`The earlier report was missing these headings: ${r.missingHeadings.join(', ')}.`);
+    const loose = r.openBlocking.filter((i) => !i.criterion);
+    if (loose.length) notes.push(`Also open: ${loose.map((i) => i.text).join('; ')}`);
+    const list = open.length ? `Open criteria of ${r.featureId}:\n${open.map((c) => `- ${c.id}: ${c.text}`).join('\n')}\n\n` : '';
+    const instruction = open.length
+      ? reportInstruction(open)
+      : 'Your final message must include a report with every heading present, in this order: Summary, Closed, Open·blocking, Unverified, Open·note, To review ("None." under one with nothing in it).';
+    return `${single ? '' : `Start this report with the line "${reportMarker(r.featureId ?? '')}".\n`}${list}${notes.length ? `${notes.join('\n')}\n\n` : ''}${instruction}`;
   });
-  return `Earlier build reports left work open. Re-check every criterion against the code as it now stands and end with ${
+  return `Earlier build reports left work open. Re-check only the open items below against the code as it now stands and end with ${
     single ? 'a report' : 'one report per feature'
   }, so the merge gate can see what the fix closed.\n\n${parts.join('\n\n')}`;
+}
+
+/**
+ * The stored blocking report with a fix run's answers merged in: the open criteria take
+ * the fix run's status, every other item keeps its stored one. The gate then judges the
+ * merged report like any other.
+ */
+export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: string): ParsedReport {
+  const open = openCriteria(stored);
+  const ids = new Set(open.map((c) => c.id));
+  const fresh = parseReport(reply, open);
+  const answered = new Map(fresh.criteria.map((c) => [c.id, c.status]));
+  const kept = (items: FactoryReportItem[]) => items.filter((i) => i.criterion !== null && !ids.has(i.criterion));
+  const out: ParsedReport = {
+    summary: fresh.summary || stored.summary,
+    closed: [...kept(stored.closed), ...fresh.closed],
+    openBlocking: [...kept(stored.openBlocking), ...fresh.openBlocking],
+    unverified: [...kept(stored.unverified), ...fresh.unverified],
+    openNote: [...kept(stored.openNote), ...fresh.openNote],
+    toReview: [...stored.toReview, ...fresh.toReview],
+    criteria: stored.criteria.map((c) => (ids.has(c.id) ? { ...c, status: answered.get(c.id) ?? c.status } : c)),
+    missingHeadings: fresh.missingHeadings,
+    blocking: false,
+  };
+  out.blocking = out.openBlocking.length > 0 || out.missingHeadings.length > 0 || out.criteria.some((c) => c.status === 'unanswered' || c.status === 'open-blocking');
+  return out;
 }
 
 /**

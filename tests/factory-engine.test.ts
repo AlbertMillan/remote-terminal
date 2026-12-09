@@ -279,7 +279,7 @@ describe('runner: one loose item', () => {
     const fix = f.runs.find((r) => r.opts.tag?.stage === 'fix')!;
     // The fix is asked to report against the blocking report's criteria.
     expect(fix.prompt).toContain('must include this report');
-    expect(fix.prompt).toContain('Criteria of f-aaa111:\n- C1:');
+    expect(fix.prompt).toContain('Open criteria of f-aaa111:\n- C1:');
     const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
     expect(stored.map((r) => [r.step, r.blocking])).toEqual([['implement', true], ['fix', false]]);
     expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toEqual([]);
@@ -293,10 +293,17 @@ describe('runner: one loose item', () => {
     loose('f-aaa111');
     const f = fake({
       verify: (n) => n > 1,
-      reply: (step) => (step === 'implement' || step === 'fix' ? 'no report' : undefined),
+      reply: (step) =>
+        step === 'implement'
+          ? 'no report'
+          : step === 'fix'
+            ? '## Summary\nTried.\n## Closed\nNone.\n## Open·blocking\n- C1: still failing\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.'
+            : undefined,
     });
     await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
-    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toHaveLength(1);
+    const newest = buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111']);
+    expect(newest).toHaveLength(1);
+    expect(newest[0].step).toBe('fix');
   });
 
   it('a fix run with no blocking report asks for none', async () => {
