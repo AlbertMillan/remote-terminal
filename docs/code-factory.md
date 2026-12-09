@@ -229,6 +229,18 @@ every criterion by id.
   (`report-gate` note = their ids), because the user has read them; a newer blocking
   report parks again. A lane is gated at its own merge; the track-review unit after it
   has no reports of its own.
+- **A fix run closes a blocking report.** When a feature's newest report is blocking,
+  `runFix()` (fix and review-fix) ends with a report scoped to the criteria that report
+  left open (`fixReportInstruction()`; one `## Report for <id>` block per feature on a
+  track). The answers are merged into the stored report (`mergeFixReport()`) and recorded
+  as the feature's newest, so a closed item stops parking the merge; a still-open one
+  parks it again with the new report id. Nothing is edited or deleted. A reply without an
+  Open·blocking heading leaves the stored open-blocking items as they were, and a report
+  that can't be assigned to a feature (marker missing or garbled) leaves it blocking.
+- **Fallback.** A fix reply with no report heading at all is recorded blocking, with a
+  `fix-unreported` note. At the merge step (verify runs after the fix), if
+  `outcomes.verify` is `pass`, a non-blocking report is recorded for that feature
+  (`applyVerifyFallback()`); failed or never-run checks leave it blocking.
 - Stored in `factory_build_reports` (never deleted, scoped to a run state by time) and
   served as `reports` on `GET /api/factory/metrics` for the board's Decision drawer.
 - Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
