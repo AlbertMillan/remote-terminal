@@ -173,6 +173,7 @@ status: active
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 - [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
 - [ ] `f-8tqq2i` Add a small-item fast path that skips shape, self-review and summary for small factory items
+- [ ] `f-rbb8f4` P1 Small-item line limit defaults to 300, not 150
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
