@@ -131,11 +131,16 @@ beforeEach(async () => {
     listSessions: landDeps.listSessions,
     trackBranchFor: landDeps.trackBranchFor,
     projectForCwd: landDeps.projectForCwd,
-    update: (project, track) =>
-      updateAndInstall(project, track, {
-        install: async () => ({ ran: false, ok: true, detail: 'nothing to install' }),
-        announce: (cwd) => announced.push(cwd),
-      }),
+    update: (project, track, mode) =>
+      updateAndInstall(
+        project,
+        track,
+        {
+          install: async () => ({ ran: false, ok: true, detail: 'nothing to install' }),
+          announce: (cwd) => announced.push(cwd),
+        },
+        mode
+      ),
   };
   app = Fastify({ logger: false });
   api.registerAgentSessionRoutes(app, { ...api.defaultDeps, sessionForToken }, landDeps, updateDeps);
@@ -395,14 +400,20 @@ describe('one Land at a time, and the edges', () => {
  * the same caller scoping as Land, one phase, the outcome as the reply.
  */
 describe('update from main', () => {
-  async function update(opts: { as?: string; token?: string | null; remoteAddress?: string; track?: unknown } = {}) {
+  async function update(
+    opts: { as?: string; token?: string | null; remoteAddress?: string; track?: unknown; continue?: unknown } = {}
+  ) {
     const token = opts.token === undefined ? sessionEnv(opts.as ?? CALLER).CLAUDE_REMOTE_TOKEN : opts.token;
+    const payload = {
+      ...(opts.track === undefined ? {} : { track: opts.track }),
+      ...(opts.continue === undefined ? {} : { continue: opts.continue }),
+    };
     return app.inject({
       method: 'POST',
       url: '/api/agent/update',
       remoteAddress: opts.remoteAddress ?? '127.0.0.1',
       headers: token ? { authorization: `Bearer ${token}` } : {},
-      ...(opts.track === undefined ? {} : { payload: { track: opts.track } }),
+      ...(Object.keys(payload).length === 0 ? {} : { payload }),
     });
   }
 
@@ -459,23 +470,92 @@ describe('update from main', () => {
     expect(announced).toEqual([]);
   });
 
-  it('refuses uncommitted code and a conflict (409), naming the files and changing nothing', async () => {
+  it('refuses uncommitted code (409), naming the files and changing nothing', async () => {
     const t = await trackSession();
     writeFileSync(join(t.worktreePath, 'scratch.ts'), 'wip\n');
     const dirty = await update();
     expect(dirty.statusCode).toBe(409);
     expect(dirty.json().error).toContain('scratch.ts');
-    rmSync(join(t.worktreePath, 'scratch.ts'));
+    expect(announced).toEqual([]);
+  });
 
+  /** Both sides edit shared.ts after the caller's track branched. */
+  async function conflictingTrack() {
+    const t = await trackSession();
     commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
     commitFile(repo, 'shared.ts', 'main side\n', 'main edit');
-    const head = git(t.worktreePath, 'rev-parse', 'HEAD');
-    const conflict = await update();
-    expect(conflict.statusCode).toBe(409);
-    expect(conflict.json().error).toMatch(/conflicts in shared\.ts/);
+    return { t, head: git(t.worktreePath, 'rev-parse', 'HEAD') };
+  }
+
+  it('leaves a conflict on the caller’s own track in progress, replying with the paths and both sides', async () => {
+    const { t, head } = await conflictingTrack();
+
+    const res = await update();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      track: 'Alpha',
+      conflicted: true,
+      mergeSha: null,
+      install: null,
+      paths: ['shared.ts'],
+      ours: { branch: t.branch, sha: head },
+      theirs: { branch: 'main', sha: git(repo, 'rev-parse', 'main') },
+    });
+    expect(res.json().detail).toContain('update --continue');
+    expect(git(t.worktreePath, 'rev-parse', 'MERGE_HEAD')).toBe(git(repo, 'rev-parse', 'main'));
+    // The plan trap is already undone: the section and the spec are there.
+    expect(readFileSync(join(t.worktreePath, 'PROJECT.md'), 'utf-8')).toContain('## Track: Alpha');
+    expect(existsSync(join(t.worktreePath, 'project', 'alpha.md'))).toBe(true);
+    expect(announced).toEqual([]);
+
+    // A second update starts no second merge.
+    const again = await update();
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error).toMatch(/already in progress.*--continue/s);
+  });
+
+  it('continue refuses while unmerged, then commits the resolved merge and tells the boards', async () => {
+    const { t, head } = await conflictingTrack();
+    await update();
+
+    const early = await update({ continue: true });
+    expect(early.statusCode).toBe(409);
+    expect(early.json().error).toContain('still unmerged: shared.ts');
+
+    writeFileSync(join(t.worktreePath, 'shared.ts'), 'both sides\n');
+    git(t.worktreePath, 'add', '--', 'shared.ts');
+    const done = await update({ continue: true });
+
+    expect(done.statusCode).toBe(200);
+    expect(done.json()).toMatchObject({
+      track: 'Alpha',
+      conflicted: false,
+      mergeSha: git(t.worktreePath, 'rev-parse', 'HEAD'),
+      install: null,
+    });
+    expect(git(t.worktreePath, 'log', '-1', '--format=%s')).toBe('Merge main into track: Alpha');
+    expect(git(t.worktreePath, 'rev-parse', 'HEAD^1')).toBe(head);
+    expect(readFileSync(join(t.worktreePath, 'PROJECT.md'), 'utf-8')).toContain('## Track: Alpha');
+    expect(git(t.worktreePath, 'status', '--porcelain')).toBe('');
+    expect(announced).toEqual([repo]);
+  });
+
+  it('continue with no merge in progress refuses (409); a non-boolean continue is a 400', async () => {
+    await trackSession();
+    const none = await update({ continue: true });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error).toContain('no merge in progress');
+    expect((await update({ continue: 'yes' })).statusCode).toBe(400);
+  });
+
+  it('refuses a conflict on a child’s track to its parent, changing nothing (the conflict is not the parent’s worktree)', async () => {
+    const { t, head } = await conflictingTrack();
+    const res = await update({ as: ORCHESTRATOR, track: 'Alpha' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/conflicts in shared\.ts/);
     expect(git(t.worktreePath, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(t.worktreePath, 'status', '--porcelain')).toBe('');
-    expect(announced).toEqual([]);
   });
 
   it('refuses at once while another track operation holds the project (409)', async () => {

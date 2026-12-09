@@ -133,6 +133,8 @@ const BOARD: FactoryBoard = {
   merges: [merge, land],
   counts: { running: 4, reviewing: 1, needsYou: 4, merging: 1, done: 1 },
   dispatch: { started: true, paused: null, capped: {}, seats: 3, running: 2 },
+  seats: { used: 2, total: 3, waiting: [], holders: [] },
+  limits: [],
   tokensToday: 1_900_000,
   since: new Date().toISOString(),
 };

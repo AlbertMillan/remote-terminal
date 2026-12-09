@@ -129,7 +129,7 @@ export function runQueued<T>(task: () => Promise<T>, laneKey = DEFAULT_LANE): Pr
   });
 }
 
-/** Number of runs currently executing (for diagnostics and the job board). */
+/** Number of runs currently executing, seat and lane alike (tests check a slot is released). */
 export function activeRunCount(): number {
   let total = seatHeld.length;
   for (const lane of lanes.values()) total += lane.active;

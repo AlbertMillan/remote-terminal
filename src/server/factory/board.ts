@@ -348,10 +348,17 @@ interface BuildContext {
   resolutions: Map<string, Map<string, string>>;
 }
 
-function blockersOf(projectCwd: string, open: Set<string>): Map<string, string[]> {
+/**
+ * What each live item waits on: `blocks` edges to a live item, but not one merged into
+ * the waiter's track (a lane's item in the track review), which no longer holds it
+ * (store.ts SATISFIED_SQL).
+ */
+function blockersOf(projectCwd: string, open: Map<string, FactoryItem>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const d of listDependencies(projectCwd)) {
-    if (d.type !== 'blocks' || !open.has(d.toFeature)) continue;
+    const blocker = open.get(d.toFeature);
+    if (d.type !== 'blocks' || !blocker) continue;
+    if (isTrackReviewWorkflow(blocker.workflow) && blocker.trackName === open.get(d.fromFeature)?.trackName) continue;
     const list = out.get(d.fromFeature) ?? [];
     list.push(d.toFeature);
     out.set(d.fromFeature, list);
@@ -611,7 +618,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     if (waiting.length > 0) filed.set(pk, filedInfo(cwd, waiting));
     const done = doneToday.filter((i) => pathKey(i.projectCwd) === pk && i.lane === null).map((i) => i.featureId);
     if (done.length > 0) resolutions.set(pk, resolutionNotes(cwd, done));
-    const open = new Set(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => i.featureId));
+    const open = new Map(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => [i.featureId, i]));
     blockers.set(pk, blockersOf(cwd, open));
     merges.set(pk, listMerges(cwd));
   }

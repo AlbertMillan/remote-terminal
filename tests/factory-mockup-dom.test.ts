@@ -102,6 +102,8 @@ beforeEach(() => {
     merges: [],
     counts: { running: 0, reviewing: 0, needsYou: 1, merging: 0, done: 0 },
     dispatch: { started: true, paused: null, capped: {}, seats: 3, running: 0 },
+    seats: { used: 0, total: 3, waiting: [], holders: [] },
+    limits: [],
     tokensToday: 0,
     since: new Date().toISOString(),
   };

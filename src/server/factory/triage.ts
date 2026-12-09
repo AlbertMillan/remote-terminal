@@ -381,7 +381,12 @@ export async function triageItem(
   if (act === 'merge') return mergeDuplicates(project, featureId, others);
   if (act === 'accept') {
     // Off the triage step: the runner starts it at its workflow's first step.
-    return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'open', step: null }) };
+    const accepted = getDatabase().transaction(() => {
+      const next = updateItem(project.cwd, featureId, { status: 'open', step: null });
+      leaveDupGroups(project.cwd, [featureId]);
+      return next;
+    })();
+    return { featureId, action: act, item: accepted };
   }
   if (act === 'backlog') {
     // Kept as a record, not deleted: a cancelled item whose intake row says
@@ -398,7 +403,28 @@ export async function triageItem(
   }
   const title = readProjectPlan(project).doc.tracks.flatMap(featuresOf).find((f) => f.id === featureId)?.title ?? featureId;
   await removePlanLine(project, featureId, title);
-  return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'cancelled' }) };
+  const dismissed = getDatabase().transaction(() => {
+    const next = updateItem(project.cwd, featureId, { status: 'cancelled' });
+    leaveDupGroups(project.cwd, [featureId]);
+    return next;
+  })();
+  return { featureId, action: act, item: dismissed };
+}
+
+/**
+ * Take `ids` out of their duplicate groups as they leave triage for good (accepted,
+ * dismissed, resolved), and drop the mark from what waits alone in a group:
+ * a group of one is no group. A backlogged item keeps its group, since it
+ * stays in the pool new filings are compared with.
+ */
+function leaveDupGroups(cwd: string, ids: string[]): void {
+  setDupGroup(cwd, ids, null);
+  const waiting = listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+  const groups = new Map<string, string[]>();
+  for (const [id, row] of listIntake(cwd, waiting)) {
+    if (row.dupGroup) groups.set(row.dupGroup, [...(groups.get(row.dupGroup) ?? []), id]);
+  }
+  for (const members of groups.values()) if (members.length <= 1) setDupGroup(cwd, members, null);
 }
 
 /**
@@ -435,14 +461,7 @@ async function resolveItems(project: RegistryProject, featureId: string, others:
       updateItem(cwd, id, { status: 'done', step: null });
       setResolution(cwd, id, note);
     }
-    // Out of any duplicate group; a group of one is no group.
-    setDupGroup(cwd, ids, null);
-    const waiting = listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
-    const groups = new Map<string, string[]>();
-    for (const [id, row] of listIntake(cwd, waiting)) {
-      if (row.dupGroup) groups.set(row.dupGroup, [...(groups.get(row.dupGroup) ?? []), id]);
-    }
-    for (const members of groups.values()) if (members.length <= 1) setDupGroup(cwd, members, null);
+    leaveDupGroups(cwd, ids);
   })();
   logger.info({ cwd, resolved: ids, note }, 'factory: resolved triage items');
   return { featureId, action: 'resolve', item: getItem(cwd, featureId), resolved: ids };

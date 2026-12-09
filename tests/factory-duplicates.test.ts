@@ -1,7 +1,30 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { findDuplicate, groupDuplicates, likelyDuplicates, pathsIn, titleWords } from '../src/server/factory/duplicates.js';
+import { findDuplicate, likelyDuplicates, pathsIn, titleWords, type DupCandidate } from '../src/server/factory/duplicates.js';
+
+/**
+ * Group a set of items transitively (A like B, B like C: one group): feature id →
+ * its group's first member, for items with at least one duplicate.
+ */
+function groupDuplicates(items: DupCandidate[]): Map<string, string> {
+  const parent = items.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      if (!likelyDuplicates(items[i], items[j])) continue;
+      const [ri, rj] = [find(i), find(j)];
+      if (ri !== rj) parent[Math.max(ri, rj)] = Math.min(ri, rj);
+    }
+  }
+  const sizes = new Map<number, number>();
+  items.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
+  const out = new Map<string, string>();
+  items.forEach((c, i) => {
+    if ((sizes.get(find(i)) ?? 0) > 1) out.set(c.featureId, items[find(i)].featureId);
+  });
+  return out;
+}
 
 /**
  * Duplicate groups (project/review-follow-ups.md, f-qccgol) on real triage

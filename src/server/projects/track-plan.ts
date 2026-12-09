@@ -88,6 +88,30 @@ export function mergeTrapAdvice(base: string): string {
   return `Don't run a plain \`git merge ${base}\` in the worktree: it deletes the track's specs that the branch never changed.`;
 }
 
+const CONFLICT_MARKER = /^(<{7}|>{7})( |$)|^={7}$/m;
+
+/** Whether a file still holds a conflict marker line. */
+export function hasConflictMarkers(text: string): boolean {
+  return CONFLICT_MARKER.test(text);
+}
+
+/**
+ * Whether `cwd` has a merge in progress (MERGE_HEAD): a session resolving an
+ * Update from main's conflicts (`cr-session update --continue` finishes it).
+ */
+export async function mergeInProgress(cwd: string): Promise<boolean> {
+  return (await git(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) !== null;
+}
+
+/** The refusal for a track worktree left mid-merge: never "uncommitted code", which it isn't. */
+export function mergeInProgressMessage(worktreePath: string, what: string): string {
+  return (
+    `The track worktree (${worktreePath}) has a merge in progress, so it cannot ${what} now. ` +
+    'Finish it in the track’s session (resolve, `git add`, then `cr-session update --continue`) ' +
+    'or undo it with `git merge --abort` there.'
+  );
+}
+
 /**
  * Commit the track worktree's uncommitted planning files, when they are the
  * only uncommitted files. That worktree belongs to one track and never
@@ -101,6 +125,9 @@ export async function commitWorktreePlanning(
   docRel: string,
   message: string
 ): Promise<string[] | null> {
+  // A commit now would conclude a merge in progress with the plan not put
+  // back; callers refuse a merge in progress first, this keeps any other safe.
+  if (await mergeInProgress(worktreePath)) return [`(a merge is in progress in ${worktreePath})`];
   const entries = await gitStatusEntries(worktreePath, { allUntracked: true });
   if (entries === null) return [`(could not read the repository state at ${worktreePath})`];
   if (entries.length === 0) return null;

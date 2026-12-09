@@ -1402,20 +1402,20 @@ function limitLine(l: FactoryLimitInfo): string {
  */
 export function renderSeatMeter(d: FactoryBoard): SafeHtml {
   const { paused, started } = d.dispatch;
-  const seats = d.seats ?? { used: Math.min(d.dispatch.running, d.dispatch.seats), total: d.dispatch.seats, waiting: [], holders: [] };
+  const { seats } = d;
   const used = Math.min(seats.used, seats.total);
   const dots: SafeHtml[] = [];
   for (let i = 0; i < seats.total; i++) dots.push(html`<i class="${i < used ? 'used' : 'free'}"></i>`);
   for (let i = 0; i < seats.waiting.length; i++) dots.push(html`<i class="wait"></i>`);
   const title = (key: string) => d.units.find((u) => u.key === key)?.title ?? key;
-  const limiting = (d.limits ?? []).filter((l) => l.key !== 'seats' && l.limiting);
+  const limiting = d.limits.filter((l) => l.key !== 'seats' && l.limiting);
   const lines = [
     seats.waiting.length > 0
       ? `${seats.waiting.map(title).join(', ')} waiting behind ${seats.holders.map(title).join(', ') || 'the seats in use'}.`
       : '',
     paused ? `Paused: ${paused}` : '',
     started ? '' : 'The dispatcher is off in this server',
-    ...(d.limits ?? []).map(limitLine),
+    ...d.limits.map(limitLine),
     ...Object.values(d.dispatch.capped).map((why) => `Capped by plan usage: ${why}`),
   ].filter(Boolean);
   const state = seats.waiting.length > 0 ? 'waiting' : paused || !started ? 'held' : limiting.length > 0 ? 'capped' : 'ok';

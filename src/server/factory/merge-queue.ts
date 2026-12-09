@@ -27,8 +27,10 @@ import {
   commitOnHead,
   commitWorktreePlanning,
   docRelOf,
+  hasConflictMarkers,
   isPlanningPath,
   isSessionLogPath,
+  mergeInProgress,
   nameFiles,
 } from '../projects/track-plan.js';
 import { findFeature, parseProjectDoc, renderProjectDoc, updateFeature } from '../projects/project-doc-format.js';
@@ -606,6 +608,10 @@ async function holdUntilClear(
 export async function holdReason(cwd: string, base: string, docRel: string, branch?: string): Promise<string | null> {
   const off = await offBranch(cwd, base);
   if (off !== null) return `${cwd} has "${off}" checked out, not ${base}`;
+  // A track session resolving an Update from main's conflicts (update --continue).
+  if (await mergeInProgress(cwd)) {
+    return `${cwd} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there`;
+  }
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
   if (entries === null) return `the repository state at ${cwd} could not be read`;
   const code = entries.filter((e) => !isPlanningPath(e.path, docRel) && !isSessionLogPath(e.path)).map((e) => e.path);
@@ -998,12 +1004,8 @@ async function withLandRetry(
 
 // --- Conflicts -----------------------------------------------------------------
 
-const MARKER = /^(<{7}|>{7})( |$)|^={7}$/m;
-
-/** Whether a file still holds a conflict marker line. */
-export function hasConflictMarkers(text: string): boolean {
-  return MARKER.test(text);
-}
+// Lives with the plan helpers: Update's `--continue` checks it too.
+export { hasConflictMarkers };
 
 /**
  * Hand an in-progress merge's conflicts to the resolver, then check its work:

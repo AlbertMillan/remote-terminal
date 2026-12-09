@@ -18,7 +18,7 @@ cold resumes: from 11:39 to 19:55 RustProjects ran 98 runs with zero overlap, la
 - Settings migration: existing configs map to Seats = old `seats` (keep reading old keys
   once, then write the new one). Settings → Factory shows it.
 - Board payload: `seats {used, total, waiting:[unitId], holders:[unitId]}` and a `limits[]`
-  list `{key, label, value, used, settingPath, limiting, waiters:[unitId]}` for the tooltip.
+  list `{key, label, value, used, settingPath, limiting}` for the tooltip.
   Per unit `runState`: `working | queued | between | yourCall` and `queuePos`.
 - Back-to-back (setting, default on): when a unit's step finishes and its next step needs an
   agent, it gets the next free seat ahead of units that haven't started, so its cache stays

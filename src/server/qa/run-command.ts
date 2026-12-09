@@ -1,8 +1,8 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { spawn } from 'child_process';
+import { killTree } from '../agent/claude-run.js';
+import { onFinished } from '../utils/child-exit.js';
 import { createLogger } from '../utils/logger.js';
 
-const execAsync = promisify(exec);
 const logger = createLogger('qa-command');
 
 /**
@@ -26,32 +26,52 @@ export interface QaCheck {
  */
 const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 1200;
+/** Output kept per stream while a command runs: only its tail is ever shown. */
+const KEPT_OUTPUT_CHARS = 64 * 1024;
 
 function tail(text: string, limit = MAX_OUTPUT_CHARS): string {
   const trimmed = text.trim();
   return trimmed.length > limit ? `…${trimmed.slice(-limit)}` : trimmed;
 }
 
-/** Run one command in `cwd`. A non-zero exit is a failure, full stop: this half does not interpret. */
-export async function runCommand(cwd: string, command: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<QaCheck> {
-  try {
-    const { stdout, stderr } = await execAsync(command, {
-      cwd,
-      // exec reads 0 as "no time limit", as Settings → Factory means it.
-      timeout: Math.max(0, timeoutMs),
-      windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    logger.info({ command }, 'qa: command passed');
-    return { name: command, status: 'passed', detail: tail(`${stdout}\n${stderr}`, 300) || null };
-  } catch (error) {
-    const e = error as { stdout?: string; stderr?: string; message?: string; killed?: boolean };
-    const output = tail(`${e.stdout || ''}\n${e.stderr || ''}`) || e.message || 'failed';
-    logger.warn({ command }, 'qa: command failed');
-    return {
-      name: command,
-      status: 'failed',
-      detail: e.killed ? `Timed out after ${Math.round(timeoutMs / 1000)}s` : output,
+/**
+ * Run one command in `cwd`. A non-zero exit is a failure, full stop: this half does not interpret.
+ *
+ * Done when the command exits (onFinished), not when its output closes: a
+ * process it leaves behind holding the output (a Gradle daemon) would
+ * otherwise hold the merge queue until the timeout. On timeout the whole tree
+ * is killed (killTree), not only the shell, or a hung build keeps running
+ * after its merge parked.
+ */
+export function runCommand(cwd: string, command: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<QaCheck> {
+  return new Promise((resolve) => {
+    const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (d) => (stdout = (stdout + String(d)).slice(-KEPT_OUTPUT_CHARS)));
+    child.stderr?.on('data', (d) => (stderr = (stderr + String(d)).slice(-KEPT_OUTPUT_CHARS)));
+    let settled = false;
+    const finish = (check: QaCheck) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (check.status === 'passed') logger.info({ command }, 'qa: command passed');
+      else logger.warn({ command }, 'qa: command failed');
+      resolve(check);
     };
-  }
+    // 0 is Settings → Factory's "no time limit", never "kill at once".
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            void killTree(child);
+            finish({ name: command, status: 'failed', detail: `Timed out after ${Math.round(timeoutMs / 1000)}s` });
+          }, timeoutMs)
+        : undefined;
+    child.on('error', (error) => finish({ name: command, status: 'failed', detail: error.message || 'failed' }));
+    onFinished(child, (code) => {
+      const output = `${stdout}\n${stderr}`;
+      if (code === 0) finish({ name: command, status: 'passed', detail: tail(output, 300) || null });
+      else finish({ name: command, status: 'failed', detail: tail(output) || `exited with ${code ?? 'a signal'}` });
+    });
+  });
 }

@@ -57,6 +57,10 @@ function unit(key: string, over: Partial<FactoryBoardUnit> = {}): FactoryBoardUn
     workflowSteps: over.isTrack
       ? ['features', 'verify', 'self-review', 'fix', 'summary', 'review', 'review-fix', 'next-feature', 'merge']
       : ['shape', 'mockup', 'implement', 'verify', 'self-review', 'fix', 'summary', 'review', 'review-fix', 'merge'],
+    filed: null,
+    resolution: null,
+    runState: 'working',
+    queuePos: null,
     ...over,
     detail: {
       parkReason: null,
@@ -91,7 +95,7 @@ const BOARD: FactoryBoard = {
     unit('f-tri1', {
       column: 'intake', status: 'open', step: 'triage', triage: true, needsYou: true, title: 'Name the retry limit',
       filed: {
-        source: 'review', severity: 'important', file: 'src/net/fetch.ts', line: 42, dupGroup: 'f-tri1', duplicates: ['f-tri2'],
+        source: 'review', severity: 'important', file: 'src/net/fetch.ts', line: 42, duplicates: ['f-tri2'],
         reporters: [
           { featureId: 'f-tri1', source: 'review', fromFeatures: ['f-s1'], unitId: 'track:Search', stage: 'review', runId: null, sessionId: null, sessionName: null, at: at(5) },
           { featureId: 'f-tri2', source: 'discovered', fromFeatures: ['f-work'], unitId: 'f-work', stage: 'implement', runId: null, sessionId: null, sessionName: null, at: at(3) },
@@ -101,11 +105,13 @@ const BOARD: FactoryBoard = {
   ],
   backlog: [
     { projectCwd: CWD, projectName: 'alpha', featureId: 'f-bk1', title: 'Cache board titles', trackName: 'Inbox', backloggedAt: at(0),
-      filed: { source: 'discovered', severity: null, file: 'src/board.ts', line: null, dupGroup: null, duplicates: [], reporters: [] } },
+      filed: { source: 'discovered', severity: null, file: 'src/board.ts', line: null, duplicates: [], reporters: [] } },
   ],
   merges: [],
   counts: { running: 2, reviewing: 0, needsYou: 1, merging: 0, done: 0 },
   dispatch: { started: true, paused: null, capped: { [CWD]: 'five-hour window at 86%' }, seats: 3, running: 2 },
+  seats: { used: 2, total: 3, waiting: [], holders: ['f-work', 'track:Search'] },
+  limits: [],
   tokensToday: 10_210_000,
   tokensTodayByModel: [{ model: 'claude-opus-5-5', tokens: 10_200_000 }, { model: 'claude-haiku-5-5', tokens: 10_000 }],
   since: new Date().toISOString(),
@@ -464,9 +470,9 @@ describe('seats (Factory seats payload)', () => {
     ),
     seats: { used: 1, total: 1, waiting: ['track:Search'], holders: ['f-work'] },
     limits: [
-      { key: 'seats', label: 'Seats', value: 1, used: 1, settingPath: 'factory.limits.seats', limiting: true, waiters: ['track:Search'] },
-      { key: 'pauseWhenParked', label: 'Pause when parked', value: 15, used: 2, settingPath: 'factory.limits.pauseWhenParked', limiting: false, waiters: [] },
-      { key: 'fiveHourCapPct', label: '5-hour window', value: 85, used: 40, settingPath: 'factory.limits.fiveHourCapPct', limiting: false, waiters: [] },
+      { key: 'seats', label: 'Seats', value: 1, used: 1, settingPath: 'factory.seats.total', limiting: true },
+      { key: 'pauseWhenParked', label: 'Pause when parked', value: 15, used: 2, settingPath: 'factory.limits.pauseWhenParked', limiting: false },
+      { key: 'fiveHourCapPct', label: '5-hour window', value: 85, used: 40, settingPath: 'factory.limits.fiveHourCapPct', limiting: false },
     ],
   });
 

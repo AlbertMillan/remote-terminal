@@ -36,6 +36,10 @@ function unit(over: Partial<FactoryUnitSummary> = {}): FactoryUnitSummary {
     lane: null,
     split: null,
     workflowSteps: (over.isTrack ? TRACK_TEMPLATE : ITEM_TEMPLATE).steps.map((s) => s.id),
+    filed: null,
+    resolution: null,
+    runState: 'working',
+    queuePos: null,
     ...over,
   };
 }
@@ -79,8 +83,9 @@ describe('cards', () => {
 
   it('say where the unit is in a few words', () => {
     expect([cardState(unit()), cardHeadline(unit())]).toEqual(['working', 'Working · implement']);
-    expect(cardHeadline(unit({ status: 'open', step: 'review', column: 'review' }))).toBe('Queued · review');
-    expect([cardState(unit({ step: 'verify' })), cardHeadline(unit({ step: 'verify' }))]).toEqual(['verify', 'Between steps · verify']);
+    expect(cardHeadline(unit({ status: 'open', step: 'review', column: 'review', runState: 'queued' }))).toBe('Queued · review');
+    const between = unit({ step: 'verify', runState: 'between' });
+    expect([cardState(between), cardHeadline(between)]).toEqual(['verify', 'Between steps · verify']);
     const you = unit({ needsYou: true, status: 'parked', escalated: true, reason: 'review: escalated: touches auth/access-gate.ts\nmore' });
     expect([cardState(you), cardHeadline(you)]).toEqual(['you', 'Touches auth/access-gate.ts']);
   });

@@ -7,9 +7,9 @@ import { pushLandResult } from '../push/wire.js';
 import { broadcastLandResult } from '../websocket/connections.js';
 import type { LandNotificationPayload } from '../websocket/protocol.js';
 import type { RegistryProject } from '../projects/registry.js';
-import { landPreflightForSession, updateAndInstall } from '../projects/track-land.js';
+import { landPreflightForSession, updateAndInstall, type UpdateMode } from '../projects/track-land.js';
 import { mergeQueueBusy, queueLand } from '../factory/merge-queue.js';
-import type { UpdateResult } from '../projects/track-update.js';
+import type { KeptConflict, UpdateResult } from '../projects/track-update.js';
 import { trackBranchContaining, type TrackBranch } from '../projects/track-store.js';
 import type { InstallResult } from '../projects/project-deps.js';
 import { AgentSessionError, projectForCwd } from './agent-common.js';
@@ -212,7 +212,11 @@ export async function runRequestedLand(deps: AgentLandDeps, accepted: AcceptedLa
  * the agent gets the outcome as the reply.
  */
 export interface AgentUpdateDeps extends CallerTrackDeps {
-  update(project: RegistryProject, trackName: string): Promise<UpdateResult & { install: InstallResult | null }>;
+  update(
+    project: RegistryProject,
+    trackName: string,
+    mode: UpdateMode
+  ): Promise<UpdateResult & { install: InstallResult | null }>;
 }
 
 export const defaultUpdateDeps: AgentUpdateDeps = {
@@ -220,20 +224,37 @@ export const defaultUpdateDeps: AgentUpdateDeps = {
   listSessions: defaultLandDeps.listSessions,
   trackBranchFor: defaultLandDeps.trackBranchFor,
   projectForCwd,
-  update: (project, trackName) => updateAndInstall(project, trackName),
+  update: (project, trackName, mode) => updateAndInstall(project, trackName, undefined, mode),
 };
 
-export interface UpdateReply {
-  track: string;
-  mergeSha: string | null;
-  install: InstallResult | null;
-  detail: string;
+/** An update request: `continue` finishes a merge an earlier update left in progress. */
+export interface UpdateBody extends TrackBody {
+  continue?: unknown;
 }
 
-/** A session's Update from main of its own track, or one a session it started works in. */
-export async function requestUpdate(deps: AgentUpdateDeps, callerId: string, body: TrackBody = {}): Promise<UpdateReply> {
-  const { project, branch } = resolveCallerTrack(deps, callerId, body, 'update');
-  const result = await deps.update(project, branch.trackName);
-  logger.info({ callerId, track: branch.trackName, mergeSha: result.mergeSha }, 'agent-sessions: session-requested update');
-  return { track: branch.trackName, mergeSha: result.mergeSha, install: result.install, detail: result.detail };
+export type UpdateReply =
+  | { track: string; conflicted: false; mergeSha: string | null; install: InstallResult | null; detail: string }
+  | ({ track: string; conflicted: true; mergeSha: null; install: null; detail: string } & KeptConflict);
+
+/**
+ * A session's Update from main of its own track, or one a session it started
+ * works in. When the caller is in the track's worktree, a conflict is left in
+ * progress there and returned (200, `conflicted: true`) for it to resolve and
+ * `continue`; a parent updating a child's track gets the refusal instead, since
+ * the conflict would land under a session that did not ask for it.
+ */
+export async function requestUpdate(deps: AgentUpdateDeps, callerId: string, body: UpdateBody = {}): Promise<UpdateReply> {
+  if (body.continue !== undefined && typeof body.continue !== 'boolean') {
+    throw new AgentSessionError(400, 'continue must be true or false');
+  }
+  const continueMerge = body.continue === true;
+  const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'update');
+  const result = await deps.update(project, branch.trackName, continueMerge ? { continueMerge } : { keepConflict: closesCaller });
+  const track = branch.trackName;
+  if (result.conflict) {
+    logger.info({ callerId, track, paths: result.conflict.paths }, 'agent-sessions: session-requested update left conflicts');
+    return { track, conflicted: true, mergeSha: null, install: null, detail: result.detail, ...result.conflict };
+  }
+  logger.info({ callerId, track, mergeSha: result.mergeSha, continueMerge }, 'agent-sessions: session-requested update');
+  return { track, conflicted: false, mergeSha: result.mergeSha, install: result.install, detail: result.detail };
 }

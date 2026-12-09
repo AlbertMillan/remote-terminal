@@ -302,9 +302,25 @@ node "$CLAUDE_REMOTE_CLI" update
   it refuses with "still installing" (wait a minute and retry); once it has
   finished it reports, and retries an install that failed.
 - Then run the tests: the track now has main's code too.
-- A conflict refusal names the files and changes nothing. Make those files
-  agree on the track branch (commit the fix here) and update again, or tell
-  the user. Never resolve it by merging main by hand.
+- **On a conflict** it exits 1 and leaves the merge in progress in this
+  worktree, printing the conflicted files and both sides (the track's commit
+  and main's). The track's plan is already put back. Resolve each file with
+  normal git: edit it so no `<<<<<<<`/`=======`/`>>>>>>>` line is left, then
+  `git add` it (or `git rm` it). Then run:
+
+  ```bash
+  node "$CLAUDE_REMOTE_CLI" update --continue
+  ```
+
+  It refuses, leaving the merge as it is, while a file is unmerged, still
+  holds a marker, or a change is unstaged; fix what it names and run it again.
+  It commits the merge and reports like `update` (reinstall included: keep the
+  10-minute timeout). **Never** `git commit`, `git merge --continue` or reset
+  the merge yourself: those skip putting the plan back. To give up, run
+  `git merge --abort` and tell the user. Land, Delete and factory merges into
+  the track wait or refuse until it is finished.
+- Updating a track a session you started works in (`--track`) refuses on a
+  conflict instead, naming the files and changing nothing.
 - `update --track "<name>"` updates a track a session you started works in.
   Do it only when the user asks, as for `land --track`: it changes files under
   that session while it may be working.
@@ -335,8 +351,8 @@ node "$CLAUDE_REMOTE_CLI" land --track "Split view"
 
 ## The code factory
 
-The factory runs planned work with little supervision: one agent per track (or
-per loose item), a reviewer agent, then the merge queue. Use it only when the
+The factory runs planned work with little supervision: one agent per lane of a track
+(or per loose item), a reviewer agent, then the merge queue. Use it only when the
 user asks to send work to the factory, or to file work for it.
 
 **Send a planned track** (the track's spec is the input; nothing re-plans it):
@@ -363,7 +379,12 @@ node "$CLAUDE_REMOTE_CLI" factory send --track "Split view" --one-agent
   with one `--lane <id>,<id>…` per lane (every open feature in exactly one; each
   lane works its features in that order) and `--after <waiting>=<waited-on>`
   for a lane that needs another's feature merged first; then nothing is split
-  automatically. `--one-agent` keeps the track whole. Features that share files
+  automatically. A lane starts only once none of its features waits on another
+  lane, so where a feature after a lane's first has an `--after`, the server cuts
+  the lane there into a new one (`plan.lanes` shows the lanes after the cut).
+  Lanes that wait on each other in a loop are refused (400, naming them): move a
+  feature or drop an `--after`. A single `--lane` must follow PROJECT.md's order
+  (else 400: reorder the plan's lines). `--one-agent` keeps the track whole. Features that share files
   in different lanes still merge, through the resolver; split only work that is
   really independent. If you take over a lane, never tick its features in
   `PROJECT.md`: the merge into the track ticks them, and a lane's own edits to

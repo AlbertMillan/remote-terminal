@@ -50,9 +50,10 @@ costs below are what the flags are for.
 
 - **Runs queue per lane, not globally** (`runQueued(task, laneKey)`). One global queue
   made every step of every project serialise behind a single slot, so a step in project A
-  sat for minutes while project B held it. The factory's lane is the project cwd; the
-  merge resolver has its own (`merge:<project>`) because it must not wait behind the
-  project's other runs while its entry holds the merge slot; intake has one too. Runs
+  sat for minutes while project B held it. Factory steps are not in a lane: they take a
+  seat (below). The merge resolver has its own lane (`merge:<project>`) because it must
+  not wait behind the project's other runs while its entry holds the merge slot; intake
+  has one too. Runs
   with no lane (session-log generator, migration) share the default lane on purpose:
   background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`
   (Settings → Sessions; default 1). A queued run starts against the depth in force when a
@@ -260,6 +261,26 @@ every criterion by id.
   Settings → *Split into lanes: Never*. A session's `--lane` flags declare the lanes
   (every open feature in exactly one) and `--after` adds cross-lane `blocks` edges;
   then nothing is split automatically.
+- **A lane works its features strictly in its order** (f-gxnpus). The order is stored
+  as `blocks` edges, each feature waiting on the one before it (`chainEdges`, marked
+  `inferred` so a split by hand can tell them from `--after` edges); the runner works a
+  lane in that order (`orderByBlocks`), never the plan's. The dispatcher claims a lane
+  **whole or not at all** (`claimLane`): only when every open feature of it is open,
+  unclaimed and blocked by nothing outside the lane (`blockedOutside`), led by its
+  first. A lane claimed in part merges and hands off with the rest left in it, and
+  dispatch never claims a handed-off unit again: they'd never run, and `lanesLeft()`
+  would hold the track review forever (seen 2026-12-06: v2 lanes started their 2nd
+  and 3rd features while the 1st waited).
+- **Send cuts a lane where it waits** (`cutLanes`): a feature after a lane's first that
+  waits on another lane starts a new lane, its order edge to the feature before it
+  now an edge between lanes. Without the cut, the wait would hold the lane's earlier
+  features too. Lanes still waiting on each other in a loop are refused (400,
+  `laneLoop`, naming them). A split by hand cuts and refuses the same way.
+- **An edge clears when its blocker merges into the track**, not only when it is done
+  (`SATISFIED_SQL` in `store.ts`): a merged lane's items stay `open` in the track
+  review until Land, which waits for every lane, so an edge between lanes would
+  otherwise never clear. Only for a waiter of the same track: anything else waits for
+  the code on main.
 - **Track review.** A lane's merge does not close its items: the queue
   (`handLaneToTrackReview`) moves them to the track's review unit (`track:<name>`,
   workflow `track-review`, lane null), and the dispatcher claims that unit only once
@@ -273,8 +294,8 @@ every criterion by id.
   `split` note by send.ts), the drawer lists the links. *Split by hand* is offered only
   while every unit of the track is in Ready and unstarted; `POST /api/factory/tracks/lanes`
   (`relaneTrack`) checks that again, renumbers lanes in plan order, deletes held items
-  (their lines stay unticked), drops `blocks` edges now inside one lane (a blocked
-  sibling would be left out of its lane's claim and never run) and turns cross-lane
+  (their lines stay unticked), drops `blocks` edges now inside one lane and every old
+  order edge, makes each new lane's order again, and turns cross-lane
   `names`/`after` links into `blocks` edges, so a lane that uses another's work waits.
 - A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
   a lane left handed off from an earlier send is never claimed again otherwise.

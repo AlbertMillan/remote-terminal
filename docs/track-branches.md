@@ -290,8 +290,10 @@ not just the cwd: a project's `doc` override decides which files are its plan.
 **Update from main**, in the worktree, under the project try lock (as Land):
 
 1. Refuse on factory work running on the track (as Land, `ownMerge` excepted), a running
-   install, or uncommitted code in the worktree; uncommitted planning is
-   committed first (`commitWorktreePlanning`).
+   install, a merge already in progress in the worktree (say `update --continue` or
+   `git merge --abort`; never a second merge on top), or uncommitted code in the
+   worktree; uncommitted planning is committed first (`commitWorktreePlanning`, which
+   itself never commits during a merge).
 2. Remember the track's section, and the specs it links to that the base lacks, as of
    HEAD.
 3. `git merge --no-ff --no-commit <base>`.
@@ -304,7 +306,8 @@ not just the cwd: a project's `doc` override decides which files are its plan.
 5. Anything else unmerged: `git merge --abort` and refuse naming the paths. The worktree
    is as it was. The message says to make the files agree on either side and Update
    again, never to merge by hand. If the abort itself fails, the refusal says the worktree
-   is mid-merge instead of claiming nothing changed.
+   is mid-merge instead of claiming nothing changed. **Except** a session updating its own
+   track (`keepConflict`, below): the merge is left in progress and returned.
 6. Commit `Merge <base> into track: <name>`. Never pushed; the tests are not run.
 7. Report whether the merge changed a lockfile (`lockfileChanged`, a `git diff` of
    `LOCKFILES` between the pre-merge HEAD and the merge; `null` when git can't tell, and
@@ -327,6 +330,29 @@ nothing left to merge. So running Update again retries a failed or interrupted i
 
 A session's Update (`POST /api/agent/update`) is described in
 `docs/session-orchestration.md`.
+
+**A conflict left for the session** (`updateTrackFromMain(…, { keepConflict: true })`,
+set only by the agent route when the caller is in the track's worktree). Step 5 returns
+the conflict instead of aborting: `UpdateResult.conflict` = `{ paths, ours: { branch,
+sha: pre-merge HEAD }, theirs: { branch: base, sha: baseSha } }`, MERGE_HEAD left in the
+worktree, and the plan **already put back** (step 4 runs first), so the session never
+sees the trap's deletions or a conflict on the plan doc or the track's specs. No install,
+no broadcast. The session resolves with ordinary git (edit, `git add`, `git rm`), then
+`update --continue` → `continueTrackUpdate()`, under the lock for that call only:
+- refuses (409, merge left as it is) with no merge in progress, a MERGE_HEAD that is not
+  on the base, any unmerged path, a file changed on both sides whose working copy holds a
+  conflict marker neither side's copy has (`hasConflictMarkers`), or an unstaged change;
+- re-runs step 4 from HEAD and MERGE_HEAD (idempotent, so it holds whatever the session
+  did to the plan), commits `Merge <base> into track: <name>`, and reports as step 7.
+  Then `updateAndInstall` reinstalls and announces as for any Update. A failed commit
+  never aborts: that would throw away the resolution.
+
+The lock is never held across the session's resolution. The in-progress merge is what
+blocks the rest instead: Land's preflight, Delete, Update itself and the merge queue's
+`holdReason` (a factory merge into the track holds) each say "merge in progress", checked
+**before** the uncommitted-code check, which would list the merge's files as code. The
+board's button and the merge queue's resolver path (`prepareTrackUpdate`) keep
+abort-and-refuse.
 
 A Land after an Update is clean: Land resets the branch's PROJECT.md to the new
 merge-base (main's file at the Update), and the specs main gets back from

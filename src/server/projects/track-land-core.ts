@@ -11,6 +11,8 @@ import {
   docRelOf,
   isPlanningPath,
   isSessionLogPath,
+  mergeInProgress,
+  mergeInProgressMessage,
   mergeTrapAdvice,
   nameFiles,
   returnSectionToMain,
@@ -246,6 +248,10 @@ export async function landPreflight(
         'is staged — commit or unstage them (they can stay uncommitted), then land again.',
       409
     );
+  }
+  // Before the uncommitted-code check, which would list the merge's files as code.
+  if (await mergeInProgress(track.worktreePath)) {
+    throw new TrackBranchError(mergeInProgressMessage(track.worktreePath, 'land'), 409);
   }
   const worktreeCode = await commitWorktreePlanning(
     track.worktreePath,

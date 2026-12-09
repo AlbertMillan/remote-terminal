@@ -161,7 +161,7 @@ status: active
 - [x] Hold a factory merge while main has uncommitted edits to a planning file the branch also changes; park with git's own words when a merge fails
 - [x] Attach images to Add work: uploaded, recorded on each filed feature, listed in the shaped spec for every step → project/factory-add-attachments.md
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
-- [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
+- [x] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [ ] `f-rtp0ek` Abandon an in-progress track merge
@@ -169,6 +169,10 @@ status: active
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
 - [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
 - [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
+- [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
+- [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
+- [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
+- [ ] `f-8tqq2i` Add a small-item fast path that skips shape, self-review and summary for small factory items
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
