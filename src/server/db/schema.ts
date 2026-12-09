@@ -614,8 +614,8 @@ function runMigrations(database: Database.Database): void {
       sql: `ALTER TABLE agent_runs ADD COLUMN feature_id TEXT;`,
     },
     {
-      // When a run asked for its lane slot (started_at is admission, so the gap
-      // is queue wait), and whether it resumed a session (1) or started fresh
+      // When a run asked for its seat (factory steps) or lane slot (everything
+      // else): started_at is admission, so the gap is queue wait. And whether it resumed a session (1) or started fresh
       // (0). NULL on rows from before: the metrics infer a resume from an
       // earlier run in the same session.
       name: '032_telemetry_run_queue_resume',

@@ -120,7 +120,6 @@ data class FactoryFiled(
     val line: Int? = null,
     /** Its own report first, then those of the duplicates merged into it. */
     val reporters: List<FactoryReporter> = emptyList(),
-    val dupGroup: String? = null,
     /** The other triage items of its duplicate group: shown as ×(n + 1). */
     val duplicates: List<String> = emptyList(),
 )
@@ -381,7 +380,7 @@ data class FactorySeats(
     val holders: List<String> = emptyList(),
 )
 
-/** One limit that can hold factory work back; `waiters` are unit keys. */
+/** One limit that can hold factory work back. */
 @Serializable
 data class FactoryLimitInfo(
     val key: String,
@@ -390,7 +389,6 @@ data class FactoryLimitInfo(
     val used: Long? = null,
     val settingPath: String,
     val limiting: Boolean,
-    val waiters: List<String> = emptyList(),
 )
 
 // --- end Factory seats ---

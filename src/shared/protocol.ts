@@ -199,8 +199,6 @@ export interface FactoryFiled {
   line: number | null;
   /** Its own report first, then those of the duplicates merged into it. */
   reporters: FactoryReporter[];
-  /** Its likely-duplicate group's id (the group's first item), or null. */
-  dupGroup: string | null;
   /** The other items waiting in triage in that group: the card shows ×(n + 1). */
   duplicates: string[];
 }
@@ -351,8 +349,6 @@ export interface FactoryLimitInfo {
   settingPath: string;
   /** It holds work back now. */
   limiting: boolean;
-  /** Unit keys it holds back now. */
-  waiters: string[];
 }
 
 // --- end Factory seats -----------------------------------------------------------

@@ -50,9 +50,10 @@ costs below are what the flags are for.
 
 - **Runs queue per lane, not globally** (`runQueued(task, laneKey)`). One global queue
   made every step of every project serialise behind a single slot, so a step in project A
-  sat for minutes while project B held it. The factory's lane is the project cwd; the
-  merge resolver has its own (`merge:<project>`) because it must not wait behind the
-  project's other runs while its entry holds the merge slot; intake has one too. Runs
+  sat for minutes while project B held it. Factory steps are not in a lane: they take a
+  seat (below). The merge resolver has its own lane (`merge:<project>`) because it must
+  not wait behind the project's other runs while its entry holds the merge slot; intake
+  has one too. Runs
   with no lane (session-log generator, migration) share the default lane on purpose:
   background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`
   (Settings → Sessions; default 1). A queued run starts against the depth in force when a

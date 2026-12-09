@@ -335,8 +335,8 @@ node "$CLAUDE_REMOTE_CLI" land --track "Split view"
 
 ## The code factory
 
-The factory runs planned work with little supervision: one agent per track (or
-per loose item), a reviewer agent, then the merge queue. Use it only when the
+The factory runs planned work with little supervision: one agent per lane of a track
+(or per loose item), a reviewer agent, then the merge queue. Use it only when the
 user asks to send work to the factory, or to file work for it.
 
 **Send a planned track** (the track's spec is the input; nothing re-plans it):

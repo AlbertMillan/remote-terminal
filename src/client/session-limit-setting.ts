@@ -15,7 +15,7 @@ interface ServerSettingsView {
   /** Live started sessions one session may have (agentSessions.maxPerParent). */
   maxPerParent: number;
   maxPerParentRange: { min: number; max: number };
-  /** Headless `claude -p` runs at once per project (projectLog.maxConcurrent). */
+  /** Headless `claude -p` runs at once per queue lane, factory steps excepted (projectLog.maxConcurrent). */
   maxConcurrent?: number;
   maxConcurrentRange?: { min: number; max: number };
   /** Sessions on every login can message each other (sessions.crossAccountMessaging). */

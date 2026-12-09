@@ -39,7 +39,8 @@ export function registerServerSettingsRoutes(app: FastifyInstance, deps: ServerS
     // Live started sessions one session may have (docs/session-orchestration.md).
     maxPerParent: getConfig().agentSessions.maxPerParent,
     maxPerParentRange: MAX_PER_PARENT_RANGE,
-    // `claude -p` runs at once per queue lane: a project's factory steps, session logs.
+    // `claude -p` runs at once per queue lane: intake, the merge resolver, session logs
+    // (factory steps take seats instead).
     maxConcurrent: getConfig().projectLog.maxConcurrent,
     maxConcurrentRange: MAX_CONCURRENT_RANGE,
     // Copy every login's live Claude entries into the others' (sessions/registry-mirror.ts).

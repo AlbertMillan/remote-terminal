@@ -128,7 +128,6 @@ export function limitInfos(input: LimitInputs, now = Date.now()): FactoryLimitIn
       used: seats.used,
       settingPath: SEATS_SETTING_PATH,
       limiting: seatWaiters.length > 0,
-      waiters: seatWaiters,
     },
     {
       key: 'pauseWhenParked',
@@ -137,7 +136,6 @@ export function limitInfos(input: LimitInputs, now = Date.now()): FactoryLimitIn
       used: input.parkedUnits,
       settingPath: 'factory.limits.pauseWhenParked',
       limiting: paused,
-      waiters: paused ? [...board.ready] : [],
     },
     {
       key: 'fiveHourCapPct',
@@ -146,7 +144,6 @@ export function limitInfos(input: LimitInputs, now = Date.now()): FactoryLimitIn
       used: highest(input.projects, read, 'fiveHour', now),
       settingPath: 'factory.limits.fiveHourCapPct',
       limiting: fiveHour.length > 0,
-      waiters: fiveHour,
     },
     {
       key: 'weeklyCapPct',
@@ -155,7 +152,6 @@ export function limitInfos(input: LimitInputs, now = Date.now()): FactoryLimitIn
       used: highest(input.projects, read, 'sevenDay', now),
       settingPath: 'factory.limits.weeklyCapPct',
       limiting: weekly.length > 0,
-      waiters: weekly,
     },
   ];
 }

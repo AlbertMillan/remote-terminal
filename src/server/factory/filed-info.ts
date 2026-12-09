@@ -56,7 +56,6 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
       file: row?.file ?? null,
       line: row?.line ?? null,
       reporters: [own, ...(row?.mergedSources ?? [])].map((r) => toReporter(r, nameOf)),
-      dupGroup: group,
       duplicates: group ? groupPeers.filter((p) => p !== id && rows.get(p)?.dupGroup === group) : [],
     });
   }

@@ -47,8 +47,7 @@ export type CardState = 'working' | 'queued' | 'verify' | 'you' | 'merge' | 'don
 /**
  * The dot comes from the server's `runState` (factory/board-seats.ts: an agent holds a
  * seat, waits for one, or the unit is between runs); the column only settles what it
- * doesn't cover (done, merging, ready). A summary from before seats has no runState:
- * then status and step stand in.
+ * doesn't cover (done, merging, ready). runState is null only for a done unit.
  */
 export function cardState(u: FactoryUnitSummary): CardState {
   if (u.column === 'done') return 'done';
@@ -58,8 +57,7 @@ export function cardState(u: FactoryUnitSummary): CardState {
   if (u.runState === 'working') return 'working';
   if (u.runState === 'queued') return 'queued';
   if (u.runState === 'between') return 'verify';
-  if (u.step === 'verify') return 'verify';
-  return u.status === 'in_progress' ? 'working' : 'queued';
+  return 'done';
 }
 
 /** "Working · features", "Queued #1 · review", "Between steps · verify", or why it is your call. */

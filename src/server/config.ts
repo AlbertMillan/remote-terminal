@@ -53,10 +53,9 @@ export interface Config {
     fileName: string; // per-project log file, at repo root
     editPlanFiles: boolean; // also tick completed checkboxes in plan/design docs
     planGlobs: string[]; // globs used to locate plan/design docs
-    // `claude -p` runs at once in one queue lane (agent/claude-run.ts): each project's
-    // factory steps, and the session-log runs. Settings → Sessions edits it
-    // (LIMIT_SETTINGS); below Settings → Factory's units per project, units sit claimed
-    // but queued behind each other.
+    // `claude -p` runs at once in one queue lane (agent/claude-run.ts): intake, the merge
+    // resolver, the session-log runs. Settings → Sessions edits it (LIMIT_SETTINGS).
+    // Factory steps don't use it: they take a seat (Settings → Factory, factory.seats).
     maxConcurrent: number;
     timeoutMs: number; // kill a generation run after this long
     minTurnsToLog: number; // tiebreaker floor on transcript user-turns

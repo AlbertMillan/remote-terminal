@@ -252,7 +252,10 @@ export class Dispatcher {
     return wanting.size;
   }
 
-  /** Claim the item, and for a track every other open item of it, under one owner. */
+  /**
+   * Claim the item under one owner, and for a track its lane (all or nothing,
+   * claimLane) or, for a whole track, every other of its items that is ready now.
+   */
   private claimUnit(lead: FactoryItem, owner: string, now: number): { owner: string; ids: string[] } | null {
     // A track's unit is the siblings that share the lead's lane (a lane), or its items
     // with no lane (a whole track): never another lane's, each lane being its own agent and seat.

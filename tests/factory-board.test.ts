@@ -349,10 +349,9 @@ describe('seats on the board', () => {
       used: 1,
       settingPath: 'factory.seats.total',
       limiting: true,
-      waiters: [keyOf('f-bbbbbb')],
     });
-    expect(byKey.fiveHourCapPct).toMatchObject({ value: 80, used: 85, limiting: true, waiters: [keyOf('f-bbbbbb')], settingPath: 'factory.limits.fiveHourCapPct' });
-    expect(byKey.weeklyCapPct).toMatchObject({ used: 12, limiting: false, waiters: [] });
+    expect(byKey.fiveHourCapPct).toMatchObject({ value: 80, used: 85, limiting: true, settingPath: 'factory.limits.fiveHourCapPct' });
+    expect(byKey.weeklyCapPct).toMatchObject({ used: 12, limiting: false });
     expect(byKey.pauseWhenParked).toMatchObject({ value: 3, used: 0, limiting: false });
   });
 });
