@@ -304,6 +304,17 @@ describe('runner: one loose item', () => {
     const newest = buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111']);
     expect(newest).toHaveLength(1);
     expect(newest[0].step).toBe('fix');
+    const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
+    const implementId = stored.find((r) => r.step === 'implement')!.id;
+    expect(newest[0].id).not.toBe(implementId);
+
+    // Released from review, the merge step still parks on the fix report.
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    const gated = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(gated).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^build report leaves work open/) });
+    expect(JSON.stringify(gated)).toContain('C1');
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111']).map((r) => r.id)).toEqual([newest[0].id]);
+    expect(f.enqueued).toHaveLength(0);
   });
 
   it('a fix run with no report clears the gate when the checks then pass (f-7q99xf fallback)', async () => {
