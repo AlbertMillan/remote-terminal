@@ -330,6 +330,34 @@ describe('runner: one loose item', () => {
     expect(stored.map((r) => [r.step, r.blocking])).toEqual([['implement', true], ['fix', true], ['merge', false]]);
   });
 
+  it('keeps a loose open item through a reply with no report, into the fallback report', async () => {
+    loose('f-aaa111');
+    const built = '## Summary\nS\n## Closed\n- C1: done\n## Open·blocking\n- the migration is not run\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.';
+    const f = fake({ verify: (n) => n > 1, reply: (step) => (step === 'implement' ? built : step === 'fix' ? 'fixed, no report' : undefined) });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    const [held] = buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111']);
+    expect(held.step).toBe('fix');
+    expect(held.openBlocking.map((i) => i.text)).toEqual(['the migration is not run']);
+
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    const newest = buildReports.listBuildReports(ALPHA, 'f-aaa111').at(-1)!;
+    expect(newest.blocking).toBe(false);
+    expect(newest.unverified.map((i) => i.text)).toContain('the migration is not run (no report; checks pass)');
+  });
+
+  it('keeps a track feature blocking when the fix reply has a report but no marker for it', async () => {
+    for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
+    const unmarked = '## Summary\nTried.\n## Closed\nNone.\n## Open·blocking\n- C1: still failing\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.';
+    const f = fake({ verify: (n) => n > 1, reply: (step) => (step === 'features' ? 'built it' : step === 'fix' ? unmarked : undefined) as string });
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(f.runs.some((r) => r.opts.tag?.stage === 'fix')).toBe(true);
+    expect(buildReports.blockingReports(ALPHA, 'track:Factory', ['f-ttt001', 'f-ttt002']).map((r) => r.step)).toEqual(['fix', 'fix']);
+    expect(runState.getRunState(ALPHA, 'track:Factory')?.progress.notes['fix-unreported']).toBeUndefined();
+  });
+
   it('a fix run with no report leaves the gate blocking when the checks keep failing', async () => {
     loose('f-aaa111');
     const f = fake({ verify: () => false, reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' ? 'fixed, no report' : undefined) });

@@ -233,8 +233,10 @@ every criterion by id.
   left open (`fixReportInstruction()`; one `## Report for <id>` block per feature on a
   track). The answers are merged into the stored report (`mergeFixReport()`) and recorded
   as the feature's newest, so a closed item stops parking the merge; a still-open one
-  parks it again with the new report id. Nothing is edited or deleted.
-- **Fallback.** A fix reply with no parseable report is recorded blocking, with a
+  parks it again with the new report id. Nothing is edited or deleted. A reply without an
+  Open·blocking heading leaves the stored open-blocking items as they were, and a report
+  that can't be assigned to a feature (marker missing or garbled) leaves it blocking.
+- **Fallback.** A fix reply with no report heading at all is recorded blocking, with a
   `fix-unreported` note. At the merge step (verify runs after the fix), if
   `outcomes.verify` is `pass`, a non-blocking report is recorded for that feature
   (`applyVerifyFallback()`); failed or never-run checks leave it blocking.

@@ -13,9 +13,9 @@ import {
   blockingReports,
   buildBrief,
   fixReportInstruction,
+  hasReportHeadings,
   mergeFixReport,
   openCriteria,
-  REPORT_HEADINGS,
   parseReport,
   readSpec,
   splitFeatureReports,
@@ -451,11 +451,11 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
   });
   if (blocking.length > 0) {
     const chunks = splitFeatureReports(result.result, blocking.map((r) => r.featureId ?? ''));
-    const unreported: string[] = [];
+    // A reply with headings that reach no feature is not "no report": it may list open work.
+    const unreported = hasReportHeadings(result.result) ? [] : blocking.map((r) => r.featureId ?? '');
     for (const r of blocking) {
       const chunk = chunks.get(r.featureId ?? '') ?? '';
       const merged = mergeFixReport(r, chunk);
-      if (merged.missingHeadings.length >= REPORT_HEADINGS.length) unreported.push(r.featureId ?? '');
       recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
         step: ctx.step.id,
         featureId: r.featureId,
@@ -463,7 +463,7 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
         report: merged,
       }, ctx.deps.now());
     }
-    // Features whose fix reply had no report at all: the merge step clears them only if verify passes.
+    // The fix reply had no report at all: the merge step clears these only if verify passes.
     if (unreported.length) ctx.progress.notes[FIX_UNREPORTED_NOTE] = unreported.join(',');
     else delete ctx.progress.notes[FIX_UNREPORTED_NOTE];
     ctx.saveProgress();
@@ -605,7 +605,11 @@ function applyVerifyFallback(ctx: StepContext): void {
         openBlocking: [],
         missingHeadings: [],
         criteria: r.criteria.map((c) => (c.status === 'unanswered' || c.status === 'open-blocking' ? { ...c, status: 'unverified' as const } : c)),
-        unverified: [...r.unverified, ...openCriteria(r).map((c) => ({ text: `${c.id}: ${c.text} (no report; checks pass)`, criterion: c.id }))],
+        unverified: [
+          ...r.unverified,
+          ...openCriteria(r).map((c) => ({ text: `${c.id}: ${c.text} (no report; checks pass)`, criterion: c.id })),
+          ...r.openBlocking.filter((i) => !i.criterion).map((i) => ({ text: `${i.text} (no report; checks pass)`, criterion: null })),
+        ],
         blocking: false,
       },
     }, ctx.deps.now());

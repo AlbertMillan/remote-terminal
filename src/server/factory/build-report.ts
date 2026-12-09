@@ -311,17 +311,22 @@ export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: stri
   const ids = new Set(open.map((c) => c.id));
   const fresh = parseReport(reply, open);
   const answered = new Map(fresh.criteria.map((c) => [c.id, c.status]));
+  // A reply with no Open·blocking heading has not answered what was open-blocking: those
+  // items stay as stored, or the next round is never asked about them.
+  const silent = fresh.missingHeadings.includes('Open·blocking');
+  const held = new Set(silent ? stored.criteria.filter((c) => c.status === 'open-blocking').map((c) => c.id) : []);
+  const answers = (items: FactoryReportItem[]) => items.filter((i) => i.criterion === null || !held.has(i.criterion));
   // Loose items (no criterion) stay, except open-blocking ones, which the fix re-answers.
   const kept = (items: FactoryReportItem[]) => items.filter((i) => i.criterion === null || !ids.has(i.criterion));
   const keptBlocking = (items: FactoryReportItem[]) => items.filter((i) => i.criterion !== null && !ids.has(i.criterion));
   const out: ParsedReport = {
     summary: fresh.summary || stored.summary,
-    closed: [...kept(stored.closed), ...fresh.closed],
-    openBlocking: [...keptBlocking(stored.openBlocking), ...fresh.openBlocking],
-    unverified: [...kept(stored.unverified), ...fresh.unverified],
-    openNote: [...kept(stored.openNote), ...fresh.openNote],
+    closed: [...kept(stored.closed), ...answers(fresh.closed)],
+    openBlocking: silent ? stored.openBlocking : [...keptBlocking(stored.openBlocking), ...fresh.openBlocking],
+    unverified: [...kept(stored.unverified), ...answers(fresh.unverified)],
+    openNote: [...kept(stored.openNote), ...answers(fresh.openNote)],
     toReview: uniqueByText([...stored.toReview, ...fresh.toReview]),
-    criteria: stored.criteria.map((c) => (ids.has(c.id) ? { ...c, status: answered.get(c.id) ?? c.status } : c)),
+    criteria: stored.criteria.map((c) => (ids.has(c.id) && !held.has(c.id) ? { ...c, status: answered.get(c.id) ?? c.status } : c)),
     missingHeadings: fresh.missingHeadings,
     blocking: false,
   };
@@ -329,10 +334,31 @@ export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: stri
   return out;
 }
 
+/** Whether a reply holds any report heading at all, whoever it is for. */
+export function hasReportHeadings(reply: string): boolean {
+  return reportSections(reply ?? '').size > 0;
+}
+
+/** Whether a chunk holds a report heading twice: a second report may be inside it. */
+function repeatsHeading(chunk: string): boolean {
+  const wanted = new Set(REPORT_HEADINGS.map(norm));
+  const seen = new Set<string>();
+  for (const line of chunk.split('\n')) {
+    const m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    const key = m ? norm(m[1]) : '';
+    if (!wanted.has(key)) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
 /**
- * A fix run's reply as one chunk per feature: split at each feature's marker line. With
- * one feature the whole reply is its report. A feature with no marker gets an empty
- * chunk (so its report is blocking: nothing answered).
+ * A fix run's reply as one chunk per feature: split at each feature's marker heading (any
+ * level, text may follow the id). With one feature the whole reply is its report. A
+ * feature with no marker gets an empty chunk (so its report is blocking: nothing
+ * answered). Its report may then sit inside another's chunk, where the last heading
+ * wins and the ids (C1…) overlap, so a chunk with a repeated heading is emptied too.
  */
 export function splitFeatureReports(reply: string, featureIds: string[]): Map<string, string> {
   const out = new Map<string, string>();
@@ -340,14 +366,17 @@ export function splitFeatureReports(reply: string, featureIds: string[]): Map<st
     out.set(featureIds[0], reply ?? '');
     return out;
   }
-  const lines = (reply ?? '').split(/\r?\n/);
+  const markers = featureIds.map((id) => ({ id, line: new RegExp(`^\\s*#{1,6}\\s*report\\s+for\\W*${id}(?![a-z0-9])`, 'i') }));
   let current: string | null = null;
-  for (const line of lines) {
-    const hit = featureIds.find((id) => line.trim().toLowerCase() === reportMarker(id).toLowerCase());
+  for (const line of (reply ?? '').split(/\r?\n/)) {
+    const hit = markers.find((m) => m.line.test(line));
     if (hit) {
-      current = hit;
-      out.set(hit, '');
+      current = hit.id;
+      out.set(current, '');
     } else if (current) out.set(current, `${out.get(current)}${line}\n`);
+  }
+  if (featureIds.some((id) => !out.has(id))) {
+    for (const [id, chunk] of out) if (repeatsHeading(chunk)) out.set(id, '');
   }
   for (const id of featureIds) if (!out.has(id)) out.set(id, '');
   return out;
