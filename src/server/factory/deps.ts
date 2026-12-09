@@ -9,6 +9,7 @@ import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { git, gitStatusEntries } from '../utils/git.js';
 import { pathKey } from '../utils/paths.js';
+import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
 import { projectAccount } from '../accounts.js';
 import { getSnapshot, type PlanUsageSnapshot } from '../usage/plan-limits.js';
@@ -210,7 +211,9 @@ function runCommand(
           }, opts.timeoutMs)
         : undefined;
     child.on('error', (err) => finish(false, `\n${err.message}`));
-    child.on('close', (code) => finish(code === 0));
+    // On exit, not on the output closing: a process the command leaves behind (a
+    // Gradle daemon) can hold the output until this step's timeout.
+    onFinished(child, (code) => finish(code === 0));
   });
 }
 
