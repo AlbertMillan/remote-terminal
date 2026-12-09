@@ -171,6 +171,7 @@ status: active
 - [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
 - [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
+- [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
