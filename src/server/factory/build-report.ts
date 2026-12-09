@@ -287,6 +287,21 @@ export function fixReportInstruction(blocking: BlockingInput[]): string {
 }
 
 /**
+ * Items with the same text (whitespace and case aside) kept once, first one wins. Each fix
+ * round merges into the previous merged report, and agents repeat their review notes, so
+ * without this the To review list grows by a copy every round.
+ */
+function uniqueByText(items: FactoryReportItem[]): FactoryReportItem[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const key = i.text.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
  * The stored blocking report with a fix run's answers merged in: the open criteria take
  * the fix run's status, every other item keeps its stored one. The gate then judges the
  * merged report like any other.
@@ -305,7 +320,7 @@ export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: stri
     openBlocking: [...keptBlocking(stored.openBlocking), ...fresh.openBlocking],
     unverified: [...kept(stored.unverified), ...fresh.unverified],
     openNote: [...kept(stored.openNote), ...fresh.openNote],
-    toReview: [...stored.toReview, ...fresh.toReview],
+    toReview: uniqueByText([...stored.toReview, ...fresh.toReview]),
     criteria: stored.criteria.map((c) => (ids.has(c.id) ? { ...c, status: answered.get(c.id) ?? c.status } : c)),
     missingHeadings: fresh.missingHeadings,
     blocking: false,

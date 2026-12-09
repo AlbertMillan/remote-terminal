@@ -217,6 +217,18 @@ describe('parseReport', () => {
     expect(partial.criteria.find((c) => c.id === 'C3')?.status).toBe('open-blocking');
   });
 
+  it('keeps each To review item once across fix rounds', () => {
+    const stored = parseReport(
+      '## Summary\nS\n## Closed\nNone.\n## Open·blocking\n- C1: broken\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\n- Check the resume path',
+      [{ id: 'C1', text: 'one' }],
+    );
+    const reply = '## Summary\nFixed\n## Closed\n- C1: done\n## Open·blocking\nNone.\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\n- check the  resume path\n- New note';
+    const first = mergeFixReport({ ...stored, featureId: 'f-aaaaaa' }, reply);
+    const second = mergeFixReport({ ...first, featureId: 'f-aaaaaa' }, reply);
+    expect(first.toReview.map((i) => i.text)).toEqual(['Check the resume path', 'New note']);
+    expect(second.toReview.map((i) => i.text)).toEqual(['Check the resume path', 'New note']);
+  });
+
   it('passes the test helper fakes use', () => {
     const { text, criteria: cs } = buildBrief({ feature, specText: SPEC, verifyCommands: [] });
     const prompt = `${text}\n\n${reportInstruction(cs)}`;
