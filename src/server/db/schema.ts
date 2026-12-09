@@ -738,6 +738,15 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end triage resolve ----------------------------------------------------
 
+  // --- Small-item fast path (factory/small-item.ts) ----------------------------
+  migrations.push({
+    // An item's effective size, `small` or `normal` (intake's guess, or the sender's
+    // --small/--full override). NULL, as every older row has: normal.
+    name: '047_factory_intake_size',
+    sql: `ALTER TABLE factory_intake ADD COLUMN size TEXT;`,
+  });
+  // --- end small-item fast path ------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

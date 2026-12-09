@@ -96,6 +96,10 @@ data class FactoryUnitSummary(
     val workflowSteps: List<String> = emptyList(),
     /** The model its current step runs on when not modelTier (summary, review); null otherwise: show modelTier. */
     val runModel: String? = null,
+    /** A loose item on the small-item path (shape, self-review and summary skipped). */
+    val small: Boolean = false,
+    /** A small item whose real diff got it self-review and summary back: why. */
+    val smallFullChecks: String? = null,
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
     /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */

@@ -67,9 +67,10 @@ export function readSpec(worktreePath: string, spec: string | null): string | nu
 /**
  * The feature's criteria: its own "Planned changes" line (the one naming its id),
  * then the spec's "Verification" (or "Criteria") bullets. A feature with no spec,
- * or a spec with neither, gets one criterion: its title.
+ * or a spec with neither, gets its request's requirements (an unshaped small item,
+ * small-item.ts), or else one criterion: its title.
  */
-export function criteriaFor(feature: UnitFeature, specText: string | null): Criterion[] {
+export function criteriaFor(feature: UnitFeature, specText: string | null, requirements: string[] = []): Criterion[] {
   const texts: string[] = [];
   if (specText) {
     const planned = bullets(extractSection(specText, 'Planned changes')).filter((b) => b.includes(feature.id));
@@ -83,6 +84,7 @@ export function criteriaFor(feature: UnitFeature, specText: string | null): Crit
     };
     texts.push(...bullets(verification).filter((b) => !others(b)));
   }
+  if (texts.length === 0) texts.push(...requirements);
   if (texts.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
   return texts.slice(0, MAX_CRITERIA).map((text, i) => ({ id: `C${i + 1}`, text }));
 }
@@ -95,6 +97,11 @@ export interface BriefInput {
   verifyCommands: string[];
   /** More context the step already has: a mockup reference, a track's handoff. */
   context?: string;
+  /**
+   * The request's requirements (intake), the brief of an item with no spec: a small
+   * item skips shaping (small-item.ts). Criteria only when the spec gives none.
+   */
+  requirements?: string[];
 }
 
 /** The six fixed headings a build report ends with, in order. */
@@ -103,7 +110,9 @@ export const REPORT_HEADINGS = ['Summary', 'Closed', 'Open·blocking', 'Unverifi
 /** The brief a build run starts from, under fixed headings, its criteria numbered. */
 export function buildBrief(b: BriefInput): { text: string; criteria: Criterion[] } {
   const { feature, specText } = b;
-  const criteria = criteriaFor(feature, specText);
+  const requirements = b.requirements ?? [];
+  const criteria = criteriaFor(feature, specText, requirements);
+  const noSpec = requirements.length > 0 ? 'No spec: the title and the criteria below (the request\'s requirements) are the brief.' : 'No spec: the title is the brief.';
   const goal = specText ? (extractSection(specText, 'Goal') ?? extractSection(specText, 'What and why')) : null;
   const outOfScope = specText ? extractSection(specText, 'Out of scope') : null;
   const commands = b.verifyCommands.length ? b.verifyCommands.map((c) => `- \`${c}\``).join('\n') : '- (the project declares no check commands: run its own test command)';
@@ -111,7 +120,7 @@ export function buildBrief(b: BriefInput): { text: string; criteria: Criterion[]
 ${feature.id}: ${feature.title}${goal ? `\n${clip(goal.trim())}` : ''}
 
 ## Context
-${feature.spec ? `Spec: ${feature.spec} (read it first; it is approved).` : 'No spec: the title is the brief.'}${b.context ? `\n${b.context.trim()}` : ''}
+${feature.spec ? `Spec: ${feature.spec} (read it first; it is approved).` : noSpec}${b.context ? `\n${b.context.trim()}` : ''}
 
 ## Criteria
 ${criteria.map((c) => `- ${c.id}: ${c.text}`).join('\n')}

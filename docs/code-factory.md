@@ -234,6 +234,31 @@ every criterion by id.
 - Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
   `passingReport(prompt)`, or every engine test parks at merge.
 
+## Small items (`factory/small-item.ts`, f-8tqq2i)
+
+A loose item stored `small` (`factory_intake.size`, migration 047; NULL reads as
+normal) starts its run state with `skip` = shape, self-review, summary
+(`startRunState()`, called by the runner in place of a bare `ensureRunState`), and is
+marked with the `small-item` note.
+
+- **Size is decided at filing, re-checked at run start.** Intake's guess, then the
+  sender's override (`size: small|normal`; the CLI's `--small`/`--full`), forced normal
+  for mockup-first or when Settings → Factory's *Small items* is off. `initialSkip()`
+  checks the switch and the mockup flag again when the run state is made, so an item
+  filed small before the switch went off runs the full path.
+- **No spec, so the brief is the request.** `implement` passes the intake requirements
+  to `buildBrief()` as criteria (and the attached images as context) when the item has
+  no spec. The model is the item's tier, else `SMALL_ITEM_MODEL` (Sonnet).
+- **The diff decides, once.** After `implement` the runner calls `checkSmallDiff()`,
+  which measures the branch against its base through review-step's probe and the rules
+  in `diff-rules.ts` (the same counter and sensitive-path list the reviewer's
+  escalation uses). Over `smallItemLines` or a sensitive path (or a failed measurement)
+  removes self-review and summary from `skip` and records why in the `small-item-full`
+  note, which the board shows (`FactoryUnitSummary.small`/`smallFullChecks`).
+- Review is never skipped: it gates the merge and escalates as for any item.
+- `diff-rules.ts` exists because `review-step.ts` registers handlers on import:
+  `steps.ts` importing it would be a cycle that runs `registerStepHandler` too early.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a

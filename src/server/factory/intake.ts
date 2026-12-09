@@ -8,7 +8,9 @@ import { AttachmentError, attachmentsBlock, resolveAttachments } from './attachm
 import type { RegistryProject } from '../projects/registry.js';
 import { unitJobId } from './deps.js';
 import { getDispatcher } from './dispatcher.js';
-import { insertIntake } from './intake-store.js';
+import { insertIntake, type ItemSize } from './intake-store.js';
+import { factoryRunSettings } from './run-settings.js';
+import { effectiveSize, type SizeOverride } from './small-item.js';
 import { groupFiledDuplicates } from './triage.js';
 import { isObject, jsonReply } from './json-reply.js';
 import { addPlanLines, INBOX_TRACK, TRIAGE_STEP } from './plan-lines.js';
@@ -52,6 +54,13 @@ export interface IntakeFeature {
   priority: number | null;
   /** Indexes of features in the same reply this one must wait for. */
   after: number[];
+  /** Intake's guess (small-item.ts): `small` only when the reply says exactly that. */
+  size: ItemSize;
+}
+
+/** A reply's size, read defensively: anything but "small" (missing, misspelt, another type) is normal. */
+export function parseSize(v: unknown): ItemSize {
+  return typeof v === 'string' && v.trim().toLowerCase() === 'small' ? 'small' : 'normal';
 }
 
 // ---------------------------------------------------------------------------
@@ -82,7 +91,14 @@ export function parseIntakeReply(text: string): IntakeFeature[] | null {
     for (const a of after) {
       if (!Number.isInteger(a) || a < 0 || a >= list.length || a === index) return null;
     }
-    out.push({ title, requirements, mockupFirst: mockup, priority: priority as number | null, after: [...new Set(after as number[])] });
+    out.push({
+      title,
+      requirements,
+      mockupFirst: mockup,
+      priority: priority as number | null,
+      after: [...new Set(after as number[])],
+      size: parseSize(f.size),
+    });
   }
   return out;
 }
@@ -94,7 +110,8 @@ const INTAKE_SHAPE = `{
       "requirements": ["<a condition this feature must meet>", ...],
       "mockupFirst": <true only if the text asks to see a mockup / design before building it>,
       "priority": <1, 2 or 3 only if the text says how urgent it is; otherwise null>,
-      "after": [<index of another feature in this list that the text says must come first>, ...]
+      "after": [<index of another feature in this list that the text says must come first>, ...],
+      "size": "small" | "normal"
     }
   ]
 }`;
@@ -117,6 +134,10 @@ Rules:
 - "mockupFirst" is true only when the text asks to see a mockup or design first.
 - "after" only when the text itself orders the asks ("then", "once X is done").
 - If the text asks for no change at all (a question, chatter, nonsense), reply {"features": []}.
+- "size" is "small" ONLY when every one of these clearly holds: it is one change; the files it
+  touches are clear from the text; it needs no new dependency; it needs no mockup; and it touches
+  nothing in auth, the access gate, accounts or database migrations. Otherwise, and whenever you
+  are unsure, "normal".
 
 Reply with ONLY this JSON object (no prose around it):
 ${INTAKE_SHAPE}`;
@@ -167,6 +188,8 @@ export interface AddedFeature {
   title: string;
   requirements: string[];
   mockupFirst: boolean;
+  /** The size stored (small-item.ts): intake's guess, or the override. */
+  size: ItemSize;
 }
 
 export interface OrderEdge {
@@ -196,6 +219,18 @@ export interface AddInput {
   mockupFirst?: unknown;
   /** Ids from `POST /api/factory/attachments` (factory/attachments.ts): images that come with the text. */
   attachments?: unknown;
+  /**
+   * The sender's size override (`cr factory add --small`/`--full`, Add work's
+   * toggle): `small` or `normal`, over intake's guess for every feature filed.
+   */
+  size?: unknown;
+}
+
+/** A size override as sent: undefined (none, or `auto`), else `small` or `normal`. */
+export function checkSizeOverride(size: unknown): SizeOverride {
+  if (size === undefined || size === null || size === 'auto') return undefined;
+  if (size === 'small' || size === 'normal') return size;
+  throw new IntakeError(400, 'size must be small, normal or auto');
 }
 
 export function checkTrackName(track: unknown): string {
@@ -222,6 +257,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     throw new IntakeError(400, 'mockupFirst must be true or false');
   }
   const forceMockup = input.mockupFirst === true;
+  const sizeOverride = checkSizeOverride(input.size);
   let attachments: string[];
   try {
     attachments = resolveAttachments(input.attachments);
@@ -240,7 +276,12 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     logger.info({ cwd: project.cwd }, 'factory intake: no work found; nothing filed');
     throw new IntakeError(422, 'Intake found no work it could file in that text; nothing was written.');
   }
-  const features = forceMockup ? parsed.map((f) => ({ ...f, mockupFirst: true })) : parsed;
+  // Read once: a switch flipped mid-filing must not size half the features one way.
+  const smallItems = factoryRunSettings().smallItems;
+  const features = (forceMockup ? parsed.map((f) => ({ ...f, mockupFirst: true })) : parsed).map((f) => ({
+    ...f,
+    size: effectiveSize({ guess: f.size, override: sizeOverride, mockupFirst: f.mockupFirst, enabled: smallItems }),
+  }));
 
   const ids = await addPlanLines(
     project,
@@ -266,6 +307,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       source: triage ? 'discovered' : 'intake',
       requirements: f.requirements,
       mockupFirst: f.mockupFirst,
+      size: f.size,
       attachments,
       origin: { sessionId: input.sourceSessionId ?? null },
       fromFeatures: from,
@@ -297,6 +339,7 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       title: f.title,
       requirements: f.requirements,
       mockupFirst: f.mockupFirst,
+      size: f.size,
     })),
     order,
   };

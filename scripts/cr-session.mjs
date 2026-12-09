@@ -11,7 +11,7 @@
  *   node "$CLAUDE_REMOTE_CLI" list
  *   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
  *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]
- *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] <<'EOF'
+ *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] <<'EOF'
  *   <free-form work>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
@@ -90,7 +90,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" list
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]  (a conflict is left in progress: resolve, git add, then update --continue)
-  node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup]  (the work, free-form, on stdin)
+  node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full]  (the work, free-form, on stdin)
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
@@ -113,7 +113,7 @@ const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge'];
  * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
  * `--model` takes `<feature-id>=<model>` and collects into a map, `--lane` a
  * comma-separated list of feature ids (one lane each time), `--after`
- * `<waiting>=<waited-on>`. `--mockup` and `--one-agent` take no value.
+ * `<waiting>=<waited-on>`. `--mockup`, `--small`, `--full` and `--one-agent` take no value.
  */
 export function parseFactoryArgs(argv) {
   const [sub, ...rest] = argv;
@@ -121,6 +121,10 @@ export function parseFactoryArgs(argv) {
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--mockup') {
       flags.mockup = true;
+      continue;
+    }
+    if (rest[i] === '--small' || rest[i] === '--full') {
+      flags[rest[i].slice(2)] = true;
       continue;
     }
     if (rest[i] === '--one-agent') {
@@ -160,7 +164,7 @@ export function parseFactoryArgs(argv) {
 async function factoryRequest(argv, stdin, headers) {
   const { sub, flags } = parseFactoryArgs(argv);
   const allowed = {
-    add: ['track', 'from', 'mockup'],
+    add: ['track', 'from', 'mockup', 'small', 'full'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
     status: [],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
@@ -170,6 +174,7 @@ async function factoryRequest(argv, stdin, headers) {
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
   if (flags.track !== undefined && !flags.track.trim()) throw new UsageError('--track needs a track name');
+  if (flags.small && flags.full) throw new UsageError('--small and --full do not go together');
   const post = (body) => ({
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
@@ -201,6 +206,9 @@ async function factoryRequest(argv, stdin, headers) {
   if (flags.from !== undefined) body.discoveredFrom = flags.from;
   // Every feature filed gets a clickable mockup to approve before it is built.
   if (flags.mockup) body.mockupFirst = true;
+  // The size over intake's guess: small skips shape, self-review and summary (--full: never).
+  if (flags.small) body.size = 'small';
+  if (flags.full) body.size = 'normal';
   return { path: '/api/agent/factory/add', request: post(body) };
 }
 

@@ -594,15 +594,22 @@ describe('helpers', () => {
     expect(joinAnswers(qs, ['yes', ' '])).toBeNull();
   });
 
-  it("reads the add route's answer: featureId, title, requirements, mockupFirst", () => {
+  it("reads the add route's answer: featureId, title, requirements, mockupFirst, size", () => {
     const data = {
       features: [
         { featureId: 'f-1', title: 'T', requirements: ['r1', 7], mockupFirst: true },
+        { featureId: 'f-2', title: 'S', requirements: [], mockupFirst: false, size: 'small' },
         { title: 'no id' },
       ],
       order: [],
     };
-    expect(readAddResult(data)).toEqual({ features: [{ id: 'f-1', title: 'T', requirements: ['r1'], mockupFirst: true }] });
+    expect(readAddResult(data)).toEqual({
+      features: [
+        // A server from before sizes (no `size`): normal.
+        { id: 'f-1', title: 'T', requirements: ['r1'], mockupFirst: true, size: 'normal' },
+        { id: 'f-2', title: 'S', requirements: [], mockupFirst: false, size: 'small' },
+      ],
+    });
     expect(readAddResult({})).toEqual({ features: [] });
   });
 });

@@ -313,7 +313,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const body = bodyOf(request.body);
       const project = boardProject(deps, body.cwd);
       return await addWork(
-        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments },
+        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments, size: body.size },
         deps.intake
       );
     } catch (error) {
@@ -428,7 +428,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         from = [...new Set(list as string[])];
       }
       return await addWork(
-        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, sourceSessionId: id },
+        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, sourceSessionId: id },
         deps.intake
       );
     } catch (error) {

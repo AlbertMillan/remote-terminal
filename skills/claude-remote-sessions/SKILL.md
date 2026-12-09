@@ -412,6 +412,10 @@ EOF
 - **Mockup first**: `--mockup` (or saying so in the text) makes every feature
   filed stop after shaping on a clickable mockup; it is built only once the
   user approves it on the board (they can comment to have it revised).
+- **Size**: intake marks a clearly small, low-risk change `small`, which skips
+  shaping, self-review and the summary (review still runs). `--small` or
+  `--full` overrides its guess for every feature filed; not both. A mockup-first
+  item is never small, and Settings → Factory can turn small items off.
 - Text with no work in it is refused (422) and nothing is written.
 - **Work you discovered** while on a factory item, outside its scope: file it
   with `--from <feature-id>` (repeatable). It goes into triage and runs only

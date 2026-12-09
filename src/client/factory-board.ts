@@ -79,8 +79,17 @@ type Drawer =
  * read by failureMessage() like every route's.
  */
 interface AddResult {
-  features: { id: string; title: string; requirements: string[]; mockupFirst: boolean }[];
+  features: { id: string; title: string; requirements: string[]; mockupFirst: boolean; size: 'small' | 'normal' }[];
 }
+
+/** Add work's size toggle: intake's guess, or an override (POST /api/factory/add `size`). */
+const ADD_SIZES: { value: string; label: string }[] = [
+  { value: 'auto', label: 'Auto (intake decides)' },
+  { value: 'small', label: 'Small' },
+  { value: 'normal', label: 'Full' },
+];
+
+const SMALL_TITLE = 'Small item: no shaping, self-review or summary; the reviewer still checks it';
 
 interface Notice {
   text: string;
@@ -138,6 +147,7 @@ export function readAddResult(data: Record<string, unknown>): AddResult {
       title: typeof f.title === 'string' ? f.title : (f.featureId as string),
       requirements: Array.isArray(f.requirements) ? f.requirements.filter((r): r is string => typeof r === 'string') : [],
       mockupFirst: f.mockupFirst === true,
+      size: f.size === 'small' ? ('small' as const) : ('normal' as const),
     }));
   return { features };
 }
@@ -667,6 +677,7 @@ export class FactoryBoardView {
         const text = (this.drafts.get('add:text') ?? '').trim();
         const track = (this.drafts.get('add:track') ?? '').trim();
         const mockupFirst = this.drafts.get('add:mockup') === 'on';
+        const size = this.drafts.get('add:size') || 'auto';
         if (!cwd || !text) {
           this.notice = { text: 'Pick a project and describe the work.', error: true };
           return this.render();
@@ -688,6 +699,8 @@ export class FactoryBoardView {
           text,
           ...(track ? { track } : {}),
           ...(mockupFirst ? { mockupFirst } : {}),
+          // Auto leaves intake's guess; small or full ('normal') overrides it.
+          ...(size === 'small' || size === 'normal' ? { size } : {}),
           ...(attachments.length ? { attachments } : {}),
         });
         this.busy = false;
@@ -905,8 +918,9 @@ export class FactoryBoardView {
       ${!simple && stepBar(u)}
       ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
       ${u.resolution && html`<span class="fb-sub fb-resolved">Resolved: ${u.resolution}</span>`}
+      ${u.small && u.smallFullChecks && html`<span class="fb-sub">full checks: ${u.smallFullChecks}</span>`}
       ${splitLine(u) && html`<span class="fb-lanes-of${u.lane !== null && u.lane !== undefined ? '' : ' one'}">${splitLine(u)}</span>`}
-      <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
+      <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.small && html`<span class="fo-id" title="${SMALL_TITLE}">small</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
     </div>`;
   }
 
@@ -977,8 +991,10 @@ export class FactoryBoardView {
         ${metrics && metrics.totals.runs > 0 && html`<span class="fb-chip">${formatCost(metrics.totals.costUsd)}${metrics.totals.unpriced ? ' + unpriced' : ''} · ${metrics.totals.runs} runs</span>`}
         ${u.reviewer === 'agent' && html`<span class="fb-chip v">reviewer agent checking</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
+        ${u.small && html`<span class="fb-chip" title="${SMALL_TITLE}">${u.smallFullChecks ? 'small item · full checks' : 'small item'}</span>`}
       </div>
       ${u.stalled && html`<div class="fb-verdict">Stalled: ${u.stalled}</div>`}
+      ${u.small && u.smallFullChecks && html`<div class="fb-verdict">Got the self-review and summary back: ${u.smallFullChecks}</div>`}
       ${u.resolution && html`<div class="fb-verdict fb-resolved">Resolved: ${u.resolution}</div>`}`;
 
     if (view === 'summary') {
@@ -1212,6 +1228,7 @@ export class FactoryBoardView {
 
   private renderAdd(): SafeHtml {
     const cwd = this.drafts.get('add:cwd') ?? this.projects[0]?.cwd ?? '';
+    const size = this.drafts.get('add:size') || 'auto';
     const result = this.addResult;
     return html`<span class="fb-path">Add work</span><h3>File loose work</h3>
       <p class="fb-path">A sentence, bullets, several asks mixed: intake decides what is a feature and what is a requirement of one, and files them into the project's Inbox track.</p>
@@ -1226,10 +1243,15 @@ export class FactoryBoardView {
       </label>
       ${this.attachments.render(this.busy)}
       <label class="fb-check"><input type="checkbox" data-draft="add:mockup" ${this.drafts.get('add:mockup') === 'on' ? 'checked' : ''}> Mockup first <span class="fb-path">(approve a clickable mockup before it is built)</span></label>
+      <div class="fb-label">Size <span class="fb-path">(small skips shaping, the self-review and the summary; review still runs)</span>
+        <div class="fb-radios">${ADD_SIZES.map(
+          (o) => html`<label class="fb-check"><input type="radio" name="add:size" value="${o.value}" data-draft="add:size" ${o.value === size ? 'checked' : ''}> ${o.label}</label>`
+        )}</div>
+      </div>
       <div class="fb-acts"><button type="button" class="btn-primary" data-fb="submit-add" ${this.busy ? 'disabled' : ''}>${this.busy ? 'Filing…' : 'Add work'}</button></div>
       ${result && html`<h4>Intake filed</h4>${result.features.length > 0
         ? html`<ul class="fb-intake">${result.features.map(
-            (f) => html`<li><span class="fo-id">${f.id}</span> ${f.title}${f.mockupFirst ? html` <span class="fb-path">· mockup first</span>` : ''}${f.requirements.length > 0
+            (f) => html`<li><span class="fo-id">${f.id}</span> ${f.title}${f.mockupFirst ? html` <span class="fb-path">· mockup first</span>` : ''}${f.size === 'small' ? html` <span class="fb-path">· small</span>` : ''}${f.requirements.length > 0
               ? html`<ul>${f.requirements.map((r) => html`<li class="fb-path">requirement: ${r}</li>`)}</ul>`
               : ''}</li>`
           )}</ul>`

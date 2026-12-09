@@ -17,6 +17,12 @@ import { CLOSED_STATUSES } from './types.js';
  */
 export type IntakeSource = 'intake' | 'discovered' | 'review';
 
+/**
+ * How much process an item gets (small-item.ts): `small` skips shape, self-review
+ * and summary. Stored as the effective size, after the sender's override.
+ */
+export type ItemSize = 'small' | 'normal';
+
 const SOURCES: readonly IntakeSource[] = ['intake', 'discovered', 'review'];
 
 /** A review finding's weight, as the check findings use it (critical blocks an approve). */
@@ -69,6 +75,8 @@ export interface IntakeRecord {
   source: IntakeSource;
   requirements: string[];
   mockupFirst: boolean;
+  /** Its effective size; `normal` for an old row (NULL) or anything unknown. */
+  size: ItemSize;
   /** Free text that came with discovered work (what was seen, where). */
   detail: string | null;
   /** Absolute paths of the images Add work attached (factory/attachments.ts). */
@@ -131,6 +139,7 @@ interface Row {
   status_at: string | null;
   resolution_note?: string | null;
   resolved_at?: string | null;
+  size?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -168,6 +177,7 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     source: (SOURCES as readonly string[]).includes(row.source) ? (row.source as IntakeSource) : 'intake',
     requirements: strings(json<unknown>(row.requirements, [])),
     mockupFirst: row.mockup_first === 1,
+    size: row.size === 'small' ? 'small' : 'normal',
     detail: row.detail,
     attachments: strings(json<unknown>(row.attachments, [])),
     specPath: row.spec_path,
@@ -203,6 +213,8 @@ export interface NewIntake {
   source: IntakeSource;
   requirements?: string[];
   mockupFirst?: boolean;
+  /** Omitted: normal. */
+  size?: ItemSize;
   detail?: string | null;
   attachments?: string[];
   origin?: Partial<IntakeOrigin>;
@@ -219,8 +231,8 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
   getDatabase()
     .prepare(
       `INSERT INTO factory_intake (project_key, feature_id, source, requirements, mockup_first, detail, attachments,
-         source_run_id, source_unit_id, source_stage, source_session_id, source_from, severity, file, line, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         source_run_id, source_unit_id, source_stage, source_session_id, source_from, severity, file, line, size, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       pathKey(input.projectCwd),
@@ -238,6 +250,7 @@ export function insertIntake(input: NewIntake, now = Date.now()): IntakeRecord {
       input.severity ?? null,
       input.file ?? null,
       input.line ?? null,
+      input.size === 'small' ? 'small' : 'normal',
       at,
       at
     );
