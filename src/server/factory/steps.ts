@@ -454,12 +454,13 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
     const unreported: string[] = [];
     for (const r of blocking) {
       const chunk = chunks.get(r.featureId ?? '') ?? '';
-      if (parseReport(chunk, openCriteria(r)).missingHeadings.length >= REPORT_HEADINGS.length) unreported.push(r.featureId ?? '');
+      const merged = mergeFixReport(r, chunk);
+      if (merged.missingHeadings.length >= REPORT_HEADINGS.length) unreported.push(r.featureId ?? '');
       recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
         step: ctx.step.id,
         featureId: r.featureId,
         sessionId: result.sessionId,
-        report: mergeFixReport(r, chunk),
+        report: merged,
       }, ctx.deps.now());
     }
     // Features whose fix reply had no report at all: the merge step clears them only if verify passes.
@@ -584,6 +585,8 @@ function applyVerifyFallback(ctx: StepContext): void {
   const raw = ctx.progress.notes[FIX_UNREPORTED_NOTE];
   if (!raw) return;
   if (ctx.progress.outcomes.verify !== 'pass') return;
+  // No checks configured means verify passes vacuously: nothing named by the report ran.
+  if (ctx.deps.verifyCommands(ctx.worktree.path).length === 0) return;
   delete ctx.progress.notes[FIX_UNREPORTED_NOTE];
   ctx.saveProgress();
   const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;

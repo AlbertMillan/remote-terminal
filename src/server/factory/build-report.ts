@@ -296,11 +296,13 @@ export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: stri
   const ids = new Set(open.map((c) => c.id));
   const fresh = parseReport(reply, open);
   const answered = new Map(fresh.criteria.map((c) => [c.id, c.status]));
-  const kept = (items: FactoryReportItem[]) => items.filter((i) => i.criterion !== null && !ids.has(i.criterion));
+  // Loose items (no criterion) stay, except open-blocking ones, which the fix re-answers.
+  const kept = (items: FactoryReportItem[]) => items.filter((i) => i.criterion === null || !ids.has(i.criterion));
+  const keptBlocking = (items: FactoryReportItem[]) => items.filter((i) => i.criterion !== null && !ids.has(i.criterion));
   const out: ParsedReport = {
     summary: fresh.summary || stored.summary,
     closed: [...kept(stored.closed), ...fresh.closed],
-    openBlocking: [...kept(stored.openBlocking), ...fresh.openBlocking],
+    openBlocking: [...keptBlocking(stored.openBlocking), ...fresh.openBlocking],
     unverified: [...kept(stored.unverified), ...fresh.unverified],
     openNote: [...kept(stored.openNote), ...fresh.openNote],
     toReview: [...stored.toReview, ...fresh.toReview],

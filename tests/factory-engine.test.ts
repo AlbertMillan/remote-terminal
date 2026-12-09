@@ -81,6 +81,8 @@ function fake(
     verify?: (n: number) => boolean;
     /** Every verify command waits for this before it answers. */
     verifyGate?: Promise<void>;
+    /** The project declares no verify commands. */
+    noChecks?: boolean;
   } = {}
 ) {
   const runs: Run[] = [];
@@ -135,7 +137,7 @@ function fake(
     },
     headCommit: async () => `sha${commits.length}`,
     features: (_cwd, ids) => ids.map((id) => ({ id, title: `Title ${id}`, spec: `project/${id}.md` })),
-    verifyCommands: () => ['npm test'],
+    verifyCommands: () => (opts.noChecks ? [] : ['npm test']),
     runCommand: async () => {
       verifyRuns++;
       if (opts.verifyGate) await opts.verifyGate;
@@ -331,6 +333,14 @@ describe('runner: one loose item', () => {
   it('a fix run with no report leaves the gate blocking when the checks keep failing', async () => {
     loose('f-aaa111');
     const f = fake({ verify: () => false, reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' ? 'fixed, no report' : undefined) });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toHaveLength(1);
+    expect(buildReports.listBuildReports(ALPHA, 'f-aaa111').some((r) => r.step === 'merge')).toBe(false);
+  });
+
+  it('a fix run with no report stays blocking when the project has no checks', async () => {
+    loose('f-aaa111');
+    const f = fake({ noChecks: true, reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' || step === 'review-fix' ? 'fixed, no report' : undefined) });
     await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
     expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toHaveLength(1);
     expect(buildReports.listBuildReports(ALPHA, 'f-aaa111').some((r) => r.step === 'merge')).toBe(false);
