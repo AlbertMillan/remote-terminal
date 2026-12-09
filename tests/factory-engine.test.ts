@@ -306,6 +306,25 @@ describe('runner: one loose item', () => {
     expect(newest[0].step).toBe('fix');
   });
 
+  it('a fix run with no report clears the gate when the checks then pass (f-7q99xf fallback)', async () => {
+    loose('f-aaa111');
+    const f = fake({ verify: (n) => n > 1, reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' ? 'fixed, no report' : undefined) });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    releaseParked(ALPHA, 'f-aaa111', { outcome: 'approved' }, f.deps);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toEqual([]);
+    const stored = buildReports.listBuildReports(ALPHA, 'f-aaa111');
+    expect(stored.map((r) => [r.step, r.blocking])).toEqual([['implement', true], ['fix', true], ['merge', false]]);
+  });
+
+  it('a fix run with no report leaves the gate blocking when the checks keep failing', async () => {
+    loose('f-aaa111');
+    const f = fake({ verify: () => false, reply: (step) => (step === 'implement' ? 'built it' : step === 'fix' ? 'fixed, no report' : undefined) });
+    await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+    expect(buildReports.blockingReports(ALPHA, 'f-aaa111', ['f-aaa111'])).toHaveLength(1);
+    expect(buildReports.listBuildReports(ALPHA, 'f-aaa111').some((r) => r.step === 'merge')).toBe(false);
+  });
+
   it('a fix run with no blocking report asks for none', async () => {
     loose('f-aaa111');
     const f = fake({ verify: (n) => n > 1 });
