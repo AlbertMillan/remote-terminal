@@ -92,8 +92,14 @@ data class FactoryUnitSummary(
     val lane: Int? = null,
     /** How its track was sent (split into lanes or one agent, and why); null for a loose item. */
     val split: FactoryTrackSplit? = null,
+    /** Its workflow's step ids in order (server templates.ts); empty for an unknown workflow. */
+    val workflowSteps: List<String> = emptyList(),
+    /** The model its current step runs on when not modelTier (summary, review); null otherwise: show modelTier. */
+    val runModel: String? = null,
     /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
     val filed: FactoryFiled? = null,
+    /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
+    val resolution: String? = null,
 
     // --- Factory seats (project/factory-seats.md) ---
     /** working, queued, between or yourCall; null once done. */
@@ -114,7 +120,6 @@ data class FactoryFiled(
     val line: Int? = null,
     /** Its own report first, then those of the duplicates merged into it. */
     val reporters: List<FactoryReporter> = emptyList(),
-    val dupGroup: String? = null,
     /** The other triage items of its duplicate group: shown as ×(n + 1). */
     val duplicates: List<String> = emptyList(),
 )
@@ -352,6 +357,8 @@ data class FactorySummaryPayload(
     val counts: FactoryCounts,
     val dispatch: FactoryDispatchState,
     val tokensToday: Long,
+    /** tokensToday per model, most first. */
+    val tokensTodayByModel: List<FactoryModelTokens> = emptyList(),
     val since: String,
     /** Review follow-ups: triage items kept in the backlog, oldest first. */
     val backlog: List<FactoryBacklogItem> = emptyList(),
@@ -373,7 +380,7 @@ data class FactorySeats(
     val holders: List<String> = emptyList(),
 )
 
-/** One limit that can hold factory work back; `waiters` are unit keys. */
+/** One limit that can hold factory work back. */
 @Serializable
 data class FactoryLimitInfo(
     val key: String,
@@ -382,10 +389,13 @@ data class FactoryLimitInfo(
     val used: Long? = null,
     val settingPath: String,
     val limiting: Boolean,
-    val waiters: List<String> = emptyList(),
 )
 
 // --- end Factory seats ---
+
+/** Ledger tokens one model spent today in factory runs. */
+@Serializable
+data class FactoryModelTokens(val model: String, val tokens: Long)
 
 @Serializable
 data class ProjectsChangedPayload(val projectCwd: String)

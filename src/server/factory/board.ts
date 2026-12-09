@@ -27,17 +27,19 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
-import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { backlogList, filedInfo } from './filed-info.js';
+import { backlogList, filedInfo, resolutionNotes } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
 import type { PlanUsageSnapshot } from '../usage/plan-limits.js';
 import { limitInfos, runStateOf, seatBoard, type SeatBoard } from './board-seats.js';
+import { hasBlockingReport, reportGateIds } from './build-report.js';
+import { stepModel } from './run-settings.js';
 
 const logger = createLogger('factory-board');
 
@@ -181,15 +183,17 @@ const UNFINISHED: MergeStatus[] = ['queued', 'holding', 'running'];
  * merge entries' ids — never by `project_cwd`: runs execute in worktrees, so the
  * ledger records those folders, not the project's.
  */
-function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] }): { jobId: string; tokens: number }[] {
+function tokenRowsSince(since: string, project?: { cwd: string; mergeIds: string[] }): TokenRow[] {
   try {
+    // One query per build, by job and model: the report's per-unit list and the header's
+    // per-model chips both sum it, so a pushed summary costs no second ledger read.
     const rows = getDatabase()
       .prepare(
-        `SELECT job_id AS jobId, SUM(${TOKEN_SUM}) AS tokens FROM usage_messages
+        `SELECT job_id AS jobId, model, SUM(${TOKEN_SUM}) AS tokens FROM usage_messages
           WHERE (job_id LIKE 'factory:%' OR job_id LIKE 'mq-%') AND ts >= ?
-          GROUP BY job_id ORDER BY tokens DESC`
+          GROUP BY job_id, model`
       )
-      .all(since) as { jobId: string; tokens: number }[];
+      .all(since) as TokenRow[];
     if (!project) return rows;
     const prefix = unitJobId(project.cwd, '');
     const merges = new Set(project.mergeIds);
@@ -197,6 +201,24 @@ function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] 
   } catch {
     return [];
   }
+}
+
+interface TokenRow {
+  jobId: string;
+  model: string;
+  tokens: number;
+}
+
+/** Rows summed by one key, most first. */
+function sumTokensBy(rows: TokenRow[], key: 'jobId' | 'model'): { key: string; tokens: number }[] {
+  const sums = new Map<string, number>();
+  for (const r of rows) sums.set(r[key], (sums.get(r[key]) ?? 0) + r.tokens);
+  // A model or job whose calls were all cache reads sums to 0: nothing to show for it.
+  return [...sums].filter(([, tokens]) => tokens > 0).map(([k, tokens]) => ({ key: k, tokens })).sort((a, b) => b.tokens - a.tokens);
+}
+
+function tokensSince(since: string, project?: { cwd: string; mergeIds: string[] }): { jobId: string; tokens: number }[] {
+  return sumTokensBy(tokenRowsSince(since, project), 'jobId').map((r) => ({ jobId: r.key, tokens: r.tokens }));
 }
 
 /** Items that reached done since an ISO time; filtered in SQL, as done items only accumulate. */
@@ -322,12 +344,21 @@ interface BuildContext {
   merges: Map<string, MergeRecord[]>;
   /** Per project: triage items' filed info (filed-info.ts), by feature id. */
   filed: Map<string, Map<string, FactoryFiled>>;
+  /** Per project: resolved triage items' notes (triage.ts resolve), by feature id. */
+  resolutions: Map<string, Map<string, string>>;
 }
 
-function blockersOf(projectCwd: string, open: Set<string>): Map<string, string[]> {
+/**
+ * What each live item waits on: `blocks` edges to a live item, but not one merged into
+ * the waiter's track (a lane's item in the track review), which no longer holds it
+ * (store.ts SATISFIED_SQL).
+ */
+function blockersOf(projectCwd: string, open: Map<string, FactoryItem>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const d of listDependencies(projectCwd)) {
-    if (d.type !== 'blocks' || !open.has(d.toFeature)) continue;
+    const blocker = open.get(d.toFeature);
+    if (d.type !== 'blocks' || !blocker) continue;
+    if (isTrackReviewWorkflow(blocker.workflow) && blocker.trackName === open.get(d.fromFeature)?.trackName) continue;
     const list = out.get(d.fromFeature) ?? [];
     list.push(d.toFeature);
     out.set(d.fromFeature, list);
@@ -500,8 +531,12 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
     filed: triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
+    resolution: status === 'done' && !isTrack ? (ctx.resolutions.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
     runState: null,
     queuePos: null,
+    workflowSteps: templateFor(lead.workflow)?.steps.map((s) => s.id) ?? [],
+    // Parked, no run is on: the chip falls back to the tier (a review waiting for you is not the reviewer's run).
+    runModel: status === 'parked' ? null : stepModel(step),
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {
@@ -514,6 +549,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     baseBranch: state?.baseBranch ?? null,
     lastCommit: state?.lastCommit ?? null,
     links: splitNote?.links ?? [],
+    // Done or in triage, no merge is ahead of it: skip the query.
+    reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
+    reportsSince: state?.createdAt ?? null,
+    reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
   };
   return { ...unit, detail };
 }
@@ -573,10 +612,13 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
   const filed = new Map<string, Map<string, FactoryFiled>>();
+  const resolutions = new Map<string, Map<string, string>>();
   for (const [pk, cwd] of projects) {
     const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
     if (waiting.length > 0) filed.set(pk, filedInfo(cwd, waiting));
-    const open = new Set(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => i.featureId));
+    const done = doneToday.filter((i) => pathKey(i.projectCwd) === pk && i.lane === null).map((i) => i.featureId);
+    if (done.length > 0) resolutions.set(pk, resolutionNotes(cwd, done));
+    const open = new Map(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => [i.featureId, i]));
     blockers.set(pk, blockersOf(cwd, open));
     merges.set(pk, listMerges(cwd));
   }
@@ -591,6 +633,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     blockers,
     merges,
     filed,
+    resolutions,
   };
 
   const built = groupUnits(items).map((g) => buildUnit(g, ctx));
@@ -609,7 +652,9 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
   mergeList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: mergeList.map((m) => m.id) } : undefined;
-  const tokensToday = tokensSince(since, scope).reduce((sum, r) => sum + r.tokens, 0);
+  const tokenRows = tokenRowsSince(since, scope);
+  const tokensToday = tokenRows.reduce((sum, r) => sum + r.tokens, 0);
+  const tokensTodayByModel = sumTokensBy(tokenRows, 'model').map((r) => ({ model: r.key, tokens: r.tokens }));
 
   return {
     units,
@@ -617,6 +662,7 @@ function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
     counts: countUnits(units),
     dispatch: dispatchState(ctx.dispatch, ctx.seats),
     tokensToday,
+    tokensTodayByModel,
     since,
     backlog: backlogList(
       opts.projectCwd,

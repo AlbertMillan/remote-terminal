@@ -153,6 +153,8 @@ export interface FactoryUnitSummary {
   split: FactoryTrackSplit | null;
   /** Review follow-ups: where a triage item came from and its likely duplicates; null for every other unit. */
   filed: FactoryFiled | null;
+  /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
+  resolution: string | null;
 
   // --- Factory seats (project/factory-seats.md) ---------------------------------
   /** Where it is with its seat; null once done. See FactoryRunState. */
@@ -197,8 +199,6 @@ export interface FactoryFiled {
   line: number | null;
   /** Its own report first, then those of the duplicates merged into it. */
   reporters: FactoryReporter[];
-  /** Its likely-duplicate group's id (the group's first item), or null. */
-  dupGroup: string | null;
   /** The other items waiting in triage in that group: the card shows ×(n + 1). */
   duplicates: string[];
 }
@@ -349,8 +349,6 @@ export interface FactoryLimitInfo {
   settingPath: string;
   /** It holds work back now. */
   limiting: boolean;
-  /** Unit keys it holds back now. */
-  waiters: string[];
 }
 
 // --- end Factory seats -----------------------------------------------------------
@@ -400,6 +398,50 @@ export interface FactoryReport {
   tokens: { projectName: string; title: string; tokens: number }[];
   totalTokens: number;
 }
+
+// --- Factory board v2 (project/factory-board-v2.md) ----------------------------------
+// Declaration merging: these add fields to the interfaces above, kept apart so the
+// tracks that extend the same payloads don't edit the same lines.
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryUnitSummary {
+  /** Its workflow's step ids in order, from the server's template (factory/templates.ts); empty for an unknown workflow. */
+  workflowSteps: string[];
+  /**
+   * The model its current step runs on when that is not `modelTier`: the summary on
+   * Settings → Factory's summary model, the review on the reviewer's (run-settings.ts
+   * `stepModel()`). Null otherwise; the model chip falls back to `modelTier`.
+   */
+  runModel: string | null;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
+export interface FactoryUnitDetail {
+  /** A feature's newest build report in this run state is blocking (factory/build-report.ts): the card's marker. */
+  reportBlocking: boolean;
+  /** Parked at merge on blocking build reports (steps.ts `reportGate()`): their ids. Empty otherwise. */
+  reportGate: number[];
+  /**
+   * When its run state began: the gate and `reportBlocking` read only reports since then,
+   * and the drawer does too, so an earlier send's report never shows as holding it. Null with no run state.
+   */
+  reportsSince: string | null;
+}
+
+/** Ledger tokens one model spent today in factory runs and merge resolvers. */
+export interface FactoryModelTokens {
+  /** The model id as the ledger records it (`claude-opus-5-5`). */
+  model: string;
+  tokens: number;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactorySummary {
+  /** `tokensToday` per model, most first; the same query and the same sum. */
+  tokensTodayByModel: FactoryModelTokens[];
+}
+
+// --- end factory board v2 -------------------------------------------------------------
 
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
@@ -506,6 +548,43 @@ export interface FactoryUnitMetrics {
   /** Every check result of the unit, oldest first. */
   checks: FactoryCheckResult[];
   steps: FactoryStepCounts[];
+  /** Every build report of the unit (factory/build-report.ts), oldest first. */
+  reports: FactoryBuildReport[];
+}
+
+/** Where a build report placed one criterion of its brief; `unanswered`: nowhere, which blocks. */
+export type FactoryCriterionStatus = 'closed' | 'open-blocking' | 'unverified' | 'open-note' | 'unanswered';
+
+/** One line of a build report section; `criterion` (`C2`) when it names one of the brief's. */
+export interface FactoryReportItem {
+  text: string;
+  criterion: string | null;
+}
+
+/**
+ * A build run's report, parsed against its brief (project/factory-context-controls.md):
+ * the fixed headings' items and each criterion's status. Blocking (an Open·blocking
+ * item, an unanswered criterion, a missing heading) parks the unit before its merge.
+ */
+export interface FactoryBuildReport {
+  id: number;
+  /** `implement` or `features`. */
+  step: string;
+  featureId: string | null;
+  /** agent_runs.id of the build run, when found. */
+  runId: number | null;
+  createdAt: string;
+  summary: string;
+  closed: FactoryReportItem[];
+  openBlocking: FactoryReportItem[];
+  unverified: FactoryReportItem[];
+  openNote: FactoryReportItem[];
+  toReview: FactoryReportItem[];
+  /** The brief's criteria C1..Cn in order. */
+  criteria: { id: string; text: string; status: FactoryCriterionStatus }[];
+  /** Fixed headings the reply left out. */
+  missingHeadings: string[];
+  blocking: boolean;
 }
 
 // --- end factory run telemetry --------------------------------------------------------

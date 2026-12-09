@@ -8,6 +8,18 @@ import { formatFinding, latestCheckResult, normaliseFinding, type FactoryCheckFi
 import { factoryRunSettings } from './run-settings.js';
 import { getRunState } from './run-state.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
+import {
+  blockingLines,
+  blockingReports,
+  buildBrief,
+  parseReport,
+  readSpec,
+  recordBuildReport,
+  reportInstruction,
+  REPORT_GATE_NOTE,
+  REPORT_GATE_REASON,
+  type Criterion,
+} from './build-report.js';
 
 /**
  * Step handlers: what each template step does. Templates name a handler, so a
@@ -119,25 +131,37 @@ export function stepHandler(name: string): StepHandler | null {
 
 // ---------------------------------------------------------------------------
 
-const specLine = (f: UnitFeature) => (f.spec ? `Spec: ${f.spec} (read it first; it is approved)` : 'Spec: none; the title is the brief');
-
-const ASSUMPTIONS = `Where the spec leaves a decision open, make the sensible choice and note it in
-your final message under "## Assumptions" instead of stopping to ask.`;
-
 const NO_COMMIT = 'Do not commit; the factory commits your work.';
 
-function implementPrompt(f: UnitFeature, mockup = ''): string {
-  return `Implement feature ${f.id}: ${f.title}
-${specLine(f)}${mockup ? `\n${mockup}` : ''}
+/**
+ * A build run's prompt: the structured brief (build-report.ts) with its numbered
+ * criteria, and the report it must end with, which recordReport() parses.
+ */
+function implementPrompt(ctx: StepContext, f: UnitFeature, context = ''): { prompt: string; criteria: Criterion[] } {
+  const { text, criteria } = buildBrief({
+    feature: f,
+    specText: readSpec(ctx.worktree.path, f.spec),
+    verifyCommands: ctx.deps.verifyCommands(ctx.worktree.path),
+    context,
+  });
+  const prompt = `Implement feature ${f.id}: ${f.title}
 
-1. Make the changes the spec plans, matching the surrounding code's conventions.
-2. Write the tests it calls for and RUN them with the project's own test command.
-3. Run the project's lint or typecheck if it has one and fix what you broke.
-4. Stay inside its "Out of scope"; no unrelated refactors, no new dependencies.
-${ASSUMPTIONS}
-${NO_COMMIT}
+${text}
 
-${DISCOVERED_INSTRUCTION}`;
+${DISCOVERED_INSTRUCTION}
+
+${reportInstruction(criteria)}`;
+  return { prompt, criteria };
+}
+
+/** Parse a build run's reply against its brief and store it (the merge gate reads it). */
+function recordReport(ctx: StepContext, f: UnitFeature, criteria: Criterion[], result: ClaudeRunResult): void {
+  recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
+    step: ctx.step.id,
+    featureId: f.id,
+    sessionId: result.sessionId,
+    report: parseReport(result.result, criteria),
+  }, ctx.deps.now());
 }
 
 // 'shape': shape-step.ts.
@@ -146,7 +170,9 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  const result = await ctx.agent({ prompt: implementPrompt(f, mockup), work: true, access: 'write', featureId: f.id });
+  const brief = implementPrompt(ctx, f, mockup);
+  const result = await ctx.agent({ prompt: brief.prompt, work: true, access: 'write', featureId: f.id });
+  recordReport(ctx, f, brief.criteria, result);
   // Its assumptions, for the summary, which runs fresh.
   // Written even when empty: a file left by an earlier send of the unit must not pass for this run's.
   ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
@@ -224,7 +250,8 @@ Do only the feature named below now; the next ones come after it is committed.
     });
   }
   const continuing = ctx.progress.notes[SESSION_FEATURE_NOTE] === f.id;
-  const prompt = `${intro}${handoff ? `${handoff}\n\n` : ''}${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`;
+  const brief = implementPrompt(ctx, f);
+  const prompt = `${intro}${handoff ? `${handoff}\n\n` : ''}${brief.prompt}\n\n${NOTES_INSTRUCTION}`;
   if (!continuing) {
     ctx.progress.notes[SESSION_FEATURE_NOTE] = f.id;
     ctx.saveProgress();
@@ -233,12 +260,13 @@ Do only the feature named below now; the next ones come after it is committed.
   const result = await ctx.agent({
     prompt,
     // Cut short: its own session already holds this feature and its work so far.
-    resumePrompt: `Carry on with ${f.id}.\n\n${implementPrompt(f)}\n\n${NOTES_INSTRUCTION}`,
+    resumePrompt: `Carry on with ${f.id}.\n\n${brief.prompt}\n\n${NOTES_INSTRUCTION}`,
     fresh: !continuing,
     work: true,
     access: 'write',
     featureId: f.id,
   });
+  recordReport(ctx, f, brief.criteria, result);
   // Written even when empty: a file left by an earlier send of the track (its run state is
   // deleted on send, the prompt folder is not) must never reach the next feature's handoff.
   ctx.deps.writeUnitFile?.(projectCwd, unitId, notesFile(f.id), notesFromReply(result.result) ?? '');
@@ -497,14 +525,38 @@ Report the checks from what is stated above; do not run the tests or checks agai
 
 // A lane merges into its track branch as an `item` entry (the queue merges it in the
 // track worktree, re-verifies and ticks its features there); a whole track lands.
-registerStepHandler('merge', async (ctx) => ({
-  handoff: {
-    projectCwd: ctx.unit.projectCwd,
-    kind: ctx.unit.isTrack && ctx.unit.lane == null ? 'track' : 'item',
-    branch: ctx.worktree.branch,
-    worktreePath: ctx.worktree.path,
-    baseBranch: ctx.worktree.baseBranch,
-    featureIds: [...ctx.unit.featureIds],
-    ...(ctx.unit.isTrack ? { trackName: ctx.unit.trackName } : {}),
-  },
-}));
+registerStepHandler('merge', async (ctx) => {
+  const held = reportGate(ctx);
+  if (held) return { park: held };
+  return {
+    handoff: {
+      projectCwd: ctx.unit.projectCwd,
+      kind: ctx.unit.isTrack && ctx.unit.lane == null ? 'track' : 'item',
+      branch: ctx.worktree.branch,
+      worktreePath: ctx.worktree.path,
+      baseBranch: ctx.worktree.baseBranch,
+      featureIds: [...ctx.unit.featureIds],
+      ...(ctx.unit.isTrack ? { trackName: ctx.unit.trackName } : {}),
+    },
+  };
+});
+
+export { REPORT_GATE_NOTE };
+
+/**
+ * Why the merge waits for the user: a feature's newest build report in this run
+ * state is blocking (build-report.ts). Released, the same reports pass: the user
+ * has read them and decided. A newer blocking report (a rebuild) parks again.
+ */
+export function reportGate(ctx: StepContext): string | null {
+  const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;
+  const blocking = blockingReports(ctx.unit.projectCwd, ctx.unit.unitId, ctx.unit.featureIds, since);
+  if (blocking.length === 0) return null;
+  const seen = blocking.map((r) => r.id).join(',');
+  if (ctx.progress.notes[REPORT_GATE_NOTE] === seen) return null;
+  ctx.progress.notes[REPORT_GATE_NOTE] = seen;
+  ctx.saveProgress();
+  const lines = blocking.flatMap((r) => blockingLines(r).map((l) => `${r.featureId}: ${l}`));
+  const shown = lines.slice(0, 6).join('; ') + (lines.length > 6 ? `; … (${lines.length} in all)` : '');
+  return `${REPORT_GATE_REASON} (${shown}); release to merge anyway`;
+}

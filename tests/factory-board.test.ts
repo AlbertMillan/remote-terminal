@@ -16,7 +16,7 @@ const configPath = join(dataDir, 'config.json');
 writeFileSync(configPath, JSON.stringify({ persistence: { dataDir }, factory: { review: { mode: 'me' } } }));
 process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
-const { loadConfig } = await import('../src/server/config.js');
+const { loadConfig, getConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const store = await import('../src/server/factory/store.js');
 const runState = await import('../src/server/factory/run-state.js');
@@ -24,8 +24,9 @@ const mergeStore = await import('../src/server/factory/merge-queue-store.js');
 const board = await import('../src/server/factory/board.js');
 const { factoryEvents } = await import('../src/server/factory/events.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
-const { emptyProgress } = await import('../src/server/factory/templates.js');
+const { emptyProgress, TRACK_TEMPLATE } = await import('../src/server/factory/templates.js');
 const { registerFactoryBoardRoutes, summaryPathAllowed } = await import('../src/server/factory/board-routes.js');
+const buildReport = await import('../src/server/factory/build-report.js');
 
 const PROJECT = join(dataDir, 'alpha');
 mkdirSync(PROJECT, { recursive: true });
@@ -80,13 +81,13 @@ function progress(unitId: string, patch: Partial<ReturnType<typeof emptyProgress
 
 const shaped = { outcomes: { shape: 'done' } };
 
-function usage(jobId: string, tokens: number, ts = new Date(T0).toISOString()) {
+function usage(jobId: string, tokens: number, ts = new Date(T0).toISOString(), model = 'claude') {
   getDatabase()
     .prepare(
       `INSERT INTO usage_messages (message_id, session_id, project_cwd, job_id, model, ts, input_tokens, output_tokens, cache_read_tokens)
-       VALUES (?, 's', ?, ?, 'claude', ?, ?, 0, 999999)`
+       VALUES (?, 's', ?, ?, ?, ?, ?, 0, 999999)`
     )
-    .run(`m-${Math.random()}`, PROJECT, jobId, ts, tokens);
+    .run(`m-${Math.random()}`, PROJECT, jobId, model, ts, tokens);
 }
 
 const build = (opts: Parameters<typeof board.buildFactoryBoard>[0] = {}) => board.buildFactoryBoard({ now: T0, ...opts });
@@ -230,6 +231,20 @@ describe('board columns', () => {
     expect(b.counts.done).toBe(1);
   });
 
+  it('says how a resolved triage item was closed, and nothing for one the factory merged', async () => {
+    const intake = await import('../src/server/factory/intake-store.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    item('f-aaaaaa');
+    item('f-bbbbbb');
+    intake.insertIntake({ projectCwd: PROJECT, featureId: 'f-aaaaaa', source: 'discovered' }, T0);
+    intake.setResolution(PROJECT, 'f-aaaaaa', 'fixed in 61d487e', T0);
+    for (const id of ['f-aaaaaa', 'f-bbbbbb']) store.updateItem(PROJECT, id, { status: 'done' }, T0 - MIN);
+    const b = build();
+    expect(unitOf(b, 'f-aaaaaa')).toMatchObject({ column: 'done', resolution: 'fixed in 61d487e' });
+    expect(unitOf(b, 'f-bbbbbb')).toMatchObject({ column: 'done', resolution: null });
+    getDatabase().exec('DELETE FROM factory_intake');
+  });
+
   it('shows a track as one unit with per-feature progress', () => {
     item('f-h1aaaa', { workflow: 'track', trackName: 'History search' });
     item('f-h2bbbb', { workflow: 'track', trackName: 'History search' });
@@ -243,6 +258,8 @@ describe('board columns', () => {
       { id: 'f-h1aaaa', title: 'Index transcripts', state: 'done' },
       { id: 'f-h2bbbb', title: 'Search API', state: 'now' },
     ]);
+    // Board v2 draws its step bar from the template's steps, sent with the unit.
+    expect(b.units[0].workflowSteps).toEqual(TRACK_TEMPLATE.steps.map((s) => s.id));
   });
 
   it('filters to one project', () => {
@@ -332,10 +349,9 @@ describe('seats on the board', () => {
       used: 1,
       settingPath: 'factory.seats.total',
       limiting: true,
-      waiters: [keyOf('f-bbbbbb')],
     });
-    expect(byKey.fiveHourCapPct).toMatchObject({ value: 80, used: 85, limiting: true, waiters: [keyOf('f-bbbbbb')], settingPath: 'factory.limits.fiveHourCapPct' });
-    expect(byKey.weeklyCapPct).toMatchObject({ used: 12, limiting: false, waiters: [] });
+    expect(byKey.fiveHourCapPct).toMatchObject({ value: 80, used: 85, limiting: true, settingPath: 'factory.limits.fiveHourCapPct' });
+    expect(byKey.weeklyCapPct).toMatchObject({ used: 12, limiting: false });
     expect(byKey.pauseWhenParked).toMatchObject({ value: 3, used: 0, limiting: false });
   });
 });
@@ -353,6 +369,97 @@ describe('tokens', () => {
     // One project's total goes by its units' job ids, not by the folder the run used.
     usage(unitJobId(join(dataDir, 'other'), 'f-zzzzzz'), 7000);
     expect(build({ projectCwd: PROJECT }).tokensToday).toBe(1200);
+  });
+
+  it("splits today's total by model, most first, from the same rows (board v2 header)", () => {
+    item('f-aaaaaa');
+    const now = new Date(T0).toISOString();
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 1000, now, 'claude-opus-5-5');
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 50, now, 'claude-haiku-5-5');
+    usage('mq-1', 200, now, 'claude-opus-5-5');
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 900, new Date(T0 - 48 * 60 * MIN).toISOString(), 'claude-sonnet-5-5');
+    usage('job-unrelated', 5000, now, 'claude-sonnet-5-5');
+    // A model whose calls were all cache reads (none counted) gets no chip.
+    usage(unitJobId(PROJECT, 'f-aaaaaa'), 0, now, 'claude-sonnet-5-5');
+    const b = build();
+    expect(b.tokensTodayByModel).toEqual([
+      { model: 'claude-opus-5-5', tokens: 1200 },
+      { model: 'claude-haiku-5-5', tokens: 50 },
+    ]);
+    expect(b.tokensToday).toBe(1250);
+    expect(board.buildFactorySummary({ now: T0 }).tokensTodayByModel).toEqual(b.tokensTodayByModel);
+  });
+});
+
+describe('the model of the current run (f-6n164m)', () => {
+  it("names the summary's model while the step is summary, the reviewer's at review, and none at other steps or parked", () => {
+    const cfg = getConfig() as { factory?: Record<string, unknown> };
+    const before = cfg.factory;
+    cfg.factory = { ...before, runs: { summaryModel: 'haiku' } };
+    try {
+      for (const id of ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc']) {
+        item(id);
+        store.updateItem(PROJECT, id, { modelTier: 'sonnet' }, T0);
+        store.claimItem(PROJECT, id, { owner: `run:${id}`, kind: 'run' }, T0);
+      }
+      progress('f-aaaaaa', { ...shaped, current: 'summary' });
+      progress('f-bbbbbb', { ...shaped, current: 'review' });
+      progress('f-cccccc', { ...shaped, current: 'implement' });
+      const b = build();
+      expect(unitOf(b, 'f-aaaaaa')).toMatchObject({ modelTier: 'sonnet', runModel: 'haiku' });
+      expect(unitOf(b, 'f-bbbbbb')).toMatchObject({ runModel: 'opus' });
+      expect(unitOf(b, 'f-cccccc')).toMatchObject({ runModel: null });
+      // A review waiting for you runs nothing: the chip falls back to the tier.
+      store.updateItem(PROJECT, 'f-bbbbbb', { status: 'parked', step: 'review' }, T0);
+      progress('f-bbbbbb', { ...shaped, parked: 'review' }, { parkReason: 'review: escalated: x' });
+      expect(unitOf(build(), 'f-bbbbbb')).toMatchObject({ runModel: null });
+    } finally {
+      cfg.factory = before;
+    }
+  });
+});
+
+describe('build reports on the board (f-4g7aor)', () => {
+  const report = (blocking: boolean) => ({
+    summary: 'Built it',
+    closed: [],
+    openBlocking: blocking ? [{ text: 'C1 not wired', criterion: 'C1' }] : [],
+    unverified: [],
+    openNote: [],
+    toReview: [],
+    criteria: [{ id: 'C1', text: 'Wire it', status: blocking ? ('open-blocking' as const) : ('closed' as const) }],
+    missingHeadings: [],
+    blocking,
+  });
+  const record = (unitId: string, featureId: string, blocking: boolean, at: number) =>
+    buildReport.recordBuildReport(PROJECT, unitId, { step: 'implement', featureId, sessionId: null, report: report(blocking) }, at)!;
+
+  beforeEach(() => getDatabase().exec('DELETE FROM factory_build_reports'));
+
+  it("marks a unit whose feature's newest report blocks, and not once a newer one passes", () => {
+    item('f-aaaaaa');
+    store.claimItem(PROJECT, 'f-aaaaaa', { owner: 'run:1', kind: 'run' }, T0);
+    progress('f-aaaaaa', { ...shaped, current: 'verify' });
+    expect(unitOf(build(), 'f-aaaaaa')?.detail).toMatchObject({ reportBlocking: false, reportGate: [], reportsSince: new Date(T0).toISOString() });
+    // An earlier send's blocking report (before this run state) holds nothing.
+    record('f-aaaaaa', 'f-aaaaaa', true, T0 - MIN);
+    expect(unitOf(build(), 'f-aaaaaa')?.detail.reportBlocking).toBe(false);
+    record('f-aaaaaa', 'f-aaaaaa', true, T0 + MIN);
+    expect(unitOf(build(), 'f-aaaaaa')?.detail.reportBlocking).toBe(true);
+    record('f-aaaaaa', 'f-aaaaaa', false, T0 + 2 * MIN);
+    expect(unitOf(build(), 'f-aaaaaa')?.detail.reportBlocking).toBe(false);
+  });
+
+  it('names the reports a merge parked on, and none once the park is released or is not the gate', () => {
+    item('f-aaaaaa');
+    const r = record('f-aaaaaa', 'f-aaaaaa', true, T0 + MIN);
+    store.updateItem(PROJECT, 'f-aaaaaa', { status: 'parked', step: 'merge' }, T0);
+    const gateNotes = { [buildReport.REPORT_GATE_NOTE]: String(r.id) };
+    progress('f-aaaaaa', { ...shaped, parked: 'merge', notes: gateNotes }, { parkReason: `${buildReport.REPORT_GATE_REASON} (f-aaaaaa: open: C1 not wired); release to merge anyway` });
+    expect(unitOf(build(), 'f-aaaaaa')?.detail).toMatchObject({ reportBlocking: true, reportGate: [r.id] });
+    // Another park at merge keeps the note (a released gate) but is not the gate's.
+    progress('f-aaaaaa', { ...shaped, parked: 'merge', notes: gateNotes }, { parkReason: 'merge: worktree is dirty' });
+    expect(unitOf(build(), 'f-aaaaaa')?.detail.reportGate).toEqual([]);
   });
 });
 

@@ -614,8 +614,8 @@ function runMigrations(database: Database.Database): void {
       sql: `ALTER TABLE agent_runs ADD COLUMN feature_id TEXT;`,
     },
     {
-      // When a run asked for its lane slot (started_at is admission, so the gap
-      // is queue wait), and whether it resumed a session (1) or started fresh
+      // When a run asked for its seat (factory steps) or lane slot (everything
+      // else): started_at is admission, so the gap is queue wait. And whether it resumed a session (1) or started fresh
       // (0). NULL on rows from before: the metrics infer a resume from an
       // earlier run in the same session.
       name: '032_telemetry_run_queue_resume',
@@ -700,6 +700,43 @@ function runMigrations(database: Database.Database): void {
     },
   );
   // --- end review follow-ups -------------------------------------------------
+
+  // --- Factory context controls (project/factory-context-controls.md) --------
+  migrations.push({
+    // A build run's report parsed against its brief (factory/build-report.ts):
+    // report = the parsed JSON (sections, criteria statuses, missing headings),
+    // blocking = it stops the merge. One row per implement/features run, never
+    // deleted; reads scope to a run state by created_at, as check results do.
+    name: '045_context_build_reports',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_build_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        step TEXT NOT NULL,
+        feature_id TEXT,
+        run_id INTEGER,
+        report TEXT NOT NULL,
+        blocking INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_build_reports_unit ON factory_build_reports(project_key, unit_id, id);
+    `,
+  });
+  // --- end factory context controls ------------------------------------------
+
+  // --- Triage resolve (project/triage-resolve.md) ----------------------------
+  migrations.push({
+    // A triage item resolved as already done outside the factory (triage.ts):
+    // the required note saying how ("fixed in 61d487e") and when. NULL: not resolved.
+    name: '046_triage_resolve',
+    sql: `
+      ALTER TABLE factory_intake ADD COLUMN resolution_note TEXT;
+      ALTER TABLE factory_intake ADD COLUMN resolved_at TEXT;
+    `,
+  });
+  // --- end triage resolve ----------------------------------------------------
 
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')

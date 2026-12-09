@@ -50,9 +50,10 @@ costs below are what the flags are for.
 
 - **Runs queue per lane, not globally** (`runQueued(task, laneKey)`). One global queue
   made every step of every project serialise behind a single slot, so a step in project A
-  sat for minutes while project B held it. The factory's lane is the project cwd; the
-  merge resolver has its own (`merge:<project>`) because it must not wait behind the
-  project's other runs while its entry holds the merge slot; intake has one too. Runs
+  sat for minutes while project B held it. Factory steps are not in a lane: they take a
+  seat (below). The merge resolver has its own lane (`merge:<project>`) because it must
+  not wait behind the project's other runs while its entry holds the merge slot; intake
+  has one too. Runs
   with no lane (session-log generator, migration) share the default lane on purpose:
   background work should not multiply. Per-lane depth is `projectLog.maxConcurrent`
   (Settings → Sessions; default 1). A queued run starts against the depth in force when a
@@ -135,6 +136,18 @@ costs below are what the flags are for.
   assumptions (implement keeps its `## Assumptions` too). It is not in the runner's
   `WORK_HANDLERS`: `lastSessionOf` would take its session for the working one, and the
   next fix or a Take over would resume the summary instead of the build.
+- **Context cap** (`factory/context-cap.ts`, `project/factory-context-controls.md`). No
+  factory session compacted on 28–29 Nov and one run peaked at 701k, so every step run
+  passes `--autocompact <factory.runs.contextCap>` (Settings → Factory, default 300k, 0 =
+  none; the CLI's floor is 100k) and `--settings <unit prompt folder>/compact-settings.json`
+  holding two hooks: PreCompact, whose stdout the CLI uses as the summary's instructions
+  (keep feature ids, paths, decisions and criteria verbatim), and SessionStart matcher
+  `compact`, whose stdout is added after a compaction (the step, the feature, the specs and
+  the run's task, clipped). Checked against CLI 2.1.332's `--help` and the hooks docs; a
+  `--settings` hook's output reaching a `-p` run was tried for real. The
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` env var beats the flag, so `spawnClaude` drops an
+  inherited one. The hook script always exits 0: a PreCompact hook exiting 2 blocks the
+  compaction. The hook files live in the prompt folder, never the worktree (`commitAll`).
 - **Prompt scoping is advisory; the post-run revert outside the allowed globs enforces
   it.** A `read` step reverts every edit. Keep both.
 - **Questions must be self-contained.** The agent reads the repo; the person answering
@@ -154,6 +167,16 @@ costs below are what the flags are for.
   `projectLog.timeoutMs` (180 s, the session-log budget): borrowed, it killed steps with
   finished work in hand. It replaced the hidden `jobs.stageTimeoutMs` (20 min), which
   still killed long implement steps; with no time limit `runawayTokens` is the brake.
+  **A kill is continued, not parked** (f-14iwci): a work step's run killed at the timeout
+  (`RunTimedOutError`) is resumed at once in its own session (`lastSessionOf`, recorded
+  before the spawn), told it was cut off, with the step's resume prompt and the whole
+  timeout again, up to `factory.runs.timeoutContinuations` times (Settings → Factory,
+  default 2, 0 parks at the first kill); then it parks as before. Parked, the release came
+  hours later and the resume was cold: all five first Rust feature runs were killed at
+  20:00 and resumed ~8 h later at 250k context. A timeout during a resume is not a failed
+  resume, so it never falls back to a fresh run. Features per run are already capped at
+  one: each track feature runs fresh from a handoff, and the context cap bounds what one
+  piece carries into the next.
   Two more sit beside it: the merge queue's verify commands use
   `mergeVerifyTimeoutMinutes` (default 5, 0 = none; `factoryMergeVerifyTimeoutMs()`),
   passed to `qa/run-command.ts`, whose own 5 min stays the default for other callers; a
@@ -183,6 +206,34 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 - `GET /api/factory/metrics` returns the results (every send's) and per step `runCount`
   (agent_runs) and `sentBackCount` (`changes` verdicts) beside the run metrics.
 
+## Build brief and report (`factory/build-report.ts`)
+
+Spec `project/factory-context-controls.md` (f-8odgyi). Every implement and track-feature
+run is briefed under fixed headings (What and why, Context, Criteria, Out of scope, How
+to test, Constraints). Criteria `C1..Cn` are read from the spec in code: the feature's
+own *Planned changes* line (the one naming its id), then the *Verification* bullets; a
+feature with no spec gets its title. The run must answer with a report under six fixed
+headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
+every criterion by id.
+
+- **Parsed, never trusted as prose.** Headings match by their letters only
+  (`Open · Blocking:` is `Open·blocking`), and the last copy of a heading wins, so a reply
+  that quotes the template first still parses. A criterion placed twice takes the worse
+  status.
+- **Blocking** = an Open·blocking item, a criterion in no section, or a missing heading.
+  A reply with no report is blocking: nothing passes silently. Unverified and Open·note
+  never block; they are for the reviewer and the drawer.
+- **The gate is the merge step** (`reportGate()` in `steps.ts`): it parks on any feature
+  whose newest report in this run state is blocking. A feature with no report (built by a
+  terminal session, or before reports) is not held. A release lets those same reports pass
+  (`report-gate` note = their ids), because the user has read them; a newer blocking
+  report parks again. A lane is gated at its own merge; the track-review unit after it
+  has no reports of its own.
+- Stored in `factory_build_reports` (never deleted, scoped to a run state by time) and
+  served as `reports` on `GET /api/factory/metrics` for the board's Decision drawer.
+- Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
+  `passingReport(prompt)`, or every engine test parks at merge.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
@@ -198,6 +249,26 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
   Settings → *Split into lanes: Never*. A session's `--lane` flags declare the lanes
   (every open feature in exactly one) and `--after` adds cross-lane `blocks` edges;
   then nothing is split automatically.
+- **A lane works its features strictly in its order** (f-gxnpus). The order is stored
+  as `blocks` edges, each feature waiting on the one before it (`chainEdges`, marked
+  `inferred` so a split by hand can tell them from `--after` edges); the runner works a
+  lane in that order (`orderByBlocks`), never the plan's. The dispatcher claims a lane
+  **whole or not at all** (`claimLane`): only when every open feature of it is open,
+  unclaimed and blocked by nothing outside the lane (`blockedOutside`), led by its
+  first. A lane claimed in part merges and hands off with the rest left in it, and
+  dispatch never claims a handed-off unit again: they'd never run, and `lanesLeft()`
+  would hold the track review forever (seen 2026-12-06: v2 lanes started their 2nd
+  and 3rd features while the 1st waited).
+- **Send cuts a lane where it waits** (`cutLanes`): a feature after a lane's first that
+  waits on another lane starts a new lane, its order edge to the feature before it
+  now an edge between lanes. Without the cut, the wait would hold the lane's earlier
+  features too. Lanes still waiting on each other in a loop are refused (400,
+  `laneLoop`, naming them). A split by hand cuts and refuses the same way.
+- **An edge clears when its blocker merges into the track**, not only when it is done
+  (`SATISFIED_SQL` in `store.ts`): a merged lane's items stay `open` in the track
+  review until Land, which waits for every lane, so an edge between lanes would
+  otherwise never clear. Only for a waiter of the same track: anything else waits for
+  the code on main.
 - **Track review.** A lane's merge does not close its items: the queue
   (`handLaneToTrackReview`) moves them to the track's review unit (`track:<name>`,
   workflow `track-review`, lane null), and the dispatcher claims that unit only once
@@ -211,8 +282,8 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
   `split` note by send.ts), the drawer lists the links. *Split by hand* is offered only
   while every unit of the track is in Ready and unstarted; `POST /api/factory/tracks/lanes`
   (`relaneTrack`) checks that again, renumbers lanes in plan order, deletes held items
-  (their lines stay unticked), drops `blocks` edges now inside one lane (a blocked
-  sibling would be left out of its lane's claim and never run) and turns cross-lane
+  (their lines stay unticked), drops `blocks` edges now inside one lane and every old
+  order edge, makes each new lane's order again, and turns cross-lane
   `names`/`after` links into `blocks` edges, so a lane that uses another's work waits.
 - A send deletes the run state of the track unit **and** every `lane:<track>:<n>`:
   a lane left handed off from an earlier send is never claimed again otherwise.

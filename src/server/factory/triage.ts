@@ -13,6 +13,7 @@ import {
   ownReport,
   setDupGroup,
   setIntakeStatus,
+  setResolution,
   type FindingSeverity,
   type IntakeOrigin,
   type IntakeRecord,
@@ -20,7 +21,7 @@ import {
   type IntakeSource,
 } from './intake-store.js';
 import { findDuplicate, type DupCandidate } from './duplicates.js';
-import { addPlanLines, INBOX_TRACK, removePlanLine, TRIAGE_STEP } from './plan-lines.js';
+import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { ITEM_TEMPLATE } from './templates.js';
 import type { FactoryItem } from './types.js';
@@ -328,8 +329,11 @@ export async function fileDiscovered(
   }
 }
 
-export type TriageAction = 'accept' | 'backlog' | 'dismiss' | 'merge';
-export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss', 'merge'];
+export type TriageAction = 'accept' | 'backlog' | 'dismiss' | 'merge' | 'resolve';
+export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss', 'merge', 'resolve'];
+
+/** A resolve note's longest length: a one-line "fixed in 61d487e", not a report. */
+export const MAX_RESOLUTION_NOTE = 500;
 
 export class TriageError extends Error {
   constructor(
@@ -348,26 +352,41 @@ export interface TriageResult {
   item: FactoryItem | null;
   /** `merge`: the duplicates dismissed into this one. */
   merged?: string[];
+  /** `resolve`: every item it resolved (the path id first, then `others`), now `done`. */
+  resolved?: string[];
 }
 
 /**
  * Settle a triage item: `accept` queues it (shaping first, like any loose
  * work); `backlog` keeps it for later (backlogAction sends it on) and leaves
  * its line as a plain pending feature; `dismiss` cancels it and removes its line; `merge` keeps
- * it and dismisses its duplicates (mergeDuplicates).
+ * it and dismisses its duplicates (mergeDuplicates); `resolve` closes it (and
+ * `others`) as already done outside the factory, with a `note` (resolveItems).
  */
-export async function triageItem(project: RegistryProject, featureId: string, action: unknown, others?: unknown): Promise<TriageResult> {
+export async function triageItem(
+  project: RegistryProject,
+  featureId: string,
+  action: unknown,
+  others?: unknown,
+  note?: unknown
+): Promise<TriageResult> {
   if (!(TRIAGE_ACTIONS as readonly unknown[]).includes(action)) {
     throw new TriageError(400, `action must be one of ${TRIAGE_ACTIONS.join(', ')}`);
   }
+  const act = action as TriageAction;
+  if (act === 'resolve') return resolveItems(project, featureId, others, note);
   const item = getItem(project.cwd, featureId);
   if (!item) throw new TriageError(404, `${featureId} is not a factory item of this project`);
   if (item.status !== 'triage') throw new TriageError(409, `${featureId} is not waiting in triage (it is ${item.status})`);
-  const act = action as TriageAction;
   if (act === 'merge') return mergeDuplicates(project, featureId, others);
   if (act === 'accept') {
     // Off the triage step: the runner starts it at its workflow's first step.
-    return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'open', step: null }) };
+    const accepted = getDatabase().transaction(() => {
+      const next = updateItem(project.cwd, featureId, { status: 'open', step: null });
+      leaveDupGroups(project.cwd, [featureId]);
+      return next;
+    })();
+    return { featureId, action: act, item: accepted };
   }
   if (act === 'backlog') {
     // Kept as a record, not deleted: a cancelled item whose intake row says
@@ -384,7 +403,68 @@ export async function triageItem(project: RegistryProject, featureId: string, ac
   }
   const title = readProjectPlan(project).doc.tracks.flatMap(featuresOf).find((f) => f.id === featureId)?.title ?? featureId;
   await removePlanLine(project, featureId, title);
-  return { featureId, action: act, item: updateItem(project.cwd, featureId, { status: 'cancelled' }) };
+  const dismissed = getDatabase().transaction(() => {
+    const next = updateItem(project.cwd, featureId, { status: 'cancelled' });
+    leaveDupGroups(project.cwd, [featureId]);
+    return next;
+  })();
+  return { featureId, action: act, item: dismissed };
+}
+
+/**
+ * Take `ids` out of their duplicate groups as they leave triage for good (accepted,
+ * dismissed, resolved), and drop the mark from what waits alone in a group:
+ * a group of one is no group. A backlogged item keeps its group, since it
+ * stays in the pool new filings are compared with.
+ */
+function leaveDupGroups(cwd: string, ids: string[]): void {
+  setDupGroup(cwd, ids, null);
+  const waiting = listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+  const groups = new Map<string, string[]>();
+  for (const [id, row] of listIntake(cwd, waiting)) {
+    if (row.dupGroup) groups.set(row.dupGroup, [...(groups.get(row.dupGroup) ?? []), id]);
+  }
+  for (const members of groups.values()) if (members.length <= 1) setDupGroup(cwd, members, null);
+}
+
+/**
+ * Resolve triage items whose work was already done outside the factory (a
+ * session's own commit, earlier work): each becomes `done` (its claim and
+ * lease cleared, as a merged item is), its PROJECT.md line is kept and ticked
+ * wherever the plan holds it (a missing line is no error), and the note says
+ * how. All or none: every refusal for every id comes before any write, the
+ * plan tick before the DB writes (a busy project, 409, writes nothing), and
+ * the DB writes in one transaction.
+ */
+async function resolveItems(project: RegistryProject, featureId: string, others: unknown, rawNote: unknown): Promise<TriageResult> {
+  const cwd = project.cwd;
+  if (typeof rawNote !== 'string' || !rawNote.trim()) throw new TriageError(400, 'a note is required: say how it was resolved (e.g. "fixed in 61d487e")');
+  const note = rawNote.trim();
+  if (/[\r\n]/.test(note)) throw new TriageError(400, 'the note must be one line');
+  if (note.length > MAX_RESOLUTION_NOTE) throw new TriageError(400, `the note is too long (at most ${MAX_RESOLUTION_NOTE} characters)`);
+  if (others !== undefined && others !== null) {
+    if (!Array.isArray(others) || !others.every((x) => typeof x === 'string' && /^f-[a-z0-9]+$/.test(x))) {
+      throw new TriageError(400, 'others must be feature ids');
+    }
+  }
+  const ids = [...new Set([featureId, ...((others as string[] | null | undefined) ?? [])])];
+  for (const id of ids) {
+    const item = getItem(cwd, id);
+    if (!item) throw new TriageError(404, `${id} is not a factory item of this project`);
+    if (item.status !== 'triage') throw new TriageError(409, `${id} is not waiting in triage (it is ${item.status})`);
+  }
+  const what = ids.length === 1 ? ids[0] : `${ids.length} triage items`;
+  await tickPlanLines(project, ids, `plan: resolve ${what} (${note.length > 72 ? `${note.slice(0, 71)}…` : note})`);
+  getDatabase().transaction(() => {
+    for (const id of ids) {
+      if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source: 'discovered' });
+      updateItem(cwd, id, { status: 'done', step: null });
+      setResolution(cwd, id, note);
+    }
+    leaveDupGroups(cwd, ids);
+  })();
+  logger.info({ cwd, resolved: ids, note }, 'factory: resolved triage items');
+  return { featureId, action: 'resolve', item: getItem(cwd, featureId), resolved: ids };
 }
 
 /**

@@ -19,7 +19,7 @@ import { listMerges, type MergeStatus } from './merge-queue-store.js';
 import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
-import { isTrackWorkflow } from './templates.js';
+import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
 
@@ -120,7 +120,9 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
       .map((d) => d.toFeature)
       .filter((id) => {
         const blocker = byId.get(id);
-        return blocker !== undefined && !CLOSED_STATUSES.includes(blocker.status);
+        if (blocker === undefined || CLOSED_STATUSES.includes(blocker.status)) return false;
+        // Merged into this track (a lane's item in the track review): it holds nothing (store.ts).
+        return !(isTrackReviewWorkflow(blocker.workflow) && blocker.trackName === i.trackName);
       }),
     discoveredFrom: deps.filter((d) => d.fromFeature === i.featureId && d.type === 'discovered-from').map((d) => d.toFeature),
   }));
@@ -359,7 +361,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others);
+      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {
@@ -467,7 +469,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await triageItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action, body.others);
+      const caller = agentCaller(deps, request, body.cwd);
+      // Agents must not close another agent's work (as `factory cancel`).
+      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
+      const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {

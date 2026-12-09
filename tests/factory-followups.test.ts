@@ -280,7 +280,6 @@ describe('duplicate groups and merge duplicates (f-qccgol)', () => {
     const card = board.units.find((u) => u.unitId === first.featureId);
     expect(card?.filed).toMatchObject({
       source: 'review',
-      dupGroup: first.featureId,
       duplicates: [second.featureId, third.featureId],
       reporters: [{ featureId: first.featureId, source: 'review', sessionId: 'sess-main', fromFeatures: ['f-aaaaaa'] }],
     });
@@ -294,6 +293,16 @@ describe('duplicate groups and merge duplicates (f-qccgol)', () => {
     const id = res.json().features[0].featureId;
     // The fake intake files "Found a flaky footer test while testing": three words shared.
     expect(getIntake(project, id)?.dupGroup).toBe(first.featureId);
+  });
+
+  it('takes a dismissed item out of its group, and a group of one is no group', async () => {
+    const [a] = await file([pick('f-dwmn07')]);
+    const [b] = await file([pick('f-klcqxh')]);
+    expect(getIntake(project, b.featureId)?.dupGroup).toBe(a.featureId);
+    const res = await post(`/api/factory/triage/${b.featureId}`, { cwd: project, action: 'dismiss' });
+    expect(res.statusCode).toBe(200);
+    expect(getIntake(project, b.featureId)?.dupGroup).toBeNull();
+    expect(getIntake(project, a.featureId)?.dupGroup).toBeNull();
   });
 
   it('merges a group into one survivor, keeping every report and found-on edge', async () => {

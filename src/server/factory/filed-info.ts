@@ -56,10 +56,16 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
       file: row?.file ?? null,
       line: row?.line ?? null,
       reporters: [own, ...(row?.mergedSources ?? [])].map((r) => toReporter(r, nameOf)),
-      dupGroup: group,
       duplicates: group ? groupPeers.filter((p) => p !== id && rows.get(p)?.dupGroup === group) : [],
     });
   }
+  return out;
+}
+
+/** The resolve notes of those of `featureIds` resolved from triage (triage.ts), by feature id. */
+export function resolutionNotes(projectCwd: string, featureIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, row] of listIntake(projectCwd, featureIds)) if (row.resolutionNote) out.set(id, row.resolutionNote);
   return out;
 }
 

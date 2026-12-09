@@ -17,6 +17,7 @@ import { registerMockupRoutes } from './mockup-routes.js';
 import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
+import { listBuildReports } from './build-report.js';
 import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-board-routes');
@@ -101,7 +102,14 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!metrics) return reply.status(503).send({ error: 'The usage ledger could not be read' });
     // Every check of the unit, earlier sends included (each result says when it ran).
     const checks = listCheckResults(cwd, unit);
-    const body: FactoryUnitMetrics = { unitId: unit, ...metrics, checks, steps: stepCounts(jobId, checks) };
+    const body: FactoryUnitMetrics = {
+      unitId: unit,
+      ...metrics,
+      checks,
+      steps: stepCounts(jobId, checks),
+      // Build reports for the Decision drawer (build-report.ts), every send's, like the checks.
+      reports: listBuildReports(cwd, unit),
+    };
     return body;
   });
 

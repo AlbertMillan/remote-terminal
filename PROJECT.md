@@ -163,6 +163,14 @@ status: active
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
 - [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
+- [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
+- [ ] `f-rtp0ek` Abandon an in-progress track merge
+- [x] `f-wv16t5` Overlay header shows modelTier during summary runs
+- [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
+- [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
+- [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
+- [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
+- [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
@@ -206,3 +214,21 @@ status: active
 ## Track: Factory seats
 - [x] `f-11pkpu` P1 Seats — one setting replacing seats, seatsPerProject and the factory's maxConcurrent; held only while an agent runs; seats, limits and run state on the payload → project/factory-seats.md
 - [x] `f-nd85b8` P2 Back-to-back — a unit's next step takes the next free seat so its cache stays warm → project/factory-seats.md
+
+## Track: Factory context controls
+- [x] `f-6ec3bj` P2 Context cap and compaction for factory runs → project/factory-context-controls.md
+- [x] `f-8odgyi` P2 Structured brief and parsed report — unanswered criteria block the merge → project/factory-context-controls.md
+- [x] `f-14iwci` P3 Split large features runs and size the step timeout → project/factory-context-controls.md
+
+## Track: Factory board v2
+- [x] `f-af4613` P1 Header — seat meter with tooltip, today's tokens per model, Settings window → project/factory-board-v2.md
+- [x] `f-vl5hz6` P1 Columns and cards — status dot, short status, step bar, current model, copy id → project/factory-board-v2.md
+- [x] `f-5mqmzl` P1 Drawer — Overview with stepper and fix rounds, Runs, Decision with File follow-up → project/factory-board-v2.md
+- [x] `f-s021nd` P2 Triage column — source context, ×N duplicates, Open backlog panel → project/factory-board-v2.md
+
+## Track: Factory board v2 follow-ups
+- [x] `f-4g7aor` Show build reports in the board v2 unit drawer with a blocking marker on cards
+- [x] `f-6n164m` Show the summary model in the card and drawer model chip during summary runs
+
+## Track: Triage from the CLI
+- [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md

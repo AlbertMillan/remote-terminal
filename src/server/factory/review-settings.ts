@@ -5,7 +5,16 @@ import { isAllowedWebSocketOrigin } from '../websocket/origin.js';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
-import { factoryRunSettings, isSummaryModel, SUMMARY_MODELS, type FactoryRunSettings } from './run-settings.js';
+import {
+  CONTEXT_CAP_RANGE,
+  CONTINUATIONS_RANGE,
+  factoryRunSettings,
+  isContextCap,
+  isContinuations,
+  isSummaryModel,
+  SUMMARY_MODELS,
+  type FactoryRunSettings,
+} from './run-settings.js';
 import { checkSeatsPatch, factorySeatSettings, SEATS_RANGE, type FactorySeatSettings } from './seats.js';
 import { refillSeats } from '../agent/claude-run.js';
 import { REVIEW_GRANULARITIES, type ReviewGranularity } from './types.js';
@@ -132,7 +141,7 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, seats, ...rest } = body;
+  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, seats, ...rest } = body;
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {}, seats: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -158,6 +167,18 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     if (!isSummaryModel(summaryModel)) return { error: `summaryModel must be one of ${SUMMARY_MODELS.join(', ')}` };
     patch.runs.summaryModel = summaryModel;
   }
+  if (contextCap !== undefined) {
+    if (!isContextCap(contextCap)) {
+      return { error: `contextCap must be 0 (no cap) or a whole number of tokens from ${CONTEXT_CAP_RANGE.min} to ${CONTEXT_CAP_RANGE.max}` };
+    }
+    patch.runs.contextCap = contextCap;
+  }
+  if (timeoutContinuations !== undefined) {
+    if (!isContinuations(timeoutContinuations)) {
+      return { error: `timeoutContinuations must be a whole number from ${CONTINUATIONS_RANGE.min} to ${CONTINUATIONS_RANGE.max}` };
+    }
+    patch.runs.timeoutContinuations = timeoutContinuations;
+  }
   if (seats !== undefined) {
     const checked = checkSeatsPatch(seats);
     if ('error' in checked) return checked;
@@ -170,7 +191,9 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     Object.keys(patch.runs).length +
     Object.keys(patch.seats).length;
   if (count === 0) {
-    return { error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel or seats' };
+    return {
+      error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap, timeoutContinuations or seats',
+    };
   }
   return { patch };
 }
@@ -212,6 +235,9 @@ export function checkReviewPatch(body: unknown): { patch: Partial<FactoryReviewS
 
 export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneSettings, FactoryRunSettings {
   largeDiffRange: { min: number; max: number };
+  /** What `contextCap` may be set to, besides 0 (no cap). */
+  contextCapRange: { min: number; max: number };
+  continuationsRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
@@ -233,6 +259,8 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     ...factoryLaneSettings(),
     ...factoryRunSettings(),
     largeDiffRange: { ...LARGE_DIFF_RANGE },
+    contextCapRange: { ...CONTEXT_CAP_RANGE },
+    continuationsRange: { ...CONTINUATIONS_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],

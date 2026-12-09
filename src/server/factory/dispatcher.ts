@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { claimItem, getItem, listItems, readyItems, reclaimExpiredLeases, releaseClaim, updateItem } from './store.js';
-import type { FactoryItem } from './types.js';
+import { blockedOutside, claimItem, getItem, listItems, orderByBlocks, readyItems, reclaimExpiredLeases, releaseClaim, updateItem } from './store.js';
+import { CLOSED_STATUSES, type FactoryItem } from './types.js';
 import { defaultEngineDeps, unitJobId, type EngineDeps } from './deps.js';
 import { factoryLimits, planCapReason, type FactoryLimits } from './limits.js';
 import { getRunState, handedOffUnits, saveRunState, unitIdOf, unitKey } from './run-state.js';
@@ -252,11 +252,15 @@ export class Dispatcher {
     return wanting.size;
   }
 
-  /** Claim the item, and for a track every other open item of it, under one owner. */
+  /**
+   * Claim the item under one owner, and for a track its lane (all or nothing,
+   * claimLane) or, for a whole track, every other of its items that is ready now.
+   */
   private claimUnit(lead: FactoryItem, owner: string, now: number): { owner: string; ids: string[] } | null {
     // A track's unit is the siblings that share the lead's lane (a lane), or its items
     // with no lane (a whole track): never another lane's, each lane being its own agent and seat.
     const claimant = { owner, kind: 'run' as const };
+    if (isTrackWorkflow(lead.workflow) && lead.lane !== null) return this.claimLane(lead, claimant, now);
     if (!claimItem(lead.projectCwd, lead.featureId, claimant, now).ok) return null;
     const ids = [lead.featureId];
     if (isTrackWorkflow(lead.workflow)) {
@@ -267,6 +271,32 @@ export class Dispatcher {
       }
     }
     return { owner, ids };
+  }
+
+  /**
+   * A lane, all of it or nothing, in its order (its `blocks` edges, send.ts). Only once
+   * every open feature of it can be claimed, waiting on nothing but each other, and led
+   * by its first: a lane claimed in part would merge and hand off with the rest left
+   * in it, and dispatch never claims a handed-off unit again, so they'd never run.
+   */
+  private claimLane(lead: FactoryItem, claimant: { owner: string; kind: 'run' }, now: number): { owner: string; ids: string[] } | null {
+    const unitId = unitIdOf(lead);
+    const items = listItems({ projectCwd: lead.projectCwd }).filter(
+      (i) => isTrackWorkflow(i.workflow) && unitIdOf(i) === unitId && !CLOSED_STATUSES.includes(i.status)
+    );
+    if (items.some((i) => i.status !== 'open' || i.claimOwner !== null)) return null;
+    const ids = orderByBlocks(lead.projectCwd, items.map((i) => i.featureId));
+    if (ids[0] !== lead.featureId || blockedOutside(lead.projectCwd, ids).length > 0) return null;
+    const claimed: string[] = [];
+    for (const id of ids) {
+      if (!claimItem(lead.projectCwd, id, claimant, now, ids).ok) {
+        // Lost a race for one of them: give the rest back, the next pass tries again.
+        for (const c of claimed) releaseClaim(lead.projectCwd, c, claimant, now);
+        return null;
+      }
+      claimed.push(id);
+    }
+    return { owner: claimant.owner, ids };
   }
 
   private launch(key: string, lead: FactoryItem, owner: string, featureIds: string[]): void {

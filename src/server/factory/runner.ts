@@ -1,4 +1,4 @@
-import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
+import { RunAbortedError, RunTimedOutError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
 import { ProjectBusyError } from '../projects/project-lock.js';
@@ -9,6 +9,7 @@ import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { ensureRunState, saveRunState } from './run-state.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { contextControls } from './context-cap.js';
 import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import './review-step.js';
@@ -78,6 +79,16 @@ const FIX_HANDLERS = new Set(['fix', 'review-fix']);
 
 const WRITE_TOOLS =['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash'];
+
+/** Sent into a session continued after its run hit the step timeout. */
+export function timedOutNote(timeoutMs: number): string {
+  const minutes = Math.round(timeoutMs / 60_000);
+  return `Your run was stopped at the step's time limit (${minutes} min). Your conversation and your edits
+are intact: carry on from where you stopped instead of starting over, and finish in fewer, larger
+steps. End with what the task below asks for.
+
+`;
+}
 
 const INTERRUPTED = `Your previous attempt at this step was interrupted before it finished (the run was
 lost or the server restarted). Your edits since the last commit are still in the working
@@ -173,7 +184,11 @@ export async function runUnit(
   let currentStep: string | null = null;
 
   try {
-    const features = deps.features(cwd, ref.featureIds);
+    // A lane is worked in its own order (its `blocks` edges, as the dispatcher claimed
+    // it), which may differ from the plan's; a whole track and an item in plan order.
+    const planned = deps.features(cwd, ref.featureIds);
+    const features =
+      ref.lane != null ? [...planned].sort((a, b) => ref.featureIds.indexOf(a.id) - ref.featureIds.indexOf(b.id)) : planned;
     const title = ref.isTrack ? ref.trackName : features[0]?.title ?? ref.unitId;
     const worktree: UnitWorktree = await deps.prepareWorktree(ref, title, ac.signal);
 
@@ -238,7 +253,11 @@ export async function runUnit(
       // Read per call: shaping sets a loose item's tier mid-run (a sender's choice stays).
       const tier = (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier;
       const model = req.model ?? tier;
+      const featureId = req.featureId ?? unitFeatureOf(ref, progress);
+      // The context cap and its compaction hooks (context-cap.ts), read per run like the timeout.
+      const context = contextControls(deps, { unit: ref, features, step: stepId, featureId, prompt: req.prompt });
       const base = {
+        ...context,
         allowedTools: req.access === 'write' ? WRITE_TOOLS : READ_TOOLS,
         timeoutMs: deps.stepTimeoutMs(),
         signal: ac.signal,
@@ -248,26 +267,48 @@ export async function runUnit(
           kind: 'factory' as const,
           jobId,
           stage: stepId,
-          ...optionalFeature(req.featureId ?? unitFeatureOf(ref, progress)),
+          ...optionalFeature(featureId),
         },
         ...(model ? { model } : {}),
       };
       // `read` access reverts every edit; `write` may change the whole worktree.
       const globs = req.access === 'write' ? ['**'] : [];
-      let result: ClaudeRunResult;
-      if (req.work && sessionId && !req.fresh && !isCold(sessionId, stepId)) {
-        try {
-          result = await deps.runClaude(worktree.path, note + (req.resumePrompt ?? req.prompt), globs, {
-            ...base,
-            resumeSessionId: sessionId,
-          });
-        } catch (error) {
-          if (error instanceof RunAbortedError || ac.signal.aborted) throw error;
-          logger.warn({ cwd, unit: ref.unitId, step: stepId, error: (error as Error).message }, 'factory: resume failed, running fresh');
-          result = await deps.runClaude(worktree.path, note + req.prompt, globs, base);
+      const firstPiece = async (): Promise<ClaudeRunResult> => {
+        if (req.work && sessionId && !req.fresh && !isCold(sessionId, stepId)) {
+          try {
+            return await deps.runClaude(worktree.path, note + (req.resumePrompt ?? req.prompt), globs, {
+              ...base,
+              resumeSessionId: sessionId,
+            });
+          } catch (error) {
+            // A timeout is not a failed resume: the session worked and is continued below.
+            if (error instanceof RunAbortedError || error instanceof RunTimedOutError || ac.signal.aborted) throw error;
+            logger.warn({ cwd, unit: ref.unitId, step: stepId, error: (error as Error).message }, 'factory: resume failed, running fresh');
+          }
         }
-      } else {
-        result = await deps.runClaude(worktree.path, note + req.prompt, globs, base);
+        return deps.runClaude(worktree.path, note + req.prompt, globs, base);
+      };
+      // A work run killed at the step timeout is continued at once, in its own session
+      // while its prompt cache is warm, up to Settings → Factory's timeoutContinuations
+      // pieces, each with the whole timeout. Parked instead, its release came hours
+      // later and resumed cold (project/factory-context-controls.md, f-14iwci).
+      let result: ClaudeRunResult | null = null;
+      for (let piece = 0; result === null; piece++) {
+        try {
+          result = await firstPiece();
+        } catch (error) {
+          const allowed = req.work ? (deps.timeoutContinuations?.() ?? 0) : 0;
+          if (!(error instanceof RunTimedOutError) || ac.signal.aborted || piece >= allowed) throw error;
+          // Recorded in agent_runs before the spawn, so a killed run's session is known.
+          const cut = deps.lastSessionOf(jobId, [stepId]);
+          if (!cut) throw error;
+          logger.info({ cwd, unit: ref.unitId, step: stepId, piece: piece + 1, session: cut }, 'factory: run hit the step timeout; continuing it');
+          note = timedOutNote(error.timeoutMs);
+          sessionId = cut;
+          saveRunState(cwd, ref.unitId, { sessionId: cut }, deps.now());
+          // The next piece resumes `cut` (never cold: it just ended) with the step's resume prompt.
+          req = { ...req, fresh: false };
+        }
       }
       if (req.work && result.sessionId) {
         sessionId = result.sessionId;

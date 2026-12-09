@@ -11,7 +11,7 @@ import { withProjectLock } from '../projects/project-lock.js';
 import { getDispatcher } from './dispatcher.js';
 import { INBOX_TRACK } from './plan-lines.js';
 import { factoryLaneSettings, factoryReviewSettings } from './review-settings.js';
-import { groupLanes, type LaneFeature, type LaneLink } from './lanes.js';
+import { chainEdges, cutLanes, groupLanes, laneLoop, type LaneFeature, type LaneLink } from './lanes.js';
 import { factorySeatSettings } from './seats.js';
 import { MODEL_TIERS } from './shape-step.js';
 import { deleteRunState, ensureRunState, getRunState, laneRunStates, saveRunState, unitIdFor } from './run-state.js';
@@ -182,6 +182,13 @@ function checkDeclared(lanes: unknown, after: unknown, open: string[]): { lanes:
   return { lanes: out, after: edges };
 }
 
+/** "lane 2 (f-a, f-b) waits on lane 4 (f-c), which waits on lane 2", numbered as the lanes would run. */
+function loopMessage(loop: number[], lanes: string[][]): string {
+  const named = (n: number) => `lane ${n} (${lanes[n - 1].join(', ')})`;
+  const chain = loop.slice(1).map((n, i) => (i === 0 ? `waits on ${named(n)}` : `which waits on ${i === loop.length - 2 ? `lane ${n}` : named(n)}`));
+  return `These lanes wait on each other in a loop and would never start: ${named(loop[0])} ${chain.join(', ')}. Move a feature to another lane, or drop an after edge`;
+}
+
 // A model alias or a full model id; claude-run passes nothing else to the shell anyway.
 const MODEL = /^claude-[a-z0-9.-]+$/;
 
@@ -222,6 +229,23 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   const oneAgent = input.oneAgent === true;
   const declared = checkDeclared(input.lanes, input.after, open.map((f) => f.id));
   if (oneAgent && declared) throw new SendError(400, 'Send either lanes or one agent, not both');
+  // A lane starts only once all its features may: cut it where a later feature waits
+  // on another lane (lanes.ts), then refuse lanes left waiting on each other, before
+  // anything is written.
+  const declaredLanes = declared ? cutLanes(declared.lanes, declared.after) : null;
+  if (declared && declaredLanes) {
+    const loop = laneLoop(declaredLanes, [...declared.after, ...chainEdges(declared.lanes)]);
+    if (loop) throw new SendError(400, loopMessage(loop, declaredLanes));
+    // One lane is a whole track: one agent works it in PROJECT.md's order, with no order
+    // edges. Refused rather than reordered, so the plan keeps showing what runs first.
+    const planOrder = open.map((f) => f.id);
+    if (declaredLanes.length === 1 && declaredLanes[0].join() !== planOrder.join()) {
+      throw new SendError(
+        400,
+        `One lane runs in PROJECT.md's order (${planOrder.join(', ')}), not the order sent (${declaredLanes[0].join(', ')}): reorder the track's lines in PROJECT.md, or drop --lane`
+      );
+    }
+  }
 
   // One unit per track at a time. Features sent beside a unit still in the
   // factory would be outside its claimed set and its progress (featuresDone);
@@ -266,8 +290,8 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   let groups: string[][];
   let split: SplitReason;
   let links: LaneLink[] = [];
-  if (declared) {
-    groups = declared.lanes.map((l) => l.filter((id) => freshIds.includes(id))).filter((l) => l.length > 0);
+  if (declaredLanes) {
+    groups = declaredLanes.map((l) => l.filter((id) => freshIds.includes(id))).filter((l) => l.length > 0);
     split = 'declared';
   } else if (oneAgent) {
     groups = [freshIds];
@@ -311,6 +335,16 @@ export async function sendTrack(input: SendInput, deps: SendDeps = defaultSendDe
   // A declared wait across lanes: the waiting lane is claimed once the other's feature is done.
   for (const [from, to] of declared?.after ?? []) {
     if (queued.includes(from) && queued.includes(to)) addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks' });
+  }
+  // Each lane's order, as edges (lanes.ts chainEdges): declared lanes as declared, so
+  // the first feature of a cut-off lane still waits on the one before it. A whole track
+  // has none: one agent claims all of it and works it in plan order.
+  if (groups.length > 1) {
+    for (const [from, to] of chainEdges(declared ? declared.lanes : groups)) {
+      if (queued.includes(from) && queued.includes(to)) {
+        addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks', inferred: true });
+      }
+    }
   }
   const lanes: SentLane[] = groups.length > 1 ? groups.map((featureIds, n) => ({ lane: n + 1, featureIds })) : [];
   // Why it runs as it does, for the board's cards and drawer: kept on the track unit's state.
@@ -363,9 +397,11 @@ export interface RelaneResult {
  * Re-split a track that is still in Ready: none of its units has started (no claim,
  * no worktree, no step recorded). Lanes are renumbered in plan order; one lane left
  * means one agent. A held feature leaves the factory and stays unticked in PROJECT.md.
- * Edges between features now in one lane are dropped (a blocked sibling would be left
- * out of its lane's claim and never run); a cross-lane link where one feature's spec
- * uses the other's work becomes a `blocks` edge, so that lane only waits for it.
+ * Edges between features now in one lane are dropped, and each lane's order is made
+ * again as edges (lanes.ts chainEdges); a cross-lane link where one feature's spec
+ * uses the other's work becomes a `blocks` edge, so that lane only waits for it. As
+ * on a send, a lane is cut where a later feature waits on another lane, and lanes
+ * that would wait on each other in a loop are refused (400).
  */
 export function relaneTrack(input: RelaneInput): RelaneResult {
   const { project } = input;
@@ -408,33 +444,53 @@ export function relaneTrack(input: RelaneInput): RelaneResult {
     const given = laneOf.get(id) as number;
     if (!renumber.has(given)) renumber.set(given, renumber.size + 1);
   }
-  const whole = renumber.size === 1;
-  const lanes: SentLane[] = [...renumber.values()].map((lane) => ({
-    lane,
-    featureIds: sent.filter((id) => renumber.get(laneOf.get(id) as number) === lane),
-  }));
-  const finalLane = (id: string): number | null => (whole ? null : (renumber.get(laneOf.get(id) as number) as number));
+  const byHand = [...renumber.values()].map((lane) => sent.filter((id) => renumber.get(laneOf.get(id) as number) === lane));
+  const whole = byHand.length === 1;
+  const handLane = (id: string) => byHand.findIndex((l) => l.includes(id));
 
-  for (const id of held) deleteItem(project.cwd, id);
-  for (const id of sent) updateItem(project.cwd, id, { lane: finalLane(id) });
-  for (const d of listDependencies(project.cwd)) {
-    if (d.type === 'blocks' && laneOf.has(d.fromFeature) && laneOf.has(d.toFeature) && finalLane(d.fromFeature) === finalLane(d.toFeature)) {
-      removeDependency(project.cwd, d.fromFeature, d.toFeature, 'blocks');
-    }
-  }
+  // The waits between the new lanes: earlier edges between them (declared, or from an
+  // earlier split) that are not a lane's order, and links where one feature uses the
+  // other's work. Then the same cut and loop check as a send, before anything is written.
   const trackUnit = unitIdFor({ featureId: '', trackName }, true);
   const state = ensureRunState(project.cwd, trackUnit);
   const links = parseSplitNote(state.progress.notes[SPLIT_NOTE])?.links ?? [];
-  for (const l of links) {
-    if ((l.kind !== 'names' && l.kind !== 'after') || !laneOf.has(l.from) || !laneOf.has(l.to)) continue;
-    if (finalLane(l.from) === finalLane(l.to)) continue;
+  const existing = listDependencies(project.cwd).filter((d) => d.type === 'blocks' && laneOf.has(d.fromFeature) && laneOf.has(d.toFeature));
+  const waits: [string, string][] = [
+    ...existing.filter((d) => !d.inferred).map((d): [string, string] => [d.fromFeature, d.toFeature]),
+    ...links.filter((l) => l.kind === 'names' || l.kind === 'after').map((l): [string, string] => [l.from, l.to]),
+  ].filter(([from, to]) => laneOf.has(from) && laneOf.has(to) && handLane(from) !== handLane(to));
+  const final = whole ? byHand : cutLanes(byHand, waits);
+  if (!whole) {
+    const loop = laneLoop(final, [...waits, ...chainEdges(byHand)]);
+    if (loop) throw new SendError(400, loopMessage(loop, final));
+  }
+  const lanes: SentLane[] = final.map((featureIds, n) => ({ lane: n + 1, featureIds }));
+  const finalLane = (id: string): number | null => (final.length === 1 ? null : final.findIndex((l) => l.includes(id)) + 1);
+
+  for (const id of held) deleteItem(project.cwd, id);
+  for (const id of sent) updateItem(project.cwd, id, { lane: finalLane(id) });
+  // Out go edges now inside one lane (its order is re-made below) and every earlier
+  // lane order (inferred), which would otherwise order features of different lanes.
+  for (const d of existing) {
+    if (d.inferred || finalLane(d.fromFeature) === finalLane(d.toFeature)) removeDependency(project.cwd, d.fromFeature, d.toFeature, 'blocks');
+  }
+  for (const [from, to] of waits) {
     try {
-      addDependency({ projectCwd: project.cwd, fromFeature: l.from, toFeature: l.to, type: 'blocks' });
+      addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks' });
     } catch {
       // A cycle: the other direction already orders them.
     }
   }
-  state.progress.notes[SPLIT_NOTE] = JSON.stringify({ reason: 'by-hand', lanes: whole ? 0 : lanes.length, links });
+  if (final.length > 1) {
+    for (const [from, to] of chainEdges(byHand)) {
+      try {
+        addDependency({ projectCwd: project.cwd, fromFeature: from, toFeature: to, type: 'blocks', inferred: true });
+      } catch {
+        // A cycle: a wait between them already orders them the other way.
+      }
+    }
+  }
+  state.progress.notes[SPLIT_NOTE] = JSON.stringify({ reason: 'by-hand', lanes: final.length === 1 ? 0 : lanes.length, links });
   saveRunState(project.cwd, trackUnit, { progress: state.progress });
   // The old lanes' (empty) states go: the new numbering starts them fresh.
   for (const s of laneRunStates(project.cwd, trackName)) deleteRunState(project.cwd, s.unitId);

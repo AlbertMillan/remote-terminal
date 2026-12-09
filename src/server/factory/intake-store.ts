@@ -96,6 +96,9 @@ export interface IntakeRecord {
   status: IntakeStatus | null;
   /** When it got that status. */
   statusAt: string | null;
+  /** Resolved from triage as already done outside the factory: how (required); null otherwise. */
+  resolutionNote: string | null;
+  resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -126,6 +129,8 @@ interface Row {
   merged_sources: string | null;
   status: string | null;
   status_at: string | null;
+  resolution_note?: string | null;
+  resolved_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -185,6 +190,8 @@ function toRecord(projectCwd: string, row: Row): IntakeRecord {
     mergedSources: reporters(json<unknown>(row.merged_sources ?? null, [])),
     status: row.status === 'backlog' ? 'backlog' : null,
     statusAt: row.status_at ?? null,
+    resolutionNote: row.resolution_note ?? null,
+    resolvedAt: row.resolved_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -284,6 +291,14 @@ export function setIntakeStatus(projectCwd: string, featureId: string, status: I
   getDatabase()
     .prepare('UPDATE factory_intake SET status = ?, status_at = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
     .run(status, status === null ? null : at, at, pathKey(projectCwd), featureId);
+}
+
+/** Record how a triage item was resolved (triage.ts): its note and when. */
+export function setResolution(projectCwd: string, featureId: string, note: string, now = Date.now()): void {
+  const at = new Date(now).toISOString();
+  getDatabase()
+    .prepare('UPDATE factory_intake SET resolution_note = ?, resolved_at = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(note, at, at, pathKey(projectCwd), featureId);
 }
 
 /**

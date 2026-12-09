@@ -119,30 +119,3 @@ export function findDuplicate(item: DupCandidate, pool: DupCandidate[]): DupCand
   const p = prepare(item);
   return pool.find((c) => c.featureId !== item.featureId && similar(p, prepare(c))) ?? null;
 }
-
-/**
- * Group a set of items, transitively (A like B, B like C: one group).
- * Returns feature id → its group's id (the group's first member, in input
- * order), for items that have at least one duplicate.
- */
-export function groupDuplicates(items: DupCandidate[]): Map<string, string> {
-  const prepared = items.map(prepare);
-  const parent = items.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  for (let i = 0; i < prepared.length; i++) {
-    for (let j = i + 1; j < prepared.length; j++) {
-      if (similar(prepared[i], prepared[j])) {
-        const [ri, rj] = [find(i), find(j)];
-        if (ri !== rj) parent[Math.max(ri, rj)] = Math.min(ri, rj);
-      }
-    }
-  }
-  const sizes = new Map<number, number>();
-  items.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1));
-  const out = new Map<string, string>();
-  items.forEach((c, i) => {
-    const root = find(i);
-    if ((sizes.get(root) ?? 0) > 1) out.set(c.featureId, items[root].featureId);
-  });
-  return out;
-}

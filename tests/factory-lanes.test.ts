@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vites
 import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
+import { passingReport } from './helpers/build-report.js';
 
 /**
  * Track lanes (project/factory-track-lanes.md) in the store, the dispatcher and the
@@ -70,7 +71,7 @@ function holding(opts: { hold?: boolean } = { hold: true }) {
           o.signal?.addEventListener('abort', () => reject(new RunAbortedError()), { once: true });
         });
       }
-      const result = o.tag?.stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : 'done';
+      const result = o.tag?.stage === 'self-review' ? '{"verdict": "pass", "findings": []}' : `done${passingReport(prompt)}`;
       return { isError: false, result, permissionDenials: 0, sessionId: 's' };
     }, o.seat ?? { holder: 'test' }, cwd, o.signal)) as unknown as EngineDeps['runClaude'],
     prepareWorktree: async (unit) => {

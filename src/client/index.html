@@ -269,10 +269,14 @@
             <!-- On a phone the CSS shows ↻ in place of the label (styles.css, .fb-refresh). -->
             <button type="button" class="btn-secondary fb-refresh" data-fb="refresh" aria-label="Refresh"><span class="fb-refresh-label">Refresh</span></button>
             <button type="button" class="btn-secondary" data-fb="add">Add work</button>
+            <!-- Hidden on a phone (styles.css): the seat meter opens Settings there. -->
+            <button type="button" class="btn-secondary fb-settings-btn" data-fb="settings">Settings</button>
             <button type="button" class="btn-primary" data-fb="back">Back</button>
           </div>
         </div>
         <div id="factory-board-body" class="fb-body"></div>
+        <!-- A click beside the floating drawer closes it (factory-board.ts, data-fb="close"). -->
+        <div id="factory-drawer-backdrop" class="fb-backdrop hidden" data-fb="close"></div>
         <aside id="factory-drawer" class="fb-drawer hidden" aria-label="Factory item"></aside>
       </div>
 
@@ -683,6 +687,20 @@
                 <div class="setting-description">A step that would continue a unit's session starts a new one with a handoff instead, once that session's last run ended this long ago: its prompt cache has expired, so resuming re-reads the whole conversation at full price. 0 always resumes.</div>
               </label>
               <input type="number" id="setting-factory-cold-resume" data-limit="coldResumeAfterMinutes" step="5" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-context-cap">
+                Compact an agent run's context at this many tokens
+                <div class="setting-description">Each step's run is compacted once its conversation reaches this size, keeping feature ids, paths and decisions word for word and re-stating its goal after. At least 100000; 0 means no cap (the model's whole window). A change applies from the next run.</div>
+              </label>
+              <input type="number" id="setting-factory-context-cap" step="50000" disabled>
+            </div>
+            <div class="setting-item">
+              <label for="setting-factory-timeout-continuations">
+                Continue a run stopped at the time limit this many times
+                <div class="setting-description">A building or fixing run stopped by the time limit above is resumed straight away, while its prompt cache is still warm, each time with the whole limit again. Past this many, the unit waits for you. 0 makes it wait at the first stop.</div>
+              </label>
+              <input type="number" id="setting-factory-timeout-continuations" step="1" disabled>
             </div>
           </div>
           <div class="settings-section">
