@@ -161,7 +161,7 @@ status: active
 - [x] Hold a factory merge while main has uncommitted edits to a planning file the branch also changes; park with git's own words when a merge fails
 - [x] Attach images to Add work: uploaded, recorded on each filed feature, listed in the shaped spec for every step → project/factory-add-attachments.md
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
-- [ ] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
+- [x] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [ ] `f-rtp0ek` Abandon an in-progress track merge
