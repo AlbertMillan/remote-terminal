@@ -181,6 +181,19 @@ describe('a track that was branched but never landed', () => {
     await planAndRun({ deleteSpecs: [] });
     expect(existsSync(notes)).toBe(false);
   });
+
+  it('refuses while the track worktree has a merge in progress (a session resolving an update), touching nothing', async () => {
+    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    commitFile(repo, 'src/main.ts', 'x\n', 'code on main');
+    git(t.worktreePath, 'merge', '--no-ff', '--no-commit', 'main');
+
+    await expect(planAndRun({ deleteSpecs: [] })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('merge in progress'),
+    });
+    expect(existsSync(t.worktreePath)).toBe(true);
+    expect(git(t.worktreePath, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).not.toBe('');
+  });
 });
 
 describe('a landed track', () => {

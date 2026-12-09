@@ -229,7 +229,45 @@ describe('update', () => {
     expect(JSON.parse(res.stderr).error).toBe('409: Merging main into the track conflicts in a.ts');
   });
 
-  it('takes only --track, and not a blank one', async () => {
+  it('sends --continue as continue: true, with or without --track', async () => {
+    const fetchImpl = okFetch({ track: 'X', conflicted: false, mergeSha: 'abc', install: null, detail: 'Merged 1 commit from main into the track.' });
+    const res = await run({ argv: ['update', '--continue'], stdin: { isTTY: true }, fetchImpl });
+    expect(res.code).toBe(0);
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body as string)).toEqual({ continue: true });
+    expect(res.stdout).toBe('Merged 1 commit from main into the track.\n');
+    await run({ argv: ['update', '--track', 'X', '--continue'], stdin: { isTTY: true }, fetchImpl });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body as string)).toEqual({ track: 'X', continue: true });
+  });
+
+  it('prints a conflict left in progress (paths and both sides) and exits 1', async () => {
+    const fetchImpl = okFetch({
+      track: 'X',
+      conflicted: true,
+      mergeSha: null,
+      install: null,
+      paths: ['a.ts', 'src/b.ts'],
+      ours: { branch: 'track/x', sha: 'aaa111' },
+      theirs: { branch: 'main', sha: 'bbb222' },
+      detail: 'Merging main into track/x conflicts in a.ts, src/b.ts. … then run `update --continue`.',
+    });
+    const res = await run({ argv: ['update'], stdin: { isTTY: true }, fetchImpl });
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain('update --continue');
+    expect(res.stdout).toContain('ours (the track): track/x aaa111');
+    expect(res.stdout).toContain('theirs (merged in): main bbb222');
+    expect(res.stdout).toContain('\n  a.ts\n  src/b.ts\n');
+  });
+
+  it('refuses --continue on land and start', async () => {
+    for (const argv of [['land', '--continue'], ['start', '--track', 'X', '--continue']]) {
+      const fetchImpl = okFetch();
+      const res = await run({ argv, fetchImpl });
+      expect(res.code).toBe(2);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it('takes only --track and --continue, and not a blank track', async () => {
     for (const argv of [['update', '--mode', 'auto'], ['update', '--track', ' ']]) {
       const fetchImpl = okFetch();
       const res = await run({ argv, fetchImpl });

@@ -50,6 +50,7 @@ import {
   type AgentLandDeps,
   type AgentUpdateDeps,
   type TrackBody,
+  type UpdateBody,
 } from './track-actions.js';
 
 // The agent API's whole surface stays importable from here (app.ts, tests, the CLI's docs).
@@ -693,10 +694,11 @@ export function registerAgentSessionRoutes(
   landDeps: AgentLandDeps = defaultLandDeps,
   updateDeps: AgentUpdateDeps = defaultUpdateDeps
 ): void {
-  app.post<{ Body?: TrackBody }>('/api/agent/update', async (request, reply) => {
+  // `{ continue: true }` finishes a merge an earlier update left in progress for the caller.
+  app.post<{ Body?: UpdateBody }>('/api/agent/update', async (request, reply) => {
     try {
       const callerId = authenticate(request, deps);
-      return await requestUpdate(updateDeps, callerId, (request.body ?? {}) as TrackBody);
+      return await requestUpdate(updateDeps, callerId, (request.body ?? {}) as UpdateBody);
     } catch (error) {
       return sendError(reply, error);
     }

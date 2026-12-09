@@ -10,7 +10,7 @@
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" list
  *   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
- *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"]
+ *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]
  *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] <<'EOF'
  *   <free-form work>
  *   EOF
@@ -58,6 +58,11 @@
  * track the way the board's Update from main does, keeping its plan, and
  * reinstalls dependencies when the lockfile changed. For both, `--track` names
  * a track a session this one started works in; the server refuses any other.
+ * When an `update` of this session's own track conflicts, the merge is left in
+ * progress in the worktree (plan already put back) and the paths and both
+ * sides are printed, exiting 1: resolve each file, `git add` it, then
+ * `update --continue` commits the merge (refused while a path is unmerged or
+ * still holds a conflict marker). `git merge --abort` gives up instead.
  *
  * A started session loads no MCP servers unless `start` names them with
  * `--mcp` (repeatable, or comma-separated): the user's whole roster is ~21k
@@ -84,7 +89,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>]  (prompt on stdin)
   node "$CLAUDE_REMOTE_CLI" list
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
-  node "$CLAUDE_REMOTE_CLI" update [--track "<name>"]
+  node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]  (a conflict is left in progress: resolve, git add, then update --continue)
   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup]  (the work, free-form, on stdin)
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
@@ -349,9 +354,13 @@ export function parseArgs(argv) {
   const flags = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    // The only flag without a value.
+    // The flags without a value.
     if (arg === '--read-only') {
       flags.readOnly = true;
+      continue;
+    }
+    if (arg === '--continue') {
+      flags.continue = true;
       continue;
     }
     const m = /^--(track|name|mode|mcp|account)(?:=(.*))?$/.exec(arg);
@@ -420,6 +429,7 @@ export async function main({
       throw error;
     }
   } else if (command === 'start') {
+    if (flags.continue) return fail(`--continue goes only with update\n${USAGE}`, 2);
     if (!flags.track || !flags.track.trim()) return fail(`--track is required\n${USAGE}`, 2);
     if (flags.mode !== undefined && !ACCEPTED_MODES.includes(flags.mode)) {
       return fail(`--mode must be one of: ${MODES.join(', ')}`, 2);
@@ -446,18 +456,22 @@ export async function main({
   } else if (command === 'land' || command === 'update') {
     // No track: the server takes it from this session's worktree. A named one
     // must be a track this session or one it started works in; the server checks.
-    if (Object.keys(flags).some((f) => f !== 'track')) return fail(`${command} takes only --track\n${USAGE}`, 2);
-    path = `/api/agent/${command}`;
-    if (flags.track === undefined) {
-      request = { method: 'POST', headers };
-    } else {
-      if (!flags.track.trim()) return fail(`--track needs a track name\n${USAGE}`, 2);
-      request = {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ track: flags.track }),
-      };
+    const allowed = command === 'update' ? ['track', 'continue'] : ['track'];
+    if (Object.keys(flags).some((f) => !allowed.includes(f))) {
+      return fail(`${command} takes only ${command === 'update' ? '--track and --continue' : '--track'}\n${USAGE}`, 2);
     }
+    path = `/api/agent/${command}`;
+    const body = {};
+    if (flags.track !== undefined) {
+      if (!flags.track.trim()) return fail(`--track needs a track name\n${USAGE}`, 2);
+      body.track = flags.track;
+    }
+    // Finishes a merge an earlier `update` left in progress on a conflict.
+    if (flags.continue) body.continue = true;
+    request =
+      Object.keys(body).length === 0
+        ? { method: 'POST', headers }
+        : { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   } else {
     return fail(command ? `unknown command: ${command}\n${USAGE}` : USAGE, 2);
   }
@@ -499,11 +513,23 @@ export async function main({
   }
   if (command === 'update') {
     // The server's detail says what merged, any reinstall, and what to do next.
+    let reply = null;
     try {
-      out(`${JSON.parse(text).detail}\n`);
-      return 0;
+      reply = JSON.parse(text);
     } catch {
       /* not JSON: print it as it came */
+    }
+    if (reply?.conflicted === true) {
+      // Left in progress for this session to resolve: the paths, both sides,
+      // and the way on. Non-zero, as nothing is merged yet.
+      const side = (s) => `${s?.branch} ${s?.sha}`;
+      const paths = (reply.paths ?? []).map((p) => `  ${p}\n`).join('');
+      out(`${reply.detail}\nours (the track): ${side(reply.ours)}\ntheirs (merged in): ${side(reply.theirs)}\nconflicted:\n${paths}`);
+      return 1;
+    }
+    if (reply) {
+      out(`${reply.detail}\n`);
+      return 0;
     }
   }
   out(text.endsWith('\n') ? text : `${text}\n`);
