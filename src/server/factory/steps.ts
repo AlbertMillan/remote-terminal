@@ -6,6 +6,9 @@ import { DISCOVERED_INSTRUCTION, type DiscoveredWork } from './triage.js';
 import { mockupReference } from './mockup-files.js';
 import { formatFinding, latestCheckResult, normaliseFinding, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
 import { factoryRunSettings } from './run-settings.js';
+import { getIntake } from './intake-store.js';
+import { attachmentsBlock } from './attachments.js';
+import { isSmallRun } from './small-item.js';
 import { getRunState } from './run-state.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 import {
@@ -142,12 +145,13 @@ const NO_COMMIT = 'Do not commit; the factory commits your work.';
  * A build run's prompt: the structured brief (build-report.ts) with its numbered
  * criteria, and the report it must end with, which recordReport() parses.
  */
-function implementPrompt(ctx: StepContext, f: UnitFeature, context = ''): { prompt: string; criteria: Criterion[] } {
+function implementPrompt(ctx: StepContext, f: UnitFeature, context = '', requirements: string[] = []): { prompt: string; criteria: Criterion[] } {
   const { text, criteria } = buildBrief({
     feature: f,
     specText: readSpec(ctx.worktree.path, f.spec),
     verifyCommands: ctx.deps.verifyCommands(ctx.worktree.path),
     context,
+    requirements,
   });
   const prompt = `Implement feature ${f.id}: ${f.title}
 
@@ -175,7 +179,16 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  const brief = implementPrompt(ctx, f, mockup);
+  // A small item skipped shaping (small-item.ts): the request's requirements and
+  // images, which a shaped spec would have carried, are its brief.
+  let requirements: string[] = [];
+  let images = '';
+  if (isSmallRun(ctx.progress) && !f.spec) {
+    const intake = getIntake(ctx.unit.projectCwd, f.id);
+    requirements = intake?.requirements ?? [];
+    images = attachmentsBlock(intake?.attachments ?? [], 'The request attaches these images');
+  }
+  const brief = implementPrompt(ctx, f, [mockup, images].filter((s) => s.trim()).join('\n'), requirements);
   const result = await ctx.agent({ prompt: brief.prompt, work: true, access: 'write', featureId: f.id });
   recordReport(ctx, f, brief.criteria, result);
   // Its assumptions, for the summary, which runs fresh.

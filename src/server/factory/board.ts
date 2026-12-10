@@ -40,6 +40,8 @@ import type { PlanUsageSnapshot } from '../usage/plan-limits.js';
 import { limitInfos, runStateOf, seatBoard, type SeatBoard } from './board-seats.js';
 import { hasBlockingReport, reportGateIds } from './build-report.js';
 import { stepModel } from './run-settings.js';
+import { getIntake } from './intake-store.js';
+import { SMALL_ITEM_MODEL, smallItemView } from './small-item.js';
 
 const logger = createLogger('factory-board');
 
@@ -500,6 +502,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   }
   if (!reason && triage) reason = 'filed by an agent: accept, backlog or dismiss';
 
+  // Not run yet, a loose item's size is its intake row's (one read, only while it is live).
+  const sizeOf = smallItemView(progress, !isTrack && !progress && column !== 'done' ? getIntake(projectCwd, lead.featureId) : null, isTrack);
+
   const updatedAt = [state?.updatedAt, ...items.map((i) => i.updatedAt)].filter((t): t is string => !!t).sort().pop() as string;
   const unit: FactoryUnitSummary = {
     key: `${pathKey(projectCwd)}|${unitId}`,
@@ -536,7 +541,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     queuePos: null,
     workflowSteps: templateFor(lead.workflow)?.steps.map((s) => s.id) ?? [],
     // Parked, no run is on: the chip falls back to the tier (a review waiting for you is not the reviewer's run).
-    runModel: status === 'parked' ? null : stepModel(step),
+    // A small item with no tier runs on SMALL_ITEM_MODEL (runner.ts), which the chip says.
+    runModel: status === 'parked' ? null : (stepModel(step) ?? (sizeOf.small && !lead.modelTier && step ? SMALL_ITEM_MODEL : null)),
+    ...sizeOf,
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {

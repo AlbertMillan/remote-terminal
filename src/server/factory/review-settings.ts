@@ -11,7 +11,9 @@ import {
   factoryRunSettings,
   isContextCap,
   isContinuations,
+  isSmallItemLines,
   isSummaryModel,
+  SMALL_ITEM_LINES_RANGE,
   SUMMARY_MODELS,
   type FactoryRunSettings,
 } from './run-settings.js';
@@ -141,7 +143,7 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, seats, ...rest } = body;
+  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines, seats, ...rest } = body;
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {}, seats: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -179,6 +181,16 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.runs.timeoutContinuations = timeoutContinuations;
   }
+  if (smallItems !== undefined) {
+    if (typeof smallItems !== 'boolean') return { error: 'smallItems must be true or false' };
+    patch.runs.smallItems = smallItems;
+  }
+  if (smallItemLines !== undefined) {
+    if (!isSmallItemLines(smallItemLines)) {
+      return { error: `smallItemLines must be a whole number from ${SMALL_ITEM_LINES_RANGE.min} to ${SMALL_ITEM_LINES_RANGE.max}` };
+    }
+    patch.runs.smallItemLines = smallItemLines;
+  }
   if (seats !== undefined) {
     const checked = checkSeatsPatch(seats);
     if ('error' in checked) return checked;
@@ -192,7 +204,8 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     Object.keys(patch.seats).length;
   if (count === 0) {
     return {
-      error: 'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap, timeoutContinuations or seats',
+      error:
+        'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines or seats',
     };
   }
   return { patch };
@@ -238,6 +251,7 @@ export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneS
   /** What `contextCap` may be set to, besides 0 (no cap). */
   contextCapRange: { min: number; max: number };
   continuationsRange: { min: number; max: number };
+  smallItemLinesRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
@@ -261,6 +275,7 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     largeDiffRange: { ...LARGE_DIFF_RANGE },
     contextCapRange: { ...CONTEXT_CAP_RANGE },
     continuationsRange: { ...CONTINUATIONS_RANGE },
+    smallItemLinesRange: { ...SMALL_ITEM_LINES_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],

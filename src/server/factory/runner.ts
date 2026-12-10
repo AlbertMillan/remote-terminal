@@ -6,13 +6,14 @@ import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
-import { ensureRunState, saveRunState } from './run-state.js';
+import { saveRunState } from './run-state.js';
+import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
 import { contextControls } from './context-cap.js';
 import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
-import './review-step.js';
+import { changedFilesSince } from './review-step.js';
 // Registers the shaping pass (shape).
 import './shape-step.js';
 // Registers the mockup-first step (mockup).
@@ -134,7 +135,8 @@ export async function runUnit(
   };
   const claimant: Claimant = { owner: unit.owner, kind: 'run' };
   const jobId = unitJobId(cwd, ref.unitId);
-  const state = ensureRunState(cwd, ref.unitId, [], deps.now());
+  // A small loose item starts with shape, self-review and summary skipped (small-item.ts).
+  const state = startRunState(cwd, ref, deps.now());
   const progress: Progress = state.progress;
   const save = () => saveRunState(cwd, ref.unitId, { progress }, deps.now());
 
@@ -251,7 +253,9 @@ export async function runUnit(
         save();
       }
       // Read per call: shaping sets a loose item's tier mid-run (a sender's choice stays).
-      const tier = (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier;
+      // A small item has no shaping to pick one: Sonnet unless the sender chose.
+      const tier =
+        (ref.isTrack ? null : getItem(cwd, ref.featureIds[0])?.modelTier) ?? unit.modelTier ?? (isSmallRun(progress) ? SMALL_ITEM_MODEL : null);
       const model = req.model ?? tier;
       const featureId = req.featureId ?? unitFeatureOf(ref, progress);
       // The context cap and its compaction hooks (context-cap.ts), read per run like the timeout.
@@ -414,6 +418,12 @@ export async function runUnit(
       }
 
       if ('outcome' in result) {
+        // A small item's real diff, measured once its build is committed: too big or
+        // sensitive, and it gets self-review and summary back before verify runs.
+        if (step.handler === 'implement') {
+          const reason = await checkSmallDiff(progress, () => changedFilesSince(worktree.path, worktree.baseBranch));
+          if (reason) logger.info({ cwd, unit: ref.unitId, reason }, 'factory: small item gets the full checks');
+        }
         recordOutcome(template, progress, step.id, result.outcome);
         if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
         save();

@@ -64,6 +64,16 @@ and add reviews, so splitting is never automatic.
 merge), so loops and skips are data. A small item skips steps; "mockup first"
 inserts a mockup step that parks for approval.
 
+**Small items (f-8tqq2i).** Intake sizes each loose feature `small` or `normal`
+(conservatively: small only for one clear change, no new dependency, no mockup,
+nothing in auth/access gate/accounts/migrations); `cr factory add --small`/`--full`
+or Add work's toggle overrides it. A small item runs implement → verify → review →
+(review-fix) → merge on its intake requirements as the brief, on Sonnet unless
+given a tier. Right after implement its real diff is measured with the reviewer's
+own rules; over the line limit (Settings → Factory, 300) or touching a sensitive
+path, it gets self-review and summary back and the board says why. Tracks, lanes
+and mockup-first items are never small; the Settings switch turns it off.
+
 **The review gate is an agent by default, configurable.** Settings → Factory:
 *reviewer agent decides* / *agent, escalate to me when risky* (default) / *me*.
 Escalation rules: auth/access-gate/accounts/migrations touched, diff over N

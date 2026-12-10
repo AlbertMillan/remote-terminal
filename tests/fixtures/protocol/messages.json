@@ -68,7 +68,9 @@
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["features", "verify", "self-review", "fix", "summary", "review", "review-fix", "next-feature", "merge"],
-      "runModel": null
+      "runModel": null,
+      "small": false,
+      "smallFullChecks": null
     },
     "triage": {
       "key": "c:\\projects\\alpha|f-r3view",
@@ -114,7 +116,9 @@
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["shape", "mockup", "implement", "verify", "self-review", "fix", "summary", "review", "review-fix", "merge"],
-      "runModel": null
+      "runModel": null,
+      "small": false,
+      "smallFullChecks": null
     },
     "merge": {
       "id": "mq-1",

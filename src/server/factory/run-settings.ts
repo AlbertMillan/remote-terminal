@@ -38,11 +38,33 @@ export interface FactoryRunSettings {
    * resumed ~8 h later.
    */
   timeoutContinuations: number;
+  /**
+   * The small-item fast path (small-item.ts): a loose item intake (or the sender)
+   * sized small skips shape, self-review and summary. Off, every item runs the full
+   * path, a `--small` override included.
+   */
+  smallItems: boolean;
+  /**
+   * A small item whose real diff after implement passes this many changed lines
+   * (review-step.ts's counter: tests, lockfiles and generated files excluded) gets
+   * self-review and summary back.
+   */
+  smallItemLines: number;
 }
 
 export const CONTINUATIONS_RANGE = { min: 0, max: 5 } as const;
+export const SMALL_ITEM_LINES_RANGE = { min: 10, max: 5000 } as const;
 
-export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = { summaryModel: 'sonnet', contextCap: 300_000, timeoutContinuations: 2 };
+export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = {
+  summaryModel: 'sonnet',
+  contextCap: 300_000,
+  timeoutContinuations: 2,
+  smallItems: true,
+  smallItemLines: 300,
+};
+
+export const isSmallItemLines = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= SMALL_ITEM_LINES_RANGE.min && v <= SMALL_ITEM_LINES_RANGE.max;
 
 export const isContinuations = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= CONTINUATIONS_RANGE.min && v <= CONTINUATIONS_RANGE.max;
@@ -77,5 +99,7 @@ export function factoryRunSettings(raw: unknown = getConfig().factory?.runs): Fa
     summaryModel: isSummaryModel(r.summaryModel) ? r.summaryModel : DEFAULT_RUN_SETTINGS.summaryModel,
     contextCap: isContextCap(r.contextCap) ? r.contextCap : DEFAULT_RUN_SETTINGS.contextCap,
     timeoutContinuations: isContinuations(r.timeoutContinuations) ? r.timeoutContinuations : DEFAULT_RUN_SETTINGS.timeoutContinuations,
+    smallItems: typeof r.smallItems === 'boolean' ? r.smallItems : DEFAULT_RUN_SETTINGS.smallItems,
+    smallItemLines: isSmallItemLines(r.smallItemLines) ? r.smallItemLines : DEFAULT_RUN_SETTINGS.smallItemLines,
   };
 }

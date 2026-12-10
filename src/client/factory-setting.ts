@@ -30,15 +30,25 @@ interface FactorySettingsView {
   /** Times a run stopped at the step timeout is continued at once. */
   timeoutContinuations: number;
   continuationsRange: { min: number; max: number };
+  /** The small-item fast path is on (server factory/small-item.ts). */
+  smallItems: boolean;
+  /** Changed lines past which a small item gets the full checks back. */
+  smallItemLines: number;
+  smallItemLinesRange: { min: number; max: number };
   /** Seats and Back-to-back (src/server/factory/seats.ts). */
   seats?: { total: number; backToBack: boolean };
   seatsRange?: { min: number; max: number };
 }
 
 /** Number fields of `factory.runs` (run-settings.ts): the input, its key and its range. */
-const RUN_NUMBERS: { inputId: string; key: 'contextCap' | 'timeoutContinuations'; range: 'contextCapRange' | 'continuationsRange' }[] = [
+const RUN_NUMBERS: {
+  inputId: string;
+  key: 'contextCap' | 'timeoutContinuations' | 'smallItemLines';
+  range: 'contextCapRange' | 'continuationsRange' | 'smallItemLinesRange';
+}[] = [
   { inputId: 'setting-factory-context-cap', key: 'contextCap', range: 'contextCapRange' },
   { inputId: 'setting-factory-timeout-continuations', key: 'timeoutContinuations', range: 'continuationsRange' },
+  { inputId: 'setting-factory-small-item-lines', key: 'smallItemLines', range: 'smallItemLinesRange' },
 ];
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -82,6 +92,7 @@ export class FactorySetting {
   private lines = () => document.getElementById('setting-factory-large-diff') as HTMLInputElement | null;
   private seatsInput = () => document.getElementById('setting-factory-seats-total') as HTMLInputElement | null;
   private backToBack = () => document.getElementById('setting-factory-back-to-back') as HTMLInputElement | null;
+  private smallItems = () => document.getElementById('setting-factory-small-items') as HTMLInputElement | null;
   private runNumbers(): { key: (typeof RUN_NUMBERS)[number]['key']; range: (typeof RUN_NUMBERS)[number]['range']; input: HTMLInputElement }[] {
     return RUN_NUMBERS.flatMap(({ inputId, key, range }) => {
       const input = document.getElementById(inputId) as HTMLInputElement | null;
@@ -93,8 +104,10 @@ export class FactorySetting {
     const lines = this.lines();
     const seats = this.seatsInput();
     const backToBack = this.backToBack();
+    const small = this.smallItems();
     return [
       ...(seats ? [seats] : []),
+      ...(small ? [small] : []),
       ...(backToBack ? [backToBack] : []),
       ...this.runNumbers().map((r) => r.input),
       ...this.modeRadios(),
@@ -212,6 +225,11 @@ export class FactorySetting {
         input.value = String(body[key]);
         input.disabled = false;
       }
+      const small = this.smallItems();
+      if (small && typeof body.smallItems === 'boolean') {
+        small.checked = body.smallItems;
+        small.disabled = false;
+      }
       const loops = document.getElementById('setting-factory-fix-loops');
       if (loops) loops.textContent = String(body.fixLoopMax);
       this.showLimits(body);
@@ -253,6 +271,8 @@ export class FactorySetting {
       // An empty or fractional field reaches the server's check, whose message names the range.
       if (raw === '' || Number(raw) !== saved[key]) changes[key] = raw === '' ? null : Number(raw);
     }
+    const small = this.smallItems();
+    if (small && typeof saved.smallItems === 'boolean' && small.checked !== saved.smallItems) changes.smallItems = small.checked;
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;

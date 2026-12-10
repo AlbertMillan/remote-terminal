@@ -58,6 +58,21 @@ describe('factory add', () => {
     expect(send.fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('sends --small and --full as a size override, refuses both together, and only add takes them (f-8tqq2i)', async () => {
+    expect(bodyOf((await run(['factory', 'add', '--small'])).fetchImpl)).toEqual({ text: WORK, size: 'small' });
+    expect(bodyOf((await run(['factory', 'add', '--full'])).fetchImpl)).toEqual({ text: WORK, size: 'normal' });
+    for (const argv of [
+      ['factory', 'add', '--small', '--full'],
+      ['factory', 'send', '--small'],
+      ['factory', 'add', '--small=yes'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+    expect((await run(['factory', 'add', '--small', '--full'])).stderr).toMatch(/--small and --full/);
+  });
+
   it('fails before any request with no work, a terminal stdin, or a flag it does not take', async () => {
     for (const [argv, stdin] of [
       [['factory', 'add'], Readable.from(['  \n'])],

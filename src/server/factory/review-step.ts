@@ -4,6 +4,7 @@ import { commandsDir, projectAccount } from '../accounts.js';
 import { git } from '../utils/git.js';
 import { createLogger } from '../utils/logger.js';
 import { loadReviewCriteria } from './review-criteria.js';
+import { countChangedLines, countsTowardDiff, isSensitivePath, type ChangedFile } from './diff-rules.js';
 import { unitJobId, type UnitFeature } from './deps.js';
 import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
 import {
@@ -164,42 +165,9 @@ export function formatVerdict(v: ReviewVerdict): string {
 // ---------------------------------------------------------------------------
 // Escalation facts
 
-/** auth/, the access gate, accounts, migrations. */
-const SENSITIVE = [
-  /(^|\/)auth\//i,
-  /access-gate/i,
-  /(^|\/)accounts?(\/|[-.][^/]*$|$)/i,
-  /(^|\/)src\/server\/db\/schema\.ts$/,
-  /(^|\/)migrations?\//i,
-];
-
-const LOCKFILES = new Set([
-  'package-lock.json',
-  'npm-shrinkwrap.json',
-  'yarn.lock',
-  'pnpm-lock.yaml',
-  'bun.lockb',
-  'bun.lock',
-  'cargo.lock',
-  'poetry.lock',
-  'pipfile.lock',
-  'gemfile.lock',
-  'composer.lock',
-  'go.sum',
-  'packages.lock.json',
-]);
-
-const TEST = [/(^|\/)(tests?|__tests__|__mocks__|spec|fixtures)\//i, /\.(test|spec)\.[^/]+$/i];
-const GENERATED = [/(^|\/)(dist|build|out|coverage|node_modules|vendor|generated)\//i, /\.min\.(js|css)$/i, /\.generated\./i, /\.snap$/i];
-
-export const isSensitivePath = (path: string) => SENSITIVE.some((r) => r.test(path));
-
-/** Whether a changed file counts toward the diff-size rule. */
-export function countsTowardDiff(path: string): boolean {
-  const base = posix.basename(path).toLowerCase();
-  if (LOCKFILES.has(base)) return false;
-  return !TEST.some((r) => r.test(path)) && !GENERATED.some((r) => r.test(path));
-}
+// The path and size rules live in diff-rules.ts (small-item.ts reads them too).
+export { countsTowardDiff, isSensitivePath, countChangedLines };
+export type { ChangedFile };
 
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 
@@ -239,12 +207,6 @@ export function summaryAssumptions(markdown: string): string[] {
   }
   if (out.length === 1 && /^\(?(none|n\/a|no assumptions?)\b/i.test(out[0])) return [];
   return out;
-}
-
-export interface ChangedFile {
-  path: string;
-  /** Added plus deleted lines; 0 for a binary file. */
-  lines: number;
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
@@ -298,6 +260,11 @@ export function setReviewProbe(next: ReviewProbe): ReviewProbe {
   return was;
 }
 
+/** Files changed between `from` and HEAD, through the probe in force (small-item.ts measures with it too). */
+export function changedFilesSince(worktreePath: string, from: string): Promise<ChangedFile[]> {
+  return probe.changedFiles(worktreePath, from);
+}
+
 export interface ReviewFacts {
   sensitiveFiles: string[];
   changedLines: number;
@@ -319,7 +286,7 @@ export async function gatherFacts(ctx: StepContext, from: string): Promise<Revie
   const summary = summaryPath ? probe.readText(summaryPath) : null;
   return {
     sensitiveFiles: files.map((f) => f.path).filter(isSensitivePath),
-    changedLines: files.filter((f) => countsTowardDiff(f.path)).reduce((sum, f) => sum + f.lines, 0),
+    changedLines: countChangedLines(files),
     addedDependencies: [...new Set(added)],
     assumptions: summary ? summaryAssumptions(summary) : [],
     fixLoops: (ctx.progress.loops.fix ?? 0) + (ctx.progress.loops['review-fix'] ?? 0),

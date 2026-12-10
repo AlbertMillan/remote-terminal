@@ -443,6 +443,18 @@ export interface FactorySummary {
 
 // --- end factory board v2 -------------------------------------------------------------
 
+// --- Small-item fast path (server factory/small-item.ts) ------------------------------
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
+export interface FactoryUnitSummary {
+  /** A loose item on the small-item path (shape, self-review and summary skipped); false for a track or lane. */
+  small: boolean;
+  /** A small item whose real diff got it self-review and summary back: why. Null otherwise. */
+  smallFullChecks: string | null;
+}
+
+// --- end small-item fast path ---------------------------------------------------------
+
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
 // no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.

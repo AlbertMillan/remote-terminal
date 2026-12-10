@@ -87,6 +87,7 @@ describe('parseIntakeReply', () => {
         mockupFirst: false,
         priority: null,
         after: [],
+        size: 'normal',
       },
     ]);
   });
