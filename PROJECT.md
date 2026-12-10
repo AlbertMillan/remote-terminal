@@ -168,7 +168,7 @@ status: active
 - [x] `f-wv16t5` Overlay header shows modelTier during summary runs
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
 - [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
-- [ ] `f-7q99xf` Clear a blocking build report when a later fix run closes it
+- [x] `f-7q99xf` Clear a blocking build report when a later fix run closes it
 - [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 - [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely

@@ -260,6 +260,137 @@ export function parseReport(reply: string, criteria: Criterion[]): ParsedReport 
   return out;
 }
 
+/** The marker line a fix run's per-feature report starts with when several features are open. */
+export const reportMarker = (featureId: string) => `## Report for ${featureId}`;
+
+type BlockingInput = Pick<FactoryBuildReport, 'featureId' | 'criteria' | 'openBlocking' | 'missingHeadings'>;
+
+/** The criteria a blocking report left open, with their original ids (C3, C5…), not renumbered. */
+export function openCriteria(r: Pick<FactoryBuildReport, 'criteria'>): Criterion[] {
+  return r.criteria.filter((c) => c.status === 'unanswered' || c.status === 'open-blocking').map((c) => ({ id: c.id, text: c.text }));
+}
+
+/**
+ * What a fix run is told to end with when earlier build reports block the merge: one
+ * report per blocking feature, against only the items that report left open. The
+ * answers are merged into the stored report (mergeFixReport), so a fix that closes
+ * them supersedes it (blockingReports() reads each feature's newest).
+ */
+export function fixReportInstruction(blocking: BlockingInput[]): string {
+  const single = blocking.length === 1;
+  const parts = blocking.map((r) => {
+    const open = openCriteria(r);
+    const notes: string[] = [];
+    if (r.missingHeadings.length) notes.push(`The earlier report was missing these headings: ${r.missingHeadings.join(', ')}.`);
+    const loose = r.openBlocking.filter((i) => !i.criterion);
+    if (loose.length) notes.push(`Also open: ${loose.map((i) => i.text).join('; ')}`);
+    const list = open.length ? `Open criteria of ${r.featureId}:\n${open.map((c) => `- ${c.id}: ${c.text}`).join('\n')}\n\n` : '';
+    const instruction = open.length
+      ? reportInstruction(open)
+      : 'Your final message must include a report with every heading present, in this order: Summary, Closed, Open·blocking, Unverified, Open·note, To review ("None." under one with nothing in it).';
+    return `${single ? '' : `Start this report with the line "${reportMarker(r.featureId ?? '')}".\n`}${list}${notes.length ? `${notes.join('\n')}\n\n` : ''}${instruction}`;
+  });
+  return `Earlier build reports left work open. Re-check only the open items below against the code as it now stands and end with ${
+    single ? 'a report' : 'one report per feature'
+  }, so the merge gate can see what the fix closed.\n\n${parts.join('\n\n')}`;
+}
+
+/**
+ * Items with the same text (whitespace and case aside) kept once, first one wins. Each fix
+ * round merges into the previous merged report, and agents repeat their review notes, so
+ * without this the To review list grows by a copy every round.
+ */
+function uniqueByText(items: FactoryReportItem[]): FactoryReportItem[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const key = i.text.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * The stored blocking report with a fix run's answers merged in: the open criteria take
+ * the fix run's status, every other item keeps its stored one. The gate then judges the
+ * merged report like any other.
+ */
+export function mergeFixReport(stored: BlockingInput & ParsedReport, reply: string): ParsedReport {
+  const open = openCriteria(stored);
+  const ids = new Set(open.map((c) => c.id));
+  const fresh = parseReport(reply, open);
+  const answered = new Map(fresh.criteria.map((c) => [c.id, c.status]));
+  // A reply with no Open·blocking heading has not answered what was open-blocking: those
+  // items stay as stored, or the next round is never asked about them.
+  const silent = fresh.missingHeadings.includes('Open·blocking');
+  const held = new Set(silent ? stored.criteria.filter((c) => c.status === 'open-blocking').map((c) => c.id) : []);
+  const answers = (items: FactoryReportItem[]) => items.filter((i) => i.criterion === null || !held.has(i.criterion));
+  // Loose items (no criterion) stay, except open-blocking ones, which the fix re-answers.
+  const kept = (items: FactoryReportItem[]) => items.filter((i) => i.criterion === null || !ids.has(i.criterion));
+  const keptBlocking = (items: FactoryReportItem[]) => items.filter((i) => i.criterion !== null && !ids.has(i.criterion));
+  const out: ParsedReport = {
+    summary: fresh.summary || stored.summary,
+    closed: [...kept(stored.closed), ...answers(fresh.closed)],
+    openBlocking: silent ? stored.openBlocking : [...keptBlocking(stored.openBlocking), ...fresh.openBlocking],
+    unverified: [...kept(stored.unverified), ...answers(fresh.unverified)],
+    openNote: [...kept(stored.openNote), ...answers(fresh.openNote)],
+    toReview: uniqueByText([...stored.toReview, ...fresh.toReview]),
+    criteria: stored.criteria.map((c) => (ids.has(c.id) && !held.has(c.id) ? { ...c, status: answered.get(c.id) ?? c.status } : c)),
+    missingHeadings: fresh.missingHeadings,
+    blocking: false,
+  };
+  out.blocking = out.openBlocking.length > 0 || out.missingHeadings.length > 0 || out.criteria.some((c) => c.status === 'unanswered' || c.status === 'open-blocking');
+  return out;
+}
+
+/** Whether a reply holds any report heading at all, whoever it is for. */
+export function hasReportHeadings(reply: string): boolean {
+  return reportSections(reply ?? '').size > 0;
+}
+
+/** Whether a chunk holds a report heading twice: a second report may be inside it. */
+function repeatsHeading(chunk: string): boolean {
+  const wanted = new Set(REPORT_HEADINGS.map(norm));
+  const seen = new Set<string>();
+  for (const line of chunk.split('\n')) {
+    const m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    const key = m ? norm(m[1]) : '';
+    if (!wanted.has(key)) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/**
+ * A fix run's reply as one chunk per feature: split at each feature's marker heading (any
+ * level, text may follow the id). With one feature the whole reply is its report. A
+ * feature with no marker gets an empty chunk (so its report is blocking: nothing
+ * answered). Its report may then sit inside another's chunk, where the last heading
+ * wins and the ids (C1…) overlap, so a chunk with a repeated heading is emptied too.
+ */
+export function splitFeatureReports(reply: string, featureIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (featureIds.length === 1) {
+    out.set(featureIds[0], reply ?? '');
+    return out;
+  }
+  const markers = featureIds.map((id) => ({ id, line: new RegExp(`^\\s*#{1,6}\\s*report\\s+for\\W*${id}(?![a-z0-9])`, 'i') }));
+  let current: string | null = null;
+  for (const line of (reply ?? '').split(/\r?\n/)) {
+    const hit = markers.find((m) => m.line.test(line));
+    if (hit) {
+      current = hit.id;
+      out.set(current, '');
+    } else if (current) out.set(current, `${out.get(current)}${line}\n`);
+  }
+  if (featureIds.some((id) => !out.has(id))) {
+    for (const [id, chunk] of out) if (repeatsHeading(chunk)) out.set(id, '');
+  }
+  for (const id of featureIds) if (!out.has(id)) out.set(id, '');
+  return out;
+}
+
 /** Why a report blocks, one line each, for a park reason or a fix prompt. */
 export function blockingLines(r: Pick<FactoryBuildReport, 'openBlocking' | 'criteria' | 'missingHeadings'>): string[] {
   const lines = r.openBlocking.map((i) => `open: ${i.text}`);

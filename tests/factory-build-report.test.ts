@@ -3,7 +3,11 @@ import {
   blockingLines,
   buildBrief,
   criteriaFor,
+  fixReportInstruction,
+  mergeFixReport,
   parseReport,
+  reportMarker,
+  splitFeatureReports,
   REPORT_HEADINGS,
   reportInstruction,
   type Criterion,
@@ -171,6 +175,84 @@ describe('parseReport', () => {
     const parsed = parseReport('', criteria);
     expect(parsed.missingHeadings).toEqual([...REPORT_HEADINGS]);
     expect(parsed.blocking).toBe(true);
+  });
+
+  it('asks a fix for one report per blocking feature and splits the reply by marker (f-7q99xf)', () => {
+    const blocking = [
+      { featureId: 'f-aaaaaa', criteria: [{ id: 'C1', text: 'one', status: 'unanswered' as const }], openBlocking: [], missingHeadings: [] },
+      { featureId: 'f-bbbbbb', criteria: [{ id: 'C1', text: 'uno', status: 'open-blocking' as const }], openBlocking: [], missingHeadings: [] },
+    ];
+    const ask = fixReportInstruction(blocking);
+    expect(ask).toContain(`"${reportMarker('f-bbbbbb')}"`);
+    expect(fixReportInstruction(blocking.slice(0, 1))).not.toContain('Start this report');
+
+    const reply = `fixed\n${reportMarker('f-aaaaaa')}\nA\n${reportMarker('f-bbbbbb')}\nB`;
+    const chunks = splitFeatureReports(reply, ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc']);
+    expect(chunks.get('f-aaaaaa')).toBe('A\n');
+    expect(chunks.get('f-bbbbbb')).toBe('B\n');
+    expect(chunks.get('f-cccccc')).toBe('');
+    expect(splitFeatureReports('whole', ['f-aaaaaa']).get('f-aaaaaa')).toBe('whole');
+  });
+
+  it('scopes a fix to the open criteria, keeps the ids, and merges the answers into the stored report', () => {
+    const stored = parseReport(
+      '## Summary\nS\n## Closed\n- C1: ok\n## Open·blocking\n- C3: broken\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.',
+      [{ id: 'C1', text: 'one' }, { id: 'C2', text: 'two' }, { id: 'C3', text: 'three' }],
+    );
+    // C2 was never placed (unanswered), C3 is open-blocking, C1 is closed.
+    const withId = { ...stored, featureId: 'f-aaaaaa' };
+    const ask = fixReportInstruction([withId]);
+    expect(ask).toContain('- C2: two');
+    expect(ask).toContain('- C3: three');
+    expect(ask).not.toContain('- C1: one');
+
+    const closing = '## Summary\nFixed\n## Closed\n- C2: done\n- C3: done\n## Open·blocking\nNone.\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.';
+    const merged = mergeFixReport(withId, closing);
+    expect(merged.blocking).toBe(false);
+    expect(merged.criteria.map((c) => [c.id, c.status])).toEqual([['C1', 'closed'], ['C2', 'closed'], ['C3', 'closed']]);
+
+    const partial = mergeFixReport(withId, closing.replace('- C3: done', '').replace('Open·blocking\nNone.', 'Open·blocking\n- C3: still broken'));
+    expect(partial.blocking).toBe(true);
+    expect(partial.criteria.find((c) => c.id === 'C1')?.status).toBe('closed');
+    expect(partial.criteria.find((c) => c.id === 'C3')?.status).toBe('open-blocking');
+  });
+
+  it('matches a loose marker, and never hands one feature another report whose marker is lost', () => {
+    const ids = ['f-aaaaaa', 'f-bbbbbb'];
+    const loose = splitFeatureReports('# Report for f-aaaaaa:\nA\n### report for `f-bbbbbb` (the parser)\nB', ids);
+    expect(loose.get('f-aaaaaa')).toBe('A\n');
+    expect(loose.get('f-bbbbbb')).toBe('B\n');
+
+    const report = '## Summary\nS\n## Closed\n- C1: ok';
+    const lost = splitFeatureReports(`${reportMarker('f-aaaaaa')}\n${report}\nFor the other one:\n${report}`, ids);
+    expect(lost.get('f-aaaaaa')).toBe('');
+    expect(lost.get('f-bbbbbb')).toBe('');
+  });
+
+  it('keeps open-blocking items when the fix reply does not answer them', () => {
+    const stored = parseReport(
+      '## Summary\nS\n## Closed\nNone.\n## Open·blocking\n- C1: broken\n- the migration is not run\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\nNone.',
+      [{ id: 'C1', text: 'one' }],
+    );
+    for (const reply of ['fixed it', '## Summary\nFixed\n## Closed\n- C1: done']) {
+      const merged = mergeFixReport({ ...stored, featureId: 'f-aaaaaa' }, reply);
+      expect(merged.blocking).toBe(true);
+      expect(merged.openBlocking).toEqual(stored.openBlocking);
+      expect(merged.criteria[0].status).toBe('open-blocking');
+      expect(merged.closed).toEqual([]);
+    }
+  });
+
+  it('keeps each To review item once across fix rounds', () => {
+    const stored = parseReport(
+      '## Summary\nS\n## Closed\nNone.\n## Open·blocking\n- C1: broken\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\n- Check the resume path',
+      [{ id: 'C1', text: 'one' }],
+    );
+    const reply = '## Summary\nFixed\n## Closed\n- C1: done\n## Open·blocking\nNone.\n## Unverified\nNone.\n## Open·note\nNone.\n## To review\n- check the  resume path\n- New note';
+    const first = mergeFixReport({ ...stored, featureId: 'f-aaaaaa' }, reply);
+    const second = mergeFixReport({ ...first, featureId: 'f-aaaaaa' }, reply);
+    expect(first.toReview.map((i) => i.text)).toEqual(['Check the resume path', 'New note']);
+    expect(second.toReview.map((i) => i.text)).toEqual(['Check the resume path', 'New note']);
   });
 
   it('passes the test helper fakes use', () => {

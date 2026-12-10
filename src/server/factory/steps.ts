@@ -15,8 +15,13 @@ import {
   blockingLines,
   blockingReports,
   buildBrief,
+  fixReportInstruction,
+  hasReportHeadings,
+  mergeFixReport,
+  openCriteria,
   parseReport,
   readSpec,
+  splitFeatureReports,
   recordBuildReport,
   reportInstruction,
   REPORT_GATE_NOTE,
@@ -438,6 +443,11 @@ Read \`git diff ${base}...HEAD -- <file>\` for each file the findings name befor
 ${findings.join('\n\n')}
 
 Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
+  // A blocking build report stays the feature's newest until a later run reports on
+  // it: ask this run for one, so a fix that closes the criteria clears the gate.
+  const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;
+  const blocking = blockingReports(ctx.unit.projectCwd, ctx.unit.unitId, ctx.unit.featureIds, since);
+  const reportAsk = blocking.length > 0 ? `\n\n${fixReportInstruction(blocking)}` : '';
   const attempt = `${ctx.step.id}:${ctx.progress.fixRounds}`;
   const continuing = ctx.progress.notes[SESSION_FIX_NOTE] === attempt;
   if (!continuing) {
@@ -445,13 +455,32 @@ Fix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`;
     ctx.saveProgress();
     ctx.deps.writeUnitFile?.(ctx.unit.projectCwd, ctx.unit.unitId, HANDOFF_FILE, prompt);
   }
-  await ctx.agent({
-    prompt,
-    resumePrompt: `Carry on with the fix.\n\n${findings.join('\n\n')}\n\nFix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}`,
+  const result = await ctx.agent({
+    prompt: prompt + reportAsk,
+    resumePrompt: `Carry on with the fix.\n\n${findings.join('\n\n')}\n\nFix these, re-run the tests and lint, and stay inside the spec. ${NO_COMMIT}${reportAsk}`,
     fresh: !continuing,
     work: true,
     access: 'write',
   });
+  if (blocking.length > 0) {
+    const chunks = splitFeatureReports(result.result, blocking.map((r) => r.featureId ?? ''));
+    // A reply with headings that reach no feature is not "no report": it may list open work.
+    const unreported = hasReportHeadings(result.result) ? [] : blocking.map((r) => r.featureId ?? '');
+    for (const r of blocking) {
+      const chunk = chunks.get(r.featureId ?? '') ?? '';
+      const merged = mergeFixReport(r, chunk);
+      recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
+        step: ctx.step.id,
+        featureId: r.featureId,
+        sessionId: result.sessionId,
+        report: merged,
+      }, ctx.deps.now());
+    }
+    // The fix reply had no report at all: the merge step clears these only if verify passes.
+    if (unreported.length) ctx.progress.notes[FIX_UNREPORTED_NOTE] = unreported.join(',');
+    else delete ctx.progress.notes[FIX_UNREPORTED_NOTE];
+    ctx.saveProgress();
+  }
   await ctx.commit(commitMessage);
 }
 
@@ -539,6 +568,7 @@ Report the checks from what is stated above; do not run the tests or checks agai
 // A lane merges into its track branch as an `item` entry (the queue merges it in the
 // track worktree, re-verifies and ticks its features there); a whole track lands.
 registerStepHandler('merge', async (ctx) => {
+  applyVerifyFallback(ctx);
   const held = reportGate(ctx);
   if (held) return { park: held };
   return {
@@ -555,6 +585,49 @@ registerStepHandler('merge', async (ctx) => {
 });
 
 export { REPORT_GATE_NOTE };
+
+const FIX_UNREPORTED_NOTE = 'fix-unreported';
+
+/**
+ * Fallback: a fix run that returned no parseable report, followed by passing checks
+ * (verify runs after the fix, so this is judged at the merge step), records a
+ * non-blocking report for the feature. Failed or never-run checks leave it blocking.
+ * Older reports are never edited.
+ */
+function applyVerifyFallback(ctx: StepContext): void {
+  const raw = ctx.progress.notes[FIX_UNREPORTED_NOTE];
+  if (!raw) return;
+  if (ctx.progress.outcomes.verify !== 'pass') return;
+  // No checks configured means verify passes vacuously: nothing named by the report ran.
+  if (ctx.deps.verifyCommands(ctx.worktree.path).length === 0) return;
+  delete ctx.progress.notes[FIX_UNREPORTED_NOTE];
+  ctx.saveProgress();
+  const since = getRunState(ctx.unit.projectCwd, ctx.unit.unitId)?.createdAt;
+  const ids = new Set(raw.split(','));
+  for (const r of blockingReports(ctx.unit.projectCwd, ctx.unit.unitId, ctx.unit.featureIds, since)) {
+    if (!ids.has(r.featureId ?? '')) continue;
+    recordBuildReport(ctx.unit.projectCwd, ctx.unit.unitId, {
+      step: ctx.step.id,
+      featureId: r.featureId,
+      sessionId: null,
+      report: {
+        closed: r.closed,
+        openNote: r.openNote,
+        toReview: r.toReview,
+        summary: 'The fix run sent no report; the unit\'s checks pass after it.',
+        openBlocking: [],
+        missingHeadings: [],
+        criteria: r.criteria.map((c) => (c.status === 'unanswered' || c.status === 'open-blocking' ? { ...c, status: 'unverified' as const } : c)),
+        unverified: [
+          ...r.unverified,
+          ...openCriteria(r).map((c) => ({ text: `${c.id}: ${c.text} (no report; checks pass)`, criterion: c.id })),
+          ...r.openBlocking.filter((i) => !i.criterion).map((i) => ({ text: `${i.text} (no report; checks pass)`, criterion: null })),
+        ],
+        blocking: false,
+      },
+    }, ctx.deps.now());
+  }
+}
 
 /**
  * Why the merge waits for the user: a feature's newest build report in this run
