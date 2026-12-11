@@ -70,7 +70,10 @@
       "workflowSteps": ["features", "verify", "self-review", "fix", "summary", "review", "review-fix", "next-feature", "merge"],
       "runModel": null,
       "small": false,
-      "smallFullChecks": null
+      "smallFullChecks": null,
+      "park": { "kind": "review-escalated", "failure": false, "step": "review", "detail": null, "since": "2026-11-06T10:10:00.000Z" },
+      "since": "2026-11-06T10:10:00.000Z",
+      "blockerNote": null
     },
     "triage": {
       "key": "c:\\projects\\alpha|f-r3view",
@@ -118,7 +121,10 @@
       "workflowSteps": ["shape", "mockup", "implement", "verify", "self-review", "fix", "summary", "review", "review-fix", "merge"],
       "runModel": null,
       "small": false,
-      "smallFullChecks": null
+      "smallFullChecks": null,
+      "park": null,
+      "since": null,
+      "blockerNote": null
     },
     "merge": {
       "id": "mq-1",
@@ -203,7 +209,7 @@
     { "type": "notification", "payload": { "kind": "land", "projectCwd": "C:\\projects\\alpha", "track": "Android app", "ok": true, "detail": "Landed.", "timestamp": "2026-11-06T10:00:00.000Z" } },
     { "type": "notification", "payload": { "kind": "prompt-missing", "sessionId": "s-1", "name": "builder", "detail": "The prompt never arrived.", "timestamp": "2026-11-06T10:00:00.000Z" } },
     { "type": "notification", "payload": { "kind": "account-changed", "sessionId": "s-1", "name": "builder", "detail": "Now logged in as someone else.", "timestamp": "2026-11-06T10:00:00.000Z" } },
-    { "type": "factory.summary", "payload": { "units": ["$unit", "$triage"], "merges": ["$merge"], "counts": { "running": 2, "reviewing": 1, "needsYou": 1, "merging": 1, "done": 3 }, "dispatch": { "started": true, "paused": null, "capped": { "C:\\projects\\beta": "5-hour usage at 82% (cap 80%)" }, "seats": 3, "running": 2 }, "tokensToday": 1900000, "tokensTodayByModel": [{ "model": "claude-opus-5-5", "tokens": 1800000 }, { "model": "claude-haiku-5-5", "tokens": 100000 }], "since": "2026-11-06T00:00:00.000Z", "backlog": [{ "projectCwd": "C:\\projects\\alpha", "projectName": "alpha", "featureId": "f-b4ck10", "title": "Cache the board titles longer", "trackName": "Inbox", "backloggedAt": "2026-11-06T08:00:00.000Z", "filed": { "source": "discovered", "severity": null, "file": null, "line": null, "reporters": [{ "featureId": "f-b4ck10", "source": "discovered", "fromFeatures": ["f-z9le4c"], "unitId": "f-z9le4c", "stage": "implement", "runId": null, "sessionId": null, "sessionName": null, "at": "2026-11-06T07:00:00.000Z" }], "duplicates": [] } }], "seats": { "used": 2, "total": 3, "waiting": ["c:\\projects\\alpha|f-q1cccc"], "holders": ["c:\\projects\\alpha|lane:History search:1", "c:\\projects\\beta|f-b1dddd"] }, "limits": [{ "key": "seats", "label": "Seats", "value": 3, "used": 2, "settingPath": "factory.seats.total", "limiting": true }, { "key": "fiveHourCapPct", "label": "5-hour usage cap", "value": 80, "used": null, "settingPath": "factory.limits.fiveHourCapPct", "limiting": false }] } },
+    { "type": "factory.summary", "payload": { "units": ["$unit", "$triage"], "merges": ["$merge"], "counts": { "running": 2, "reviewing": 1, "needsYou": 1, "merging": 1, "done": 3 }, "dispatch": { "started": true, "paused": null, "capped": { "C:\\projects\\beta": "5-hour usage at 82% (cap 80%)" }, "seats": 3, "running": 2, "pause": { "since": "2026-11-06T10:00:00.000Z", "running": 2, "finishBy": "2026-11-06T10:12:00.000Z", "safe": false } }, "tokensToday": 1900000, "tokensTodayByModel": [{ "model": "claude-opus-5-5", "tokens": 1800000 }, { "model": "claude-haiku-5-5", "tokens": 100000 }], "since": "2026-11-06T00:00:00.000Z", "backlog": [{ "projectCwd": "C:\\projects\\alpha", "projectName": "alpha", "featureId": "f-b4ck10", "title": "Cache the board titles longer", "trackName": "Inbox", "backloggedAt": "2026-11-06T08:00:00.000Z", "filed": { "source": "discovered", "severity": null, "file": null, "line": null, "reporters": [{ "featureId": "f-b4ck10", "source": "discovered", "fromFeatures": ["f-z9le4c"], "unitId": "f-z9le4c", "stage": "implement", "runId": null, "sessionId": null, "sessionName": null, "at": "2026-11-06T07:00:00.000Z" }], "duplicates": [] } }], "seats": { "used": 2, "total": 3, "waiting": ["c:\\projects\\alpha|f-q1cccc"], "holders": ["c:\\projects\\alpha|lane:History search:1", "c:\\projects\\beta|f-b1dddd"] }, "limits": [{ "key": "seats", "label": "Seats", "value": 3, "used": 2, "settingPath": "factory.seats.total", "limiting": true }, { "key": "fiveHourCapPct", "label": "5-hour usage cap", "value": 80, "used": null, "settingPath": "factory.limits.fiveHourCapPct", "limiting": false }] } },
     { "type": "projects.changed", "payload": { "projectCwd": "C:\\projects\\alpha" } },
     { "type": "error", "payload": { "message": "Rate limit exceeded" } },
     { "type": "pong", "id": "23" }

@@ -80,7 +80,8 @@ export interface EngineDeps {
   features(projectCwd: string, featureIds: string[]): UnitFeature[];
   /** The `verify:` commands of the PROJECT.md in this folder. */
   verifyCommands(worktreePath: string): string[];
-  runCommand(cwd: string, command: string, opts: { timeoutMs: number; signal: AbortSignal }): Promise<{ ok: boolean; output: string }>;
+  /** `code`: the exit code when the command exited (null killed, absent when unknown). */
+  runCommand(cwd: string, command: string, opts: { timeoutMs: number; signal: AbortSignal }): Promise<{ ok: boolean; output: string; code?: number | null }>;
   /**
    * Tick a feature done in the track worktree's PROJECT.md (the commit is the
    * caller's). Throws ProjectBusyError, never waits, when the project lock is held.
@@ -178,9 +179,11 @@ function runCommand(
   cwd: string,
   command: string,
   opts: { timeoutMs: number; signal: AbortSignal }
-): Promise<{ ok: boolean; output: string }> {
+): Promise<{ ok: boolean; output: string; code?: number | null }> {
   return new Promise((resolve) => {
     if (opts.signal.aborted) return resolve({ ok: false, output: 'aborted' });
+    // The exit code, for the runner to tell a logoff's kill from a failing check.
+    let code: number | null | undefined;
     const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const keep = (d: unknown) => {
@@ -194,7 +197,7 @@ function runCommand(
       settled = true;
       clearTimeout(timer);
       opts.signal.removeEventListener('abort', onAbort);
-      resolve({ ok, output: (output + extra).slice(-OUTPUT_TAIL) });
+      resolve({ ok, output: (output + extra).slice(-OUTPUT_TAIL), ...(code !== undefined ? { code } : {}) });
     };
     const onAbort = () => {
       void killTree(child);
@@ -213,7 +216,10 @@ function runCommand(
     child.on('error', (err) => finish(false, `\n${err.message}`));
     // On exit, not on the output closing: a process the command leaves behind (a
     // Gradle daemon) can hold the output until this step's timeout.
-    onFinished(child, (code) => finish(code === 0));
+    onFinished(child, (exit) => {
+      code = exit;
+      finish(exit === 0);
+    });
   });
 }
 

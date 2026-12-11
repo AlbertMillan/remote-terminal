@@ -19,6 +19,10 @@ import './shape-step.js';
 // Registers the mockup-first step (mockup).
 import './mockup-step.js';
 import { nextStep, recordOutcome, templateFor, type Progress, type WorkflowTemplate } from './templates.js';
+import { classifyRunFailure, closePark, lastRunIdOf, openPark, parkKindOf } from './parks.js';
+import { isFactoryPaused } from './pause.js';
+import { STEP_AT_NOTE } from './live-status.js';
+import type { FactoryParkKind } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-runner');
 
@@ -51,6 +55,8 @@ export type RunEnd =
   | { kind: 'stopped' }
   /** Stepped aside (the project lock was busy); claim given back, retry after a cool-down. */
   | { kind: 'deferred'; reason: string }
+  /** The factory was paused (pause.ts): the step it was in finished, claim given back. */
+  | { kind: 'paused' }
   | { kind: 'finished' };
 
 /**
@@ -100,6 +106,16 @@ tree: check what is there and carry on from it rather than starting over.
 /** `progress.notes` key: what a terminal session that held the unit left for the next run. */
 export const HANDBACK_NOTE = 'handback';
 
+/** `progress.notes` key: the current step's agent was killed by a logoff or shutdown this many times running. */
+export const SHUTDOWN_NOTE = 'shutdown-kills';
+
+/**
+ * A step killed by a logoff or shutdown (0xC0000142, 0x40010004) is requeued, not
+ * parked as a failure (review B4); this many times in a row, then it parks, so a
+ * machine that keeps failing launches doesn't spin.
+ */
+export const SHUTDOWN_REQUEUES = 2;
+
 /** Steps whose agent calls continue the unit's working conversation. */
 export function workStepIds(template: WorkflowTemplate): string[] {
   return template.steps.filter((s) => WORK_HANDLERS.has(s.handler)).map((s) => s.id);
@@ -140,10 +156,16 @@ export async function runUnit(
   const progress: Progress = state.progress;
   const save = () => saveRunState(cwd, ref.unitId, { progress }, deps.now());
 
-  const park = (reason: string, step: string | null): RunEnd => {
+  // Claimed again: whatever held it (a wait on another item, a park a Take over
+  // resumed) is over. Released parks were closed by their release.
+  closePark(cwd, ref.unitId, 'resumed', deps.now());
+
+  const park = (reason: string, step: string | null, kind?: FactoryParkKind, failure?: { detail: string; runId: number | null }): RunEnd => {
     progress.parked = step;
     progress.current = null;
     saveRunState(cwd, ref.unitId, { progress, parkReason: reason }, deps.now());
+    // The park history (parks.ts): typed, with its start; its release closes it.
+    openPark(cwd, ref.unitId, { kind: kind ?? parkKindOf(reason), step, reason, detail: failure?.detail ?? null, runId: failure?.runId ?? null }, deps.now());
     // The board shows the step it waits at, including one it never started (a loop cap).
     const patch = step ? { status: 'parked' as const, step } : { status: 'parked' as const };
     for (const id of ref.featureIds) updateItem(cwd, id, patch, deps.now());
@@ -336,13 +358,26 @@ export async function runUnit(
       if (overBudget()) stop('runaway');
       if (ac.signal.aborted) throw new RunAbortedError();
 
+      // Paused from the board (pause.ts): the step it was in has finished; give the
+      // claim back with the progress kept, and dispatch resumes it from here.
+      if (isFactoryPaused()) {
+        progress.current = null;
+        save();
+        releaseAll(cwd, ref.featureIds, claimant, deps.now());
+        logger.info({ cwd, unit: ref.unitId }, 'factory: paused; stopping between steps');
+        return { kind: 'paused' };
+      }
+
       const next = nextStep(template, progress);
       if (next.kind === 'finished') {
         save();
         releaseAll(cwd, ref.featureIds, claimant, deps.now());
         return { kind: 'finished' };
       }
-      if (next.kind === 'park') return park(next.reason, next.step.id);
+      if (next.kind === 'park') {
+        // A loop cap while the project's own checks still fail is a verify failure.
+        return park(next.reason, next.step.id, progress.outcomes.verify === 'fail' ? 'verify-failed' : 'loop-cap');
+      }
 
       const step = next.step;
       const handler = stepHandler(step.handler);
@@ -350,6 +385,7 @@ export async function runUnit(
       currentStep = step.id;
       for (const id of ref.featureIds) updateItem(cwd, id, { step: step.id }, deps.now());
       progress.current = step.id;
+      progress.notes[STEP_AT_NOTE] = new Date(deps.now()).toISOString();
       save();
 
       // The check this step recorded (self-review, review), for the loop check below.
@@ -426,10 +462,13 @@ export async function runUnit(
         }
         recordOutcome(template, progress, step.id, result.outcome);
         if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
+        delete progress.notes[SHUTDOWN_NOTE];
         save();
         if (result.requeue) {
           // It waits on something now (an overlapping item): back to the queue,
-          // which claims it again once nothing blocks it.
+          // which claims it again once nothing blocks it. The wait is in the park
+          // history, closed when it is claimed again.
+          openPark(cwd, ref.unitId, { kind: 'blocker', step: step.id, reason: result.requeue }, deps.now());
           releaseAll(cwd, ref.featureIds, claimant, deps.now());
           logger.info({ cwd, unit: ref.unitId, reason: result.requeue }, 'factory: requeued');
           return { kind: 'deferred', reason: result.requeue };
@@ -477,8 +516,29 @@ export async function runUnit(
       return { kind: 'deferred', reason: error.message };
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger.warn({ cwd, unit: ref.unitId, step: currentStep, error: message }, 'factory: step failed');
-    return park(`${currentStep ?? 'setup'} failed: ${message}`, currentStep);
+    const failure = classifyRunFailure(error);
+    if (failure.kind === 'shutdown') {
+      // Killed by a logoff or shutdown, not by its own fault (review B4): back to the
+      // queue, `current` kept so the next run knows the step was cut short.
+      const kills = Number(progress.notes[SHUTDOWN_NOTE] ?? 0) + 1;
+      if (kills <= SHUTDOWN_REQUEUES) {
+        progress.notes[SHUTDOWN_NOTE] = String(kills);
+        save();
+        releaseAll(cwd, ref.featureIds, claimant, deps.now());
+        logger.info({ cwd, unit: ref.unitId, step: currentStep, detail: failure.detail, kills }, 'factory: step killed by a logoff or shutdown; requeued');
+        return { kind: 'deferred', reason: `${currentStep ?? 'setup'} ${failure.detail}` };
+      }
+      delete progress.notes[SHUTDOWN_NOTE];
+    }
+    logger.warn({ cwd, unit: ref.unitId, step: currentStep, error: message, failure: failure.kind }, 'factory: step failed');
+    // A launch that kept dying at logoff never started; any other shutdown kill was a kill.
+    const kind: FactoryParkKind =
+      failure.kind === 'shutdown' ? ((failure.code ?? 0) >>> 0 === 0xc0000142 ? 'failed-launch' : 'killed') : failure.kind;
+    const agentFailed = kind !== 'step-failed';
+    return park(`${currentStep ?? 'setup'} failed: ${message}`, currentStep, kind, {
+      detail: failure.detail,
+      runId: agentFailed ? lastRunIdOf(jobId, currentStep) : null,
+    });
   } finally {
     clearInterval(beat);
   }

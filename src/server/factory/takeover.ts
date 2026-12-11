@@ -245,7 +245,7 @@ export async function takeOver(input: TakeOverInput, deps: TakeoverDeps): Promis
   }
   let stoppedRun = false;
   try {
-    if (unit.items.some((i) => i.status === 'parked')) clearParkedProgress(unit.lead, {}, deps);
+    if (unit.items.some((i) => i.status === 'parked')) clearParkedProgress(unit.lead, { endedBy: 'taken' }, deps);
 
     // The claim is the session's: the run unwinds without touching the unit.
     stoppedRun = claimed.displacedRuns.length > 0 ? await deps.stopUnit(unitKey(projectCwd, unit.unitId)) : false;
@@ -333,7 +333,7 @@ export async function claimTrackForSession(
     const claimed = claimForSession(projectCwd, ids, sessionOwner(sessionId), deps.now());
     if (!claimed.ok) return { claimed: [], note: `the track's factory work could not be claimed (${claimed.featureId}: ${claimed.reason})` };
     if (unit.items.some((i) => i.status === 'parked')) {
-      clearParkedProgress(unit.lead, {}, deps);
+      clearParkedProgress(unit.lead, { endedBy: 'taken' }, deps);
     }
     if (claimed.displacedRuns.length > 0) await deps.stopUnit(unitKey(projectCwd, unit.unitId));
     recordClaimStart(

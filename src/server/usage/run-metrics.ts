@@ -155,6 +155,8 @@ export function runMetrics(run: RunRow, calls: CallRow[], now: number): FactoryR
     peakContext: main.length > 0 ? Math.max(...main.map(callContext)) : null,
     sessionMode: classifySessionMode(resumed, main[0] ?? null),
     queuedMinutes: run.queued_at ? Math.max(0, started - ms(run.queued_at)) / 60_000 : null,
+    // Set by the metrics route from the factory's park history (factory/parks.ts).
+    failure: null,
   };
 }
 

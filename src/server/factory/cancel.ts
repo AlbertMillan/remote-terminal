@@ -6,6 +6,7 @@ import { getDispatcher } from './dispatcher.js';
 import { deleteParkedMerge, latestMergeFor } from './merge-queue-store.js';
 import { deleteRunState, getRunState, saveRunState, unitKey } from './run-state.js';
 import { updateItem } from './store.js';
+import { closePark } from './parks.js';
 import { ClaimError, unitOf, unitSessionHolder } from './takeover.js';
 
 const logger = createLogger('factory-cancel');
@@ -109,6 +110,8 @@ export async function cancelUnit(projectCwd: string, featureId: string, deps: Ca
 
   // 3. Abort and await the run.
   const stoppedRun = await deps.stopUnit(unitKey(projectCwd, unit.unitId));
+  // Its park, or its wait on another item, ends here (park history, parks.ts).
+  closePark(projectCwd, unit.unitId, 'cancelled', deps.now());
 
   // 4. A parked merge would otherwise sit on the board with a Retry that lands cancelled work.
   let mergeDropped = false;

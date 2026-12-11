@@ -10,6 +10,7 @@ import { getIntake } from './intake-store.js';
 import { attachmentsBlock } from './attachments.js';
 import { isSmallRun } from './small-item.js';
 import { getRunState } from './run-state.js';
+import { isShutdownCode, ShutdownKillError } from './parks.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 import {
   blockingLines,
@@ -298,6 +299,9 @@ registerStepHandler('verify', async (ctx) => {
       timeoutMs: ctx.deps.stepTimeoutMs(),
       signal: ctx.signal,
     });
+    // Killed by a logoff or shutdown (cargo's 0x40010004, review B4): not the code's
+    // failure. The runner requeues the unit and verify runs again.
+    if (!result.ok && isShutdownCode(result.code)) throw new ShutdownKillError(result.code, `verify: ${command}`);
     if (!result.ok) {
       ctx.progress.notes.verify = `$ ${command}\n${result.output}`;
       return { outcome: 'fail' };
