@@ -239,7 +239,8 @@ describe('cards', () => {
     await flush();
     const card = document.querySelector<HTMLElement>('[data-unit-key="f-work"]')!;
     expect(card.querySelector('.fb-dot')!.className).toBe('fb-dot working');
-    expect(card.querySelector('.fb-st-text')!.textContent).toBe('Working · fix');
+    // The park-history status line: the step (and its age, when the server sends `since`).
+    expect(card.querySelector('.fb-st-text')!.textContent).toBe('fix');
     expect(card.querySelectorAll('.fb-steps i').length).toBe(10);
     expect(card.querySelector('.fb-steps i.now')!.getAttribute('title')).toBe('fix');
     expect(card.querySelector('.fb-model')!.textContent).toBe('Opus');
@@ -248,8 +249,8 @@ describe('cards', () => {
     expect(copy.textContent!.trim()).toBe('');
     const track = document.querySelector<HTMLElement>('[data-unit-key="track:Search"] .fb-copy')!;
     expect(track.dataset.copy).toBe('track:Search f-s1 f-s2');
-    // Escalation reads as its reason, with no "Your call" prefix.
-    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('Touches auth/access-gate.ts');
+    // Escalation reads as a wait on you; why is in the drawer, never on the card (park history).
+    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('waiting on you');
   });
 
   it('copies without opening the drawer', async () => {
@@ -502,7 +503,7 @@ describe('seats (Factory seats payload)', () => {
 });
 
 describe('escalation', () => {
-  it('lists each reason as a chip under "Why it\'s your call"; the card names the first', async () => {
+  it('lists each reason as a chip under "Why it\'s your call"; the card only says it waits on you', async () => {
     const reason = 'review: escalated: touches auth / migrations; 9 assumptions';
     replies['/api/factory/board'] = {
       ...BOARD,
@@ -512,7 +513,7 @@ describe('escalation', () => {
     await flush();
     await flush();
     expect([...drawer().querySelectorAll('.fb-why .fb-chip')].map((c) => c.textContent)).toEqual(['touches auth / migrations', '9 assumptions']);
-    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('Touches auth / migrations +1');
+    expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('waiting on you');
   });
 });
 

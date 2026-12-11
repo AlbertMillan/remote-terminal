@@ -9,6 +9,7 @@ import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, 
 import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
+import { isFailurePark, renderCardStatus, renderFailureLine, renderPauseBar, renderPauseSwitch } from './factory-status.js';
 // Re-exported: the board's tests and older callers import them from here.
 export { renderInline, renderMarkdown } from './factory-markdown.js';
 import {
@@ -89,7 +90,10 @@ const ADD_SIZES: { value: string; label: string }[] = [
   { value: 'normal', label: 'Full' },
 ];
 
-const SMALL_TITLE = 'Small item: no shaping, self-review or summary; the reviewer still checks it';
+/** How often the open board re-renders so the cards' ages keep counting. */
+const AGE_TICK_MS = 60_000;
+
+const SMALL_TITLE ='Small item: no shaping, self-review or summary; the reviewer still checks it';
 
 interface Notice {
   text: string;
@@ -182,6 +186,8 @@ export class FactoryBoardView {
   private reloadQueued = false;
   /** The drawer markup last set, so an unchanged mockup drawer is not replaced (render()). */
   private drawnDrawer = '';
+  /** Re-renders the open board each minute (park history's ages); null while hidden. */
+  private ageTicker: number | null = null;
   /** An item parked at its mockup step: its drawer part and `mockup-*` actions (factory-mockup.ts). */
   private readonly mockup = new MockupDrawer({
     render: () => this.render(),
@@ -280,6 +286,8 @@ export class FactoryBoardView {
     this.host.syncOverlay();
     if (unitKey) this.openUnit(unitKey);
     else if (add) this.openAdd();
+    // The cards' ages ("build · 12m") and the pause bar's minutes keep counting between pushes.
+    if (this.ageTicker === null) this.ageTicker = window.setInterval(() => this.render(), AGE_TICK_MS);
     this.render();
     const loads: Promise<void>[] = [this.load()];
     if (!wasVisible) loads.push(this.loadReport());
@@ -289,6 +297,8 @@ export class FactoryBoardView {
   hide(): void {
     if (!this.visible) return;
     this.visible = false;
+    if (this.ageTicker !== null) window.clearInterval(this.ageTicker);
+    this.ageTicker = null;
     this.drawer = null;
     this.notice = null;
     document.getElementById('factory-board-view')?.classList.add('hidden');
@@ -572,6 +582,19 @@ export class FactoryBoardView {
         return this.act(reportGated(unit) ? 'Released to merge' : 'Released for another round', () =>
           this.post(`/api/factory/items/${featureId}/release`, { cwd: unit.projectCwd })
         );
+      case 'retry': {
+        // A failure park (failed launch, timeout, killed): the parked step runs again.
+        if (!unit || !featureId) return;
+        const step = unit.park?.step ?? 'the step';
+        return this.act(`Retrying ${step}`, () => this.post(`/api/factory/items/${featureId}/release`, { cwd: unit.projectCwd }), () => {
+          // Back to the board: its card shows it running again.
+          this.drawer = null;
+        });
+      }
+      case 'pause': {
+        const paused = !this.data?.dispatch.pause;
+        return this.act(paused ? 'Paused: running steps finish, nothing new starts' : 'Resumed', () => this.post('/api/factory/pause', { paused }));
+      }
       case 'answer': {
         if (!unit || !featureId) return;
         this.captureDrafts();
@@ -828,7 +851,7 @@ export class FactoryBoardView {
     if (!el) return;
     const d = this.data;
     if (!d) return setHtml(el, html``);
-    setHtml(el, html`${renderSeatMeter(d)}${renderTokensToday(d)}`);
+    setHtml(el, html`${renderSeatMeter(d)}${renderTokensToday(d)}${renderPauseSwitch(d.dispatch, this.busy)}`);
   }
 
   private renderBody(): SafeHtml {
@@ -839,6 +862,7 @@ export class FactoryBoardView {
     // Entries with no unit on the board: a session's Land, or a unit already gone.
     const looseMerges = d.merges.filter((m) => !unitMergeIds.has(m.id));
     return html`
+      ${renderPauseBar(d.dispatch)}
       ${this.report ? this.renderReport(this.report) : ''}
       ${this.notice && !this.drawer ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : ''}
       <div class="fb-scroll"><div class="fb-columns">
@@ -913,7 +937,7 @@ export class FactoryBoardView {
     const simple = state === 'done' || state === 'ready';
     return html`<div class="fb-card ${state}${u.stalled ? ' stalled' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
-      <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>
+      ${renderCardStatus(u, state) ?? html`<span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>`}
       <span class="fb-title">${u.title}</span>
       ${!simple && stepBar(u)}
       ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
@@ -1086,7 +1110,8 @@ export class FactoryBoardView {
       ([t, label]) => html`<button type="button" role="tab" class="fb-tab${t === picked ? ' on' : ''}" aria-selected="${String(t === picked)}" data-fb="tab" data-tab="${t}">${label}</button>`
     )}</nav>`;
     const body = picked === 'runs' ? renderRuns(this.metrics.get(u.key), this.metricsError.get(u.key)) : picked === 'decision' ? (reportGated(u) ? this.renderGateDecision(u) : this.renderDecision(u)) : this.renderOverview(u);
-    return html`${head}${nav}<div class="fb-tabbody">${body}</div>`;
+    // A failure park's line sits above the tabs, so Retry shows on every tab.
+    return html`${head}${renderFailureLine(u, this.busy)}${nav}<div class="fb-tabbody">${body}</div>`;
   }
 
   /** Overview: where it is (stepper and feature ids), what holds it, fix rounds, then live facts and actions. */
@@ -1108,7 +1133,7 @@ export class FactoryBoardView {
       parts.push(m ? this.renderMerge(m, false) : html`<p class="fb-path">Handed to the merge queue.</p>`);
     } else if (reportGated(u)) {
       parts.push(html`<div class="fb-verdict"><b>Parked before merge</b>: its build report leaves work open. Decision says which criteria block.</div>`);
-    } else if (u.status === 'parked' && !hasDecision(u)) {
+    } else if (u.status === 'parked' && !hasDecision(u) && !isFailurePark(u)) {
       parts.push(html`<div class="fb-verdict"><b>Parked</b> at ${u.step ?? 'setup'}</div>
         ${u.detail.parkReason && html`<pre class="fb-pre">${u.detail.parkReason}</pre>`}
         <div class="fb-acts">
@@ -1265,7 +1290,8 @@ export class FactoryBoardView {
 
 /** A review waits for you: the drawer opens on Decision. */
 export function hasDecision(u: FactoryBoardUnit): boolean {
-  return u.column === 'review' && u.needsYou && !u.triage && u.detail.questions.length === 0;
+  // A failure park (a review that never started) has no verdict to decide on: Retry instead.
+  return u.column === 'review' && u.needsYou && !u.triage && u.detail.questions.length === 0 && !isFailurePark(u);
 }
 
 /**

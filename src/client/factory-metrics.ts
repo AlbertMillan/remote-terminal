@@ -2,6 +2,7 @@ import { html, joinHtml, type SafeHtml } from './html-utils.js';
 import { formatCost, formatTokens } from './format.js';
 import { modelLabel, runsAgent, stepViews, unitModel, type StepView } from './factory-workflow.js';
 import { renderInline, renderMarkdown } from './factory-markdown.js';
+import { failureWord, isFailurePark } from './factory-status.js';
 import type {
   FactoryBuildReport,
   FactoryCheckFinding,
@@ -90,9 +91,13 @@ export function renderStepper(u: FactoryUnitSummary, metrics: FactoryUnitMetrics
   const at = views.findIndex((v) => v.state === 'now' || v.state === 'next' || v.state === 'you' || v.state === 'verify');
   const note = u.isTrack ? 'track workflow' : 'item workflow';
   const where = at >= 0 && u.column !== 'done' ? ` · step ${at + 1} of ${views.length}` : '';
+  // A failure park's step says what happened ("didn't start"), not a count or "your call".
+  const failed = isFailurePark(u) && u.park ? u.park : null;
   return html`<div class="fb-sec-head"><h4>Where it is</h4><span class="fb-path">${note}${where}</span></div>
-    <ol class="fb-stepper">${views.map(
-      (v) => html`<li class="${v.state}"><span class="fb-sd">${STEP_MARK[v.state](v)}</span><span class="fb-sl">${v.id}<br><small>${stepSub(v, u)}</small></span></li>`
+    <ol class="fb-stepper">${views.map((v) =>
+      failed && v.state === 'you'
+        ? html`<li class="you fail"><span class="fb-sd">✕</span><span class="fb-sl">${v.id}<br><small>${failureWord(failed.kind)}</small></span></li>`
+        : html`<li class="${v.state}"><span class="fb-sd">${STEP_MARK[v.state](v)}</span><span class="fb-sl">${v.id}<br><small>${stepSub(v, u)}</small></span></li>`
     )}</ol>`;
 }
 
@@ -172,6 +177,12 @@ function contextBar(r: FactoryRunMetrics): SafeHtml {
     </span><span class="fb-path${over ? ' over' : ''}">${formatTokens(start)} → ${formatTokens(r.peakContext)}</span>`;
 }
 
+/** " · 0xC0000142" from a failure's detail, when it names a code. */
+function failCode(detail: string | null): string {
+  const code = /\((0x[0-9A-F]+)\)|(0x[0-9A-F]{8})|code (-?\d+)/i.exec(detail ?? '');
+  return code ? ` · ${code[1] ?? code[2] ?? `exit ${code[3]}`}` : '';
+}
+
 /** The Runs tab: totals, then Start | Step | Time | Tokens | Cost | Context in → peak, with waits between. */
 export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: string | undefined): SafeHtml {
   if (error) return html`<p class="fb-path">${error}</p>`;
@@ -188,6 +199,12 @@ export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: strin
       if (gap >= GAP_MS) rows.push(html`<span class="fb-gap">${minutes(gap)} waiting</span>`);
     }
     const step = r.step === 'features' && r.featureId ? r.featureId : (r.step ?? '—');
+    // A run the unit parked on says why in a few words, not "0 · — · $0.00". `?.`: older servers send none.
+    if (r.failure) {
+      rows.push(html`<span class="fb-path">${clock(r.startedAt)}</span><span>${step}</span>
+        <span class="fb-runfail" title="${r.failure.detail ?? ''}">✕ ${failureWord(r.failure.kind)}${failCode(r.failure.detail)}</span>`);
+      return;
+    }
     rows.push(html`<span class="fb-path">${clock(r.startedAt)}</span><span class="${r.step === 'features' && r.featureId ? 'fb-mono' : ''}">${step}</span>
       <span class="${r.running ? 'fb-live' : ''}">${r.running ? 'running' : String(Math.round(r.durationMs / 60_000))}</span>
       <span title="in ${formatTokens(r.tokens.input)} · out ${formatTokens(r.tokens.output)} · cache write ${formatTokens(r.tokens.cacheWrite)} · cache read ${formatTokens(r.tokens.cacheRead)}">${r.calls > 0 ? formatTokens(runTokens(r)) : '—'}</span>
