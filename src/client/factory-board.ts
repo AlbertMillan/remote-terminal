@@ -9,6 +9,7 @@ import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, 
 import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
+import { renderVerifyCard, renderVerifyDrawer } from './factory-verify.js';
 // Re-exported: the board's tests and older callers import them from here.
 export { renderInline, renderMarkdown } from './factory-markdown.js';
 import {
@@ -916,6 +917,7 @@ export class FactoryBoardView {
       <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>
       <span class="fb-title">${u.title}</span>
       ${!simple && stepBar(u)}
+      ${u.column === 'merging' && renderVerifyCard(this.data?.merges.find((m) => m.id === u.mergeId)?.verify)}
       ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
       ${u.resolution && html`<span class="fb-sub fb-resolved">Resolved: ${u.resolution}</span>`}
       ${u.small && u.smallFullChecks && html`<span class="fb-sub">full checks: ${u.smallFullChecks}</span>`}
@@ -930,6 +932,7 @@ export class FactoryBoardView {
       <button type="button" class="fb-hit" aria-label="Open ${m.title}"></button>
       <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${m.kind === 'session-land' ? 'Land' : 'Merge queue'} · ${m.status}</span></span>
       <span class="fb-title">${m.title}</span>
+      ${renderVerifyCard(m.verify)}
       ${m.detail && html`<span class="fb-sub">${m.detail}</span>`}
       <span class="fb-card-foot"><span class="fb-proj">${m.projectName}</span>${copyButton(m.featureIds.join(' '))}</span>
     </div>`;
@@ -1221,6 +1224,7 @@ export class FactoryBoardView {
         ${m.mergeSha && html`<dt>Merge commit</dt><dd class="fb-mono">${m.mergeSha.slice(0, 10)}</dd>`}
         <dt>Updated</dt><dd>${shortAge(m.updatedAt)} ago</dd>
       </dl>
+      ${renderVerifyDrawer(m.verify, copyButton)}
       ${m.detail && html`<div class="fb-verdict">${m.status === 'parked' ? html`<b>Parked</b>: ` : ''}${m.detail}</div>`}
       ${m.conflictPaths.length > 0 && html`<h4>Conflicts the resolver could not settle</h4><ul>${m.conflictPaths.map((p) => html`<li class="fb-mono">${p}</li>`)}</ul>`}
       ${m.status === 'parked' && html`<div class="fb-acts"><button type="button" class="btn-primary" data-fb="retry-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Retry merge</button></div>`}`;

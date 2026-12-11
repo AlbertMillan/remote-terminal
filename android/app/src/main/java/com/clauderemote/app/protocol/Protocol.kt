@@ -177,6 +177,45 @@ data class FactoryMergeSummary(
     val conflictPaths: List<String> = emptyList(),
     val mergeSha: String?,
     val updatedAt: String,
+    /** Its verify commands, live while they run; null before any ran in this server. */
+    val verify: FactoryVerifyProgress? = null,
+)
+
+/** One verify command of a merge entry; `rerunFiles` set for the re-run of failures outside the diff. */
+@Serializable
+data class FactoryVerifyStep(
+    val command: String,
+    val rerunFiles: List<String>? = null,
+    val status: String,
+    val passed: Int? = null,
+    val failed: Int? = null,
+    val startedAt: String? = null,
+    val durationMs: Long? = null,
+)
+
+@Serializable
+data class FactoryVerifyFailure(val file: String? = null, val name: String, val outsideDiff: Boolean? = null)
+
+@Serializable
+data class FactoryFlakyFile(val file: String, val count: Int)
+
+/** A merge entry's verify: live test counts (null for a runner the server can't read), the timeout and its basis. */
+@Serializable
+data class FactoryVerifyProgress(
+    val command: String,
+    val running: Boolean,
+    val startedAt: String,
+    val timeoutMs: Long,
+    val timeoutLastPassMs: Long? = null,
+    val timeoutMultiplier: Int? = null,
+    val passed: Int? = null,
+    val failed: Int? = null,
+    val expected: Int? = null,
+    val runningFile: String? = null,
+    val failures: List<FactoryVerifyFailure> = emptyList(),
+    val output: String? = null,
+    val steps: List<FactoryVerifyStep> = emptyList(),
+    val flaky: List<FactoryFlakyFile> = emptyList(),
 )
 
 @Serializable

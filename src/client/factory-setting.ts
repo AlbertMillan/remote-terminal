@@ -77,7 +77,7 @@ export class FactorySetting {
   private trackReviewRadios = () => this.radios('factory-track-review');
   private summaryModelRadios = () => this.radios('factory-summary-model');
 
-  /** One number input per limit, keyed by its `data-limit`. */
+  /** One input per limit, keyed by its `data-limit`: a number, or a checkbox for a 0/1 limit (on is 1). */
   private limitInputs(): HTMLInputElement[] {
     return [...document.querySelectorAll<HTMLInputElement>('input[data-limit]')];
   }
@@ -145,7 +145,10 @@ export class FactorySetting {
         input.min = String(range.min);
         input.max = String(range.max);
       }
-      if (typeof view.limits?.[key] === 'number') input.value = String(view.limits[key]);
+      if (typeof view.limits?.[key] === 'number') {
+        if (input.type === 'checkbox') input.checked = view.limits[key] === 1;
+        else input.value = String(view.limits[key]);
+      }
       input.disabled = false;
     }
   }
@@ -276,6 +279,13 @@ export class FactorySetting {
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;
+      // A limit this server does not know (an older one) is not sent.
+      if (typeof saved.limits?.[key] !== 'number') continue;
+      if (input.type === 'checkbox') {
+        const on = input.checked ? 1 : 0;
+        if (on !== saved.limits?.[key]) limits[key] = on;
+        continue;
+      }
       const raw = input.value.trim();
       // An empty or fractional field reaches the server's check, whose message names the range.
       if (raw === '' || Number(raw) !== saved.limits?.[key]) limits[key] = raw === '' ? null : Number(raw);

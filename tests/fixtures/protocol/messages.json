@@ -132,7 +132,26 @@
       "detail": "The resolver could not settle the conflict",
       "conflictPaths": ["src/client/session-manager.ts"],
       "mergeSha": null,
-      "updatedAt": "2026-11-06T10:10:00.000Z"
+      "updatedAt": "2026-11-06T10:10:00.000Z",
+      "verify": {
+        "command": "npm test",
+        "running": false,
+        "startedAt": "2026-11-06T10:06:00.000Z",
+        "timeoutMs": 1200000,
+        "timeoutLastPassMs": 580000,
+        "timeoutMultiplier": 2,
+        "passed": 452,
+        "failed": 1,
+        "expected": 1190,
+        "runningFile": null,
+        "failures": [{ "file": "tests/sidecar.test.ts", "name": "sidecar > restarts the sidecar after a crash", "outsideDiff": true }],
+        "output": "FAIL  tests/sidecar.test.ts > sidecar > restarts the sidecar after a crash",
+        "steps": [
+          { "command": "npm test", "rerunFiles": null, "status": "failed", "passed": 452, "failed": 1, "startedAt": "2026-11-06T10:06:00.000Z", "durationMs": 252000 },
+          { "command": "npm test -- tests/sidecar.test.ts", "rerunFiles": ["tests/sidecar.test.ts"], "status": "pending", "passed": null, "failed": null, "startedAt": null, "durationMs": null }
+        ],
+        "flaky": [{ "file": "tests/sidecar.test.ts", "count": 5 }]
+      }
     }
   },
   "client": [
