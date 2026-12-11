@@ -923,7 +923,8 @@ export class FactoryBoardView {
       setHtml(
         menu,
         this.menuOpen
-          ? html`<button type="button" role="menuitem" data-fb="settings">Settings</button>
+          ? html`${this.lastReport && html`<button type="button" role="menuitem" class="fb-menu-phone" data-fb="show-report">Since ${sinceLabel(this.lastReport.since)} · ${this.lastReport.landed.length + this.lastReport.stalls.length}</button>`}
+              <button type="button" role="menuitem" data-fb="settings">Settings</button>
               <button type="button" role="menuitem" data-fb="open-backlog">Backlog (${this.data?.backlog?.length ?? 0})</button>
               <button type="button" role="menuitem" data-fb="refresh">Refresh</button>`
           : html``

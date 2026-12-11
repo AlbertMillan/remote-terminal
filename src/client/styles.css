@@ -5215,7 +5215,12 @@ body {
 .fb-agents-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
 .fb-agents-dot.on { background: currentColor; animation: fb-pulse 1.8s ease-in-out infinite; }
 .factory-board-view .project-log-actions { align-items: center; }
+.factory-board-view .project-log-actions :is(.btn-primary, .btn-secondary) { height: 32px; padding-top: 0; padding-bottom: 0; }
+/* The view clips (overflow: hidden): the body scrolls, or a long column is cut off. */
+.factory-board-view .fb-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .fb-since.hidden { display: none; }
+/* "Since …" moves into ⋯ on a phone (the header has no room for it). */
+.fb-menu .fb-menu-phone { display: none; }
 .fb-since[aria-pressed="true"] { border-color: var(--accent); }
 .fb-icon-btn { min-width: 30px; padding-left: 8px; padding-right: 8px; font-size: 14px; line-height: 1; }
 .fb-more-wrap { position: relative; display: inline-flex; }
@@ -5293,6 +5298,9 @@ body {
   /* 44 px touch targets in the header, the switcher, the menu and the drawer. */
   .factory-board-view .project-log-header :is(.btn-secondary, .btn-primary) { min-height: 44px; }
   .factory-board-view .project-log-header .fb-icon-btn { min-width: 44px; }
+  .factory-board-view .project-log-actions :is(.btn-primary, .btn-secondary) { height: 44px; }
+  .factory-board-view .project-log-actions .fb-since { display: none; }
+  .fb-menu .fb-menu-phone { display: flex; }
   .fb-drawer :is(.btn-secondary, .btn-primary, .fb-tab) { min-height: 44px; }
   .fb-menu button { min-height: 44px; display: flex; align-items: center; }
   .fb-copy { min-width: 44px; height: 44px; }
