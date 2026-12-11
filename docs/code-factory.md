@@ -341,6 +341,20 @@ marked with the `small-item` note.
   non-critical findings of an outright approve go to triage as `review` work (important
   first, capped at 5), since after the merge nobody reads the verdict note. Only an
   outright approve: an escalated one parks with its verdict in front of the user.
+- **An escalated review opens on a brief, built with no agent run**
+  (`project/factory-escalation-brief.md`). The Decision tab leads with the escalation
+  rules and the wait (`escalationReasons()`, the unit's `updatedAt`), the reviewer's
+  verdict and only the findings not yet filed, then `git diff --numstat` grouped by
+  folder (`diff-areas.ts`, `GET /api/factory/areas`, HTTP only), and one primary action.
+  Adding an agent to summarise would cost a run per escalation, and 30k-line units
+  were where the user asked for one by hand. *Ask an agent*
+  (`POST /api/factory/items/:id/ask`, `ask-agent.ts`) opens a terminal session with the
+  same brief in its prompt file (`<dataDir>/prompts/<session>/`, never the worktree). It
+  claims nothing: the board's Approve / Send back still decide. It runs in the project
+  checkout with the worktree as an `--add-dir`, since a shell sitting in the worktree
+  would hold it open when the merge tears it down. Edit, Write and NotebookEdit are
+  disallowed on that launch only; a later Resume of the session loses that, and Bash is
+  fenced only by the brief's words.
 - **Duplicates are grouped, never dismissed automatically** (`duplicates.ts`).
   Real duplicates had different titles, so exact-title dedupe caught none; the
   test is deterministic (id named, shared file plus a shared word, or enough

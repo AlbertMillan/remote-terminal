@@ -33,6 +33,9 @@ let project: string;
 let wt: string;
 let app: FastifyInstance;
 let opened: string[];
+/** Lines typed into opened shells, and prompt files written (Ask an agent). */
+let typed: string[];
+let prompts: string[];
 
 const TOKENS: Record<string, string> = { 'tok-main': 'sess-main', 'tok-child': 'sess-child', 'tok-other': 'sess-other' };
 
@@ -44,7 +47,7 @@ function takeoverDeps(): TakeoverDeps {
     openShell: async ({ name }) => {
       const id = `shell-${++n}-${Math.random().toString(36).slice(2, 6)}`;
       opened.push(id);
-      return { id, name, type: () => {} };
+      return { id, name, type: (line) => void typed.push(line) };
     },
     deleteSession: async () => true,
     stopUnit: async () => false,
@@ -56,7 +59,10 @@ function takeoverDeps(): TakeoverDeps {
     trackWorktree: () => ({ path: wt, branch: 'track/search', baseBranch: 'main' }),
     headCommit: async () => 'sha1',
     commitAll: async () => false,
-    writePromptFile: (id) => join(dataDir, 'prompts', id, 'prompt.md'),
+    writePromptFile: (id, text) => {
+      prompts.push(text);
+      return join(dataDir, 'prompts', id, 'prompt.md');
+    },
     claudeSessionOf: () => null,
     sessionName: () => null,
     isSessionRunning: () => false,
@@ -106,6 +112,8 @@ beforeEach(async () => {
   wt = join(project, '.wt-search');
   mkdirSync(wt);
   opened = [];
+  typed = [];
+  prompts = [];
   app = Fastify();
   registerFactorySessionRoutes(app, deps());
   await app.ready();
@@ -141,6 +149,34 @@ describe('the board', () => {
     expect((await post('/api/factory/items/f-bbb111/take', { cwd: 'C:\\nowhere' })).statusCode).toBe(404);
     expect((await post('/api/factory/items/nope/take', { cwd: project })).statusCode).toBe(400);
     expect((await post('/api/factory/items/f-bbb111/done', { cwd: project })).statusCode).toBe(409);
+  });
+});
+
+describe('Ask an agent (project/factory-escalation-brief.md)', () => {
+  it('refuses a unit whose review does not wait for you, opening nothing', async () => {
+    const res = await post('/api/factory/items/f-bbb111/ask', { cwd: project });
+    expect(res.statusCode).toBe(409);
+    expect(opened).toEqual([]);
+  });
+
+  it('opens a briefed, edit-less session in the project beside a parked review, claiming nothing', async () => {
+    store.updateItem(project, 'f-bbb111', { status: 'parked' });
+    const state = runState.getRunState(project, 'f-bbb111')!;
+    runState.saveRunState(project, 'f-bbb111', {
+      progress: { ...state.progress, parked: 'review' },
+      parkReason: 'review: escalated: Diff over 600 lines\n\nReviewer: approve',
+      baseBranch: 'main',
+    });
+    const res = await post('/api/factory/items/f-bbb111/ask', { cwd: project });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ sessionId: opened[0], unitId: 'f-bbb111' });
+    expect(store.getItem(project, 'f-bbb111')).toMatchObject({ status: 'parked', claimOwner: null });
+    expect(prompts[0]).toContain('- Diff over 600 lines');
+    expect(prompts[0]).toContain('Read only.');
+    const line = typed[0];
+    expect(line).toContain('--disallowedTools Edit Write NotebookEdit');
+    expect(line).toContain(`--add-dir "${wt.replace(/\\/g, '/')}"`);
+    expect(line).toContain(`--add-dir "${join(dataDir, 'prompts', opened[0]).replace(/\\/g, '/')}"`);
   });
 });
 

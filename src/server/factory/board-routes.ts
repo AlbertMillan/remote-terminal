@@ -18,6 +18,7 @@ import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
 import { listBuildReports } from './build-report.js';
+import { AREAS_ERROR, diffAreas } from './diff-areas.js';
 import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-board-routes');
@@ -128,6 +129,15 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (stat === null || patch === null) return reply.status(409).send({ error: 'git could not diff the unit\'s worktree' });
     const truncated = patch.length > MAX_DIFF;
     return { range, stat, patch: truncated ? patch.slice(0, MAX_DIFF) : patch, truncated };
+  });
+
+  // The escalation brief's "Changed": numstat of the unit's branch, grouped by area (diff-areas.ts).
+  app.get<{ Querystring: { cwd?: string; unit?: string } }>('/api/factory/areas', async (request, reply) => {
+    const { cwd, unit } = request.query;
+    if (!isText(cwd) || !isUnitId(unit)) return reply.status(400).send({ error: 'cwd and unit required' });
+    const result = await diffAreas(cwd, unit);
+    if (typeof result === 'string') return reply.status(result === 'none' ? 404 : 409).send({ error: AREAS_ERROR[result] });
+    return result;
   });
 
   /**

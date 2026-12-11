@@ -27,6 +27,8 @@ import {
 } from './takeover.js';
 import { isTrackWorkflow } from './templates.js';
 import { cancelUnit, type CancelResult } from './cancel.js';
+import { askAgent } from './ask-agent.js';
+import { summaryPathAllowed } from './board-routes.js';
 import { getDispatcher } from './dispatcher.js';
 
 const logger = createLogger('factory-session-routes');
@@ -35,7 +37,8 @@ const logger = createLogger('factory-session-routes');
  * Sessions claiming factory units over HTTP (takeover.ts):
  *
  * - the board, behind the access gate like every `/api/*` route:
- *   POST /api/factory/items/:featureId/take | return | done | cancel, with `{ cwd }`;
+ *   POST /api/factory/items/:featureId/take | return | done | cancel | ask, with `{ cwd }`
+ *   (ask: a briefed session beside an escalated review, ask-agent.ts; it claims nothing);
  * - sessions (`cr factory take|return|done|cancel`), on loopback with the caller's
  *   token (`authenticate()`): `/api/agent/factory/take|return|done|cancel`, with
  *   `{ target }` — a feature id or a track name; return and done default to
@@ -192,6 +195,17 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
       checkFeature(request.params.featureId);
       const cwd = boardCwd(deps, bodyOf(request.body).cwd);
       return await takeOver({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover());
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // Ask an agent (ask-agent.ts): a briefed session on a review that waits for you; claims nothing.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/ask', async (request, reply) => {
+    try {
+      checkFeature(request.params.featureId);
+      const cwd = boardCwd(deps, bodyOf(request.body).cwd);
+      return await askAgent({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover(), summaryPathAllowed);
     } catch (error) {
       return sendError(reply, error);
     }
