@@ -234,3 +234,7 @@ status: active
 
 ## Track: Triage from the CLI
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+
+## Track: Factory verify retries
+- [ ] P1 Merge verify retries before it parks — re-run only failed test files outside the diff once; timeout from the last passing run ×2; verify settings → project/factory-verify-retries.md
+- [ ] P1 Live test counts — stream verify output, parse cargo/vitest counts, push ✓/✕/∑ to the merging card and merge drawer; flaky files over 7 days → project/factory-verify-retries.md
