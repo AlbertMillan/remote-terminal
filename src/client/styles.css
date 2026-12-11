@@ -4100,6 +4100,8 @@ body {
   padding: 1px 8px;
   cursor: pointer;
 }
+/* A feature row's title takes the slack: its pill keeps its width. */
+.pw-feature .pw-factory-status { flex: 0 0 auto; }
 .pw-factory-status:hover { border-color: var(--accent); }
 .pw-factory-status.you { color: var(--warning); border-color: rgba(224, 175, 104, 0.45); }
 .pw-factory-status.run { color: var(--accent); border-color: rgba(122, 162, 247, 0.45); }
@@ -4272,6 +4274,8 @@ body {
   .pw-features { padding: 0 14px; }
   .pw-flash { margin: 10px 14px 0; }
   .pw-progress-bar { width: 72px; }
+  /* Pill, Open session, Send ▶ and ⋯ don't fit beside the name: they wrap below it. */
+  .pw-track > .phase-group-head { flex-wrap: wrap; row-gap: 6px; }
 }
 
 /* QA contract card */
