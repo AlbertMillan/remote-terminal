@@ -234,3 +234,8 @@ status: active
 
 ## Track: Triage from the CLI
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+
+## Track: Factory park history and pause
+- [ ] P1 Park history — typed reason, start and end per park; live status line on every card (step · elapsed, waits named, didn't start) → project/factory-park-history.md
+- [ ] P1 Retry for failure parks — failed launch, timeout or kill gets a failure line and Retry in the drawer, not review decisions; shutdown kills requeue → project/factory-park-history.md
+- [ ] P2 Pause the factory — header switch, running steps finish, "safe to shut down" once idle, persisted → project/factory-park-history.md
