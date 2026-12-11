@@ -57,11 +57,16 @@ function chip(usage: WorkspaceProject['usage']): HTMLElement | null {
 describe('project spend chip', () => {
   it('shows the total, with who spent it in the tooltip', () => {
     const el = chip({ total: spent(12.5), pipeline: spent(2), sessions: spent(10), background: spent(0.5) });
-    expect(el?.textContent).toBe('$12.50');
+    expect(el?.textContent).toBe('Spent $12.50');
     expect(el?.title).toContain('est. $12.50 at API list price');
     expect(el?.title).toContain('factory $2.00');
     expect(el?.title).toContain('sessions $10.00');
     expect(el?.title).toContain('background');
+  });
+
+  it('rounds to whole dollars with separators past $100', () => {
+    const el = chip({ total: spent(1218.14), pipeline: spent(1000), sessions: spent(218.14), background: ZERO });
+    expect(el?.textContent).toBe('Spent $1,218');
   });
 
   it('is absent before the ledger has read anything for the project', () => {
@@ -72,7 +77,7 @@ describe('project spend chip', () => {
   it('reads "—", not "$0.00", when every token is from a model it cannot price', () => {
     const unknown = spent(0, { unpriced: true });
     const el = chip({ total: unknown, pipeline: ZERO, sessions: unknown, background: ZERO });
-    expect(el?.textContent).toBe('—');
+    expect(el?.textContent).toBe('Spent —');
     expect(el?.title).toContain('no known price');
   });
 });

@@ -6,9 +6,14 @@ import { openBranchNowDialog } from './track-branch-now-dialog.js';
 import { installTrackDependencies } from './track-picker.js';
 import { BUILD_CHANGED_EVENT } from './server-restart.js';
 import { formatUsageCost, hasSpend, projectUsageTooltip, type ProjectUsage } from './usage-format.js';
+import type { FactorySummary } from '../shared/protocol.js';
+import { factorySignature } from './project-factory-status.js';
 import {
+  isDoneTrack,
   renderAddRow,
+  renderBoardControls,
   renderCollapseAll,
+  renderHiddenDone,
   renderNoIndex,
   renderOrphanBranches,
   renderProgress,
@@ -149,11 +154,35 @@ export interface WorkspaceProject {
   usage?: ProjectUsage | null;
 }
 
-/** Cycle order when clicking a feature's status box. */
-const STATUS_CYCLE: FeatureStatus[] = ['pending', 'in_progress', 'done', 'blocked'];
+const FEATURE_STATUSES: FeatureStatus[] = ['pending', 'in_progress', 'done', 'blocked'];
 
 /** localStorage key holding the folded tracks, as an array of `trackKey()` strings. */
 const COLLAPSED_TRACKS_KEY = 'pw.collapsedTracks';
+/** localStorage key for "Hide done tracks": '0' shows them; on by default. */
+const HIDE_DONE_KEY = 'pw.hideDoneTracks';
+
+function loadHideDone(): boolean {
+  try {
+    return localStorage.getItem(HIDE_DONE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function saveHideDone(hide: boolean): void {
+  try {
+    localStorage.setItem(HIDE_DONE_KEY, hide ? '1' : '0');
+  } catch {
+    /* private browsing or a full quota — the toggle still works for this session. */
+  }
+}
+
+/** "Spent $1,218": whole dollars with separators once cents stop mattering. */
+export function spendLabel(usage: ProjectUsage): string {
+  const cost = usage.total.costUsd;
+  const amount = cost >= 100 ? `$${Math.round(cost).toLocaleString('en-US')}` : formatUsageCost(usage.total);
+  return `Spent ${amount}`;
+}
 
 function loadCollapsedTracks(): string[] {
   try {
@@ -182,6 +211,14 @@ export function favoritesFirst<T extends { favorite: boolean }>(board: T[]): T[]
 export function isLastFavorite(ordered: { favorite: boolean }[], i: number): boolean {
   const next = ordered[i + 1];
   return ordered[i].favorite && next !== undefined && !next.favorite;
+}
+
+/** Close every open ⋯ menu inside `root`. */
+function closeMenus(root: HTMLElement): void {
+  for (const menu of root.querySelectorAll<HTMLElement>('.pw-menu:not([hidden])')) {
+    menu.hidden = true;
+    menu.parentElement?.querySelector('.pw-kebab')?.setAttribute('aria-expanded', 'false');
+  }
 }
 
 export class ProjectWorkspace {
@@ -232,12 +269,20 @@ export class ProjectWorkspace {
   private flashTimer: number | null = null;
   /** Open session clicks still waiting on a branch or an install, keyed by (cwd, track). */
   private openingTrack = new Set<string>();
+  /** "Hide done tracks", remembered per browser. */
+  private hideDoneTracks = loadHideDone();
+  /** The last pushed `factory.summary`: the status pills on tracks and features. */
+  private factory: FactorySummary | null = null;
+  /** What the open project showed of it, so an unrelated push doesn't re-render. */
+  private factoryShown = '';
 
   constructor(
     private readonly onSelect: (cwd: string) => void,
     private readonly onOpenSession: (cwd: string) => void,
     /** Open a terminal in a track's worktree; `notice` is shown at its top. */
-    private readonly onOpenTrackSession: (worktreePath: string, trackName: string, notice?: string) => void
+    private readonly onOpenTrackSession: (worktreePath: string, trackName: string, notice?: string) => void,
+    /** Open the factory board, on a unit's drawer when a key is given. Absent: no factory links. */
+    private readonly onOpenFactory?: (unitKey?: string) => void
   ) {
     // The header's Account select is re-rendered with the badges, so it is
     // listened to by delegation rather than per render.
@@ -420,10 +465,15 @@ export class ProjectWorkspace {
       return;
     }
 
+    this.factoryShown = factorySignature(this.factory, project.cwd);
+    const shown = this.hideDoneTracks
+      ? project.tracks.filter((t) => !isDoneTrack(project, t, this.factory))
+      : project.tracks;
     const tracks = joinHtml([
-      ...project.tracks.map((track) =>
-        renderTrack(project, track, this.collapsedTracks, this.planning, this.unbranched, this.specs)
+      ...shown.map((track) =>
+        renderTrack(project, track, this.collapsedTracks, this.planning, this.unbranched, this.specs, this.factory)
       ),
+      renderHiddenDone(project, project.tracks.length - shown.length),
       renderOrphanBranches(project),
     ]);
     this.ensureUnbranched(project);
@@ -440,6 +490,7 @@ export class ProjectWorkspace {
           <h3 class="project-log-subhead">Features</h3>
           <div class="pw-subhead-right">
             ${renderProgress(project)}
+            ${renderBoardControls(project, this.hideDoneTracks, !!this.onOpenFactory)}
             ${renderCollapseAll(project, this.collapsedTracks)}
           </div>
         </div>
@@ -620,17 +671,31 @@ export class ProjectWorkspace {
     });
   }
 
-  async cycleStatus(cwd: string, id: string): Promise<boolean> {
+  /** Set a feature's status, picked from its ⋯ menu. */
+  async setStatus(cwd: string, id: string, status: FeatureStatus): Promise<boolean> {
     const project = this.getProject(cwd);
     const feature = project?.tracks.flatMap((t) => t.features).find((f) => f.id === id);
-    if (!project || !feature) return false;
-    const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(feature.status) + 1) % STATUS_CYCLE.length];
+    if (!project || !feature || feature.status === status) return false;
     return this.mutate('/api/projects/feature', 'PATCH', {
       cwd,
       revision: revisionFor(project, trackOf(project, id)),
       id,
-      status: next,
+      status,
     });
+  }
+
+  /** A `factory.summary` was pushed: re-render the open project only if its pills changed. */
+  onFactorySummary(summary: FactorySummary): void {
+    this.factory = summary;
+    const cwd = this.selectedCwd;
+    if (!cwd || factorySignature(summary, cwd) === this.factoryShown) return;
+    this.refreshDetail(cwd);
+  }
+
+  private setHideDone(hide: boolean): void {
+    this.hideDoneTracks = hide;
+    saveHideDone(hide);
+    if (this.selectedCwd) this.refreshDetail(this.selectedCwd);
   }
 
   async renameFeature(cwd: string, id: string, title: string): Promise<boolean> {
@@ -946,8 +1011,52 @@ export class ProjectWorkspace {
    * re-render never leaks listeners.
    */
   attach(container: HTMLElement): void {
+    // A click anywhere else closes an open ⋯ menu; so does Escape, as any menu does.
+    container.ownerDocument.addEventListener('click', (event) => {
+      if (!container.contains(event.target as Node)) closeMenus(container);
+    });
+    container.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const open = container.querySelector<HTMLElement>('.pw-menu:not([hidden])');
+      if (!open) return;
+      closeMenus(container);
+      open.parentElement?.querySelector<HTMLElement>('.pw-kebab')?.focus();
+    });
+
     container.addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
+
+      // Checked before the heading: the ⋯ and the factory pill sit inside it.
+      const kebab = target.closest('.pw-kebab') as HTMLElement | null;
+      if (kebab) {
+        const menu = kebab.nextElementSibling as HTMLElement | null;
+        const opening = !!menu?.hidden;
+        closeMenus(container);
+        if (menu && opening) {
+          menu.hidden = false;
+          kebab.setAttribute('aria-expanded', 'true');
+          menu.querySelector<HTMLElement>('.pw-menu-item:not([disabled])')?.focus();
+        }
+        return;
+      }
+      // An item acts below and the board re-renders; close its menu now regardless.
+      if (target.closest('.pw-menu-item')) closeMenus(container);
+
+      const factoryPill = target.closest('.pw-factory-status') as HTMLElement | null;
+      if (factoryPill) {
+        this.onOpenFactory?.(factoryPill.dataset.unitKey);
+        return;
+      }
+
+      if (target.closest('.pw-open-factory')) {
+        this.onOpenFactory?.();
+        return;
+      }
+
+      if (target.closest('.pw-show-done')) {
+        this.setHideDone(false);
+        return;
+      }
 
       const collapseAll = target.closest('.pw-collapse-all') as HTMLElement | null;
       if (collapseAll) {
@@ -980,22 +1089,10 @@ export class ProjectWorkspace {
         return;
       }
 
-      const factoryMore = target.closest('.pw-track-factory-more') as HTMLElement | null;
-      if (factoryMore) {
-        const menu = factoryMore.nextElementSibling as HTMLElement | null;
-        if (menu) {
-          menu.hidden = !menu.hidden;
-          factoryMore.setAttribute('aria-expanded', String(!menu.hidden));
-        }
-        return;
-      }
-
       const trackFactory = target.closest('.pw-track-factory') as HTMLElement | null;
       if (trackFactory) {
-        // ▶ always means "the factory, with my Settings defaults": no dialog. The ▾ menu
-        // adds "Send as one agent", which skips splitting into lanes for this send.
-        const menu = trackFactory.closest('.pw-factory-menu') as HTMLElement | null;
-        if (menu) menu.hidden = true;
+        // Send ▶ always means "the factory, with my Settings defaults": no dialog. The ⋯
+        // menu adds "Send as one agent", which skips splitting into lanes for this send.
         void this.sendToFactory(trackFactory.dataset.cwd || '', trackFactory.dataset.track || '', trackFactory.dataset.oneAgent === '1');
         return;
       }
@@ -1028,9 +1125,19 @@ export class ProjectWorkspace {
         return;
       }
 
-      const status = target.closest('.pw-status') as HTMLElement | null;
-      if (status) {
-        void this.cycleStatus(status.dataset.cwd || '', status.dataset.id || '');
+      const setStatus = target.closest('.pw-set-status') as HTMLElement | null;
+      if (setStatus) {
+        const status = setStatus.dataset.status as FeatureStatus;
+        if (FEATURE_STATUSES.includes(status)) {
+          void this.setStatus(setStatus.dataset.cwd || '', setStatus.dataset.id || '', status);
+        }
+        return;
+      }
+
+      const rename = target.closest('.pw-rename') as HTMLElement | null;
+      if (rename) {
+        const title = rename.closest('.pw-feature')?.querySelector<HTMLElement>('.pw-title');
+        if (title) this.promptRename(title);
         return;
       }
 
@@ -1063,13 +1170,12 @@ export class ProjectWorkspace {
       }
 
       const title = target.closest('.pw-title') as HTMLElement | null;
-      if (title) {
-        const current = title.textContent || '';
-        const next = prompt('Rename feature', current);
-        if (next !== null && next.trim() && next !== current) {
-          void this.renameFeature(title.dataset.cwd || '', title.dataset.id || '', next);
-        }
-      }
+      if (title) this.promptRename(title);
+    });
+
+    container.addEventListener('change', (event) => {
+      const box = (event.target as HTMLElement).closest('.pw-hide-done') as HTMLInputElement | null;
+      if (box) this.setHideDone(box.checked);
     });
 
     container.addEventListener('keydown', (event) => {
@@ -1102,6 +1208,14 @@ export class ProjectWorkspace {
     });
   }
 
+  private promptRename(title: HTMLElement): void {
+    const current = title.textContent || '';
+    const next = prompt('Rename feature', current);
+    if (next !== null && next.trim() && next !== current) {
+      void this.renameFeature(title.dataset.cwd || '', title.dataset.id || '', next);
+    }
+  }
+
   /** Header badges describing the project's VCS tier and dispatch eligibility. */
   renderHeaderBadges(project: WorkspaceProject): SafeHtml {
     const badges: SafeHtml[] = [];
@@ -1122,7 +1236,7 @@ export class ProjectWorkspace {
     }
     if (project.usage && hasSpend(project.usage.total)) {
       badges.push(
-        html`<span class="pw-usage project" title="${projectUsageTooltip(project.usage)}">${formatUsageCost(project.usage.total)}</span>`
+        html`<span class="pw-usage project" title="${projectUsageTooltip(project.usage)}">${spendLabel(project.usage)}</span>`
       );
     }
     return joinHtml(badges);
