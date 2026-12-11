@@ -234,3 +234,9 @@ status: active
 
 ## Track: Triage from the CLI
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+
+## Track: Factory board trims
+- [ ] P1 Header and cards — 3/15 chip, token tooltip without UTC, ⋯ menu, needs/triage counts with Next, no buttons or repeated text on cards → project/factory-board-trims.md
+- [ ] P2 Drawer Overview — one cost chip, aligned feature list with copy, Live block copy/open/log controls → project/factory-board-trims.md
+- [ ] P2 Settings → Factory — wider modal, plain names, help behind ⓘ, unsaved-tab dot, no per-step models project/factory-board-trims.md
+- [ ] P2 Phone board — one column with a switcher, key bar hidden, 44 px targets, full-screen drawer → project/factory-board-trims.md
