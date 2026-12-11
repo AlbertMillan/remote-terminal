@@ -1,0 +1,32 @@
+   Compiling cs v0.1.0 (C:\Users\Albert\AppData\Local\Temp\claude\s\787549341575\scratchpad\cs)
+    Finished test [unoptimized + debuginfo] target(s) in 21.43s
+     Running unittests src\lib.rs (target\debug\deps\cs-dd47cc72499ce3ee.exe)
+
+running 3 tests
+test tests::slow ... ignored
+test tests::adds ... ok
+test tests::adds_neg ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\other.rs (target\debug\deps\other-b235ee01b2093f16.exe)
+
+running 1 test
+test other_ok ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\sidecar.rs (target\debug\deps\sidecar-c2ad66f00b02090d.exe)
+
+running 2 tests
+test restarts_the_sidecar_after_a_crash ... ok
+test starts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests cs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

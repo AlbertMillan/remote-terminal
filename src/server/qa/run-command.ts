@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import { killTree } from '../agent/claude-run.js';
 import { onFinished } from '../utils/child-exit.js';
 import { createLogger } from '../utils/logger.js';
+import { LineSplitter } from './test-progress.js';
 
 const logger = createLogger('qa-command');
 
@@ -18,6 +19,21 @@ export interface QaCheck {
   status: CheckStatus;
   /** Failure output or skip reason, trimmed for display. */
   detail: string | null;
+  /** How long it ran, in ms (runCommand). */
+  durationMs?: number;
+  /** It was killed at its timeout (runCommand). */
+  timedOut?: boolean;
+}
+
+export interface RunCommandOptions {
+  /** 0 is no time limit. */
+  timeoutMs?: number;
+  /**
+   * Each line of output as it arrives, stdout and stderr each in their own
+   * order (the merge queue counts tests from them). A partial last line comes
+   * when its stream ends.
+   */
+  onLine?: (line: string) => void;
 }
 
 /**
@@ -43,18 +59,48 @@ function tail(text: string, limit = MAX_OUTPUT_CHARS): string {
  * is killed (killTree), not only the shell, or a hung build keeps running
  * after its merge parked.
  */
-export function runCommand(cwd: string, command: string, timeoutMs = COMMAND_TIMEOUT_MS): Promise<QaCheck> {
+export function runCommand(cwd: string, command: string, options: number | RunCommandOptions = COMMAND_TIMEOUT_MS): Promise<QaCheck> {
+  const opts = typeof options === 'number' ? { timeoutMs: options } : options;
+  const timeoutMs = opts.timeoutMs ?? COMMAND_TIMEOUT_MS;
+  const onLine = opts.onLine;
   return new Promise((resolve) => {
+    const started = Date.now();
     const child = spawn(command, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
-    child.stdout?.on('data', (d) => (stdout = (stdout + String(d)).slice(-KEPT_OUTPUT_CHARS)));
-    child.stderr?.on('data', (d) => (stderr = (stderr + String(d)).slice(-KEPT_OUTPUT_CHARS)));
+    // Read as it arrives, line by line, per stream; only the tail is kept for the log.
+    const listen = (line: string) => {
+      try {
+        onLine?.(line);
+      } catch (error) {
+        logger.warn({ command, error: (error as Error).message }, 'qa: an output listener failed');
+      }
+    };
+    const outLines = new LineSplitter(listen);
+    const errLines = new LineSplitter(listen);
+    // Decoded as a stream, so a character split across two chunks (vitest's ✓) stays whole.
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (d) => {
+      const text = String(d);
+      stdout = (stdout + text).slice(-KEPT_OUTPUT_CHARS);
+      if (onLine) outLines.write(text);
+    });
+    child.stderr?.on('data', (d) => {
+      const text = String(d);
+      stderr = (stderr + text).slice(-KEPT_OUTPUT_CHARS);
+      if (onLine) errLines.write(text);
+    });
     let settled = false;
-    const finish = (check: QaCheck) => {
+    const finish = (found: QaCheck) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (onLine) {
+        outLines.end();
+        errLines.end();
+      }
+      const check = { ...found, durationMs: Date.now() - started };
       if (check.status === 'passed') logger.info({ command }, 'qa: command passed');
       else logger.warn({ command }, 'qa: command failed');
       resolve(check);
@@ -64,7 +110,7 @@ export function runCommand(cwd: string, command: string, timeoutMs = COMMAND_TIM
       timeoutMs > 0
         ? setTimeout(() => {
             void killTree(child);
-            finish({ name: command, status: 'failed', detail: `Timed out after ${Math.round(timeoutMs / 1000)}s` });
+            finish({ name: command, status: 'failed', detail: `Timed out after ${Math.round(timeoutMs / 1000)}s`, timedOut: true });
           }, timeoutMs)
         : undefined;
     child.on('error', (error) => finish({ name: command, status: 'failed', detail: error.message || 'failed' }));
