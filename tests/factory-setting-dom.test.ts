@@ -69,7 +69,8 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-back-to-back').disabled).toBe(false);
     // One Seats setting: no per-project share any more.
     expect(document.getElementById('setting-factory-seats-project')).toBeNull();
-    expect(el('setting-factory-runaway').value).toBe('3000000');
+    // The token cap shows its separators (a text field, data-format="thousands").
+    expect(el('setting-factory-runaway').value).toBe('3,000,000');
     expect(el('setting-factory-runaway').disabled).toBe(false);
     expect(el('setting-factory-step-timeout').value).toBe('60');
     expect(el('setting-factory-step-timeout').min).toBe('0');

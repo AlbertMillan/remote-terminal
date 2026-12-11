@@ -127,7 +127,8 @@ describe('the board', () => {
     await flush();
     const ids = [...document.querySelectorAll('.fb-card .fo-id')].map((e) => e.textContent);
     expect(ids).toEqual(['Lane 1/2', 'Lane 2/2']);
-    expect(document.querySelector('.fb-card .fb-lanes-of')?.textContent).toBe('split automatically');
+    // How the track split is the drawer's (renderSplitVerdict), not a card sub-line (board trims).
+    expect(document.querySelector('.fb-card .fb-lanes-of')).toBeNull();
     const drawer = document.getElementById('factory-drawer')!;
     expect(drawer.querySelector('.fb-split')?.textContent).toContain('2 lanes');
     expect(drawer.querySelector('.fb-links')?.textContent).toContain('same file');

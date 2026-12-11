@@ -5,7 +5,7 @@ import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { isClaimAction, renderClaimActions, runClaimAction } from './factory-claims.js';
 import { formatCost, formatTokens, shortAge } from './format.js';
 import { copyText } from './clipboard.js';
-import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, modelLabel, stepBar, unitModel } from './factory-workflow.js';
+import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, isDefaultModel, modelLabel, stepBar, unitModel } from './factory-workflow.js';
 import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
@@ -18,7 +18,6 @@ import {
   laneLabel,
   renderSplitEditor,
   renderSplitVerdict,
-  splitLine,
   type LaneDraft,
 } from './factory-lanes.js';
 import type {
@@ -107,9 +106,24 @@ export interface FactoryBoardHost {
   openSession?(sessionId: string): void;
   /** The session's row is still in the sidebar. */
   sessionExists?(sessionId: string): boolean;
-  /** Settings, on its Factory tab: the header's seat meter and Settings button open it. */
+  /** Settings, on its Factory tab: the header's agents chip and the ⋯ menu's Settings open it. */
   openSettings?(): void;
+  /** A new terminal session in `cwd` (the drawer's Live block, "open a terminal here"). */
+  openTerminal?(cwd: string, name: string): void;
 }
+
+/** The phone board's one column (project/factory-board-trims.md): the switcher's choices. */
+export type PhoneColumn = 'tri' | 'you' | 'run' | 'done';
+
+const PHONE_COLUMNS: { id: PhoneColumn; label: string; empty: string }[] = [
+  { id: 'tri', label: 'Triage', empty: 'Nothing to triage.' },
+  { id: 'you', label: 'Needs you', empty: 'Nothing needs you.' },
+  { id: 'run', label: 'Running', empty: 'Nothing running.' },
+  { id: 'done', label: 'Done', empty: 'Nothing merged today.' },
+];
+
+/** What the needs bar's Next walks: a unit's drawer, or a loose merge entry's. */
+type NeedsEntry = { kind: 'unit'; key: string } | { kind: 'merge'; id: string };
 
 function readStorage(key: string): string | null {
   try {
@@ -174,6 +188,12 @@ export class FactoryBoardView {
   private busy = false;
   private notice: Notice | null = null;
   private report: FactoryReport | null = null;
+  /** The last report loaded, kept after it is dismissed: the header's "Since …" button reopens it. */
+  private lastReport: FactoryReport | null = null;
+  /** The header's ⋯ menu (Settings, Backlog, Refresh) is open. */
+  private menuOpen = false;
+  /** The one column a phone shows; null until the user picks one (then Needs you if any, else Running). */
+  private phoneCol: PhoneColumn | null = null;
   private addResult: AddResult | null = null;
   /** Add work's images, kept in the browser until it files (factory-add-attachments.ts). */
   private readonly attachments = new AddAttachments();
@@ -264,10 +284,19 @@ export class FactoryBoardView {
     document.addEventListener('keydown', (event) => {
       const settings = document.getElementById('settings-modal');
       const settingsOpen = !!settings && !settings.classList.contains('hidden');
-      if (event.key === 'Escape' && this.visible && this.drawer && !settingsOpen) {
+      if (event.key === 'Escape' && this.visible && this.menuOpen && !settingsOpen) {
+        this.menuOpen = false;
+        this.render();
+      } else if (event.key === 'Escape' && this.visible && this.drawer && !settingsOpen) {
         this.drawer = null;
         this.render();
       }
+    });
+    // The ⋯ menu closes on a click anywhere else, the board's own clicks included (onClick).
+    document.addEventListener('click', (event) => {
+      if (!this.menuOpen || (event.target as HTMLElement | null)?.closest?.('#factory-board-view')) return;
+      this.menuOpen = false;
+      this.render();
     });
   }
 
@@ -277,6 +306,8 @@ export class FactoryBoardView {
     this.visible = true;
     this.host.takeMainArea();
     document.getElementById('factory-board-view')?.classList.remove('hidden');
+    // A phone hides the terminal's key bar while the board is up (styles.css, body.fb-board-open).
+    document.body.classList.add('fb-board-open');
     this.host.syncOverlay();
     if (unitKey) this.openUnit(unitKey);
     else if (add) this.openAdd();
@@ -291,7 +322,9 @@ export class FactoryBoardView {
     this.visible = false;
     this.drawer = null;
     this.notice = null;
+    this.menuOpen = false;
     document.getElementById('factory-board-view')?.classList.add('hidden');
+    document.body.classList.remove('fb-board-open', 'fb-drawer-open');
     this.host.syncOverlay();
   }
 
@@ -335,7 +368,7 @@ export class FactoryBoardView {
     const res = await requestJson<FactoryReport>(`/api/factory/report?since=${encodeURIComponent(since)}`);
     if (!res.ok) return;
     const r = res.data;
-    if (r.landed.length > 0 || r.stalls.length > 0 || r.totalTokens > 0) this.report = r;
+    if (r.landed.length > 0 || r.stalls.length > 0 || r.totalTokens > 0) this.report = this.lastReport = r;
     this.render();
   }
 
@@ -468,6 +501,13 @@ export class FactoryBoardView {
     const card = target.closest<HTMLElement>('[data-unit-key]');
     const mergeCard = target.closest<HTMLElement>('[data-merge-card]');
     const action = target.closest<HTMLElement>('[data-fb]');
+    // Any click but the ⋯ button itself closes its menu; a menu item still runs.
+    if (this.menuOpen && action?.dataset.fb !== 'more') {
+      this.menuOpen = false;
+      // Rendered now: Settings and Back act without rendering the board again.
+      this.render();
+      if (!action && !card && !mergeCard) return;
+    }
     if (action) return this.onAction(action);
     if (card) {
       this.openUnit(card.dataset.unitKey as string);
@@ -512,6 +552,36 @@ export class FactoryBoardView {
       case 'dismiss-report':
         this.report = null;
         return this.render();
+      case 'show-report':
+        this.report = this.lastReport;
+        return this.render();
+      case 'more':
+        this.menuOpen = !this.menuOpen;
+        return this.render();
+      case 'next': {
+        // The next unit (or merge) that needs you, after the one open: oldest wait first.
+        const list = this.data ? needsYouList(this.data) : [];
+        if (list.length === 0) return;
+        const at = list.findIndex((e) =>
+          e.kind === 'unit' ? drawer?.kind === 'unit' && drawer.key === e.key : drawer?.kind === 'merge' && drawer.id === e.id
+        );
+        const next = list[(at + 1) % list.length];
+        this.notice = null;
+        if (next.kind === 'unit') this.openUnit(next.key);
+        else this.drawer = { kind: 'merge', id: next.id };
+        return this.render();
+      }
+      case 'phone-col':
+        this.phoneCol = (el.dataset.col as PhoneColumn) ?? null;
+        return this.render();
+      case 'open-terminal': {
+        const path = unit?.detail.worktreePath;
+        if (!unit || !path || !this.host.openTerminal) return;
+        this.hide();
+        this.host.returnToMain();
+        this.host.openTerminal(path, unit.isTrack ? unit.trackName : (featureId ?? unit.title));
+        return;
+      }
       case 'refresh':
         return this.load();
       case 'view':
@@ -790,6 +860,9 @@ export class FactoryBoardView {
     const selection = focusDraft && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
 
     this.renderStatus();
+    this.renderHeaderActions();
+    // A phone's drawer is full screen: the fixed menu button hides under it (styles.css).
+    document.body.classList.toggle('fb-drawer-open', this.visible && !!this.drawer);
     const body = document.getElementById('factory-board-body');
     if (body) setHtml(body, this.renderBody());
     const drawer = document.getElementById('factory-drawer');
@@ -820,15 +893,63 @@ export class FactoryBoardView {
   }
 
   /**
-   * The header (project/factory-board-v2.md): the seat meter, one dot per seat, whose
-   * tooltip lists the other limits and which opens Settings; then today's tokens.
+   * The header (project/factory-board-trims.md): the "3/15" agents chip, whose tooltip
+   * lists the other limits and which opens Settings; then today's tokens per model.
    */
   private renderStatus(): void {
     const el = document.getElementById('factory-board-status');
     if (!el) return;
     const d = this.data;
     if (!d) return setHtml(el, html``);
-    setHtml(el, html`${renderSeatMeter(d)}${renderTokensToday(d)}`);
+    setHtml(el, html`${renderAgentsChip(d)}${renderTokensToday(d)}`);
+  }
+
+  /** "Since yesterday · 4", shown once a report has loaded, and the ⋯ menu (Settings, Backlog, Refresh). */
+  private renderHeaderActions(): void {
+    const since = document.getElementById('factory-board-since');
+    if (since) {
+      const r = this.lastReport;
+      since.classList.toggle('hidden', !r);
+      if (r) {
+        since.textContent = `Since ${sinceLabel(r.since)} · ${r.landed.length + r.stalls.length}`;
+        since.title = 'What landed, stalled and cost since you last opened the board';
+        since.setAttribute('aria-pressed', String(!!this.report));
+      }
+    }
+    document.getElementById('factory-board-more')?.setAttribute('aria-expanded', String(this.menuOpen));
+    const menu = document.getElementById('factory-board-menu');
+    if (menu) {
+      menu.classList.toggle('hidden', !this.menuOpen);
+      setHtml(
+        menu,
+        this.menuOpen
+          ? html`<button type="button" role="menuitem" data-fb="settings">Settings</button>
+              <button type="button" role="menuitem" data-fb="open-backlog">Backlog (${this.data?.backlog?.length ?? 0})</button>
+              <button type="button" role="menuitem" data-fb="refresh">Refresh</button>`
+          : html``
+      );
+    }
+  }
+
+  /** "2 need you | 25 to triage" and Next; on a phone, the switcher of its one column under it. */
+  private renderNeeds(d: FactoryBoard): SafeHtml {
+    const you = needsYouList(d).length;
+    const triage = d.units.filter((u) => u.triage).length;
+    const phone = this.shownPhoneColumn(d);
+    const count = (c: PhoneColumn) => phoneCount(d, c);
+    return html`<div class="fb-needs" role="status">
+        <span class="fb-needs-you${you > 0 ? ' on' : ''}"><b>${you}</b> need${you === 1 ? 's' : ''} you</span><span class="fb-needs-sep" aria-hidden="true"></span><span><b>${triage}</b> to triage</span>
+        <span class="fb-grow"></span>
+        <button type="button" class="btn-secondary fb-next" data-fb="next" title="Open the next item that needs you" ${you === 0 ? 'disabled' : ''}>Next</button>
+      </div>
+      <div class="fb-colsw" role="group" aria-label="Column">${PHONE_COLUMNS.map(
+        (c) => html`<button type="button" data-fb="phone-col" data-col="${c.id}" aria-pressed="${String(c.id === phone)}">${c.label}<span>${count(c.id)}</span></button>`
+      )}</div>`;
+  }
+
+  /** The phone's column: the one picked, else Needs you while anything does, else Running. */
+  private shownPhoneColumn(d: FactoryBoard): PhoneColumn {
+    return this.phoneCol ?? (needsYouList(d).length > 0 ? 'you' : 'run');
   }
 
   private renderBody(): SafeHtml {
@@ -841,19 +962,20 @@ export class FactoryBoardView {
     return html`
       ${this.report ? this.renderReport(this.report) : ''}
       ${this.notice && !this.drawer ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : ''}
-      <div class="fb-scroll"><div class="fb-columns">
+      ${this.renderNeeds(d)}
+      <div class="fb-scroll"><div class="fb-columns" data-phone-col="${this.shownPhoneColumn(d)}">
         ${BOARD_COLUMNS.map((col) => {
           const units = d.units.filter((u) => boardColumn(u) === col.id);
           const merges = looseMerges.filter((m) => (col.id === 'done' ? m.status === 'merged' : col.id === 'merging' && m.status !== 'merged'));
           const n = units.length + merges.length;
           return html`<section class="fb-col" data-column="${col.id}">
-            <h3>${col.label} <em>${columnCount(col.id, units, n)}</em>${col.id === 'triage' &&
-              html`<button type="button" class="fb-link fb-backlog-link" data-fb="open-backlog">Open backlog (${d.backlog?.length ?? 0}) →</button>`}</h3>
+            <h3>${col.label} <em>${columnCount(col.id, units, n)}</em></h3>
             ${n === 0 && html`<div class="fb-col-empty">${EMPTY_COLUMN[col.id]}</div>`}
             ${units.map((u) => this.renderCard(u))}
             ${merges.map((m) => this.renderMergeCard(m))}
           </section>`;
         })}
+        ${PHONE_COLUMNS.map((c) => phoneCount(d, c.id) === 0 && html`<div class="fb-col-empty fb-phone-empty" data-phone="${c.id}">${c.empty}</div>`)}
       </div></div>`;
   }
 
@@ -896,7 +1018,7 @@ export class FactoryBoardView {
     const n = (filed?.duplicates.length ?? 0) + 1;
     const dup = n > 1;
     const review = filed?.source === 'review';
-    return html`<div class="fb-card triage${dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
+    return html`<div class="fb-card triage${dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="tri">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
       ${filed && html`<span class="fb-tri-top"><span class="fb-chip fb-badge${review ? ' review' : ''}">${triageBadge(filed)}</span>${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}</span>`}
       <span class="fb-title">${u.title}</span>
@@ -911,22 +1033,22 @@ export class FactoryBoardView {
     const tier = unitModel(u);
     const model = modelLabel(tier);
     const simple = state === 'done' || state === 'ready';
-    return html`<div class="fb-card ${state}${u.stalled ? ' stalled' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}">
+    // No action buttons and no repeated text (project/factory-board-trims.md): the id alone on
+    // top, no "Merged" line in Done, the model only when it is not the default, and the long
+    // sub-lines (stall, resolution, full checks, how the track split) live in the drawer.
+    return html`<div class="fb-card ${state}${u.stalled ? ' stalled' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="${phoneColumnOf(u)}">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
-      <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>
+      <span class="fb-src">${cardId(u)}</span>
       <span class="fb-title">${u.title}</span>
+      ${state !== 'done' && html`<span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>`}
       ${!simple && stepBar(u)}
-      ${u.stalled && html`<span class="fb-sub warn">stalled: ${u.stalled}</span>`}
-      ${u.resolution && html`<span class="fb-sub fb-resolved">Resolved: ${u.resolution}</span>`}
-      ${u.small && u.smallFullChecks && html`<span class="fb-sub">full checks: ${u.smallFullChecks}</span>`}
-      ${splitLine(u) && html`<span class="fb-lanes-of${u.lane !== null && u.lane !== undefined ? '' : ' one'}">${splitLine(u)}</span>`}
-      <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.small && html`<span class="fo-id" title="${SMALL_TITLE}">small</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
+      <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && !isDefaultModel(tier) && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.small && html`<span class="fo-id" title="${SMALL_TITLE}">small</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
     </div>`;
   }
 
   private renderMergeCard(m: FactoryMergeSummary): SafeHtml {
     const state = m.status === 'parked' ? 'you' : m.status === 'merged' ? 'done' : 'merge';
-    return html`<div class="fb-card ${state}" data-merge-card="${m.id}">
+    return html`<div class="fb-card ${state}" data-merge-card="${m.id}" data-phone="${m.status === 'parked' ? 'you' : m.status === 'merged' ? 'done' : 'run'}">
       <button type="button" class="fb-hit" aria-label="Open ${m.title}"></button>
       <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${m.kind === 'session-land' ? 'Land' : 'Merge queue'} · ${m.status}</span></span>
       <span class="fb-title">${m.title}</span>
@@ -981,14 +1103,14 @@ export class FactoryBoardView {
       : isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
     // A duplicate group's ids together, as its card copies them.
     const copyIds = u.triage ? [u.featureIds[0], ...(u.filed?.duplicates ?? [])].join(' ') : copyIdOf(u);
-    const tier = unitModel(u);
-    const model = modelLabel(tier);
+    // One cost chip (project/factory-board-trims.md): no status chip repeating the card or
+    // the park line, no "Opus · 1 agent, own worktree" (the stepper names the model). A
+    // triage drawer keeps its status chip: the triage list's track owns that drawer.
     const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIds, u.isTrack ? u.unitId : `${u.featureIds[0] ?? u.unitId}${u.triage && u.filed?.duplicates.length ? ` +${u.filed.duplicates.length}` : ''}`)}</div>
       <h3>${u.title}</h3>
       <div class="fb-chips">
-        <span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'your call' : cardHeadline(u)}</span>
-        ${model && html`<span class="fb-chip fb-model ${tier ?? ''}">${u.isTrack ? `1 agent${isLane ? ', own worktree' : ''} · ` : ''}${model}</span>`}
-        ${metrics && metrics.totals.runs > 0 && html`<span class="fb-chip">${formatCost(metrics.totals.costUsd)}${metrics.totals.unpriced ? ' + unpriced' : ''} · ${metrics.totals.runs} runs</span>`}
+        ${u.triage && html`<span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'your call' : cardHeadline(u)}</span>`}
+        ${metrics && metrics.totals.runs > 0 && html`<span class="fb-chip fb-cost">${formatCost(metrics.totals.costUsd)}${metrics.totals.unpriced ? ' + unpriced' : ''} · ${metrics.totals.runs} run${metrics.totals.runs === 1 ? '' : 's'}</span>`}
         ${u.reviewer === 'agent' && html`<span class="fb-chip v">reviewer agent checking</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
         ${u.small && html`<span class="fb-chip" title="${SMALL_TITLE}">${u.smallFullChecks ? 'small item · full checks' : 'small item'}</span>`}
@@ -1094,12 +1216,7 @@ export class FactoryBoardView {
     const isLane = u.lane !== null && u.lane !== undefined;
     const metrics = this.metrics.get(u.key);
     const parts: SafeHtml[] = [renderStepper(u, metrics)];
-    if (u.featureIds.length > 1 || u.isTrack) {
-      const titles = new Map(u.features.map((f) => [f.id, f.title]));
-      parts.push(html`<div class="fb-feat-ids"><span class="fb-path">Features</span>${u.featureIds.map(
-        (id) => html`<span class="fb-feat-id">${copyButton(id, id)}<span class="fb-muted">${titles.get(id) ?? ''}</span></span>`
-      )}</div>`);
-    }
+    if (u.featureIds.length > 1 || u.isTrack || u.features.length > 0) parts.push(renderFeatureList(u, isLane));
     parts.push(renderSplitVerdict(u));
     if (u.detail.questions.length > 0 && u.needsYou) {
       parts.push(this.renderQuestions(u));
@@ -1119,20 +1236,21 @@ export class FactoryBoardView {
     parts.push(renderBuildReports(u, metrics, u.detail.reportsSince ?? null));
     parts.push(html`<section class="fb-sec">${renderFixRounds(metrics, this.roundsOpen, this.metricsError.get(u.key))}</section>`);
 
-    if (u.features.length > 0) {
-      parts.push(html`<h4>${isLane ? 'This lane, in order, its own worktree' : 'Features, in order, one worktree'}</h4>
-        <ul class="fb-features">${u.features.map(
-          (f) => html`<li class="${f.state}"><span class="fb-mark">${f.state === 'done' ? '✓' : f.state === 'now' ? '…' : '○'}</span> ${f.state === 'now' ? html`<b>${f.title}</b> <span class="fb-path">(now)</span>` : f.title}</li>`
-        )}</ul>`);
-    }
     parts.push(renderClaimActions(u, this.busy, (id) => this.host.sessionExists?.(id) ?? false));
-    parts.push(html`<h4>Live</h4><dl class="fb-kv">
-      <dt>Step</dt><dd>${u.step ?? '—'}</dd>
-      <dt>Heartbeat</dt><dd>${u.claim ? (u.claim.live ? 'your terminal' : 'terminal closed') : u.heartbeatAt ? `${shortAge(u.heartbeatAt)} ago` : '—'}</dd>
-      <dt>Tokens</dt><dd>${formatTokens(u.tokens)}</dd>
-      ${u.detail.worktreePath && html`<dt>Worktree</dt><dd class="fb-mono">${u.detail.worktreePath}</dd>`}
-      ${u.detail.branch && html`<dt>Branch</dt><dd class="fb-mono">${u.detail.branch}</dd>`}
-      ${u.detail.lastCommit && html`<dt>Last commit</dt><dd class="fb-mono">${u.detail.lastCommit.slice(0, 10)}</dd>`}
+    // The Live block, with copy for path, branch and sha, a terminal in the worktree and the
+    // unit's lines of the server log (GET /api/factory/log, server factory/unit-log.ts).
+    const none = html`<span></span>`;
+    const path = u.detail.worktreePath;
+    const sha = u.detail.lastCommit?.slice(0, 10);
+    const logUrl = `/api/factory/log?unit=${encodeURIComponent(u.unitId)}&features=${encodeURIComponent(u.featureIds.join(','))}`;
+    parts.push(html`<h4>Live</h4><dl class="fb-kv fb-live">
+      <dt>Step</dt><dd>${u.step ?? '—'}</dd>${none}
+      <dt>Heartbeat</dt><dd>${u.claim ? (u.claim.live ? 'your terminal' : 'terminal closed') : u.heartbeatAt ? `${shortAge(u.heartbeatAt)} ago` : '—'}</dd>${none}
+      <dt>Tokens</dt><dd>${formatTokens(u.tokens)}</dd>${none}
+      ${path && html`<dt>Worktree</dt><dd class="fb-mono">${path}</dd><span class="fb-live-acts">${copyButton(path, undefined, 'Copy the worktree path')}${this.host.openTerminal && html`<button type="button" class="fb-copy" data-fb="open-terminal" title="Open a terminal in the worktree" aria-label="Open a terminal in the worktree">›_</button>`}</span>`}
+      ${u.detail.branch && html`<dt>Branch</dt><dd class="fb-mono">${u.detail.branch}</dd><span class="fb-live-acts">${copyButton(u.detail.branch, undefined, 'Copy the branch name')}</span>`}
+      ${sha && html`<dt>Last commit</dt><dd class="fb-mono">${sha}</dd><span class="fb-live-acts">${copyButton(u.detail.lastCommit ?? sha, undefined, 'Copy the commit sha')}</span>`}
+      <dt>Log</dt><dd>server.log · this unit</dd><span class="fb-live-acts"><a class="fb-copy" href="${logUrl}" target="_blank" rel="noopener" title="Open the server log filtered to this unit" aria-label="Open the server log filtered to this unit">↗</a></span>
     </dl>`);
     const extra: SafeHtml[] = [];
     if (u.detail.hasSummary && !hasDecision(u)) extra.push(this.viewButton('summary', 'Summary page'));
@@ -1373,9 +1491,67 @@ const COPY_ICON = raw(
 );
 
 /** The copy-id icon; `label` shows the id beside it (the drawer's), cards show the icon only. */
-export function copyButton(text: string, label?: string): SafeHtml | '' {
+export function copyButton(text: string, label?: string, title = `Copy ${text}`): SafeHtml | '' {
   if (!text) return '';
-  return html`<button type="button" class="fb-copy${label ? ' labelled' : ''}" data-fb="copy" data-copy="${text}" title="Copy ${text}" aria-label="Copy ${text}">${label && html`<span>${label}</span>`}${COPY_ICON}</button>`;
+  return html`<button type="button" class="fb-copy${label ? ' labelled' : ''}" data-fb="copy" data-copy="${text}" title="${title}" aria-label="${title}">${label && html`<span>${label}</span>`}${COPY_ICON}</button>`;
+}
+
+/** A card's top line: the item's id, or "track" for a track or lane (its title names it). */
+export function cardId(u: FactoryBoardUnit): string {
+  return u.isTrack ? 'track' : (u.featureIds[0] ?? u.unitId);
+}
+
+/** A unit the needs bar counts: a decision or question (not triage, counted apart), or a parked merge. */
+function needsYou(u: FactoryBoardUnit): boolean {
+  return !u.triage && u.column !== 'done' && (u.needsYou || (u.column === 'merging' && u.mergeStatus === 'parked'));
+}
+
+/** What needs you, longest waiting first: units, then loose merge entries (a session's Land) that parked. */
+export function needsYouList(d: FactoryBoard): NeedsEntry[] {
+  const unitMergeIds = new Set(d.units.map((u) => u.mergeId).filter(Boolean));
+  const units = d.units.filter(needsYou).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  const merges = d.merges.filter((m) => m.status === 'parked' && !unitMergeIds.has(m.id));
+  return [...units.map((u) => ({ kind: 'unit' as const, key: u.key })), ...merges.map((m) => ({ kind: 'merge' as const, id: m.id }))];
+}
+
+/** The phone column a unit's card shows in. */
+export function phoneColumnOf(u: FactoryBoardUnit): PhoneColumn {
+  if (u.triage) return 'tri';
+  if (u.column === 'done') return 'done';
+  return needsYou(u) ? 'you' : 'run';
+}
+
+/** How many cards the phone column holds, loose merge entries included. */
+function phoneCount(d: FactoryBoard, c: PhoneColumn): number {
+  const unitMergeIds = new Set(d.units.map((u) => u.mergeId).filter(Boolean));
+  const merges = d.merges.filter((m) => !unitMergeIds.has(m.id));
+  const mergeCol = (m: FactoryMergeSummary): PhoneColumn => (m.status === 'parked' ? 'you' : m.status === 'merged' ? 'done' : 'run');
+  return d.units.filter((u) => phoneColumnOf(u) === c).length + merges.filter((m) => mergeCol(m) === c).length;
+}
+
+/** "14:05" today, "yesterday", else "9 Dec": when the report counts from, in local time. */
+export function sinceLabel(iso: string, now = new Date()): string {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return 'last visit';
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(now) - day(t)) / 86_400_000);
+  if (days <= 0) return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (days === 1) return 'yesterday';
+  return t.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+const FEATURE_STATE: Record<string, string> = { done: 'done', now: 'building', todo: 'queued' };
+
+/** The Overview's features: a state dot, the id with its copy icon on one line, the title. */
+function renderFeatureList(u: FactoryBoardUnit, isLane: boolean): SafeHtml {
+  const byId = new Map(u.features.map((f) => [f.id, f]));
+  const ids = [...u.featureIds, ...u.features.map((f) => f.id).filter((id) => !u.featureIds.includes(id))];
+  return html`<h4 class="fb-flist-h">Features · ${ids.length}${isLane ? html` <span class="fb-path">this lane, its own worktree</span>` : ''}</h4>
+    <ul class="fb-flist">${ids.map((id) => {
+      const f = byId.get(id);
+      const state = f?.state ?? '';
+      return html`<li class="${state}"><span class="fb-fl-dot ${state}" title="${FEATURE_STATE[state] ?? ''}"></span><span class="fb-fl-id"><code>${id}</code>${copyButton(id)}</span><span class="fb-fl-title">${f?.title ?? ''}</span></li>`;
+    })}</ul>`;
 }
 
 const EMPTY_COLUMN: Record<BoardColumn, string> = {
@@ -1418,20 +1594,19 @@ function limitLine(l: FactoryLimitInfo): string {
 }
 
 /**
- * The seat meter (Factory seats, factory/board-seats.ts): a dot per seat, filled while an
- * agent holds it, hollow while free, a dashed red one per agent waiting. Its tooltip says
- * who waits behind whom and lists every other limit; a click opens Settings.
+ * The header's agents chip (project/factory-board-trims.md): "3/15", agents running out of
+ * at most (Factory seats, factory/board-seats.ts). Its tooltip says who waits behind whom
+ * and lists every other limit; a hold shows as text too, since a tooltip can't be tapped.
+ * A click opens Settings.
  */
-export function renderSeatMeter(d: FactoryBoard): SafeHtml {
+export function renderAgentsChip(d: FactoryBoard): SafeHtml {
   const { paused, started } = d.dispatch;
   const { seats } = d;
   const used = Math.min(seats.used, seats.total);
-  const dots: SafeHtml[] = [];
-  for (let i = 0; i < seats.total; i++) dots.push(html`<i class="${i < used ? 'used' : 'free'}"></i>`);
-  for (let i = 0; i < seats.waiting.length; i++) dots.push(html`<i class="wait"></i>`);
   const title = (key: string) => d.units.find((u) => u.key === key)?.title ?? key;
   const limiting = d.limits.filter((l) => l.key !== 'seats' && l.limiting);
   const lines = [
+    'Agents running / at most',
     seats.waiting.length > 0
       ? `${seats.waiting.map(title).join(', ')} waiting behind ${seats.holders.map(title).join(', ') || 'the seats in use'}.`
       : '',
@@ -1442,16 +1617,16 @@ export function renderSeatMeter(d: FactoryBoard): SafeHtml {
   ].filter(Boolean);
   const state = seats.waiting.length > 0 ? 'waiting' : paused || !started ? 'held' : limiting.length > 0 ? 'capped' : 'ok';
   const text = paused
-    ? '· paused'
+    ? 'paused'
     : !started
-      ? '· dispatcher off'
+      ? 'dispatcher off'
       : seats.waiting.length > 0
-        ? `· ${seats.waiting.length} waiting`
+        ? `${seats.waiting.length} waiting`
         : limiting.length > 0
-          ? `· ${limiting[0].label.toLowerCase()} holds work`
-          : '· none waiting';
-  return html`<button type="button" class="fb-seats ${state}" data-fb="settings" title="${lines.join('\n')}" aria-label="Seats ${used}/${seats.total}. ${lines.join(' ')} Open Settings">
-      <span class="fb-seat-dots">${dots}</span><b>Seats ${used}/${seats.total}</b><span>${text}</span>
+          ? `${limiting[0].label.toLowerCase()} holds work`
+          : '';
+  return html`<button type="button" class="fb-agents ${state}" data-fb="settings" title="${lines.join('\n')}" aria-label="${used} of ${seats.total} agents running. ${lines.slice(1).join(' ')} Open Settings">
+      <span class="fb-agents-dot${used > 0 ? ' on' : ''}"></span><b>${used}/${seats.total}</b>${text && html`<span>· ${text}</span>`}
     </button>`;
 }
 
@@ -1466,12 +1641,13 @@ export function modelName(id: string): { label: string; family: string } {
 
 /** Today's factory tokens, a chip per model; one total chip before any run today. */
 export function renderTokensToday(d: FactoryBoard): SafeHtml {
-  const title = `Ledger tokens of factory runs since ${d.since}: ${formatTokens(d.tokensToday)} in all`;
+  // No raw UTC time in the tooltip (project/factory-board-trims.md): "today" is the server's day.
+  const title = (tokens: number) => `Factory tokens today: ${formatTokens(tokens)}`;
   const byModel = d.tokensTodayByModel ?? [];
-  if (byModel.length === 0) return html`<span class="fb-chip fb-tok" title="${title}">today · ${formatTokens(d.tokensToday)}</span>`;
+  if (byModel.length === 0) return html`<span class="fb-chip fb-tok" title="${title(d.tokensToday)}">today · ${formatTokens(d.tokensToday)}</span>`;
   return html`${byModel.map((t) => {
     const { label, family } = modelName(t.model);
-    return html`<span class="fb-chip fb-tok ${family}" title="${title}">${label} · ${formatTokens(t.tokens)}</span>`;
+    return html`<span class="fb-chip fb-tok ${family}" title="${title(t.tokens)}">${label} · ${formatTokens(t.tokens)}</span>`;
   })}`;
 }
 

@@ -182,6 +182,8 @@ class SessionManager {
     returnToMain: () => this.returnFromBoard(),
     syncOverlay: () => this.syncFactoryOverlay(),
     openSession: (id) => this.openClaimSession(id),
+    // The drawer's Live block: a new terminal in the unit's worktree.
+    openTerminal: (cwd, name) => this.createSession(name, cwd),
     sessionExists: (id) => this.sessions.has(id),
     // Read when clicked: settingsModal is built below.
     openSettings: () => void this.settingsModal.show('factory'),

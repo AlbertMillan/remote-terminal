@@ -13,7 +13,8 @@ const isDev = process.env.NODE_ENV !== 'production';
 // finding the real events in it meant filtering by hand.
 const underTest = !!process.env.VITEST;
 const configOverride = process.env.CLAUDE_REMOTE_CONFIG;
-const logDir = configOverride
+/** Where server.log is written; the board's per-unit log link reads it (factory/unit-log.ts). */
+export const logDir = configOverride
   ? join(dirname(resolve(configOverride)), 'logs')
   : join(homedir(), '.claude-remote', 'logs');
 

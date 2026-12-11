@@ -228,7 +228,7 @@ describe('the board', () => {
     expect(document.querySelector('[data-column="review"] h3')!.textContent).toContain('1 reviewing · 3 your call');
     // A session's Land has no unit: its own card in Merging.
     expect(document.querySelector('[data-column="merging"] [data-merge-card="mq-2"]')).not.toBeNull();
-    expect(document.getElementById('factory-board-status')!.textContent).toContain('Seats 2/3');
+    expect(document.querySelector('#factory-board-status .fb-agents b')!.textContent).toBe('2/3');
   });
 
   it('fetches again on a pushed summary only while on screen, and Back leaves', async () => {
@@ -329,18 +329,19 @@ describe('drawers', () => {
   it('shows how a resolved item was closed, on its Done card and in its drawer', async () => {
     responses['/api/factory/board'] = { ...BOARD, units: [...UNITS, unit('f-fixed', { column: 'done', status: 'done', resolution: 'fixed in 61d487e' })] };
     await open('f-fixed');
-    expect(document.querySelector('[data-column="done"] [data-unit-key="f-fixed"]')!.textContent).toContain('Resolved: fixed in 61d487e');
+    // The card stays short (board trims): the resolution is the drawer's.
+    expect(document.querySelector('[data-column="done"] [data-unit-key="f-fixed"]')!.textContent).not.toContain('Resolved');
     expect(drawer().textContent).toContain('Resolved: fixed in 61d487e');
   });
 
   it("shows a running track's features in order, the current one marked", async () => {
     await open('track:History search');
-    const items = [...drawer().querySelectorAll('.fb-features li')].map((li) => [li.className, li.textContent!.replace(/\s+/g, ' ').trim()]);
-    expect(items).toEqual([
-      ['done', '✓ Index transcripts'],
-      ['now', '… Search API (now)'],
-    ]);
-    expect(drawer().textContent).toContain('1 agent · Sonnet');
+    const items = [...drawer().querySelectorAll('.fb-flist li')].map((li) => [li.className, li.textContent!.replace(/\s+/g, ' ').trim()]);
+    expect(items.map(([state]) => state)).toEqual(['done', 'now']);
+    expect(items[0][1]).toContain('Index transcripts');
+    expect(items[1][1]).toContain('Search API');
+    // No "1 agent · Sonnet" chip: the stepper names the model.
+    expect(drawer().textContent).not.toContain('1 agent');
   });
 
   it("shows a merge entry's park and retries it", async () => {

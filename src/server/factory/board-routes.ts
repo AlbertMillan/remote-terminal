@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { readFileSync } from 'fs';
 import { isAbsolute, join, relative, resolve } from 'path';
 import { getConfig } from '../config.js';
-import { createLogger } from '../utils/logger.js';
+import { createLogger, logDir } from '../utils/logger.js';
+import { readLogTail, TAIL_BYTES, unitLogLines } from './unit-log.js';
 import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
@@ -111,6 +112,16 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
       reports: listBuildReports(cwd, unit),
     };
     return body;
+  });
+
+  // The drawer's Log link: server.log's lines naming the unit or its features, as text (unit-log.ts).
+  app.get<{ Querystring: { unit?: string; features?: string } }>('/api/factory/log', async (request, reply) => {
+    const { unit, features } = request.query;
+    if (!isUnitId(unit)) return reply.status(400).send({ error: 'unit required' });
+    const featureIds = (features ?? '').split(',').filter((f) => /^f-[a-z0-9]{3,16}$/.test(f)).slice(0, 100);
+    const lines = unitLogLines(readLogTail(logDir), [unit, ...featureIds]);
+    reply.type('text/plain; charset=utf-8');
+    return lines.length > 0 ? `${lines.join('\n')}\n` : `No lines in server.log name ${unit} (the log keeps its last ${TAIL_BYTES / 1024 / 1024} MB here).\n`;
   });
 
   // What the unit changed against its base: stat and patch, cut at MAX_DIFF.
