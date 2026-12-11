@@ -236,4 +236,4 @@ status: active
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
 
 ## Track: Factory escalation brief
-- [ ] P1 Escalation brief — why and how long, verdict and open findings first, changes by area with line counts, Ask an agent; no new agent run → project/factory-escalation-brief.md
+- [x] P1 Escalation brief — why and how long, verdict and open findings first, changes by area with line counts, Ask an agent; no new agent run → project/factory-escalation-brief.md
