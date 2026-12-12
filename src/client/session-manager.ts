@@ -163,7 +163,9 @@ class SessionManager {
   private workspace = new ProjectWorkspace(
     (cwd) => this.projectLogView.showProjectLog(cwd),
     (cwd) => this.showNewSessionModal(cwd),
-    (worktreePath, trackName, notice) => this.createSession(trackName, worktreePath, notice)
+    (worktreePath, trackName, notice) => this.createSession(trackName, worktreePath, notice),
+    // Read when clicked: factoryBoard is built below.
+    (unitKey) => void this.factoryBoard.show(unitKey)
   );
   /** Cross-project overview; clicking a row opens that project. */
   private rollup = new RollupView((cwd) => this.projectLogView.showProjectLog(cwd));
@@ -538,6 +540,7 @@ class SessionManager {
         this.factoryOverlay.update(message.payload);
         this.factoryClaims.update(message.payload);
         this.factoryBoard.onSummary();
+        this.workspace.onFactorySummary(message.payload);
         break;
       case 'projects.changed':
         this.workspace.onProjectsChanged();

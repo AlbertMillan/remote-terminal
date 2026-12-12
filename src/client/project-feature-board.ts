@@ -1,5 +1,7 @@
 import { html, type SafeHtml } from './html-utils.js';
 import type { GuessedFile } from './track-branch-now-dialog.js';
+import type { FactorySummary } from '../shared/protocol.js';
+import { featurePill, renderFactoryPill, trackPill } from './project-factory-status.js';
 import type {
   Feature,
   FeatureStatus,
@@ -101,7 +103,7 @@ export function renderCollapseAll(project: WorkspaceProject, collapsedTracks: Se
 export function renderProgress(project: WorkspaceProject): SafeHtml {
   const { done, total, in_progress: active, blocked } = project.counts;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-  const bits: string[] = [`${done}/${total} done`];
+  const bits: string[] = [`${done} of ${total} done`];
   if (active > 0) bits.push(`${active} in progress`);
   if (blocked > 0) bits.push(`${blocked} blocked`);
   return html`
@@ -109,6 +111,33 @@ export function renderProgress(project: WorkspaceProject): SafeHtml {
       <div class="pw-progress-bar"><span style="width:${pct}%"></span></div>
       <span class="pw-progress-text">${bits.join(' · ')}</span>
     </div>`;
+}
+
+/**
+ * Finished and nothing left to do: every feature done, no branch to land, and no
+ * factory unit still on it. Hidden by "Hide done tracks".
+ */
+export function isDoneTrack(project: WorkspaceProject, track: WorkspaceTrack, factory: FactorySummary | null): boolean {
+  if (track.features.length === 0 || track.branch || track.planMissing) return false;
+  if (!track.features.every((f) => f.status === 'done')) return false;
+  const pill = trackPill(factory, project.cwd, track.name);
+  return !pill || pill.tone === 'done';
+}
+
+/** The "Hide done tracks" checkbox and the "Open factory →" link, beside the progress. */
+export function renderBoardControls(project: WorkspaceProject, hideDone: boolean, canOpenFactory: boolean): SafeHtml {
+  return html`
+    <label class="pw-hide-done-label"><input type="checkbox" class="pw-hide-done" data-cwd="${project.cwd}"${
+      hideDone ? ' checked' : ''
+    }>Hide done tracks</label>
+    ${canOpenFactory && html`<button type="button" class="pw-open-factory" title="Open the factory board">Open factory →</button>`}`;
+}
+
+/** Under the tracks while some are hidden: how many, and a way to show them. */
+export function renderHiddenDone(project: WorkspaceProject, hidden: number): SafeHtml {
+  if (hidden === 0) return html``;
+  return html`<p class="pw-hidden-done">${hidden} done track${hidden === 1 ? '' : 's'} hidden ·
+    <button type="button" class="pw-show-done" data-cwd="${project.cwd}">show</button></p>`;
 }
 
 export function renderNoIndex(
@@ -147,9 +176,10 @@ export function renderTrack(
   collapsedTracks: Set<string>,
   planning: Set<string>,
   unbranched: Map<string, UnbranchedWork | 'loading'>,
-  specs: Map<string, string | null>
+  specs: Map<string, string | null>,
+  factory: FactorySummary | null = null
 ): SafeHtml {
-  const rows = track.features.map((f) => renderFeatureRow(project, track, f, specs));
+  const rows = track.features.map((f) => renderFeatureRow(project, track, f, specs, factory));
   const done = track.features.filter((f) => f.status === 'done').length;
   const collapsed = isCollapsed(project.cwd, track.name, collapsedTracks);
   return html`
@@ -160,6 +190,7 @@ export function renderTrack(
         <span class="phase-chevron" aria-hidden="true">▾</span>
         <span class="phase-group-name">${track.name}</span>
         <span class="phase-progress">${done}/${track.features.length}</span>
+        ${renderFactoryPill(trackPill(factory, project.cwd, track.name))}
         ${renderTrackActions(project, track, planning, unbranched)}
       </div>
       <ul class="phase-list">${track.planMissing && renderPlanMissing(track)}${rows}</ul>
@@ -200,10 +231,19 @@ export function renderTrackActions(
   const cwd = project.cwd;
   const name = track.name;
   const loading = planning.has(`${project.cwd}|${track.name}`);
-  const del = html`<button class="pw-track-delete" data-cwd="${cwd}" data-track="${name}"
+  // In the ⋯ menu, below a separator: never a few pixels from Open session and Send.
+  const del = html`<button type="button" role="menuitem" class="pw-menu-item pw-menu-danger pw-track-delete" data-cwd="${cwd}" data-track="${name}"
                        title="Delete this track: its lines, specs, factory work, branch and landed code"
-                       ${loading ? 'disabled aria-busy="true"' : ''}>${loading ? 'Loading…' : 'Delete'}</button>`;
-  if (!project.vcs.canDispatch) return html`<span class="pw-track-actions">${del}</span>`;
+                       ${loading ? 'disabled aria-busy="true"' : ''}>${loading ? 'Loading…' : 'Delete track…'}</button>`;
+  const planningNote = loading ? html`<span class="pw-track-planning" aria-live="polite">Loading delete plan…</span>` : '';
+  // The Inbox is loose work: the factory runs it item by item on its own.
+  const canSend = project.vcs.canDispatch && name !== 'Inbox';
+  const oneAgent = canSend
+    ? html`<button type="button" role="menuitem" class="pw-menu-item pw-track-factory" data-cwd="${cwd}" data-track="${name}" data-one-agent="1"
+               title="Send this track's open features as one agent, without splitting them into lanes">Send as one agent</button><hr>`
+    : '';
+  const menu = renderMenu('Track menu', html`${oneAgent}${del}`);
+  if (!project.vcs.canDispatch) return html`<span class="pw-track-actions">${planningNote}${menu}</span>`;
   const badge = track.branch
     ? html`<span class="pw-branch" title="${track.branch.worktreePath}">⎇ ${track.branch.name}</span>`
     : '';
@@ -228,32 +268,34 @@ export function renderTrackActions(
     ? html`<button class="pw-track-land" data-cwd="${cwd}" data-track="${name}"
                title="Merge this track into ${track.branch.baseBranch} and retire its worktree">Land</button>`
     : '';
-  // The Inbox is loose work: the factory runs it item by item on its own.
-  const send =
-    name === 'Inbox'
-      ? ''
-      : html`<span class="pw-factory-split"
-          ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}"
-               title="Send this track's open features to the factory with your Settings → Factory defaults: unlinked groups of features run as parallel lanes">▶</button
-          ><button class="pw-track-factory-more" aria-haspopup="true" aria-expanded="false" aria-label="More ways to send"
-               title="More ways to send">▾</button
-          ><span class="pw-factory-menu" hidden
-            ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}">Send<small>Same as ▶: splits into lanes when features have no link</small></button
-            ><button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}" data-one-agent="1">Send as one agent<small>Skips splitting for this send</small></button
-          ></span
-        ></span>`;
+  const send = canSend
+    ? html`<button class="pw-track-factory" data-cwd="${cwd}" data-track="${name}"
+               title="Send this track's open features to the factory with your Settings → Factory defaults: unlinked groups of features run as parallel lanes">Send ▶</button>`
+    : '';
   return html`
     <span class="pw-track-actions">
       ${badge}
       ${behind}
       ${alsoOnMain}
       ${onMain}
+      ${planningNote}
       <button class="pw-track-session" data-cwd="${cwd}" data-track="${name}"
               title="${track.branch ? 'Open a session in this track’s worktree' : 'Create this track’s branch and open a session in it'}">Open session</button>
       ${send}
       ${land}
-      ${del}
+      ${menu}
     </span>`;
+}
+
+/**
+ * A ⋯ button and its menu, closed. `ProjectWorkspace.attach()` opens and closes it;
+ * every re-render of the board closes it again.
+ */
+export function renderMenu(label: string, items: SafeHtml): SafeHtml {
+  return html`<span class="pw-menu-wrap"
+    ><button type="button" class="pw-kebab" aria-haspopup="menu" aria-expanded="false" aria-label="${label}" title="${label}">⋯</button
+    ><span class="pw-menu" role="menu" aria-label="${label}" hidden>${items}</span
+  ></span>`;
 }
 
 /**
@@ -312,15 +354,32 @@ export function renderFeatureRow(
   project: WorkspaceProject,
   track: WorkspaceTrack,
   f: Feature,
-  specs: Map<string, string | null>
+  specs: Map<string, string | null>,
+  factory: FactorySummary | null = null
 ): SafeHtml {
   const cwd = project.cwd;
   const id = f.id;
+  // The status is changed from the ⋯ menu only, so a stray click can't flip it.
+  const statusItems = (Object.keys(STATUS_LABEL) as FeatureStatus[])
+    .filter((s) => s !== f.status)
+    .map(
+      (s) => html`<button type="button" role="menuitem" class="pw-menu-item pw-set-status" data-cwd="${cwd}" data-id="${id}"
+                         data-status="${s}">Mark ${STATUS_LABEL[s].toLowerCase()}</button>`
+    );
+  // A branched track's code sits on its branch: removing one line would
+  // suggest that code went too. Delete the track instead.
+  const remove = track.branch
+    ? ''
+    : html`<hr><button type="button" role="menuitem" class="pw-menu-item pw-menu-danger pw-delete" data-cwd="${cwd}" data-id="${id}"
+                     title="Remove this feature from PROJECT.md">Remove…</button>`;
+  const menu = renderMenu(
+    'Feature menu',
+    html`${statusItems}<button type="button" role="menuitem" class="pw-menu-item pw-rename" data-cwd="${cwd}" data-id="${id}">Rename…</button>${remove}`
+  );
   return html`
     <li class="phase-item pw-feature" data-feature="${id}">
-      <button class="pw-status ${f.status}" data-cwd="${cwd}" data-id="${id}"
-              title="${STATUS_LABEL[f.status]} — click to change"
-              aria-label="${STATUS_LABEL[f.status]}">${STATUS_ICON[f.status]}</button>
+      <span class="pw-status ${f.status}" role="img" title="${STATUS_LABEL[f.status]}"
+            aria-label="${STATUS_LABEL[f.status]}">${STATUS_ICON[f.status]}</span>
       ${
         f.priority !== null &&
         html`<span class="pw-priority p${f.priority}" title="Priority">P${f.priority}</span>`
@@ -333,13 +392,8 @@ export function renderFeatureRow(
         html`<button class="pw-spec" data-cwd="${cwd}" data-id="${id}"
                      title="${f.spec}">spec</button>`
       }
-      ${
-        // A branched track's code sits on its branch: removing one line would
-        // suggest that code went too. Delete the track instead.
-        !track.branch &&
-        html`<button class="pw-delete" data-cwd="${cwd}" data-id="${id}"
-              title="Remove this feature" aria-label="Remove">×</button>`
-      }
+      ${renderFactoryPill(featurePill(factory, cwd, id))}
+      ${menu}
       ${renderSpec(project, f, specs)}
     </li>`;
 }
