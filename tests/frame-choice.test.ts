@@ -67,8 +67,9 @@ describe('the change score', () => {
     expect(score(screen(26, 0.3), screen(36, 0.3))).toBe(1);
   });
 
-  it('counts a resized window as another view', () => {
-    expect(changeScore(backgrounds(screen(26), 160, 80), backgrounds(screen(26), 160, 72))).toBe(1);
+  it('is not fooled by the page getting shorter, as it does when sharing starts', () => {
+    expect(changeScore(backgrounds(screen(26), 160, 80), backgrounds(screen(26), 160, 72))).toBe(0);
+    expect(changeScore(backgrounds(screen(26), 160, 80), backgrounds(screen(60), 160, 72))).toBe(1);
     expect(changeScore([], [])).toBe(0);
   });
 });

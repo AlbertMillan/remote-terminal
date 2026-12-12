@@ -481,6 +481,11 @@ Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-rep
   leaving the board does. `CHANGED_SHARE` carries the measurement; measure again on real
   captures before moving it. A kept frame's file name says when and why (`frame-4.5s-click.jpg`),
   which is all an agent is told beside the picture.
+- Highlight and Hide are painted into the pixels in the browser (`image-marks.ts`), before
+  anything is uploaded. Never send a mark beside the original, and never fall back to the
+  original when painting fails: what the user hid would reach the disk and the agents. Every
+  path that adds a capture goes through `addShot()`, which gives it what is hidden everywhere
+  and flags it "Check"; File bug waits until each flagged one has been on the stage.
 - The drawer reads the two halves back apart (`splitReportDetail()`), and its images from
   `GET /api/factory/items/:featureId/images/:image`, which only picks among the item's own
   recorded paths and never builds one from the request.

@@ -73,13 +73,17 @@ export function backgrounds(rgba: ArrayLike<number>, width: number, height: numb
   return out;
 }
 
-/** The share of cells whose background changed between two copies; 1 when their sizes differ (the window was resized). */
+/**
+ * The share of cells whose background changed between two copies. Over the rows both have:
+ * the browser's own "sharing this tab" bar makes the page shorter just after a recording
+ * starts, which is no change of view.
+ */
 export function changeScore(before: number[], after: number[]): number {
-  if (before.length !== after.length) return 1;
-  const cells = after.length / 3;
+  const common = Math.min(before.length, after.length);
+  const cells = common / 3;
   if (cells === 0) return 0;
   let changed = 0;
-  for (let i = 0; i < after.length; i += 3) {
+  for (let i = 0; i < common; i += 3) {
     if ([0, 1, 2].some((c) => Math.abs(before[i + c] - after[i + c]) > BACKGROUND_STEP)) changed++;
   }
   return changed / cells;

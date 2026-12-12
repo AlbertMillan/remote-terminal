@@ -4,7 +4,7 @@ import { BugContext, browserName, describeClick, safeMessage } from '../src/clie
 import { BugReporter } from '../src/client/bug-report.js';
 import { bindGlobalShortcuts, type GlobalShortcutActions } from '../src/client/global-shortcuts.js';
 import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
-import { encode, fakeServer, FakeCapture, flat } from './helpers/fake-capture.js';
+import { decode, encode, fakeServer, FakeCapture, flat } from './helpers/fake-capture.js';
 
 /**
  * The bug reporter's window (project/bug-reporter.md): opened by Alt+R or the button once
@@ -335,6 +335,7 @@ describe('recording', () => {
     await record(async () => {
       expect(shown()).toBe(false);
       expect(capture.live).toBe(1);
+      vi.stubGlobal('devicePixelRatio', 1.25); // Edge does this to a tab it shares
       await pass(4200);
       expect(bar()).toContain('0:04 / 1:00');
       await reporter.trigger(); // Alt+R
@@ -353,6 +354,7 @@ describe('recording', () => {
     expect(thumbs()).toEqual(['Screenshot', '0:00 Start', '0:02 Between', '0:04 Marked', '0:06 Between', '0:07.5 Click', '0:09 Between', '0:10.5 Changed', '0:13 End']);
     expect(document.querySelector('.br-thumb.on')!.textContent).toContain('0:00 Start');
     expect(text('#br-ctx')).toContain('button “Open board”');
+    expect(text('#br-ctx')).toContain('pixel ratio 1B');
     await click('[data-br="file"]');
     const names = server.uploads.map((u) => u.name);
     expect(names).toHaveLength(9);
@@ -426,6 +428,169 @@ describe('recording', () => {
     // Typing is typing.
     await key('ArrowLeft', {}, $('#br-text')!);
     expect(at()).toContain(`frame ${n - 1} of ${n}`);
+  });
+});
+
+describe('Highlight and Hide', () => {
+  beforeEach(() => {
+    // The image on the stage is 100 × 60 CSS pixels, at 10,10.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 10, width: 100, height: 60, right: 110, bottom: 70, x: 10, y: 10, toJSON: () => '' });
+  });
+  async function drag(from: [number, number], to: [number, number]) {
+    const at = (type: string, [x, y]: [number, number], target: EventTarget) =>
+      target.dispatchEvent(new MouseEvent(type, { clientX: 10 + x, clientY: 10 + y, button: 0, bubbles: true, cancelable: true }));
+    at('pointerdown', from, $('.br-stage img')!);
+    at('pointermove', to, window);
+    at('pointerup', to, window);
+    await settle();
+  }
+  const tool = (v: string) => click(`[data-br="tool"][data-value="${v}"]`);
+  const thumbs = () => [...document.querySelectorAll('.br-thumb > button:first-child')].map((b) => b.textContent);
+  const marks = () => document.querySelectorAll('.br-mark').length;
+  /** Whether every pixel of an upload inside these shares of it is black, and all others are not. */
+  function covered(upload: { bytes: Uint8Array }, [x0, y0, x1, y1]: number[]) {
+    const { width, height, pixels } = decode(upload.bytes);
+    let inside = true;
+    let outside = true;
+    pixels.forEach((v, i) => {
+      const [x, y] = [i % width, Math.floor(i / width)];
+      if (x >= x0 * width && x < x1 * width && y >= y0 * height && y < y1 * height) inside &&= v === 0;
+      else outside &&= v !== 0;
+    });
+    return { inside, outside };
+  }
+  const file = async () => {
+    write('x');
+    await click('[data-br="file"]');
+  };
+
+  it('uploads pixels that are gone, in every capture, and the original nowhere', async () => {
+    start();
+    await reporter.trigger();
+    await click('[data-br="shot"]');
+    await tool('hide');
+    await drag([25, 15], [75, 30]);
+    expect(marks()).toBe(1);
+    expect(thumbs()).toEqual(['Check', 'Screenshot 2']);
+    // Filing waits for the one not looked at.
+    await file();
+    expect(server.uploads).toEqual([]);
+    expect(text('#br-review')).toContain('Check the one you haven’t looked at: it may have moved.');
+    await click('[data-br="next-check"]');
+    expect($('#br-review')!.classList.contains('hidden')).toBe(true);
+    expect(thumbs()).toEqual(['Screenshot', 'Screenshot 2']);
+    await click('[data-br="file"]');
+    expect(server.reports).toHaveLength(1);
+    expect(server.uploads).toHaveLength(2);
+    for (const upload of server.uploads) expect(covered(upload, [0.25, 0.25, 0.75, 0.5])).toEqual({ inside: true, outside: true });
+  });
+
+  it('rounds outwards, so no edge is left half covered', async () => {
+    start();
+    capture.screen = flat(97, 53, 200);
+    await reporter.trigger();
+    await tool('hide');
+    await drag([33, 21], [51, 40]);
+    await file();
+    const { width, pixels } = decode(server.uploads[0].bytes);
+    for (let y = Math.floor(0.35 * 53); y < (40 / 60) * 53; y++) {
+      for (let x = Math.floor(0.33 * 97); x < 0.51 * 97; x++) expect(pixels[y * width + x]).toBe(0);
+    }
+  });
+
+  it('covers a capture taken later, and a frame put back, which then wait to be checked', async () => {
+    start();
+    await reporter.trigger();
+    await tool('hide');
+    await drag([0, 0], [50, 30]);
+    await click('[data-br="record"]');
+    await new Promise((r) => setTimeout(r, 1100));
+    await click('[data-br-rec="stop"]');
+    // The first frame is on the stage; the others were never seen covered.
+    expect(thumbs()[0]).toBe('Screenshot');
+    expect(thumbs()[1]).toContain('Start');
+    expect(thumbs().slice(2).every((t) => t === 'Check')).toBe(true);
+    expect(marks()).toBe(1);
+    await click('[data-br="all"]');
+    await click('[data-br="frame"][data-at="0"]');
+    await click('[data-br="frame"][data-at="0"]');
+    await click('.br-all-head [data-br="all"]');
+    expect(thumbs()[1]).toBe('Check');
+    write('x');
+    for (let i = 0; i < 10 && server.reports.length === 0; i++) {
+      await click('[data-br="file"]');
+      if ($('[data-br="next-check"]')) await click('[data-br="next-check"]');
+    }
+    expect(server.uploads.length).toBeGreaterThan(2);
+    for (const upload of server.uploads) expect(covered(upload, [0, 0, 0.5, 0.5])).toEqual({ inside: true, outside: true });
+  });
+
+  it('hides here only with This one, and a dropped frame comes back still covered', async () => {
+    start();
+    await reporter.trigger();
+    await click('[data-br="record"]');
+    await click('[data-br-rec="stop"]');
+    await tool('hide');
+    await click('[data-br="scope"][data-value="one"]');
+    await drag([0, 0], [50, 30]);
+    expect(thumbs()).not.toContain('Check');
+    await click('[data-br="all"]');
+    await click('[data-br="frame"][data-at="0"]');
+    await click('[data-br="frame"][data-at="0"]');
+    await click('.br-all-head [data-br="all"]');
+    await file();
+    expect(server.uploads.map((u) => covered(u, [0, 0, 0.5, 0.5]).inside)).toEqual([false, true]);
+  });
+
+  it('never covers an attached image by itself, but covers it when marked', async () => {
+    start();
+    await reporter.trigger();
+    await paste([picture('mine.png', 90)]);
+    await click('[data-br="select"][data-at="0"]');
+    await tool('hide');
+    await drag([0, 0], [50, 30]);
+    expect(thumbs()).toEqual(['Screenshot', 'Attached']);
+    await click('[data-br="select"][data-at="1"]');
+    expect(marks()).toBe(0);
+    await drag([50, 30], [100, 60]);
+    await file();
+    expect(covered(server.uploads[0], [0, 0, 0.5, 0.5]).inside).toBe(true);
+    expect(covered(server.uploads[1], [0.5, 0.5, 1, 1])).toEqual({ inside: true, outside: true });
+    expect(server.uploads[1].name).toBe('mine.jpg');
+  });
+
+  it('undoes the last mark, one on every capture from all of them', async () => {
+    start();
+    await reporter.trigger();
+    await click('[data-br="shot"]');
+    await drag([10, 10], [20, 20]);
+    await tool('hide');
+    await drag([0, 0], [50, 30]);
+    expect(marks()).toBe(2);
+    await click('[data-br="undo"]');
+    expect(marks()).toBe(1);
+    expect(thumbs()).toEqual(['Screenshot', 'Screenshot 2']);
+    // The highlight belongs to this picture alone.
+    await click('[data-br="select"][data-at="0"]');
+    expect(marks()).toBe(0);
+    expect($<HTMLButtonElement>('[data-br="undo"]')!.disabled).toBe(true);
+    // A press without a drag marks nothing.
+    await drag([10, 10], [10, 10]);
+    expect(marks()).toBe(0);
+  });
+
+  it('files nothing at all when an image cannot be painted', async () => {
+    start();
+    await reporter.trigger();
+    await tool('hide');
+    await drag([0, 0], [50, 30]);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    await file();
+    expect(server.uploads).toEqual([]);
+    expect(server.reports).toEqual([]);
+    expect(text('#br-toast')).toContain('Not filed');
+    expect(shown()).toBe(true);
+    expect(marks()).toBe(1);
   });
 });
 

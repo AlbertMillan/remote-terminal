@@ -4,6 +4,7 @@ import { BugContext, type Where } from './bug-context.js';
 import { AddAttachments, MAX_ATTACHMENTS, pastesText, refusal } from './factory-add-attachments.js';
 import { chooseFrames, MAX_FRAMES, type FrameReason } from './frame-choice.js';
 import { html, patchHtml, setHtml, type SafeHtml } from './html-utils.js';
+import { loadImage, paintMarks, type ImageMark } from './image-marks.js';
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { canCapture, captureFailure, takeScreenshot } from './screen-capture.js';
 import { MAX_RECORDING_S, Recorder, releaseRecording, type Recording } from './screen-recorder.js';
@@ -20,6 +21,7 @@ import { MAX_RECORDING_S, Recorder, releaseRecording, type Recording } from './s
 interface Shot {
   id: number;
   label: string;
+  /** As taken. With `marks`, only `paintMarks()` of it is ever uploaded. */
   file: File;
   /** A blob: URL of `file`, revoked when the report is gone. */
   url: string;
@@ -27,6 +29,11 @@ interface Shot {
   height: number;
   /** A recording's frame: which of its pictures, and why it is kept. */
   frame?: { index: number; at: number; why: FrameReason | 'Picked' };
+  /** A screenshot or a frame, so it shows the same screen as the others; false for an attached image. */
+  captured: boolean;
+  marks: ImageMark[];
+  /** Something was hidden in every capture since this one was last looked at. */
+  check: boolean;
 }
 
 interface Report {
@@ -34,6 +41,14 @@ interface Report {
   shots: Shot[];
   /** Every picture of the last recording, to swap frames from. */
   recording: Recording | null;
+  /** The marks of frames that were dropped, by picture: one put back must not come back uncovered. */
+  droppedMarks: Map<number, ImageMark[]>;
+  /** What dragging on the image does. */
+  tool: ImageMark['kind'];
+  /** Hide covers every capture, not only the one on the stage. */
+  hideAll: boolean;
+  /** What is hidden in every capture, so also in one taken or put back later. */
+  hidden: ImageMark[];
   /** The shot on the stage; an index into `shots`. */
   selected: number;
   text: string;
@@ -60,6 +75,10 @@ export interface BugReporterHost {
 const BY_HAND = 'Take a screenshot yourself, then attach, paste or drop it.';
 /** How long "Filed to Triage" stays; a failure stays until it is dismissed. */
 const FILED_TOAST_MS = 20_000;
+/** A mark smaller than this share of the image, either way, was a click. */
+const MIN_MARK = 0.005;
+/** The stage's shape (styles.css, .br-stage): which side of an image fills it. */
+const STAGE_RATIO = 16 / 9.6;
 
 export class BugReporter {
   private report: Report | null = null;
@@ -80,6 +99,8 @@ export class BugReporter {
   /** A line under the buttons: what could not be attached, a capture that failed. */
   private note = '';
   private nextId = 1;
+  /** File bug was pressed with captures still to check. */
+  private askedToCheck = false;
   private focusBefore: HTMLElement | null = null;
   private readonly context = new BugContext();
 
@@ -114,7 +135,19 @@ export class BugReporter {
     if (this.phase !== 'idle') return;
     this.focusBefore = document.activeElement as HTMLElement | null;
     this.note = '';
-    const report: Report = { shots: [], recording: null, selected: 0, text: '', startNow: false, context: this.context.rows(this.host.where()), captureOff: null };
+    const report: Report = {
+      shots: [],
+      recording: null,
+      droppedMarks: new Map(),
+      tool: 'highlight',
+      hideAll: true,
+      hidden: [],
+      selected: 0,
+      text: '',
+      startNow: false,
+      context: this.context.rows(this.host.where()),
+      captureOff: null,
+    };
     this.report = report;
     if (!canCapture()) {
       report.captureOff = window.isSecureContext
@@ -135,15 +168,24 @@ export class BugReporter {
     try {
       const { blob, width, height } = await takeScreenshot();
       const n = report.shots.filter((s) => s.label.startsWith('Screenshot')).length + 1;
-      this.addShot(report, { label: n > 1 ? `Screenshot ${n}` : 'Screenshot', file: new File([blob], `screenshot-${n}.jpg`, { type: blob.type }), width, height });
+      this.addShot(report, { label: n > 1 ? `Screenshot ${n}` : 'Screenshot', file: new File([blob], `screenshot-${n}.jpg`, { type: blob.type }), width, height, captured: true });
       return null;
     } catch (error) {
       return captureFailure(error);
     }
   }
 
-  private addShot(report: Report, shot: Omit<Shot, 'id' | 'url'>): void {
-    const added: Shot = { ...shot, id: this.nextId++, url: globalThis.URL.createObjectURL(shot.file) };
+  private addShot(report: Report, shot: Omit<Shot, 'id' | 'url' | 'marks' | 'check'>): void {
+    // What is hidden in every capture is hidden in this one too, and may sit elsewhere in it.
+    const hidden = shot.captured ? report.hidden : [];
+    const own = shot.frame ? (report.droppedMarks.get(shot.frame.index) ?? []) : [];
+    const added: Shot = {
+      ...shot,
+      id: this.nextId++,
+      url: globalThis.URL.createObjectURL(shot.file),
+      marks: [...own, ...hidden],
+      check: hidden.length > 0,
+    };
     report.shots.push(added);
     const order = (s: Shot) => s.frame?.index ?? -1;
     report.shots.sort((a, b) => order(a) - order(b));
@@ -187,13 +229,16 @@ export class BugReporter {
     this.recorder = null;
     this.context.onClick = null;
     this.bar?.classList.add('hidden');
-    report.context = this.context.rows(this.host.where());
+    // The window as it was before: a browser that shares a tab resizes and rescales the page.
+    const before = report.context.find((c) => c.label === 'Window');
+    report.context = this.context.rows(this.host.where()).map((c) => (c.label === 'Window' && before ? before : c));
     const recording = await recorder.stop();
     // A new recording takes the old one's place.
     for (const s of report.shots) if (s.frame) globalThis.URL.revokeObjectURL(s.url);
     report.shots = report.shots.filter((s) => !s.frame);
     releaseRecording(report.recording);
     report.recording = recording;
+    report.droppedMarks.clear();
     const room = Math.min(MAX_FRAMES, MAX_ATTACHMENTS - report.shots.length);
     for (const { index, why } of chooseFrames(recording.frames, recording.clicks, room)) this.addFrame(report, index, why);
     report.selected = Math.max(0, report.shots.findIndex((s) => s.frame));
@@ -212,6 +257,7 @@ export class BugReporter {
       width: f.width,
       height: f.height,
       frame: { index, at: f.at, why },
+      captured: true,
     });
   }
 
@@ -295,6 +341,76 @@ export class BugReporter {
     this.playing = null;
   }
 
+  // --- Highlight and Hide ------------------------------------------------------
+
+  /** Drag on the image: the mark follows the pointer, and is kept where it ends. */
+  private startMark(e: PointerEvent): void {
+    const { report } = this;
+    const shot = report?.shots[report.selected];
+    const stage = (e.target as Element).closest<HTMLElement>('.br-stage');
+    const image = stage?.querySelector<HTMLElement>('.br-image');
+    if (!report || !shot || !stage || !image || e.button !== 0) return;
+    e.preventDefault();
+    if (this.playing !== null) {
+      this.stopPlay();
+      this.render();
+    }
+    const box = image.getBoundingClientRect();
+    const share = (at: number, from: number, size: number) => (size > 0 ? Math.min(1, Math.max(0, (at - from) / size)) : 0);
+    const point = (ev: PointerEvent) => [share(ev.clientX, box.left, box.width), share(ev.clientY, box.top, box.height)];
+    const [x0, y0] = point(e);
+    const mark: ImageMark = { kind: report.tool, x: x0, y: y0, w: 0, h: 0 };
+    const draft = document.createElement('span');
+    draft.className = `br-mark ${mark.kind}`;
+    image.appendChild(draft);
+    const move = (ev: PointerEvent) => {
+      const [x, y] = point(ev);
+      Object.assign(mark, { x: Math.min(x, x0), y: Math.min(y, y0), w: Math.abs(x - x0), h: Math.abs(y - y0) });
+      draft.style.cssText = markStyle(mark);
+    };
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      draft.remove();
+      // A click without a drag marks nothing.
+      if (ev.type === 'pointerup' && mark.w > MIN_MARK && mark.h > MIN_MARK && this.report === report && report.shots.includes(shot)) {
+        this.addMark(report, shot, mark);
+      }
+      this.render();
+    };
+    // On the window: the drag may end outside the image.
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  private addMark(report: Report, shot: Shot, mark: ImageMark): void {
+    if (mark.kind !== 'hide' || !report.hideAll || !shot.captured) {
+      shot.marks.push(mark);
+      return;
+    }
+    const everywhere = { ...mark, group: this.nextId++ };
+    report.hidden.push(everywhere);
+    for (const s of report.shots) {
+      if (!s.captured) continue;
+      s.marks.push(everywhere);
+      // It may sit elsewhere in the others: each has to be looked at before filing.
+      if (s !== shot) s.check = true;
+    }
+  }
+
+  private undoMark(report: Report): void {
+    const gone = report.shots[report.selected]?.marks.pop();
+    if (gone?.group === undefined) return;
+    const others = (marks: ImageMark[]) => marks.filter((m) => m.group !== gone.group);
+    report.hidden = others(report.hidden);
+    for (const s of report.shots) {
+      s.marks = others(s.marks);
+      if (report.hidden.length === 0) s.check = false;
+    }
+  }
+
   // --- The window ----------------------------------------------------------
 
   private build(): HTMLElement {
@@ -320,6 +436,7 @@ export class BugReporter {
             <details class="br-ctx"><summary>Sent with it: view, window, build, errors</summary><dl id="br-ctx"></dl></details>
             <label class="fb-check"><input type="checkbox" id="br-now"> <span>Start now <span class="fb-path">(skip triage)</span></span></label>
             <p class="br-hint" id="br-dest"></p>
+            <p id="br-review" class="br-review hidden" role="alert"></p>
             <div class="modal-actions">
               <button type="button" class="btn-secondary" data-br="cancel">Cancel</button>
               <button type="button" class="btn-primary" data-br="file">File bug</button>
@@ -333,6 +450,7 @@ export class BugReporter {
     this.modal = modal;
 
     modal.addEventListener('click', (e) => this.onClick(e));
+    modal.addEventListener('pointerdown', (e) => this.startMark(e));
     modal.querySelector('#br-now')?.addEventListener('change', () => this.renderSide());
     const picker = modal.querySelector<HTMLInputElement>('#br-files');
     picker?.addEventListener('change', () => {
@@ -390,6 +508,7 @@ export class BugReporter {
   private hide(): void {
     this.stopPlay();
     this.showAll = false;
+    this.askedToCheck = false;
     this.readFields();
     this.modal?.classList.add('hidden');
   }
@@ -464,6 +583,21 @@ export class BugReporter {
         return this.render();
       case 'frame':
         return this.toggleFrame(at);
+      case 'tool':
+        report.tool = el.dataset.value === 'hide' ? 'hide' : 'highlight';
+        return this.render();
+      case 'scope':
+        report.hideAll = el.dataset.value === 'all';
+        return this.render();
+      case 'undo':
+        this.undoMark(report);
+        return this.render();
+      case 'next-check':
+        this.showAll = false;
+        this.select(report.shots.findIndex((s) => s.check));
+        // On a narrow window the image is above the fold, and a capture nobody saw would count as checked.
+        this.modal?.querySelector('.br-stage')?.scrollIntoView?.({ block: 'nearest' });
+        return;
     }
   }
 
@@ -484,6 +618,7 @@ export class BugReporter {
   private drop(report: Report, at: number): void {
     const [gone] = report.shots.splice(at, 1);
     if (!gone) return;
+    if (gone.frame) report.droppedMarks.set(gone.frame.index, gone.marks.filter((m) => m.group === undefined));
     globalThis.URL.revokeObjectURL(gone.url);
     if (at < report.selected) report.selected--;
     report.selected = Math.max(0, Math.min(report.selected, report.shots.length - 1));
@@ -508,9 +643,12 @@ export class BugReporter {
         refused.push(why);
         continue;
       }
-      const size = await imageSize(file);
-      if (!size) refused.push(`${file.name || 'that file'} could not be read as an image`);
-      else this.addShot(report, { label: 'Attached', file, ...size });
+      try {
+        const { naturalWidth: width, naturalHeight: height } = await loadImage(file);
+        this.addShot(report, { label: 'Attached', file, width, height, captured: false });
+      } catch {
+        refused.push(`${file.name || 'that file'} could not be read as an image`);
+      }
     }
     if (this.report !== report) return;
     this.showAll = false;
@@ -527,6 +665,11 @@ export class BugReporter {
     const missing = !report.text.trim();
     this.modal?.querySelector('#br-err')?.classList.toggle('hidden', !missing);
     if (missing) return this.textarea().focus();
+    if (report.shots.some((s) => s.check)) {
+      this.askedToCheck = true;
+      this.showAll = false;
+      return this.render();
+    }
     // Counted before the window is free: done() may open the next report.
     this.filing++;
     this.hide();
@@ -556,7 +699,9 @@ export class BugReporter {
   private async send(report: Report): Promise<FiledReport> {
     const images = new AddAttachments();
     try {
-      const refused = images.add(report.shots.map((s) => s.file));
+      // Painted before anything is sent: one image that can't be painted stops the whole report.
+      const files = await Promise.all(report.shots.map((s) => (s.marks.length ? paintMarks(s.file, s.marks) : s.file)));
+      const refused = images.add(files);
       if (refused.length) throw new Error(refused.join('; '));
       const attachments = await images.upload();
       const res = await requestJson<FiledReport>(
@@ -609,10 +754,18 @@ export class BugReporter {
     if (!left || !report) return;
     if (this.showAll && report.recording) return patchHtml(left, this.allPictures(report, report.recording));
     const shot = report.shots[report.selected];
+    // On the stage is looked at.
+    if (shot) shot.check = false;
+    this.renderReview(report);
     const full = report.shots.length >= MAX_ATTACHMENTS ? 'disabled' : '';
     // Recording again frees the old frames' places.
     const fullForFrames = report.shots.filter((s) => !s.frame).length >= MAX_ATTACHMENTS ? 'disabled' : '';
     const tools = html`<div class="br-tools">
+        ${shot &&
+        html`${segment('tool', 'Mark the image', report.tool, [
+            ['highlight', 'Highlight', 'Outline the problem'],
+            ['hide', 'Hide', 'Cover something private'],
+          ])}<button type="button" class="btn-secondary" data-br="undo" ${shot.marks.length ? '' : 'disabled'}>Undo</button>`}
         <span class="fb-grow"></span>
         ${!report.captureOff &&
         html`<button type="button" class="btn-secondary" data-br="shot" ${full}>Screenshot</button>
@@ -620,30 +773,54 @@ export class BugReporter {
         <button type="button" class="btn-secondary" data-br="attach" ${full}>Attach image</button>
       </div>`;
     const stage = shot
-      ? html`<div class="br-stage"><img src="${shot.url}" alt="${shot.label}"></div>`
+      ? html`<div class="br-stage"><div class="br-image" style="aspect-ratio: ${shot.width} / ${shot.height}; ${shot.width / shot.height > STAGE_RATIO ? 'width' : 'height'}: 100%"><img src="${shot.url}" alt="${shot.label}" draggable="false">${shot.marks.map(
+          (m) => html`<span class="br-mark ${m.kind}" style="${markStyle(m)}"></span>`
+        )}</div></div>`
       : html`<div class="br-none"><p>${report.captureOff ?? 'No image yet. You can also paste or drop one.'}</p></div>`;
     const strip =
       report.shots.length > 0 &&
       html`<div class="br-strip">${report.shots.map(
-        (s, i) => html`<div class="br-thumb${i === report.selected ? ' on' : ''}" data-shot="${s.id}">
-          <button type="button" data-br="select" data-at="${i}" aria-label="${s.label}" aria-pressed="${String(i === report.selected)}"><img src="${s.url}" alt="">${s.frame ? `${s.label} ${s.frame.why}` : s.label}</button>
+        (s, i) => html`<div class="br-thumb${i === report.selected ? ' on' : ''}${s.check ? ' check' : ''}" data-shot="${s.id}">
+          <button type="button" data-br="select" data-at="${i}" aria-label="${s.label}${s.marks.length ? ', marked' : ''}${s.check ? ', to check' : ''}" aria-pressed="${String(i === report.selected)}"><img src="${s.url}" alt="">${s.marks.length > 0 && html`<i></i>`}${s.check ? 'Check' : s.frame ? `${s.label} ${s.frame.why}` : s.label}</button>
           <button type="button" class="br-del" data-br="remove" data-at="${i}" aria-label="Remove ${s.label}">×</button>
         </div>`
       )}</div>`;
     patchHtml(left, html`${tools}${stage}${this.stageBar(report, shot)}${this.note && html`<p class="br-err" role="alert">${this.note}</p>`}${strip}`);
   }
 
-  /** Under the stage: Play and where in the recording it is. */
+  /** Under the stage: Play and where in the recording it is, and what Hide covers. */
   private stageBar(report: Report, shot: Shot | undefined): SafeHtml | false {
     const { recording } = report;
-    if (!recording) return false;
+    const scope = report.tool === 'hide' && shot?.captured && report.shots.filter((s) => s.captured).length > 1;
+    if (!recording && !scope) return false;
     const frames = report.shots.filter((s) => s.frame);
     const at = shot ? frames.indexOf(shot) : -1;
     return html`<div class="br-bar">
-      ${frames.length > 1 && html`<button type="button" class="btn-secondary" data-br="play">${this.playing !== null ? 'Pause' : 'Play'}</button>`}
-      <span class="br-hint">${at >= 0 ? `${frames[at].label}, frame ${at + 1} of ${frames.length}` : `${frames.length} frame${frames.length === 1 ? '' : 's'} kept`}</span>
-      <button type="button" class="btn-secondary" data-br="all">Show all ${recording.frames.length}</button>
+      ${recording &&
+      html`${frames.length > 1 && html`<button type="button" class="btn-secondary" data-br="play">${this.playing !== null ? 'Pause' : 'Play'}</button>`}
+        <span class="br-hint">${at >= 0 ? `${frames[at].label}, frame ${at + 1} of ${frames.length}` : `${frames.length} frame${frames.length === 1 ? '' : 's'} kept`}</span>
+        <button type="button" class="btn-secondary" data-br="all">Show all ${recording.frames.length}</button>`}
+      <span class="fb-grow"></span>
+      ${scope &&
+      html`<span class="br-hint">Hide on</span>${segment('scope', 'Where Hide applies', report.hideAll ? 'all' : 'one', [
+        ['all', 'All captures', 'Cover the same area in every screenshot and frame'],
+        ['one', 'This one', 'Cover it here only'],
+      ])}`}
     </div>`;
+  }
+
+  /** Why File bug did not file: captures that were covered and not looked at since. */
+  private renderReview(report: Report): void {
+    const el = this.modal?.querySelector('#br-review');
+    if (!el) return;
+    const n = report.shots.filter((s) => s.check).length;
+    if (n === 0) this.askedToCheck = false;
+    el.classList.toggle('hidden', !this.askedToCheck);
+    if (!this.askedToCheck) return;
+    patchHtml(
+      el,
+      html`You hid something in every capture. Check the ${n === 1 ? 'one' : n} you haven’t looked at: it may have moved. <button type="button" class="fb-link" data-br="next-check">Show next</button>`
+    );
   }
 
   private allPictures(report: Report, recording: Recording): SafeHtml {
@@ -658,6 +835,18 @@ export class BugReporter {
   }
 }
 
+/** A choice of two, as the board's own segments look. */
+function segment(action: string, label: string, value: string, options: [value: string, text: string, title: string][]): SafeHtml {
+  return html`<div class="fb-seg" role="group" aria-label="${label}">${options.map(
+    ([v, text, title]) => html`<button type="button" data-br="${action}" data-value="${v}" aria-pressed="${String(v === value)}" title="${title}">${text}</button>`
+  )}</div>`;
+}
+
+function markStyle(m: ImageMark): string {
+  const percent = (share: number) => `${(share * 100).toFixed(3)}%`;
+  return `left: ${percent(m.x)}; top: ${percent(m.y)}; width: ${percent(m.w)}; height: ${percent(m.h)}`;
+}
+
 /** "0:04.5": a recording's pictures are half a second apart. */
 function clock(at: number): string {
   const half = Math.round(at * 2) / 2;
@@ -666,18 +855,3 @@ function clock(at: number): string {
 }
 
 const DISMISS = html`<button type="button" class="fo-toast-x" data-br-dismiss aria-label="Dismiss">×</button>`;
-
-/** An image's size as the browser shows it; null when it can't be read. */
-function imageSize(file: Blob): Promise<{ width: number; height: number } | null> {
-  return new Promise((resolve) => {
-    const url = globalThis.URL.createObjectURL(file);
-    const img = document.createElement('img');
-    const end = (size: { width: number; height: number } | null) => {
-      globalThis.URL.revokeObjectURL(url);
-      resolve(size);
-    };
-    img.onload = () => end(img.naturalWidth > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : null);
-    img.onerror = () => end(null);
-    img.src = url;
-  });
-}
