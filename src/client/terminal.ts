@@ -1,6 +1,7 @@
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { registerFileLinks, type LinkHost } from './file-links.js';
 import { isBoardShortcut } from './factory-shortcut.js';
+import { isBugShortcut } from './global-shortcuts.js';
 import { isFilterShortcut } from './session-list-view.js';
 import { resetWrapOnLineStart } from './wrap-reset.js';
 import { attachTouchScroll } from './touch-scroll.js';
@@ -172,6 +173,9 @@ export class TerminalManager {
 
     // Intercept Ctrl+Q / Ctrl+E for session navigation (prevent sending to PTY)
     this.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+      // F2 reports a bug: global-shortcuts.ts acts on it, in every field alike. Only
+      // kept from the shell here, or its escape sequence would be typed into it as well.
+      if (e.type === 'keydown' && isBugShortcut(e)) return false;
       if (e.type === 'keydown' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         if (e.key === 'q' || e.key === 'Q') {
           if (this.navigateSessionCallback) this.navigateSessionCallback('prev');
@@ -191,9 +195,6 @@ export class TerminalManager {
           if (this.findSessionCallback) this.findSessionCallback();
           return false;
         }
-        // Alt+R reports a bug: global-shortcuts.ts acts on it, in every field alike. Only
-        // kept from the shell here, or Esc r would be typed into it as well.
-        if (e.key === 'r' || e.key === 'R') return false;
         if (isBoardShortcut(e)) {
           // Or Edge opens its "…" menu, and the document handler toggles the board back.
           e.preventDefault();

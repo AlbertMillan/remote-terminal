@@ -53,4 +53,4 @@ is none at all when the overlay is turned off.
 ## Out of scope
 
 - The factory overlay itself; its "Open board →" stays.
-- The bug reporter's Alt+R (`project/bug-reporter.md`, a separate track).
+- The bug reporter's F2 (`project/bug-reporter.md`, a separate track).

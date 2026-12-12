@@ -194,7 +194,7 @@ class SessionManager {
     // Read when clicked: settingsModal is built below.
     openSettings: () => void this.settingsModal.show('factory'),
   });
-  /** Alt+R and the sidebar's bug button. */
+  /** F2 and the sidebar's bug button. */
   private bugReporter = new BugReporter({
     openItem: (unitKey, inTriage) => void (inTriage ? this.factoryBoard.showInTriage(unitKey) : this.factoryBoard.show(unitKey)),
     where: () => this.whereForReport(),

@@ -13,10 +13,15 @@ export interface GlobalShortcutActions {
   focusSessionFilter(): void;
   navigateToSession(direction: 'prev' | 'next'): void;
   toggleSidebar(): void;
-  /** Alt+R (bug-report.ts). */
+  /** F2 (bug-report.ts). */
   reportBug(): void;
   /** `typing`: a text field has the keyboard (factory-shortcut.ts decides what that allows). */
   toggleFactoryBoard(typing: boolean): void;
+}
+
+/** F2 alone: report a bug. terminal.ts asks too, to keep the key from the shell. */
+export function isBugShortcut(e: KeyboardEvent): boolean {
+  return e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
 }
 
 /** True while a field (a modal input, xterm's helper textarea) has the keyboard. */
@@ -50,9 +55,9 @@ export function bindGlobalShortcuts(actions: GlobalShortcutActions): void {
       e.preventDefault();
       actions.focusSessionFilter();
     }
-    // Report a bug: Alt+R. From anywhere, a field or an open dialog included: that is often
+    // Report a bug: F2. From anywhere, a field or an open dialog included: that is often
     // what the bug is about. The terminal's key reaches this too (terminal.ts lets it by).
-    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) {
+    if (isBugShortcut(e)) {
       e.preventDefault();
       if (!e.repeat) actions.reportBug();
     }
