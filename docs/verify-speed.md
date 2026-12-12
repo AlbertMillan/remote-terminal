@@ -69,6 +69,10 @@ What made a git-heavy file cheaper, measured:
 - **Copying a ready-made repository** (`tests/helpers/test-repo.ts`) instead of building one:
   six starts fewer per test. Smaller: in the integration suites 9,483 starts became 8,337, and
   the time saved was within the noise of three runs each (72-142 s before, 66-107 s after).
+- **Copying a branched track** (`tests/helpers/branched-track.ts`): branching one is about 28
+  starts, and some 115 integration tests did it only to have one to start from. 8,523 starts
+  became 6,196 (with two tests more); three alternating runs each took 51-62 s before and
+  45-55 s after, so about 12% on average, with the ranges overlapping.
 - **Fewer git calls in the app's own code**: most of what is left there, and it speeds up the app too.
 
 A timeout under load is this cost showing; raising the limit hides it.

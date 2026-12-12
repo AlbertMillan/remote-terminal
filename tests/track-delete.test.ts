@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
@@ -159,7 +160,7 @@ afterEach(() => {
 
 describe('a track that was branched but never landed', () => {
   it('removes the branch, worktree and uncommitted edits, and leaves main untouched', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     writeFileSync(join(t.worktreePath, 'wip.ts'), 'unsaved\n');
     const headBefore = git(repo, 'rev-parse', 'HEAD');
@@ -178,7 +179,7 @@ describe('a track that was branched but never landed', () => {
   });
 
   it("removes the track's peer notes folder with it", async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const notes = peerNotesDirFor(t.id);
     mkdirSync(notes, { recursive: true });
     writeFileSync(join(notes, 'ledger.md'), 'F1 open\n');
@@ -187,7 +188,7 @@ describe('a track that was branched but never landed', () => {
   });
 
   it('refuses while the track worktree has a merge in progress (a session resolving an update), touching nothing', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(repo, 'src/main.ts', 'x\n', 'code on main');
     git(t.worktreePath, 'merge', '--no-ff', '--no-commit', 'main');
 
@@ -202,7 +203,7 @@ describe('a track that was branched but never landed', () => {
 
 describe('a landed track', () => {
   it('reverts the land in one commit and keeps later unrelated work', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     const landed = await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
     commitFile(repo, 'later.ts', 'unrelated\n', 'later work');
@@ -222,7 +223,7 @@ describe('a landed track', () => {
   });
 
   it('reverts only the land, not a job merged into the track branch before it', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     mergeLikeAJob('First step', 'src/first.ts', { jobId: 'job-in-track', featureId: 'f-aaaaaa' }, t.worktreePath);
     const landed = await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
 
@@ -234,7 +235,7 @@ describe('a landed track', () => {
   });
 
   it('changes nothing when the revert conflicts, and names the file', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'shared.ts', 'line 1\nline 2 by the track\nline 3\n', 'work');
     await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
     commitFile(repo, 'shared.ts', 'line 1\nline 2 rewritten later\nline 3\n', 'later edit');
@@ -252,7 +253,7 @@ describe('a landed track', () => {
 
   it('refuses while the uncommitted files cannot be read, and keeps them', async () => {
     // Read as "none", they pass the clean-checkout check, and a revert that conflicts resets over them.
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'shared.ts', 'line 1\nline 2 by the track\nline 3\n', 'work');
     await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
     commitFile(repo, 'shared.ts', 'line 1\nline 2 rewritten later\nline 3\n', 'later edit');

@@ -20,7 +20,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   share one repo between tests that only read it, or add the file to that list; don't raise
   the limit, or the suite grows back.
 - Tests make repositories with `testRepo()` (`tests/helpers/test-repo.ts`), never their own
-  `git init`: it copies a ready-made one, where each `init`…`commit` starts six processes. They
+  `git init`: it copies a ready-made one, where each `init`…`commit` starts six processes. A test
+  that only needs a branched track uses `branchedTrack()` (28 starts less each). They
   wait by polling with a deadline, never a fixed sleep, which adds its whole length to every run.
   `npm run verify` ends with the five slowest files. → `docs/verify-speed.md`
 - `leaveEfficiencyMode()` stays before anything the server spawns at boot: a process started
