@@ -19,10 +19,11 @@ Sources (read both before starting):
 - **Retry outside the diff.** When merge verify fails and every failing test file is
   outside the diff's changed files, re-run only those files once. If that re-run passes,
   verify passes (record it as a flaky pass). If it fails, park as today. A failure inside
-  the diff parks immediately.
+  the diff parks immediately, and so does a run that stopped before its end (a bail, an
+  unhandled error, `cargo test` without `--no-fail-fast`): its other tests may not have run.
 - **Timeout sized from history.** The verify timeout is the project's last passing verify
-  run ×2 (mockup: "20m = last pass (9m 40s) ×2"), with the existing setting as the floor
-  when there is no history. Settings → Factory gets the verify timeout and retry settings
+  run ×2 (mockup: "20m = last pass (9m 40s) ×2"), with the existing setting as the floor,
+  history or not; no limit (0) stays no limit. Settings → Factory gets the verify timeout and retry settings
   (on/off for the retry; multiplier). Plain labels, help behind ⓘ.
 - **Live test counts.** `runCommand` (`src/server/qa/run-command.ts`) buffers output today
   and keeps only the last 64 KB; the result is the exit code. Stream stdout/stderr as it

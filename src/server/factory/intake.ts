@@ -336,7 +336,8 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
   });
 
   logger.info({ cwd: project.cwd, track, ids, triage, held, attachments: attachments.length }, 'factory intake: filed');
-  if (triage) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
+  // Held work stays out of the groups (triage.ts duplicatePool): merging one would dismiss it.
+  if (triage && !held) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
   if (!triage && !held) void getDispatcher()?.tick();
   return {
     features: features.map((f, i) => ({

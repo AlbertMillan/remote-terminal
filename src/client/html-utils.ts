@@ -77,6 +77,73 @@ export function setHtml(el: Element, markup: SafeHtml): void {
   el.innerHTML = markup.value;
 }
 
+/**
+ * `setHtml` for markup rendered again and again over itself (a push every 2 s while a merge
+ * verifies): the same result, but nodes that haven't changed stay, so an open `<details>` or
+ * `<select>`, a text selection, the focus and an inner scroll survive. Nodes are matched by
+ * position, and one with another id or data attribute is replaced, never turned into it.
+ * A field ends with the value its markup says, as with `setHtml`; only a `<details>` keeps
+ * the state the user left it in, so markup can't open or close one that is already there.
+ */
+export function patchHtml(el: Element, markup: SafeHtml): void {
+  const next = document.createElement('template');
+  setHtml(next, markup);
+  patchChildren(el, next.content);
+}
+
+function patchChildren(from: Element, to: Node): void {
+  const old = [...from.childNodes];
+  const wanted = [...to.childNodes];
+  wanted.forEach((node, i) => {
+    const current = old[i];
+    if (!current) from.appendChild(node);
+    else if (!sameNode(current, node)) from.replaceChild(node, current);
+    else if (current instanceof Element) patchElement(current, node as Element);
+    else if (current.nodeValue !== node.nodeValue) current.nodeValue = node.nodeValue;
+  });
+  for (const extra of old.slice(wanted.length)) extra.remove();
+}
+
+/** The same element as before: its tag, and what names it (id, type, data attributes). */
+function sameNode(a: Node, b: Node): boolean {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
+  if (!(a instanceof Element)) return true;
+  const named = (el: Element) =>
+    [...el.attributes]
+      .filter((x) => x.name === 'id' || x.name === 'type' || x.name.startsWith('data-'))
+      .map((x) => `${x.name}=${x.value}`)
+      .sort()
+      .join('\n');
+  return named(a) === named(b as Element);
+}
+
+function patchElement(current: Element, next: Element): void {
+  const keepsOpen = (name: string) => name === 'open' && current.tagName === 'DETAILS';
+  for (const { name } of [...current.attributes]) if (!next.hasAttribute(name) && !keepsOpen(name)) current.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) {
+    if (current.getAttribute(name) !== value && !keepsOpen(name)) current.setAttribute(name, value);
+  }
+  if (current.tagName === 'TEXTAREA') {
+    const [field, value] = [current as HTMLTextAreaElement, (next as HTMLTextAreaElement).value];
+    if (field.value !== value) field.value = value;
+    return;
+  }
+  patchChildren(current, next);
+  // What was typed or picked lives in the property, which the attributes no longer move.
+  if (current.tagName === 'SELECT') {
+    const [field, value] = [current as HTMLSelectElement, (next as HTMLSelectElement).value];
+    if (field.value !== value) field.value = value;
+  } else if (current.tagName === 'INPUT') {
+    const field = current as HTMLInputElement;
+    if (field.type === 'checkbox' || field.type === 'radio') field.checked = next.hasAttribute('checked');
+    else {
+      // A file input's value can only be cleared.
+      const value = field.type === 'file' ? '' : (next.getAttribute('value') ?? '');
+      if (field.value !== value) field.value = value;
+    }
+  }
+}
+
 /** Like `insertAdjacentHTML`, for `SafeHtml` only. */
 export function insertHtml(el: Element, position: InsertPosition, markup: SafeHtml): void {
   // eslint-disable-next-line no-restricted-syntax -- the sink itself

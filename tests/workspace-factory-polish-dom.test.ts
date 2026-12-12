@@ -244,6 +244,20 @@ describe('workspace factory polish', () => {
       expect(opened).toEqual([undefined]);
     });
 
+    it('ages in place: the minute ticking over never re-renders over a half-typed title', async () => {
+      const { ws, container } = await mount();
+      const parked = (minutes: number) =>
+        summary([unit({ column: 'running', status: 'parked', step: 'verify', needsYou: true, updatedAt: new Date(Date.now() - minutes * 60_000).toISOString() })]);
+      ws.onFactorySummary(parked(5));
+      const pill = container.querySelector<HTMLElement>('.pw-track-head[data-track="Building"] .pw-factory-status')!;
+      expect(pill.textContent).toContain('5m');
+      container.querySelector<HTMLInputElement>('.pw-add-title')!.value = 'half-typed';
+      ws.onFactorySummary(parked(6));
+      expect(container.querySelector<HTMLInputElement>('.pw-add-title')?.value).toBe('half-typed');
+      expect(pill.textContent).toContain('6m');
+      expect(container.querySelector('[data-feature="f-444444"] .pw-factory-status')?.textContent).toBe('queued');
+    });
+
     it('does not re-render the board for a push that changes nothing it shows', async () => {
       const { ws, container } = await mount();
       ws.onFactorySummary(summary([unit({})]));

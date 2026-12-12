@@ -292,7 +292,8 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   opens it (kind passed where the runner knows it, else `parkKindOf(reason)`); opening one
   closes any still open (`replaced`). It ends on release and Take over
   (`clearParkedProgress`, `released`/`taken`), on cancel, and when `runUnit` claims the unit
-  again (`resumed`). A shaping requeue opens a `blocker` row, the wait's start.
+  again (`resumed`). A shaping requeue opens a `blocker` row, the wait's start. The merge
+  queue opens one too, at step `merge` (`verify-failed`, else `other`), ended by Retry merge.
   `factory_runs.park_reason` stays the current park's text.
 - **Failures are classified, not guessed from the step.** `classifyRunFailure()`:
   `RunTimedOutError` → timeout; `RunExitError` (claude-run.ts, with the exit code and how
@@ -304,17 +305,20 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   from the agent, or from a verify command (`ShutdownKillError`, so verify's outcome is
   not recorded `fail` and no fix runs). `current` stays set; the count is the
   `shutdown-kills` note, reset when a step records an outcome; past `SHUTDOWN_REQUEUES` (2)
-  it parks, so a machine that keeps failing launches doesn't spin.
+  it parks, so a machine that keeps failing launches doesn't spin. A resumed run killed this
+  way never falls back to a fresh one: its empty session would be the one resumed next.
 - **Pause** is a row in `factory_flags`, so a restart keeps it. Paused, the dispatcher
   claims nothing and each runner stops at the top of its step loop (claim released,
-  progress kept: `{kind: 'paused'}`), so the step it was in finishes. The merge queue is
+  progress kept: `{kind: 'paused'}`), so the step it was in finishes. A step that would start
+  another agent run checks too and throws `FactoryPausedError`: the next feature of a track
+  (one step for all of them), the continuation of a timed-out run. The merge queue is
   not paused (a Land is the user's own request) but counts as running until its entry
-  ends. `pauseState()` estimates the finish from each step's median recent run
+  ends, and so does a queued entry, unless one held by the checkout is ahead of it. `pauseState()` estimates the finish from each step's median recent run
   (`typicalStepMs`) less the time since `step-at`; a step with no history leaves it unknown.
   The dispatcher pushes once more after a run ends while paused, or the bar never says safe.
 - Card ages count from `since` (`live-status.ts`): the `step-at` note while a step runs,
   the open park, or the wait (its `blocker` row, else the `blocks` edge's creation). A
-  parked merge has no row: its items' last update, since the run state's is the hand-off.
+  merge parked before its parks had rows: its items' last update, since the run state's is the hand-off.
   The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
 
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)

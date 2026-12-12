@@ -682,14 +682,14 @@
             <div class="setting-item">
               <label for="setting-factory-merge-verify-multiplier">
                 Timeout: last pass ×
-                <div class="setting-description">Each verify command the merge queue runs before a merge stops after its own last passing run times this (9m 40s ×2 = 20m, rounded up to a minute). 0 is Fixed: always the fixed timeout below.</div>
+                <div class="setting-description">Each verify command the merge queue runs before a merge stops after its own last passing run times this (9m 40s ×2 = 20m, rounded up to a minute), and never sooner than the fixed timeout below. 0 is Fixed: always the fixed timeout.</div>
               </label>
               <input type="number" id="setting-factory-merge-verify-multiplier" data-limit="mergeVerifyTimeoutMultiplier" step="1" disabled>
             </div>
             <div class="setting-item">
               <label for="setting-factory-merge-verify-timeout">
                 Fixed timeout, minutes
-                <div class="setting-description">Used for a command that has never passed, or always when the multiplier is 0. A command that times out fails the merge. 0 means no time limit.</div>
+                <div class="setting-description">The least time a command gets, and all a command that has never passed gets. A command that times out fails the merge. 0 means no time limit for any of them.</div>
               </label>
               <input type="number" id="setting-factory-merge-verify-timeout" data-limit="mergeVerifyTimeoutMinutes" step="5" disabled>
             </div>
@@ -697,7 +697,7 @@
               <input type="checkbox" id="setting-factory-merge-verify-retry" data-limit="mergeVerifyRetryOutsideDiff" disabled>
               <label for="setting-factory-merge-verify-retry">
                 A test fails outside the diff: re-run it once
-                <div class="setting-description">When every failing test file is outside the files the merge changes, only those files run again, once, after the other commands. A pass there merges (and is listed as flaky); a failure parks. A failure inside the diff, a timeout or a build error parks at once.</div>
+                <div class="setting-description">When every failing test file is outside the files the merge changes, only those files run again, once, after the other commands. A pass there merges (and is listed as flaky); a failure parks. A failure inside the diff, a timeout, a build error or a run that stopped early parks at once (cargo test needs --no-fail-fast, or it stops at the first failing binary).</div>
               </label>
             </div>
           </div>

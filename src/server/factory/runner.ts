@@ -21,7 +21,7 @@ import './shape-step.js';
 import './mockup-step.js';
 import { nextStep, recordOutcome, templateFor, type Progress, type WorkflowTemplate } from './templates.js';
 import { classifyRunFailure, closePark, lastRunIdOf, openPark, parkKindOf } from './parks.js';
-import { isFactoryPaused } from './pause.js';
+import { FactoryPausedError, isFactoryPaused } from './pause.js';
 import { STEP_AT_NOTE } from './live-status.js';
 import type { FactoryParkKind } from '../../shared/protocol.js';
 
@@ -316,6 +316,9 @@ export async function runUnit(
           } catch (error) {
             // A timeout is not a failed resume: the session worked and is continued below.
             if (error instanceof RunAbortedError || error instanceof RunTimedOutError || ac.signal.aborted) throw error;
+            // Nor is a logoff or shutdown: a fresh run started now is killed too, and its
+            // empty session, being the newest, is the one the next boot would resume.
+            if (classifyRunFailure(error).kind === 'shutdown') throw error;
             logger.warn({ cwd, unit: ref.unitId, step: stepId, error: (error as Error).message }, 'factory: resume failed, running fresh');
           }
         }
@@ -335,6 +338,13 @@ export async function runUnit(
           // Recorded in agent_runs before the spawn, so a killed run's session is known.
           const cut = deps.lastSessionOf(jobId, [stepId]);
           if (!cut) throw error;
+          // Paused: the piece that ended was the running one; the next claim resumes its
+          // session (`current` stays set, so it is told the step was cut short).
+          if (isFactoryPaused()) {
+            sessionId = cut;
+            saveRunState(cwd, ref.unitId, { sessionId: cut }, deps.now());
+            throw new FactoryPausedError();
+          }
           logger.info({ cwd, unit: ref.unitId, step: stepId, piece: piece + 1, session: cut }, 'factory: run hit the step timeout; continuing it');
           note = timedOutNote(error.timeoutMs);
           sessionId = cut;
@@ -528,6 +538,12 @@ export async function runUnit(
       const tokens = deps.tokensUsed(jobId);
       deps.notify({ kind: 'runaway', projectCwd: cwd, unitId: ref.unitId, tokens });
       return park(`runaway: ${tokens.toLocaleString('en-US')} tokens (guard ${limits.runawayTokens.toLocaleString('en-US')})`, currentStep);
+    }
+    if (error instanceof FactoryPausedError) {
+      save();
+      releaseAll(cwd, ref.featureIds, claimant, deps.now());
+      logger.info({ cwd, unit: ref.unitId, step: currentStep }, 'factory: paused; stopping inside the step');
+      return { kind: 'paused' };
     }
     if (error instanceof ProjectBusyError) {
       // The project lock is try-only and never waited on. Nothing is half-done:

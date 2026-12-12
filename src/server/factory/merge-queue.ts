@@ -46,6 +46,8 @@ import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
 import { isLaneBranch } from './lanes.js';
+import { closePark, isShutdownCode, openPark, ShutdownKillError } from './parks.js';
+import { unitIdOf } from './run-state.js';
 import { TRACK_REVIEW_TEMPLATE } from './templates.js';
 import {
   getMerge,
@@ -180,6 +182,8 @@ export interface MergeQueueDeps {
   holdPollMs: number;
   /** How long to wait before retrying a busy project lock. */
   busyRetryMs: number;
+  /** How long to wait before running a verify again that a logoff or shutdown killed. */
+  shutdownRetryMs: number;
   /** Re-updates allowed when the base keeps moving between verification and merge. */
   maxRounds: number;
 }
@@ -222,6 +226,7 @@ const defaultDeps: MergeQueueDeps = {
   },
   holdPollMs: 15_000,
   busyRetryMs: 5_000,
+  shutdownRetryMs: 60_000,
   maxRounds: 3,
 };
 
@@ -346,6 +351,8 @@ export function requeueMerge(id: string): MergeTicket | null {
   tickets.delete(id);
   clearVerifyProgress(id);
   updateMerge(id, { status: 'queued', detail: null, conflict: null });
+  const unitId = unitOfEntry(record);
+  if (unitId) safe(() => closePark(record.projectCwd, unitId, 'released'), false);
   return schedule({ ...record, status: 'queued', detail: null, conflict: null });
 }
 
@@ -520,13 +527,22 @@ class ParkError extends Error {
   }
 }
 
+/** The project's declared commands are red: `verify-failed` in the park history. */
+class VerifyFailedError extends ParkError {}
+
+/**
+ * A verify killed by a logoff or shutdown runs again, this many times in a row,
+ * before it parks (as the runner does for a step, SHUTDOWN_REQUEUES).
+ */
+const SHUTDOWN_RERUNS = 2;
+
 interface Done {
   mergeSha: string | null;
   detail: string;
   land: (LandResult & { build: BuildResult }) | null;
 }
 
-async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutcome> {
+async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0): Promise<MergeOutcome> {
   updateMerge(record.id, { status: 'running', detail: null });
   try {
     const done =
@@ -538,11 +554,26 @@ async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutco
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
     return { id: record.id, status: 'merged', mergeSha: done.mergeSha, detail: done.detail, conflict: null, error: null, land: done.land };
   } catch (error) {
+    if (error instanceof ShutdownKillError && shutdownKills < SHUTDOWN_RERUNS) {
+      // Not a test failure: the machine is going down, usually with this server a moment
+      // later. Left `holding`, not parked, so the next boot's resumeMergeQueues runs it
+      // again; still here after the wait, it runs again now.
+      setHolding(record, `${error.message}; it runs again by itself`);
+      clearVerifyProgress(record.id);
+      logger.info({ id: record.id, detail: error.message }, 'merge queue: verify killed by a logoff or shutdown; running it again');
+      await sleep(lane, deps.shutdownRetryMs);
+      return processEntry(lane, record, shutdownKills + 1);
+    }
     const park = error instanceof ParkError ? error : null;
     const detail = (error as Error).message || String(error);
     const conflict = park?.conflict ?? null;
     updateMerge(record.id, { status: 'parked', detail, conflict });
     setItems(record, 'parked');
+    const unitId = unitOfEntry(record);
+    if (unitId) {
+      const kind = error instanceof VerifyFailedError ? 'verify-failed' : 'other';
+      safe(() => openPark(record.projectCwd, unitId, { kind, step: 'merge', reason: detail }), undefined);
+    }
     logger.warn({ id: record.id, kind: record.kind, detail }, 'merge queue: parked');
     return {
       id: record.id,
@@ -554,6 +585,12 @@ async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutco
       land: null,
     };
   }
+}
+
+/** The factory unit an entry merges (its park history's key), or null for a Land or work the store doesn't hold. */
+function unitOfEntry(record: MergeRecord): string | null {
+  const item = record.featureIds.map((id) => safe(() => getItem(record.projectCwd, id), null)).find((i) => i !== null);
+  return item ? unitIdOf(item) : null;
 }
 
 /** The factory store's items for the entry's features, where the store has them. */
@@ -698,7 +735,7 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
     const updated = await updateItemBranch(record, base);
     const verified = await deps.verify(record.worktreePath, { entryId: record.id, projectCwd: record.projectCwd, base });
     if (!verified.ok) {
-      throw new ParkError(`Verification failed in ${record.worktreePath}${updated.merged ? ` after merging ${base} in` : ''}: ${verified.detail}`);
+      throw new VerifyFailedError(`Verification failed in ${record.worktreePath}${updated.merged ? ` after merging ${base} in` : ''}: ${verified.detail}`);
     }
 
     const merged = await withLockRetry(lane, record, `merging ${record.branch}`, async () => {
@@ -930,7 +967,7 @@ async function mergeTrack(lane: Lane, record: MergeRecord): Promise<Done> {
           base: track.baseBranch,
         });
         if (!verified.ok) {
-          throw new ParkError(`Verification failed in the track's worktree (${track.worktreePath}): ${verified.detail}`);
+          throw new VerifyFailedError(`Verification failed in the track's worktree (${track.worktreePath}): ${verified.detail}`);
         }
       }
     }
@@ -1223,6 +1260,8 @@ async function verifyDeclaredChecks(cwd: string, ctx: VerifyContext): Promise<Ve
     } finally {
       clearInterval(heartbeat);
     }
+    // Killed with the machine, not red: processEntry runs the entry again.
+    if (check.status !== 'passed' && isShutdownCode(check.exitCode)) throw new ShutdownKillError(check.exitCode, `verify: ${command}`);
     const counts = parser.counts;
     Object.assign(step, {
       status: check.status === 'passed' ? 'passed' : 'failed',
@@ -1311,12 +1350,12 @@ function publish(entryId: string, part: { failures: FactoryVerifyFailure[]; outp
   setVerifyProgress(entryId, { ...current, failures: [...part.failures], output: part.output, steps: part.steps.map((s) => ({ ...s })) }, { now: true });
 }
 
-/** History and progress are for the board: a database error there never fails a verify. */
+/** Verify history, progress and the park history are for the board: a database error there never fails a merge. */
 function safe<T>(fn: () => T, fallback: T): T {
   try {
     return fn();
   } catch (error) {
-    logger.warn({ error: (error as Error).message }, 'merge queue: verify history not read or written');
+    logger.warn({ error: (error as Error).message }, 'merge queue: board bookkeeping failed');
     return fallback;
   }
 }

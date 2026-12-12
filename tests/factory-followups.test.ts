@@ -295,6 +295,18 @@ describe('duplicate groups and merge duplicates (f-qccgol)', () => {
     expect(getIntake(project, id)?.dupGroup).toBe(first.featureId);
   });
 
+  it('never groups an item filed on hold, nor merges one away with its twin', async () => {
+    const [first] = await file([{ title: 'Flaky footer test again', detail: null }]);
+    const res = await post('/api/agent/factory/add', { text: 'x', discoveredFrom: ['f-aaaaaa'], hold: true }, bearer('tok-main'));
+    const id = res.json().features[0].featureId;
+    expect(store.getItem(project, id)).toMatchObject({ status: 'triage', held: true });
+    expect(getIntake(project, id)?.dupGroup).toBeNull();
+    // Grouped by an earlier server: the group's Merge still leaves it alone.
+    getDatabase().prepare('UPDATE factory_intake SET dup_group = ? WHERE feature_id IN (?, ?)').run(first.featureId, first.featureId, id);
+    expect((await post(`/api/factory/triage/${first.featureId}`, { cwd: project, action: 'merge' })).statusCode).toBe(409);
+    expect(store.getItem(project, id)).toMatchObject({ status: 'triage', held: true });
+  });
+
   it('takes a dismissed item out of its group, and a group of one is no group', async () => {
     const [a] = await file([pick('f-dwmn07')]);
     const [b] = await file([pick('f-klcqxh')]);

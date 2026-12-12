@@ -489,6 +489,19 @@ describe('merge verify (project/factory-verify-retries.md)', () => {
     expect(card.textContent).toContain('re-run · sidecar.test.ts · 40s');
   });
 
+  it('a push while it verifies keeps the Output you opened and the drawer in place', async () => {
+    const v = { ...verifying.verify!, output: 'AssertionError: expected 1 to be 2' };
+    responses['/api/factory/board'] = board({ ...verifying, verify: v });
+    await open('f-merge');
+    const out = drawer().querySelector<HTMLDetailsElement>('.fb-vf-out')!;
+    out.open = true;
+    responses['/api/factory/board'] = board({ ...verifying, verify: { ...v, passed: 460 } });
+    await view.load();
+    expect(drawer().querySelector('.fb-vf-big')!.textContent).toContain('460');
+    expect(drawer().querySelector('.fb-vf-out')).toBe(out);
+    expect(out.open).toBe(true);
+  });
+
   it('a card keeps one status line: the verify while it runs, the merge status once parked', async () => {
     const landing: FactoryMergeSummary = { ...verifying, id: 'mq-2', kind: 'session-land', detail: 'Resolving conflicts in a.ts' };
     responses['/api/factory/board'] = { ...board(verifying), merges: [verifying, landing] };

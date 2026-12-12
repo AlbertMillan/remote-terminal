@@ -492,7 +492,8 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
     const rows = listIntake(cwd, ids);
     return ids.filter((id) => group !== null && rows.get(id)?.dupGroup === group);
   };
-  const waiting = () => listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+  // Not one you put on hold: Merge would dismiss it unasked. Named in `others`, it goes.
+  const waiting = () => listItems({ projectCwd: cwd, status: ['triage'] }).filter((i) => !i.held).map((i) => i.featureId);
   let ids: string[];
   if (others === undefined || others === null) {
     ids = groupOf(waiting()).filter((id) => id !== survivorId);

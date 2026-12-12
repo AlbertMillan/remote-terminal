@@ -1,4 +1,4 @@
-import { html, joinHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
+import { html, joinHtml, patchHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
 import { requestJson, failureMessage } from './api.js';
 import { AddAttachments, pastesText } from './factory-add-attachments.js';
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
@@ -256,7 +256,7 @@ export class FactoryBoardView {
   private focusAdd = false;
   private loading: Promise<void> | null = null;
   private reloadQueued = false;
-  /** The drawer markup last set, so an unchanged mockup drawer is not replaced (render()). */
+  /** Which drawer (and tab) is drawn: the same one is patched, not replaced (render()). */
   private drawnDrawer = '';
   /** Re-renders the open board each minute (park history's ages); null while hidden. */
   private ageTicker: number | null = null;
@@ -1092,7 +1092,8 @@ export class FactoryBoardView {
     // A phone's drawer is full screen: the fixed menu button hides under it (styles.css).
     document.body.classList.toggle('fb-drawer-open', this.visible && !!this.drawer);
     const body = document.getElementById('factory-board-body');
-    if (body) setHtml(body, this.renderBody());
+    // Patched, not replaced: a merge verifying pushes every 2 s, over whatever you have open.
+    if (body) patchHtml(body, this.renderBody());
     const drawer = document.getElementById('factory-drawer');
     if (drawer) {
       drawer.classList.toggle('hidden', !this.drawer);
@@ -1102,10 +1103,12 @@ export class FactoryBoardView {
       const mockup = !!shown && isMockupPark(shown);
       drawer.classList.toggle('fb-wide', mockup);
       const markup = this.drawer ? this.renderDrawer() : html``;
-      // Replacing a mockup's frame reloads it and loses where you clicked to; a push for
-      // another unit renders the same drawer, so an unchanged one is left as it is.
-      if (!mockup || markup.value !== this.drawnDrawer) setHtml(drawer, markup);
-      this.drawnDrawer = markup.value;
+      // The same drawer again is patched: replacing it closes its Output, drops a text
+      // selection, and reloads a mockup's frame. Another drawer (or tab) starts fresh.
+      const shownDrawer = JSON.stringify(this.drawer);
+      if (shownDrawer === this.drawnDrawer) patchHtml(drawer, markup);
+      else setHtml(drawer, markup);
+      this.drawnDrawer = shownDrawer;
     }
     this.renderUndo();
 
@@ -1861,8 +1864,9 @@ const EMPTY_COLUMN: Record<BoardColumn, string> = {
 /** A column header's count; In progress and Review say what kind. */
 function columnCount(col: BoardColumn, units: FactoryBoardUnit[], n: number): string {
   if (col === 'progress' && units.length > 0) {
-    // A unit waiting on another item has no run either, so its run state is `between` too.
-    const waits = (u: FactoryBoardUnit) => cardState(u) === 'verify' && u.status === 'open' && u.waitsFor.length > 0;
+    // An unclaimed unit (waiting on another item, given back by Pause) has no run either, so
+    // its run state is `between` too; only a claimed one can be verifying.
+    const waits = (u: FactoryBoardUnit) => cardState(u) === 'verify' && u.status === 'open';
     const by = (s: string) => units.filter((u) => cardState(u) === s && !waits(u)).length;
     const kinds: [number, string][] = [
       [by('working'), 'working'],

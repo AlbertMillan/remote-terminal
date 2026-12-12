@@ -11,6 +11,7 @@ import { attachmentsBlock } from './attachments.js';
 import { isSmallRun } from './small-item.js';
 import { getRunState } from './run-state.js';
 import { isShutdownCode, ShutdownKillError } from './parks.js';
+import { FactoryPausedError, isFactoryPaused } from './pause.js';
 import { buildHandoff, HANDOFF_FILE, notesFile, notesFromReply, NOTES_INSTRUCTION } from './handoff.js';
 import {
   blockingLines,
@@ -212,6 +213,12 @@ registerStepHandler('track-features', async (ctx) => {
   const all = ctx.features;
   for (const f of all) {
     if (ctx.progress.featuresDone.includes(f.id)) continue;
+    // The runner checks Pause between steps only, and the whole track is this one step.
+    // The feature before is committed, so nothing was cut short (`current`).
+    if (isFactoryPaused()) {
+      ctx.progress.current = null;
+      throw new FactoryPausedError();
+    }
     if (!ctx.progress.featuresBuilt.includes(f.id)) {
       await buildFeature(ctx, f);
       ctx.progress.featuresBuilt.push(f.id);
