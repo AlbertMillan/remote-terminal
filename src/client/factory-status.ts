@@ -60,6 +60,11 @@ export function cardStatusLine(u: FactoryUnitSummary, state: CardState, now = Da
   const age = ageText(u.since, now);
   const withAge = (text: string) => (age ? `${text} · ${age}` : text);
   if (isFailurePark(u) && u.park) return { tone: 'bad', icon: '✕', text: withAge(failureWord(u.park.kind)), sub: null };
+  // Stuck on one file (runner.ts' loop check): a fix isn't settling it, so the card names it.
+  if (u.status === 'parked' && u.park?.kind === 'stuck') {
+    const file = u.park.file?.replace(/\\/g, '/').split('/').pop();
+    return { tone: 'bad', icon: '⟳', text: file ? `stuck · ${file}` : withAge('stuck'), sub: null };
+  }
   if (state === 'you') return { tone: 'you', icon: '●', text: withAge('waiting on you'), sub: null };
   if (u.waitsFor.length > 0 && u.status === 'open') {
     const more = u.waitsFor.length > 1 ? ` +${u.waitsFor.length - 1}` : '';

@@ -129,6 +129,8 @@ data class FactoryParkInfo(
     val failure: Boolean = false,
     val step: String? = null,
     val detail: String? = null,
+    /** `stuck` only: the file that keeps getting findings. */
+    val file: String? = null,
     val since: String,
 )
 

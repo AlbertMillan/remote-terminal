@@ -196,13 +196,24 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 - Parsing is lenient where it is old shapes: a bare-string self-review finding, or a
   finding with no or an unknown severity, reads as `important`; a missing title is the
   detail's first sentence. The reviewer's verdict is otherwise still strict.
-- **Stuck = the same finding back after a fix**, not a round count: the previous result
+- **Stuck, the same finding back after a fix**: the previous result
   of the same step and feature, in the same run state, also said `changes`, a fix ran
   between (`round` grew) and a non-`nice` finding has the same file and a title
-  sharing ≥ 60% of its words. Four rounds of four different problems are progress
-  (the Device pairing unit) and must not trip it; `FIX_LOOP_MAX` stays the outer bound.
+  sharing ≥ 60% of its words. `FIX_LOOP_MAX` stays the outer bound.
   The runner parks on the check step and marks the row `stuck`, so a release re-runs
   the check without comparing it to the parked one before a fix tries.
+- **Stuck by file** (`stuckFile()`, `project/factory-stuck-and-hold.md`): one file with
+  non-`nice` findings, the same or not, in three check rounds running parks the unit too
+  (one file once took 18 findings over 7 checks). A round is everything checked between
+  two fixes, self-review and review together; a round with no check at all (the fix was for a
+  failed verify) is no gap. Settings → Factory, `factory.runs.stuckByFile` and
+  `stuckByFileRounds` (2–10), read on every check. Rounds of problems in different files
+  are progress and don't trip it. A `stuck` row restarts the count, so a release gets the
+  whole number again. When the reviewer escalates at its own cap in that same round, the
+  park keeps the escalation's text (the drawer's brief reads the verdict from it) and is
+  typed `stuck`.
+- Either way the park row's `detail` holds the file; `parkInfo()` sends it as `park.file`
+  and the card reads "⟳ stuck · merge_queue.rs".
 - `GET /api/factory/metrics` returns the results (every send's) and per step `runCount`
   (agent_runs) and `sentBackCount` (`changes` verdicts) beside the run metrics.
 

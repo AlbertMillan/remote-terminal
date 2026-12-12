@@ -12,8 +12,10 @@ import {
   isContextCap,
   isContinuations,
   isSmallItemLines,
+  isStuckRounds,
   isSummaryModel,
   SMALL_ITEM_LINES_RANGE,
+  STUCK_ROUNDS_RANGE,
   SUMMARY_MODELS,
   type FactoryRunSettings,
 } from './run-settings.js';
@@ -143,7 +145,7 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines, seats, ...rest } = body;
+  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines, stuckByFile, stuckByFileRounds, seats, ...rest } = body;
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {}, seats: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -191,6 +193,16 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.runs.smallItemLines = smallItemLines;
   }
+  if (stuckByFile !== undefined) {
+    if (typeof stuckByFile !== 'boolean') return { error: 'stuckByFile must be true or false' };
+    patch.runs.stuckByFile = stuckByFile;
+  }
+  if (stuckByFileRounds !== undefined) {
+    if (!isStuckRounds(stuckByFileRounds)) {
+      return { error: `stuckByFileRounds must be a whole number from ${STUCK_ROUNDS_RANGE.min} to ${STUCK_ROUNDS_RANGE.max}` };
+    }
+    patch.runs.stuckByFileRounds = stuckByFileRounds;
+  }
   if (seats !== undefined) {
     const checked = checkSeatsPatch(seats);
     if ('error' in checked) return checked;
@@ -205,7 +217,7 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
   if (count === 0) {
     return {
       error:
-        'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines or seats',
+        'Nothing to change: send mode, rules, largeDiffLines, granularity, limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines, stuckByFile, stuckByFileRounds or seats',
     };
   }
   return { patch };
@@ -252,6 +264,7 @@ export interface FactorySettingsView extends FactoryReviewSettings, FactoryLaneS
   contextCapRange: { min: number; max: number };
   continuationsRange: { min: number; max: number };
   smallItemLinesRange: { min: number; max: number };
+  stuckByFileRoundsRange: { min: number; max: number };
   fixLoopMax: number;
   /** The engine's dispatch limits in force (limits.ts). */
   limits: FactoryLimits;
@@ -276,6 +289,7 @@ export function registerFactorySettingsRoutes(app: FastifyInstance, deps: Factor
     contextCapRange: { ...CONTEXT_CAP_RANGE },
     continuationsRange: { ...CONTINUATIONS_RANGE },
     smallItemLinesRange: { ...SMALL_ITEM_LINES_RANGE },
+    stuckByFileRoundsRange: { ...STUCK_ROUNDS_RANGE },
     fixLoopMax: FIX_LOOP_MAX,
     limits: factoryLimits(),
     limitRanges: Object.fromEntries(Object.entries(LIMIT_RANGES).map(([k, r]) => [k, { ...r }])) as FactorySettingsView['limitRanges'],

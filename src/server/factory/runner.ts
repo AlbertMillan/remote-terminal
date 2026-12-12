@@ -11,7 +11,8 @@ import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './s
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
 import { contextControls } from './context-cap.js';
-import { formatFinding, markCheckStuck, recordCheckResult, stuckOn, type FactoryCheckResult } from './check-results.js';
+import { formatFinding, markCheckStuck, recordCheckResult, stuckFile, stuckOn, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
+import { factoryRunSettings } from './run-settings.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import { changedFilesSince } from './review-step.js';
 // Registers the shaping pass (shape).
@@ -160,7 +161,7 @@ export async function runUnit(
   // resumed) is over. Released parks were closed by their release.
   closePark(cwd, ref.unitId, 'resumed', deps.now());
 
-  const park = (reason: string, step: string | null, kind?: FactoryParkKind, failure?: { detail: string; runId: number | null }): RunEnd => {
+  const park = (reason: string, step: string | null, kind?: FactoryParkKind, failure?: { detail: string | null; runId: number | null }): RunEnd => {
     progress.parked = step;
     progress.current = null;
     saveRunState(cwd, ref.unitId, { progress, parkReason: reason }, deps.now());
@@ -440,16 +441,32 @@ export async function runUnit(
         await deps.fileDiscovered(cwd, from, found, { unitId: ref.unitId, stage: step.id });
       }
 
-      // The loop check: the same finding back after a fix means the unit is stuck,
-      // however few rounds it took (and four different findings in four rounds are
-      // not). The template's FIX_LOOP_MAX stays the outer bound.
+      // The loop check: the unit is stuck when the same finding is back after a fix,
+      // however few rounds it took, or when one file had findings in several rounds
+      // running (Settings → Factory). The template's FIX_LOOP_MAX stays the outer bound.
+      // The file goes in the park's `detail`: the card names it.
       const last = checked.last;
-      if ('outcome' in result && last?.verdict === 'changes') {
-        const repeated = stuckOn(cwd, ref.unitId, last, state.createdAt);
+      if (last?.verdict === 'changes') {
+        const shown = (found: FactoryCheckFinding[]) => found.slice(0, 3).map((f) => `- ${formatFinding(f)}`).join('\n');
+        const repeated = 'outcome' in result ? stuckOn(cwd, ref.unitId, last, state.createdAt) : [];
         if (repeated.length > 0) {
           markCheckStuck(last.id);
-          const shown = repeated.slice(0, 3).map((f) => `- ${formatFinding(f)}`).join('\n');
-          return park(`${step.id}: stuck: the same finding came back after a fix\n${shown}`, step.id);
+          const reason = `${step.id}: stuck: the same finding came back after a fix\n${shown(repeated)}`;
+          return park(reason, step.id, 'stuck', { detail: repeated[0].file, runId: null });
+        }
+        const { stuckByFile, stuckByFileRounds } = factoryRunSettings();
+        const inFile = stuckByFile ? stuckFile(cwd, ref.unitId, last, state.createdAt, stuckByFileRounds) : null;
+        if (inFile) {
+          markCheckStuck(last.id);
+          // Given back with the park, as the review step does at its cap: three rounds have
+          // usually spent the loops, and a release means "more fix rounds", not the cap's park.
+          for (const s of template.steps) if (FIX_HANDLERS.has(s.handler)) progress.loops[s.id] = 0;
+          const why = `${inFile.file} had findings in ${inFile.rounds} check rounds running`;
+          // The reviewer escalated at its own cap in this same round: its verdict (which
+          // the drawer's brief reads) stays, with the file as one more reason.
+          const reason =
+            'park' in result ? result.park.replace(/\n|$/, (end) => `; ${why}${end}`) : `${step.id}: stuck: ${why}\n${shown(inFile.findings)}`;
+          return park(reason, step.id, 'stuck', { detail: inFile.file, runId: null });
         }
       }
 

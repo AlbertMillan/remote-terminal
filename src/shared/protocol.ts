@@ -545,6 +545,8 @@ export interface FactoryParkInfo {
   step: string | null;
   /** A failure in a few words ("killed at logoff (0xC0000142)"); null otherwise. */
   detail: string | null;
+  /** `stuck` only: the file that keeps getting findings ("⟳ stuck · merge_queue.rs"); null otherwise, or when the finding named none. */
+  file: string | null;
   /** When it parked, ISO. */
   since: string;
 }

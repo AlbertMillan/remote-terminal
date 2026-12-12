@@ -608,6 +608,20 @@
             </div>
           </div>
           <div class="settings-section">
+            <div class="settings-section-title">Stuck on a file<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Stuck on a file" title="Help">i</button></div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-factory-stuck-file" disabled>
+              <label for="setting-factory-stuck-file">
+                Park an item when the same file keeps getting findings
+                <div class="setting-description">The self-review and the reviewer count together, with a fix between rounds. The item waits for you as stuck, with the file named, instead of using up its fix loops. The same finding coming back after a fix always parks it.</div>
+              </label>
+            </div>
+            <div class="setting-item setting-sub" id="setting-factory-stuck-rounds-row">
+              <label for="setting-factory-stuck-rounds">Rounds with findings, in a row</label>
+              <input type="number" id="setting-factory-stuck-rounds" step="1" disabled>
+            </div>
+          </div>
+          <div class="settings-section">
             <div class="settings-section-title">Review granularity<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Review granularity" title="Help">i</button></div>
             <div class="setting-item">
               <div class="setting-radios">

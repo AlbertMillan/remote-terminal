@@ -23,6 +23,7 @@ const { runUnit } = await import('../src/server/factory/runner.js');
 const runState = await import('../src/server/factory/run-state.js');
 const { releaseParked } = await import('../src/server/factory/dispatcher.js');
 const review =await import('../src/server/factory/review-step.js');
+const { openParkOf } = await import('../src/server/factory/parks.js');
 const checks = await import('../src/server/factory/check-results.js');
 const settingsMod = await import('../src/server/factory/review-settings.js');
 const limitsMod = await import('../src/server/factory/limits.js');
@@ -416,15 +417,17 @@ describe('changes → fix → re-review', () => {
   });
 
   it('escalates once the reviewer still asks for changes after two fix loops', async () => {
-    // A new problem every round: progress, so only FIX_LOOP_MAX stops it.
+    // A new problem every round, so the same-finding check never stops it. All in one file, which
+    // makes it stuck by file too: the escalation keeps its verdict and names the file.
     const f = fake({ review: (n) => changes(ROUNDS[n - 1]) });
     const end = await runUnit(looseUnit(), f.deps, { signal: signal() });
     expect(end.kind).toBe('parked');
     expect(f.runs.filter((r) => r.opts.tag?.stage === 'review-fix')).toHaveLength(2);
     expect(f.reviews()).toHaveLength(3);
     expect(parkReason()).toMatch(
-      /^review: escalated: 2 fix loops did not satisfy the reviewer\n\nReviewer: changes\n- \[important\] src\/a\.ts:3: leaks the file handle/
+      /^review: escalated: 2 fix loops did not satisfy the reviewer; src\/a\.ts had findings in 3 check rounds running\n\nReviewer: changes\n- \[important\] src\/a\.ts:3: leaks the file handle/
     );
+    expect(openParkOf(ALPHA, 'f-aaa111')).toMatchObject({ kind: 'stuck', detail: 'src/a.ts' });
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'parked', step: 'review' });
     // Released without an outcome, it gets fix rounds again rather than re-parking at once.
     expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.loops['review-fix']).toBe(0);

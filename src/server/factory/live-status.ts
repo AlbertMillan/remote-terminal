@@ -32,10 +32,10 @@ function legacyPark(state: RunState): FactoryParkInfo | null {
   if (failed) {
     const f = classifyRunFailure(new Error(failed[2]));
     const kind = f.kind === 'shutdown' ? 'failed-launch' : f.kind;
-    return { kind, failure: isFailureKind(kind), step: state.progress.parked, detail: f.detail, since: state.updatedAt };
+    return { kind, failure: isFailureKind(kind), step: state.progress.parked, detail: f.detail, file: null, since: state.updatedAt };
   }
   const kind = parkKindOf(reason);
-  return { kind, failure: false, step: state.progress.parked, detail: null, since: state.updatedAt };
+  return { kind, failure: false, step: state.progress.parked, detail: null, file: null, since: state.updatedAt };
 }
 
 /** When the unit started waiting on `blocker`: the edge's creation, or its last requeue for it. */

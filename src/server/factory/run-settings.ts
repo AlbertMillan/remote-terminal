@@ -50,10 +50,19 @@ export interface FactoryRunSettings {
    * self-review and summary back.
    */
   smallItemLines: number;
+  /**
+   * Park a unit as stuck, the file named, once one file had findings in
+   * `stuckByFileRounds` check rounds running (check-results.ts `stuckFile`), instead
+   * of looping to the fix cap: one file once took 18 findings over 7 checks.
+   */
+  stuckByFile: boolean;
+  stuckByFileRounds: number;
 }
 
 export const CONTINUATIONS_RANGE = { min: 0, max: 5 } as const;
 export const SMALL_ITEM_LINES_RANGE = { min: 10, max: 5000 } as const;
+/** From 2: one round of findings is what a check is for. */
+export const STUCK_ROUNDS_RANGE = { min: 2, max: 10 } as const;
 
 export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = {
   summaryModel: 'sonnet',
@@ -61,7 +70,12 @@ export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = {
   timeoutContinuations: 2,
   smallItems: true,
   smallItemLines: 300,
+  stuckByFile: true,
+  stuckByFileRounds: 3,
 };
+
+export const isStuckRounds = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= STUCK_ROUNDS_RANGE.min && v <= STUCK_ROUNDS_RANGE.max;
 
 export const isSmallItemLines = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= SMALL_ITEM_LINES_RANGE.min && v <= SMALL_ITEM_LINES_RANGE.max;
@@ -101,5 +115,7 @@ export function factoryRunSettings(raw: unknown = getConfig().factory?.runs): Fa
     timeoutContinuations: isContinuations(r.timeoutContinuations) ? r.timeoutContinuations : DEFAULT_RUN_SETTINGS.timeoutContinuations,
     smallItems: typeof r.smallItems === 'boolean' ? r.smallItems : DEFAULT_RUN_SETTINGS.smallItems,
     smallItemLines: isSmallItemLines(r.smallItemLines) ? r.smallItemLines : DEFAULT_RUN_SETTINGS.smallItemLines,
+    stuckByFile: typeof r.stuckByFile === 'boolean' ? r.stuckByFile : DEFAULT_RUN_SETTINGS.stuckByFile,
+    stuckByFileRounds: isStuckRounds(r.stuckByFileRounds) ? r.stuckByFileRounds : DEFAULT_RUN_SETTINGS.stuckByFileRounds,
   };
 }

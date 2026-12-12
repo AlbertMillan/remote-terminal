@@ -91,7 +91,7 @@ const WAITING = unit('f-wait', {
 const YOURS = unit('f-esc', {
   column: 'review', status: 'parked', step: 'review', needsYou: true, reviewer: 'you', escalated: true, runState: 'yourCall',
   reason: 'review: escalated: touches auth', since: ago(8 * 60 + 3),
-  park: { kind: 'review-escalated', failure: false, step: 'review', detail: null, since: ago(8 * 60 + 3) },
+  park: { kind: 'review-escalated', failure: false, step: 'review', detail: null, file: null, since: ago(8 * 60 + 3) },
   detail: { parkReason: 'review: escalated: touches auth' } as FactoryBoardUnit['detail'],
 });
 const FAILED = unit('track:Code factory', {
@@ -99,7 +99,7 @@ const FAILED = unit('track:Code factory', {
   workflowSteps: ['features', 'verify', 'self-review', 'fix', 'summary', 'review', 'review-fix', 'next-feature', 'merge'],
   column: 'review', status: 'parked', step: 'review', needsYou: true, reviewer: 'you', runState: 'yourCall',
   reason: 'review failed: claude exited with code 3221225794: ', since: ago(111),
-  park: { kind: 'failed-launch', failure: true, step: 'review', detail: 'killed at logoff (0xC0000142)', since: ago(111) },
+  park: { kind: 'failed-launch', failure: true, step: 'review', detail: 'killed at logoff (0xC0000142)', file: null, since: ago(111) },
   detail: { parkReason: 'review failed: claude exited with code 3221225794: ' } as FactoryBoardUnit['detail'],
 });
 
@@ -228,6 +228,24 @@ describe('card status line', () => {
     expect(c.querySelector('.fb-st-text')!.textContent).toBe("didn't start · 1h51m");
     expect(c.textContent).not.toContain('0xC0000142');
     expect(c.querySelector('button:not(.fb-hit):not(.fb-copy)')).toBeNull();
+  });
+
+  it('a stuck park names the file it is stuck on, and nothing but "stuck" when no finding named one', async () => {
+    const stuck = (file: string | null) => ({
+      ...YOURS,
+      park: { kind: 'stuck' as const, failure: false, step: 'review', detail: null, file, since: ago(30) },
+    });
+    replies['/api/factory/board'] = board({ units: [stuck('src\\queue/merge_queue.rs')] });
+    await view.show();
+    await flush();
+    const line = () => card('f-esc').querySelector('.fb-st')!;
+    expect(line().classList.contains('bad')).toBe(true);
+    expect(line().querySelector('.fb-st-icon')!.textContent).toBe('⟳');
+    expect(line().querySelector('.fb-st-text')!.textContent).toBe('stuck · merge_queue.rs');
+    replies['/api/factory/board'] = board({ units: [stuck(null)] });
+    await view.load();
+    await flush();
+    expect(line().querySelector('.fb-st-text')!.textContent).toBe('stuck · 30m');
   });
 
   it('ages read as the mockup does', () => {
