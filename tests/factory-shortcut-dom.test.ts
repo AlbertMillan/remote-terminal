@@ -317,8 +317,8 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
   const settle = async () => {
     for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
   };
-  async function altR(): Promise<void> {
-    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'r', altKey: true, bubbles: true, cancelable: true }));
+  async function pressF2(): Promise<void> {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await settle();
   }
   const click = async (selector: string) => {
@@ -336,8 +336,8 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
     expect($('bug-btn').closest('.sidebar-header-actions')).not.toBeNull();
   });
 
-  it('reports with Alt+R from the terminal and from the board, where Alt+F then does nothing', async () => {
-    await altR();
+  it('reports with F2 from the terminal and from the board, where Alt+F then does nothing', async () => {
+    await pressF2();
     expect(open()).toBe(true);
     expect(sent.filter((m) => m.type === 'terminal.data')).toEqual([]);
     expect((await altF()).defaultPrevented).toBe(true); // the caret is in the description
@@ -348,7 +348,7 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
 
     await altF();
     dropFocus();
-    await altR();
+    await pressF2();
     expect(open()).toBe(true);
     expect($('br-ctx').textContent).toContain('factory board');
     dropFocus();
@@ -357,13 +357,13 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
     expect(open()).toBe(true);
   });
 
-  it('switches views with Alt+F while recording, and Alt+R marks on the board', async () => {
-    await altR();
+  it('switches views with Alt+F while recording, and F2 marks on the board', async () => {
+    await pressF2();
     await click('[data-br="record"]');
     expect(open()).toBe(false);
     await altF();
     expect(shown('factory-board-view')).toBe(true);
-    await altR();
+    await pressF2();
     expect(open()).toBe(false);
     expect($('br-rec').textContent).toContain('1 marked');
     await altF();
@@ -385,7 +385,7 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
     const bug = unit('f-bug', { column: 'intake', status: 'open', step: 'triage', triage: true, needsYou: true, filed } as never);
     Object.assign(bug.detail, { links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail: 'It jumps.', filedContext: [], filedImages: [] });
     reportAnswer = { unitKey: 'f-bug', title: 'Unit f-bug', status: 'triage' };
-    await altR();
+    await pressF2();
     (document.getElementById('br-text') as HTMLTextAreaElement).value = 'It jumps.';
     await click('[data-br="remove"]');
     await click('[data-br="file"]');

@@ -74,15 +74,14 @@ describe('terminal file paste and drop', () => {
     return manager;
   }
 
-  it('keeps Alt+R from the shell and lets the event by, for the page to report a bug', () => {
+  it('keeps F2 from the shell and lets the event by, for the page to report a bug', () => {
     init(() => {});
-    const press = new KeyboardEvent('keydown', { key: 'r', altKey: true, cancelable: true });
+    const press = new KeyboardEvent('keydown', { key: 'F2', cancelable: true });
     expect(onKey(press)).toBe(false);
     expect(press.defaultPrevented).toBe(false);
-    expect(onKey(new KeyboardEvent('keydown', { key: 'r' }))).toBe(true);
-    // Ctrl+R is the shell's history search, and AltGr+R (Ctrl+Alt) may type a character.
-    expect(onKey(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true }))).toBe(true);
-    expect(onKey(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, altKey: true }))).toBe(true);
+    // With a modifier it is the program's key, and so is Alt+R, the shortcut before this one.
+    expect(onKey(new KeyboardEvent('keydown', { key: 'F2', shiftKey: true }))).toBe(true);
+    expect(onKey(new KeyboardEvent('keydown', { key: 'r', altKey: true }))).toBe(true);
   });
 
   it('takes an image paste before xterm and stops the browser default', () => {

@@ -11,8 +11,8 @@ Triage, with enough context for an agent to reproduce it.
 ### Opening it
 
 - A **bug icon button directly left of Keyboard shortcuts** in the sidebar header
-  (`.sidebar-header-actions`), and **Alt+R** from anywhere, the terminal included. Like Alt+N
-  it needs both `global-shortcuts.ts` and `terminal.ts`'s key handler. Alt+R also works while a
+  (`.sidebar-header-actions`), and **F2** (first Alt+R) from anywhere, the terminal included. Like Alt+N
+  it needs both `global-shortcuts.ts` and `terminal.ts`'s key handler. F2 also works while a
   menu or dialog is open, since that is often what the bug is about, and must not close it
   before the picture is taken.
 - The picture is taken **before** the report window appears, so the window is never in it.
@@ -83,7 +83,7 @@ Triage, with enough context for an agent to reproduce it.
 - Claude can't view video, so a recording becomes **still frames made in the browser**. No
   ffmpeg, no new package, no video file. At most **60 s** (it stops by itself), 2 pictures a
   second, held in memory as compressed images; nothing is uploaded until File bug.
-- A small recording bar: elapsed time, **Mark**, Stop. **Alt+R while recording marks** the moment
+- A small recording bar: elapsed time, **Mark**, Stop. **F2 while recording marks** the moment
   instead of opening the reporter. Keep the bar out of the picked frames if that is cheap;
   otherwise keep it small.
 - **On Stop at most 8 frames are kept**, each saying why, chosen in this order:

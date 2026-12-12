@@ -7,7 +7,7 @@ import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
 import { decode, encode, fakeServer, FakeCapture, flat } from './helpers/fake-capture.js';
 
 /**
- * The bug reporter's window (project/bug-reporter.md): opened by Alt+R or the button once
+ * The bug reporter's window (project/bug-reporter.md): opened by F2 or the button once
  * the picture is taken, without one where the browser can't capture, every stream stopped
  * on every way out, and a report kept when filing fails. Capture and server are fakes.
  */
@@ -109,7 +109,7 @@ describe('opening it', () => {
     expect(capture.asked).toHaveLength(1);
   });
 
-  it('is on Alt+R from anywhere, a field and an open dialog included, and leaves the dialog open', async () => {
+  it('is on F2 from anywhere, a field and an open dialog included, and leaves the dialog open', async () => {
     const reportBug = vi.fn();
     const closeModals = vi.fn();
     const nothing = vi.fn();
@@ -117,16 +117,16 @@ describe('opening it', () => {
     document.body.insertAdjacentHTML('beforeend', '<div class="modal" id="settings-modal"><input id="in-dialog"></div>');
     for (const id of ['bug-btn', 'elsewhere', 'in-dialog']) {
       $(`#${id}`)!.focus();
-      expect((await key('r', { altKey: true })).defaultPrevented).toBe(true);
+      expect((await key('F2')).defaultPrevented).toBe(true);
     }
     expect(reportBug).toHaveBeenCalledTimes(3);
     expect(closeModals).not.toHaveBeenCalled();
-    // Held down it is still one press; with another modifier (AltGr is Ctrl+Alt) it is another key.
-    await key('r', { altKey: true, repeat: true });
-    await key('r', { altKey: true, ctrlKey: true });
-    await key('r');
+    // Held down it is still one press; with a modifier it is another key, and Alt+R is the shell's again.
+    await key('F2', { repeat: true });
+    for (const mod of ['altKey', 'ctrlKey', 'shiftKey', 'metaKey']) await key('F2', { [mod]: true });
+    await key('r', { altKey: true });
     expect(reportBug).toHaveBeenCalledTimes(3);
-    expect(SHORTCUT_GROUPS.flatMap((g) => g.shortcuts)).toContainEqual(expect.objectContaining({ keys: ['Alt', 'R'] }));
+    expect(SHORTCUT_GROUPS.flatMap((g) => g.shortcuts)).toContainEqual(expect.objectContaining({ keys: ['F2'] }));
   });
 
   it('closes alone on Escape, and gives the focus back', async () => {
@@ -327,7 +327,7 @@ describe('recording', () => {
   beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] }));
   afterEach(() => void vi.useRealTimers());
 
-  it('keeps the moments that say something, Alt+R marking one, and stops the capture', async () => {
+  it('keeps the moments that say something, F2 marking one, and stops the capture', async () => {
     start();
     document.body.insertAdjacentHTML('beforeend', '<button id="open">Open board</button>');
     await reporter.trigger();
@@ -338,7 +338,7 @@ describe('recording', () => {
       vi.stubGlobal('devicePixelRatio', 1.25); // Edge does this to a tab it shares
       await pass(4200);
       expect(bar()).toContain('0:04 / 1:00');
-      await reporter.trigger(); // Alt+R
+      await reporter.trigger(); // F2
       expect(capture.asked).toHaveLength(2);
       expect(bar()).toContain('1 marked');
       await pass(3000);

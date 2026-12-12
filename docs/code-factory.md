@@ -452,7 +452,7 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
 
 ## Bug reports (`factory/report.ts`, spec `project/bug-reporter.md`)
 
-Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-report.ts`).
+F2 or the sidebar's bug button opens the page's reporter (`src/client/bug-report.ts`).
 `POST /api/factory/report` files what it sends as **one** item through intake's own path
 (`fileReport()` in `intake.ts`), with `source: 'bug'`.
 

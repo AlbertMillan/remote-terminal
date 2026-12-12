@@ -10,7 +10,7 @@ import { canCapture, captureFailure, takeScreenshot } from './screen-capture.js'
 import { MAX_RECORDING_S, Recorder, releaseRecording, type Recording } from './screen-recorder.js';
 
 /**
- * Report a bug in claude-remote from anywhere in it (project/bug-reporter.md): Alt+R or
+ * Report a bug in claude-remote from anywhere in it (project/bug-reporter.md): F2 or
  * the sidebar's bug button takes a picture of the tab, then this window opens on it. The
  * picture comes first, so the window is never in it. Record takes pictures for up to a
  * minute instead, of which the report keeps a few (frame-choice.ts). Filing runs behind a
@@ -129,7 +129,7 @@ export class BugReporter {
     });
   }
 
-  /** Alt+R, or the bug button: a new report, or the moment marked while recording. */
+  /** F2, or the bug button: a new report, or the moment marked while recording. */
   async trigger(): Promise<void> {
     if (this.phase === 'recording') return this.mark();
     if (this.phase !== 'idle') return;
@@ -273,7 +273,7 @@ export class BugReporter {
       setHtml(
         bar,
         html`<i></i><span class="br-rec-label">Recording</span><time></time><span class="br-hint br-marks"></span>
-          <button type="button" class="btn-secondary" data-br-rec="mark" title="Keep this moment (Alt+R)">Mark <kbd>Alt R</kbd></button>
+          <button type="button" class="btn-secondary" data-br-rec="mark" title="Keep this moment (F2)">Mark <kbd>F2</kbd></button>
           <button type="button" class="btn-primary" data-br-rec="stop">Stop</button>`
       );
       bar.addEventListener('click', (e) => {
