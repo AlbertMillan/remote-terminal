@@ -218,6 +218,8 @@ export class FactoryBoardView {
   private error: string | null = null;
   private visible = false;
   private drawer: Drawer | null = null;
+  /** What hide() closed, for resume(). */
+  private left: { drawer: Drawer | null; triageList: boolean; triageFilter: TriageFilter } | null = null;
   private summaries = new Map<string, string>();
   private summariesLoading = new Set<string>();
   private diffs = new Map<string, { stat: string; patch: string; truncated: boolean }>();
@@ -381,9 +383,26 @@ export class FactoryBoardView {
     await Promise.all(loads);
   }
 
+  /**
+   * Open the board as hide() left it: the same drawer and list (Alt+F, factory-shortcut.ts).
+   * With `unitKey`, on that unit's drawer; left on it already, its tab and half-written note stay.
+   */
+  async resume(unitKey?: string): Promise<void> {
+    const left = this.visible ? null : this.left;
+    if (unitKey && !(left?.drawer?.kind === 'unit' && left.drawer.key === unitKey)) return this.show(unitKey);
+    if (left) {
+      ({ drawer: this.drawer, triageList: this.triageList, triageFilter: this.triageFilter } = left);
+      // As on any opening: fresh runs, and the caret back in Add work's text.
+      if (left.drawer?.kind === 'unit') this.metricsAsked.delete(left.drawer.key);
+      if (left.drawer?.kind === 'add') this.focusAdd = true;
+    }
+    await this.show();
+  }
+
   hide(): void {
     if (!this.visible) return;
     this.visible = false;
+    this.left = { drawer: this.drawer, triageList: this.triageList, triageFilter: this.triageFilter };
     if (this.ageTicker !== null) window.clearInterval(this.ageTicker);
     this.ageTicker = null;
     this.drawer = null;

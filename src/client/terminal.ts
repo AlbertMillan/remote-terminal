@@ -1,5 +1,6 @@
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { registerFileLinks, type LinkHost } from './file-links.js';
+import { isBoardShortcut } from './factory-shortcut.js';
 import { isFilterShortcut } from './session-list-view.js';
 import { resetWrapOnLineStart } from './wrap-reset.js';
 import { attachTouchScroll } from './touch-scroll.js';
@@ -118,6 +119,7 @@ export class TerminalManager {
   private navigateSessionCallback: ((direction: 'prev' | 'next') => void) | null = null;
   private newSessionCallback: (() => void) | null = null;
   private findSessionCallback: (() => void) | null = null;
+  private factoryBoardCallback: (() => void) | null = null;
   private scrollbar: {
     track: HTMLElement;
     thumb: HTMLElement;
@@ -137,6 +139,10 @@ export class TerminalManager {
 
   setFindSessionCallback(callback: (() => void) | null): void {
     this.findSessionCallback = callback;
+  }
+
+  setFactoryBoardCallback(callback: (() => void) | null): void {
+    this.factoryBoardCallback = callback;
   }
 
   initialize(options: TerminalOptions): void {
@@ -183,6 +189,12 @@ export class TerminalManager {
         }
         if (isFilterShortcut(e)) {
           if (this.findSessionCallback) this.findSessionCallback();
+          return false;
+        }
+        if (isBoardShortcut(e)) {
+          // Or Edge opens its "…" menu, and the document handler toggles the board back.
+          e.preventDefault();
+          if (this.factoryBoardCallback && !e.repeat) this.factoryBoardCallback();
           return false;
         }
       }

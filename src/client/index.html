@@ -125,6 +125,15 @@
       <div id="terminal-header" class="terminal-header hidden">
         <span id="session-name">Session</span>
         <div class="terminal-controls">
+          <!-- The factory board, with how many units need you (factory-shortcut.ts). -->
+          <button id="open-factory-btn" type="button" class="open-factory-btn" title="Factory board (Alt+F)" aria-label="Open the factory board">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 21V10l6 4v-4l6 4V4h5v17z"></path>
+              <path d="M8 17h.01M12 17h.01M16 17h.01"></path>
+            </svg>
+            <span class="open-factory-label">Factory</span>
+            <b id="open-factory-count" class="hidden"></b>
+          </button>
           <!-- Shown only while this session holds factory work (factory-claims.ts). -->
           <button id="return-factory-btn" type="button" class="btn-secondary return-factory-btn hidden">Return to factory</button>
           <!-- The session's Claude account; moves its conversation to another (account-menu.ts). -->
@@ -274,7 +283,7 @@
               <button type="button" id="factory-board-more" class="btn-secondary fb-icon-btn" data-fb="more" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">⋯</button>
               <div id="factory-board-menu" class="fb-menu hidden" role="menu" aria-label="Factory"></div>
             </div>
-            <button type="button" class="btn-secondary fb-icon-btn" data-fb="back" aria-label="Close factory" title="Close factory">✕</button>
+            <button type="button" class="btn-secondary fb-icon-btn" data-fb="back" aria-label="Close factory" title="Back to the session (Alt+F)">✕</button>
           </div>
         </div>
         <div id="factory-board-body" class="fb-body"></div>
