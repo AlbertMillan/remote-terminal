@@ -13,7 +13,8 @@ import { trackBranchContaining } from '../projects/track-store.js';
 import { isTrackError } from '../projects/routes.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus } from './dispatcher.js';
-import { addWork, defaultIntakeDeps, IntakeError, type IntakeDeps } from './intake.js';
+import { AttachmentError, readItemImage } from './attachments.js';
+import { addWork, defaultIntakeDeps, fileReport, IntakeError, type IntakeDeps } from './intake.js';
 import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
 import { listMerges, type MergeStatus } from './merge-queue-store.js';
 import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
@@ -243,6 +244,12 @@ export interface FactoryRouteDeps {
   send: SendDeps;
   /** The board project for a `cwd` sent by the board; null when it is none. */
   findProject(cwd: string): RegistryProject | null;
+  /**
+   * claude-remote's own folder, where bug reports are filed (app.ts's `projectRoot`).
+   * Never mapped from a worktree to its main checkout: a server booted from a worktree
+   * to test it would then write test reports into the user's real PROJECT.md.
+   */
+  reportFolder?: string;
   /** The project a session's folder belongs to (main checkout or a track worktree). */
   projectForCwd(cwd: string): RegistryProject | null;
   sessionForToken(token: string): string | null;
@@ -264,7 +271,7 @@ export const defaultFactoryRouteDeps: FactoryRouteDeps = {
   },
 };
 
-const KNOWN = [FactoryRouteError, IntakeError, SendError, TriageError, AgentSessionError];
+const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError];
 
 function isKnownError(error: unknown): error is StatusError {
   if (error instanceof FactoryEngineError) return false;
@@ -326,6 +333,43 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       return sendError(reply, error);
     }
   });
+
+  // A bug in claude-remote, reported from the page (report.ts): always filed to claude-remote
+  // itself, so a `cwd` in the body means nothing here.
+  app.post<{ Body?: unknown }>('/api/factory/report', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const project = deps.reportFolder ? deps.findProject(deps.reportFolder) : null;
+      if (!project) {
+        throw new FactoryRouteError(409, "Bug reports go to claude-remote's own project, and the folder this server runs from is not a registered project");
+      }
+      return await fileReport(
+        { project, description: body.description, context: body.context, attachments: body.attachments, startNow: body.startNow },
+        deps.intake
+      );
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // One image of an item, named as the board's drawer detail names it (`filedImages`).
+  app.get<{ Params: { featureId: string; image: string }; Querystring: { cwd?: string } }>(
+    '/api/factory/items/:featureId/images/:image',
+    async (request, reply) => {
+      try {
+        const project = boardProject(deps, request.query.cwd);
+        const { data, type } = await readItemImage(getIntake(project.cwd, request.params.featureId)?.attachments ?? [], request.params.image);
+        return reply
+          .header('Content-Type', type)
+          .header('X-Content-Type-Options', 'nosniff')
+          .header('Content-Security-Policy', "default-src 'none'; sandbox")
+          .header('Cache-Control', 'private, max-age=3600')
+          .send(data);
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
 
   app.post<{ Body?: unknown }>('/api/factory/send', async (request, reply) => {
     try {

@@ -13,9 +13,10 @@ import { CLOSED_STATUSES } from './types.js';
 
 /**
  * Where an item came from: intake of free-form text, work an agent or session
- * discovered, or a follow-up filed from a review (`POST …/factory/followups`).
+ * discovered, a follow-up filed from a review (`POST …/factory/followups`), or a bug
+ * reported from the page (`POST /api/factory/report`).
  */
-export type IntakeSource = 'intake' | 'discovered' | 'review';
+export type IntakeSource = 'intake' | 'discovered' | 'review' | 'bug';
 
 /**
  * How much process an item gets (small-item.ts): `small` skips shape, self-review
@@ -23,7 +24,7 @@ export type IntakeSource = 'intake' | 'discovered' | 'review';
  */
 export type ItemSize = 'small' | 'normal';
 
-const SOURCES: readonly IntakeSource[] = ['intake', 'discovered', 'review'];
+const SOURCES: readonly IntakeSource[] = ['intake', 'discovered', 'review', 'bug'];
 
 /** A review finding's weight, as the check findings use it (critical blocks an approve). */
 export type FindingSeverity = 'critical' | 'important' | 'nice';
@@ -77,7 +78,7 @@ export interface IntakeRecord {
   mockupFirst: boolean;
   /** Its effective size; `normal` for an old row (NULL) or anything unknown. */
   size: ItemSize;
-  /** Free text that came with discovered work (what was seen, where). */
+  /** Free text that came with discovered work (what was seen, where), or a whole bug report (report.ts). */
   detail: string | null;
   /** Absolute paths of the images Add work attached (factory/attachments.ts). */
   attachments: string[];

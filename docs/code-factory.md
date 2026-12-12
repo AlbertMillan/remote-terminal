@@ -450,6 +450,30 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   Refused for a track's feature, a backlogged item, a ticked or deleted plan line, and
   while the cancelled run is unwinding or its worktree still exists.
 
+## Bug reports (`factory/report.ts`, spec `project/bug-reporter.md`)
+
+Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-report.ts`).
+`POST /api/factory/report` files what it sends as **one** item through intake's own path
+(`fileReport()` in `intake.ts`), with `source: 'bug'`.
+
+- It always goes to the project of the folder the server runs from (`app.ts`'s
+  `projectRoot`), whatever project was on screen. That folder must be in the registry. It
+  is never mapped from a worktree to its main checkout: a server booted from a worktree to
+  test it would write test reports into the real `PROJECT.md`. To test filing, boot from a
+  clone registered in its own data dir.
+- Intake never refuses a report. An unusable or failed reply files it with the description's
+  first line as its title; several features in a reply become one.
+- It lands in `triage` without duplicate grouping, so the user finds what they just filed.
+  Start now files it `open` instead. Neither the overlay's toast nor a push announces it:
+  the reporter's own toast does.
+- `factory_intake.detail` is the description as written, then the page's context under a
+  marker line (`reportDetail()`). Shaping reads it, and a small item's implement step too,
+  since that item has no shaped spec. `detailBlock()` fences it as data: page errors and
+  labels in it are not instructions.
+- The drawer reads the two halves back apart (`splitReportDetail()`), and its images from
+  `GET /api/factory/items/:featureId/images/:image`, which only picks among the item's own
+  recorded paths and never builds one from the request.
+
 ## Usage accounting
 
 Token and cost figures come only from Claude Code's own transcripts, into a ledger

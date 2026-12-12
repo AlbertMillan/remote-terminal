@@ -48,6 +48,8 @@ export function newlyWaiting(
   const waiting: FactoryUnitSummary[] = [];
   for (const unit of units) {
     if (!unit.needsYou) continue;
+    // A bug report waits in triage because the user just filed it: no news to them.
+    if (unit.triage && unit.filed?.source === 'bug') continue;
     const key = waitKey(unit);
     keys.add(key);
     if (!previous.has(key)) waiting.push(unit);

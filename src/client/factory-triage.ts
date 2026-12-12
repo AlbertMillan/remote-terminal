@@ -60,6 +60,7 @@ export function triageGroupLabel(f: FactoryFiled | null): string {
   if (!f) return 'No source recorded';
   const first = f.reporters[0];
   if (f.source === 'review') return `Review of ${unitName(first?.unitId ?? null) || first?.fromFeatures.join(', ') || 'a unit'}`;
+  if (f.source === 'bug') return 'Bug reports';
   if (f.source === 'intake') return 'Added by you';
   // An old row names no unit, only the feature it was found on.
   return first?.sessionName ?? (unitName(first?.unitId ?? null) || (first?.fromFeatures.length ? `Found on ${first.fromFeatures.join(', ')}` : 'An agent'));
@@ -77,7 +78,7 @@ export function triageSource(f: FactoryFiled): string {
 
 /** One report in a line: source, unit and step, the session that filed it. */
 export function reporterLine(r: FactoryReporter): string {
-  const what = r.source === 'review' ? 'review' : r.source === 'intake' ? 'Add work' : 'filed by an agent';
+  const what = r.source === 'review' ? 'review' : r.source === 'intake' ? 'Add work' : r.source === 'bug' ? 'bug report' : 'filed by an agent';
   const where = [unitName(r.unitId), r.stage].filter(Boolean).join(' · ');
   const session = r.sessionName ? `session ${r.sessionName}` : '';
   return [what, where, session].filter(Boolean).join(' · ');
@@ -169,7 +170,15 @@ export function withoutSettled(data: FactoryBoard, settled: ReadonlySet<string>)
 
 function severityBadge(u: FactoryBoardUnit): SafeHtml {
   const s = u.filed?.severity;
-  return s ? html`<span class="fb-sev ${s}">${SEVERITY_LABEL[s]}</span>` : html`<span class="fb-sev">Feature</span>`;
+  if (s) return html`<span class="fb-sev ${s}">${SEVERITY_LABEL[s]}</span>`;
+  return u.filed?.source === 'bug' ? html`<span class="fb-sev bug">Bug</span>` : html`<span class="fb-sev">Feature</span>`;
+}
+
+/** Where a row's item is: a finding's file, or how many images a bug report came with. */
+function rowPlace(u: FactoryBoardUnit): string {
+  if (u.filed?.source !== 'bug') return u.filed ? shortPlace(u.filed) : '';
+  const n = u.detail.filedImages.length;
+  return n > 0 ? `${n} image${n === 1 ? '' : 's'}` : '';
 }
 
 function dupBadge(u: FactoryBoardUnit): SafeHtml | '' {
@@ -203,7 +212,7 @@ export function renderTriageList(units: FactoryBoardUnit[], filter: TriageFilter
   const projectLabel = (g: TriageGroup) =>
     [...projects.values()].filter((name) => name === g.projectName).length > 1 ? g.projectCwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/') : g.projectName;
   const row = ({ unit: u, members }: TriageRow) => html`<button type="button" class="fb-trow${members.some((m) => m.key === openKey) ? ' open' : ''}" data-unit-key="${u.key}">
-      ${severityBadge(u)}<span class="fb-trow-title">${u.title}</span><code title="${u.filed ? filedPlace(u.filed) : ''}">${u.filed ? shortPlace(u.filed) : ''}</code><span class="fb-trow-dup">${dupBadge(u)}</span>
+      ${severityBadge(u)}<span class="fb-trow-title">${u.title}</span><code title="${u.filed ? filedPlace(u.filed) : ''}">${rowPlace(u)}</code><span class="fb-trow-dup">${dupBadge(u)}</span>
     </button>`;
   return html`<div class="fb-tl">
     <div class="fb-tl-head">
@@ -236,6 +245,18 @@ export function renderTriageHead(u: FactoryBoardUnit, units: FactoryBoardUnit[],
     ${when && html`<div class="fb-chips"><span class="fb-chip">${when}</span></div>`}`;
 }
 
+/** A bug report as it was filed: the description as written (no markdown), its images, its context. */
+function renderReport(u: FactoryBoardUnit, text: string): SafeHtml {
+  const { filedImages: images, filedContext: context } = u.detail;
+  const url = (image: string) =>
+    `/api/factory/items/${encodeURIComponent(u.featureIds[0] ?? u.unitId)}/images/${encodeURIComponent(image)}?cwd=${encodeURIComponent(u.projectCwd)}`;
+  return html`<p class="fb-tri-report">${text}</p>
+    ${images.length > 0 && html`<div class="fb-imgs">${images.map(
+      (image, i) => html`<a href="${url(image)}" target="_blank" rel="noopener" data-image="${image}" aria-label="Image ${i + 1} of ${images.length}, full size"><img src="${url(image)}" alt="" loading="lazy"></a>`
+    )}</div>`}
+    ${context.length > 0 && html`<details class="br-ctx" open><summary>Context</summary><dl>${context.map((c) => html`<dt>${c.label}</dt><dd>${c.value}</dd>`)}</dl></details>`}`;
+}
+
 /** The drawer's body: the finding, its reports once merged, the other items of its group, the actions. */
 export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[], busy: boolean): SafeHtml {
   const filed = u.filed;
@@ -245,7 +266,7 @@ export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[],
   return html`${u.held && html`<p>Nothing runs until you release it.</p>`}
     ${(filed?.severity || filed?.file || detail) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
       ${(filed?.severity || filed?.file) && html`<div class="fb-chips">${filed?.severity && severityBadge(u)}${filed?.file && html`<code class="fb-tri-file">${filedPlace(filed)}</code>`}</div>`}
-      ${detail && html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`}`}
+      ${detail && (filed?.source === 'bug' ? renderReport(u, detail) : html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`)}`}
     ${filed && filed.reporters.length > 1 && html`<div class="fb-sec-head"><h4>${filed.reporters.length} reports</h4></div>
       <ul class="fb-reports">${filed.reporters.map(
         (r) => html`<li><span class="fb-path">${filedWhen(r.at)}</span><span>${reporterLine(r)}</span><span class="fb-path">${r.featureId}</span></li>`

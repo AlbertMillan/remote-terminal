@@ -381,6 +381,13 @@ export class FactoryBoardView {
     await Promise.all(loads);
   }
 
+  /** Open a triage item over the triage list, whose other rows ‹ › then walk. */
+  async showInTriage(unitKey: string): Promise<void> {
+    this.triageList = true;
+    this.triageFilter = 'all';
+    await this.show(unitKey);
+  }
+
   hide(): void {
     if (!this.visible) return;
     this.visible = false;

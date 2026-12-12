@@ -166,8 +166,8 @@ export interface FactoryUnitSummary {
 
 // --- Review follow-ups (project/review-follow-ups.md) ------------------------
 
-/** How a filed item came in: intake of free text, discovered by an agent or session, or a review's follow-up. */
-export type FactoryFiledSource = 'intake' | 'discovered' | 'review';
+/** How a filed item came in: intake of free text, discovered by an agent or session, a review's follow-up, or a bug reported from the page. */
+export type FactoryFiledSource = 'intake' | 'discovered' | 'review' | 'bug';
 
 /** A review finding's weight (critical blocks an approve). */
 export type FactoryFindingSeverity = 'critical' | 'important' | 'nice';
@@ -641,6 +641,25 @@ export interface FactoryUnitDetail {
 }
 
 // --- end factory triage list ----------------------------------------------------------
+
+// --- Bug reports (project/bug-reporter.md) ---------------------------------------------
+// HTTP only: POST /api/factory/report, and GET /api/factory/board's drawer detail.
+
+/** One thing the page knew when a bug was reported: "Window", "1360 × 816". */
+export interface FactoryReportContext {
+  label: string;
+  value: string;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
+export interface FactoryUnitDetail {
+  /** A bug report's context; empty for any other item (its `filedDetail` is then the description as written). */
+  filedContext: FactoryReportContext[];
+  /** A bug report's images, each read at GET /api/factory/items/:featureId/images/:image?cwd=. */
+  filedImages: string[];
+}
+
+// --- end bug reports -------------------------------------------------------------------
 
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so

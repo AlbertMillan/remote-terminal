@@ -8,6 +8,7 @@ import { formatFinding, latestCheckResult, normaliseFinding, type FactoryCheckFi
 import { factoryRunSettings } from './run-settings.js';
 import { getIntake } from './intake-store.js';
 import { attachmentsBlock } from './attachments.js';
+import { detailBlock } from './report.js';
 import { isSmallRun } from './small-item.js';
 import { getRunState } from './run-state.js';
 import { isShutdownCode, ShutdownKillError } from './parks.js';
@@ -181,16 +182,18 @@ registerStepHandler('implement', async (ctx) => {
   const f = ctx.features[0];
   // An approved mockup (mockup-step.ts) is binding: implement follows it.
   const mockup = mockupReference(ctx.progress, ctx.unit.projectCwd, f.id);
-  // A small item skipped shaping (small-item.ts): the request's requirements and
-  // images, which a shaped spec would have carried, are its brief.
+  // A small item skipped shaping (small-item.ts): the request's requirements, images and
+  // what was reported, which shaping would have read, are its brief.
   let requirements: string[] = [];
   let images = '';
+  let reported = '';
   if (isSmallRun(ctx.progress) && !f.spec) {
     const intake = getIntake(ctx.unit.projectCwd, f.id);
     requirements = intake?.requirements ?? [];
     images = attachmentsBlock(intake?.attachments ?? [], 'The request attaches these images');
+    reported = detailBlock(intake?.detail);
   }
-  const brief = implementPrompt(ctx, f, [mockup, images].filter((s) => s.trim()).join('\n'), requirements);
+  const brief = implementPrompt(ctx, f, [mockup, reported, images].filter((s) => s.trim()).join('\n'), requirements);
   const result = await ctx.agent({ prompt: brief.prompt, work: true, access: 'write', featureId: f.id });
   recordReport(ctx, f, brief.criteria, result);
   // Its assumptions, for the summary, which runs fresh.

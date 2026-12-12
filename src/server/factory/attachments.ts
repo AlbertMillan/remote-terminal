@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'fs';
-import { mkdir, readdir, stat, writeFile } from 'fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'fs/promises';
 import { randomUUID } from 'crypto';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
 import type { FastifyInstance } from 'fastify';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
@@ -101,6 +101,32 @@ export function attachmentFolderOf(path: string): string | null {
   const rel = norm(path).startsWith(`${norm(root)}/`) ? path.slice(root.length + 1) : null;
   const folder = rel?.split(/[\\/]/)[0];
   return folder && /^[\w-]+$/.test(folder) ? folder : null;
+}
+
+const CONTENT_TYPES = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' } as const;
+
+/** What names each of an item's images to the page: its folder, never its path. */
+export function attachmentNames(paths: string[]): string[] {
+  return paths.map(attachmentFolderOf).filter((f): f is string => f !== null);
+}
+
+/**
+ * The one image of `paths` (an item's own) that `name` names, with the type its bytes
+ * say. Nothing is built from `name`: it only picks among the recorded paths, so it can
+ * reach neither another item's image nor a path. No message says where the file is.
+ */
+export async function readItemImage(paths: string[], name: string): Promise<{ data: Buffer; type: string }> {
+  const path = paths.find((p) => attachmentFolderOf(p) === name && dirname(resolve(p)) === join(resolve(attachmentsRoot()), name));
+  if (!path) throw new AttachmentError(404, 'This item has no such image');
+  let data: Buffer;
+  try {
+    data = await readFile(path);
+  } catch {
+    throw new AttachmentError(404, 'That image is gone');
+  }
+  const kind = sniffImage(data);
+  if (!kind) throw new AttachmentError(415, 'That file is not an image');
+  return { data, type: CONTENT_TYPES[kind] };
 }
 
 const keptFolders = (referencedPaths: string[]) =>

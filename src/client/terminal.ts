@@ -185,6 +185,9 @@ export class TerminalManager {
           if (this.findSessionCallback) this.findSessionCallback();
           return false;
         }
+        // Alt+R reports a bug: global-shortcuts.ts acts on it, in every field alike. Only
+        // kept from the shell here, or Esc r would be typed into it as well.
+        if (e.key === 'r' || e.key === 'R') return false;
       }
       return true;
     });

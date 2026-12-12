@@ -12,6 +12,8 @@ export interface GlobalShortcutActions {
   focusSessionFilter(): void;
   navigateToSession(direction: 'prev' | 'next'): void;
   toggleSidebar(): void;
+  /** Alt+R (bug-report.ts). */
+  reportBug(): void;
 }
 
 /** True while a field (a modal input, xterm's helper textarea) has the keyboard. */
@@ -44,6 +46,12 @@ export function bindGlobalShortcuts(actions: GlobalShortcutActions): void {
     if (isFilterShortcut(e) && !typingInField()) {
       e.preventDefault();
       actions.focusSessionFilter();
+    }
+    // Report a bug: Alt+R. From anywhere, a field or an open dialog included: that is often
+    // what the bug is about. The terminal's key reaches this too (terminal.ts lets it by).
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) {
+      e.preventDefault();
+      if (!e.repeat) actions.reportBug();
     }
     // Session navigation: Ctrl+Q = prev, Ctrl+E = next; Ctrl+B folds the sidebar.
     if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !typingInField()) {

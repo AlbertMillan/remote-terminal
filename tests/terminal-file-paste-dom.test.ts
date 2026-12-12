@@ -24,6 +24,8 @@ describe('terminal file paste and drop', () => {
   let container: HTMLElement;
   let textarea: HTMLTextAreaElement;
   let xtermSaw: string[];
+  /** xterm's key hook: false keeps a key from the shell. */
+  let onKey: (e: KeyboardEvent) => boolean;
 
   beforeEach(() => {
     xtermSaw = [];
@@ -51,7 +53,9 @@ describe('terminal file paste and drop', () => {
         onData() {}
         onResize() {}
         loadAddon() {}
-        attachCustomKeyEventHandler() {}
+        attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean) {
+          onKey = handler;
+        }
         parser = { registerCsiHandler() {} };
       }
     );
@@ -69,6 +73,17 @@ describe('terminal file paste and drop', () => {
     manager.initialize({ container, onData: () => {}, onResize: () => {}, onFiles: (files) => files.forEach(onFile) });
     return manager;
   }
+
+  it('keeps Alt+R from the shell and lets the event by, for the page to report a bug', () => {
+    init(() => {});
+    const press = new KeyboardEvent('keydown', { key: 'r', altKey: true, cancelable: true });
+    expect(onKey(press)).toBe(false);
+    expect(press.defaultPrevented).toBe(false);
+    expect(onKey(new KeyboardEvent('keydown', { key: 'r' }))).toBe(true);
+    // Ctrl+R is the shell's history search, and AltGr+R (Ctrl+Alt) may type a character.
+    expect(onKey(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true }))).toBe(true);
+    expect(onKey(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, altKey: true }))).toBe(true);
+  });
 
   it('takes an image paste before xterm and stops the browser default', () => {
     const images: File[] = [];

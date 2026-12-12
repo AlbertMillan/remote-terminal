@@ -13,6 +13,7 @@ import { ShortcutsModal } from './shortcuts-modal.js';
 import { SessionSocket } from './session-socket.js';
 import { CategoryModal, RenameModal } from './name-modals.js';
 import { bindGlobalShortcuts, closeOnBackdrop } from './global-shortcuts.js';
+import { BugReporter } from './bug-report.js';
 import { BUILD_CHANGED_EVENT, BuildIndicator } from './server-restart.js';
 import { SettingsModal } from './settings-modal.js';
 import { CategoryStore } from './category-store.js';
@@ -191,6 +192,10 @@ class SessionManager {
     // Read when clicked: settingsModal is built below.
     openSettings: () => void this.settingsModal.show('factory'),
   });
+  /** Alt+R and the sidebar's bug button. */
+  private bugReporter = new BugReporter({
+    openItem: (unitKey, inTriage) => void (inTriage ? this.factoryBoard.showInTriage(unitKey) : this.factoryBoard.show(unitKey)),
+  });
   /** Which session holds which factory unit: the header's Return to factory and the sidebar badge. */
   private factoryClaims = new FactoryClaims({
     onChange: () => this.sessionListView.render(),
@@ -230,6 +235,7 @@ class SessionManager {
     this.setupPipButton();
     this.factoryOverlay.attach();
     this.factoryBoard.attach();
+    this.bugReporter.attach();
     this.planUsage.openBreakdown = () => void this.accountUsage.open(this.planUsage.latest());
     this.planUsage.onRender = (data, now) => this.accountUsage.update(data, now);
     this.planUsage.logIn = (account) => this.startLogin(account, false, () => void this.planUsage.refreshLogin(account));
@@ -371,6 +377,7 @@ class SessionManager {
       focusSessionFilter: () => this.focusSessionFilter(),
       navigateToSession: (direction) => this.navigateToSession(direction),
       toggleSidebar: () => this.toggleSidebar(),
+      reportBug: () => void this.bugReporter.trigger(),
     });
 
     closeOnBackdrop('new-session-modal', () => this.hideNewSessionModal());

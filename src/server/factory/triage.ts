@@ -173,7 +173,7 @@ message as a fenced block, which the factory files for the user to triage:
 
 /** How a filing came about: its source kind and who filed it (intake-store.ts IntakeOrigin). */
 export interface Filing {
-  source: Exclude<IntakeSource, 'intake'>;
+  source: Exclude<IntakeSource, 'intake' | 'bug'>;
   origin: Partial<IntakeOrigin>;
 }
 

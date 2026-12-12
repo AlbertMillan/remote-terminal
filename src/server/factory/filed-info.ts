@@ -1,6 +1,8 @@
-import type { FactoryBacklogItem, FactoryCancelledItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
+import type { FactoryBacklogItem, FactoryCancelledItem, FactoryFiled, FactoryReportContext, FactoryReporter } from '../../shared/protocol.js';
 import { pathKey } from '../utils/paths.js';
 import { listBacklogged, listIntake, ownReport, type IntakeRecord, type IntakeReporter } from './intake-store.js';
+import { attachmentNames } from './attachments.js';
+import { splitReportDetail } from './report.js';
 import { sessionLiveness } from './session-claims.js';
 import { listDependencies, listItems } from './store.js';
 import { isTrackWorkflow } from './templates.js';
@@ -63,10 +65,25 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
   return out;
 }
 
-/** What was seen, as filed (a finding's body), of those of `featureIds` that have one, by feature id. */
-export function filedDetails(projectCwd: string, featureIds: string[]): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [id, row] of listIntake(projectCwd, featureIds)) if (row.detail) out.set(id, row.detail);
+/** What the drawer shows of an item as filed: its text, and a bug report's context and images (report.ts). */
+export interface FiledBody {
+  text: string;
+  context: FactoryReportContext[];
+  images: string[];
+}
+
+/** What was seen, as filed (a finding's body, a bug report), of those of `featureIds` that have one, by feature id. */
+export function filedDetails(projectCwd: string, featureIds: string[]): Map<string, FiledBody> {
+  const out = new Map<string, FiledBody>();
+  for (const [id, row] of listIntake(projectCwd, featureIds)) {
+    if (!row.detail) continue;
+    if (row.source !== 'bug') {
+      out.set(id, { text: row.detail, context: [], images: [] });
+      continue;
+    }
+    const { description, context } = splitReportDetail(row.detail);
+    out.set(id, { text: description, context, images: attachmentNames(row.attachments) });
+  }
   return out;
 }
 
