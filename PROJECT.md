@@ -164,7 +164,6 @@ status: active
 - [x] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
 - [x] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
-- [ ] `f-rtp0ek` Abandon an in-progress track merge
 - [x] `f-wv16t5` Overlay header shows modelTier during summary runs
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
 - [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
