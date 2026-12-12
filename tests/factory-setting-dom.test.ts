@@ -71,7 +71,8 @@ describe('FactorySetting', () => {
     expect(el('setting-factory-back-to-back').disabled).toBe(false);
     // One Seats setting: no per-project share any more.
     expect(document.getElementById('setting-factory-seats-project')).toBeNull();
-    expect(el('setting-factory-runaway').value).toBe('3000000');
+    // The token cap shows its separators (a text field, data-format="thousands").
+    expect(el('setting-factory-runaway').value).toBe('3,000,000');
     expect(el('setting-factory-runaway').disabled).toBe(false);
     expect(el('setting-factory-step-timeout').value).toBe('60');
     expect(el('setting-factory-step-timeout').min).toBe('0');
@@ -134,8 +135,9 @@ describe('FactorySetting', () => {
     await setting.refresh();
     const section = document.getElementById('setting-factory-merge-verify')!;
     expect(section.querySelector('#setting-factory-merge-verify-timeout')).not.toBeNull();
-    // Help sits behind ⓘ, not under every field.
-    expect(section.querySelectorAll('details.setting-info > summary')).toHaveLength(3);
+    // Help sits behind the section's ⓘ, as in every other group.
+    expect(section.querySelectorAll('.setting-help-btn')).toHaveLength(1);
+    expect(section.querySelectorAll('label .setting-description')).toHaveLength(3);
     expect(el('setting-factory-merge-verify-multiplier').value).toBe('2');
     expect(el('setting-factory-merge-verify-multiplier').max).toBe('10');
     expect(el('setting-factory-merge-verify-retry').checked).toBe(true);

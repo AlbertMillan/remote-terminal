@@ -71,6 +71,16 @@ export class SettingsModal {
     for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="factory-review-mode"]')) {
       radio.addEventListener('change', () => this.factory.updateRulesEnabled());
     }
+    // "Changed lines over" is nested under "The diff is large" and off while it is.
+    document.getElementById('setting-factory-rule-large-diff')?.addEventListener('change', () => this.factory.updateRulesEnabled());
+    // Help text sits behind each section's ⓘ (a click, so it works on tap), not under every field.
+    for (const help of document.querySelectorAll<HTMLButtonElement>('#settings-panels .setting-help-btn')) {
+      help.addEventListener('click', () => {
+        const open = help.getAttribute('aria-expanded') !== 'true';
+        help.setAttribute('aria-expanded', String(open));
+        help.closest('.settings-section')?.classList.toggle('show-help', open);
+      });
+    }
     const panels = document.getElementById('settings-panels');
     panels?.addEventListener('input', () => this.refreshDirty());
     panels?.addEventListener('change', () => this.refreshDirty());

@@ -1,5 +1,5 @@
 import { html, joinHtml, type SafeHtml } from './html-utils.js';
-import type { FactoryVerifyProgress, FactoryVerifyStep } from '../shared/protocol.js';
+import type { FactoryMergeSummary, FactoryVerifyProgress, FactoryVerifyStep } from '../shared/protocol.js';
 
 /**
  * A merge entry's verify on the board (project/factory-verify-retries.md): the
@@ -44,6 +44,14 @@ function bar(v: FactoryVerifyProgress): SafeHtml | '' {
   if (v.passed === null || !v.expected) return '';
   const pct = (n: number) => `${Math.min(100, (n / (v.expected as number)) * 100).toFixed(1)}%`;
   return html`<span class="fb-vf-bar" aria-hidden="true"><i class="p" style="width:${pct(v.passed)}"></i><i class="f" style="width:${pct(v.failed ?? 0)}"></i></span>`;
+}
+
+/**
+ * The verify a card shows in place of its status line: only while the entry is being
+ * processed. Parked or waiting again, the card says that; the drawer keeps the counts.
+ */
+export function liveVerify(m: FactoryMergeSummary | undefined): FactoryVerifyProgress | null {
+  return m?.status === 'running' ? (m.verify ?? null) : null;
 }
 
 /** On a merging card: what verifies now and for how long, the bar, then ✓/✕/∑. */

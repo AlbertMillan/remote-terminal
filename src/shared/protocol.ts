@@ -509,6 +509,30 @@ export interface FactoryUnitSummary {
 
 // --- end small-item fast path ---------------------------------------------------------
 
+// --- Factory escalation brief (project/factory-escalation-brief.md) -------------------
+// HTTP only (GET /api/factory/areas, asked for by the Decision tab), never on `/ws`.
+
+/** One area of a unit's diff: a folder's changed lines (factory/diff-areas.ts). */
+export interface FactoryDiffArea {
+  /** A folder path, `(root)`, or "n other areas" when `other`. */
+  area: string;
+  /** Added plus deleted lines (binary files count 0). */
+  lines: number;
+  files: number;
+  /** The smallest areas folded into one row. */
+  other: boolean;
+}
+
+/** GET /api/factory/areas?cwd=&unit=: `git diff --numstat` of the unit's branch, grouped by area. */
+export interface FactoryDiffAreas {
+  range: string;
+  areas: FactoryDiffArea[];
+  totalLines: number;
+  totalFiles: number;
+}
+
+// --- end factory escalation brief -----------------------------------------------------
+
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
 // no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.

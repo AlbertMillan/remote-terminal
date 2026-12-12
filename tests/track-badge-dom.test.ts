@@ -84,7 +84,7 @@ describe('track badge', () => {
           new Response(
             JSON.stringify({
               plan: {
-                token: 't', track: 'Old history', inDoc: true, features: [], cancel: [], discard: [],
+                token: 't', track: 'Dirty work', inDoc: true, features: [], cancel: [], discard: [],
                 branch: null, currentBranch: 'main', merges: [], unresolved: [], specs: [],
                 sessionLogGroup: false, mainDirty: [], guessedFiles: [], guessedCommits: [],
                 unattributed: null,
@@ -107,7 +107,7 @@ describe('track badge', () => {
     await settle();
 
     const button = () =>
-      container.querySelector<HTMLButtonElement>('.pw-track-delete[data-track="Old history"]')!;
+      container.querySelector<HTMLButtonElement>('.pw-track-delete[data-track="Dirty work"]')!;
     button().click();
     await settle();
     expect(button().textContent).toBe('Loading…');
@@ -116,7 +116,7 @@ describe('track badge', () => {
     releasePlan();
     await settle();
     await settle();
-    expect(button().textContent).toBe('Delete');
+    expect(button().textContent).toBe('Delete track…');
     expect(document.querySelector('.td-modal')).not.toBeNull();
   });
 });
