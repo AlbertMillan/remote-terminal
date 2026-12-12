@@ -1,0 +1,38 @@
+# Why `npm run verify` is fast, and what keeps it so
+
+Measured 2026-12-12 on an i7-13620H (6 P-cores, 4 E-cores), Windows 11: the declared checks
+took 291 s (type-check 43, vitest 185, build 34, lint 30) and 3 tests timed out; `npm run
+verify` takes about 20 s, with every test.
+
+## Efficiency mode: most of it
+
+Windows gives a process with no visible window a low quality of service. Here that means the
+four E-cores at 1.7 GHz while the P-cores stay parked. The server starts hidden
+(`start-server-hidden.vbs`), so every session, factory step and check under it is such a
+process. The same CPU work took 38 s on 16 threads under the server and 2.4 s opted out.
+
+A process may opt out (`SetProcessInformation`, `ProcessPowerThrottling`) with no admin
+rights, but its children don't inherit that. `scripts/full-speed.mjs` therefore puts the
+process in a job object, whose completion port names each new process, and opts each one out.
+It needs `node:ffi` (Node 26); on an older Node it says so and everything runs slower.
+`ABOVE_NORMAL` priority has the same effect but competes with the user's own programs, and
+isn't inherited either.
+
+It covers `npm run verify` and every vitest run. It does not cover sessions, factory steps or
+builds the server starts some other way.
+
+## Process starts
+
+With Defender on, process starts are scanned one at a time for the whole machine, so a git-heavy
+suite costs its process count, whatever the parallelism. `tests/helpers/cheap-processes.ts` cuts
+the processes per git call from up to three to one: the real `git.exe` instead of the
+`cmd\git.exe` wrapper, the inherited console instead of a hidden one (`conhost.exe`), and no
+`git maintenance` child.
+
+## The rest
+
+- The steps run side by side, and the type-check once, with TypeScript 7 (`typescript-native`;
+  typescript-eslint still needs 5.x, so both are installed).
+- vitest streams and the others print when they end, failures last: the merge queue counts
+  tests from the output and keeps only its end.
+- `npm run verify -- <files>` runs only those test files: the merge queue's re-run.

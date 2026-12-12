@@ -1,9 +1,7 @@
 ---
 driver: commands
 commands:
-  - npm test
-  - npm run build
-  - npm run lint
+  - npm run verify
 ---
 
 # QA — claude-remote
@@ -28,10 +26,11 @@ commands:
 
 ## Flows
 
-1. **The declared commands pass.** `npm test`, `npm run build` and `npm run lint` are run
-   for you before these flows, and their results are reported separately. Read them before
-   going further: if the build failed, flows 2 and 3 cannot mean anything.
-   expect: all three green. `npm run lint` reports 0 errors; warnings are pre-existing
+1. **The declared commands pass.** `npm run verify` (the type-checks, lint, the bundles into
+   `dist/` and the fast test set, side by side) is run for you before these flows, and its
+   result is reported separately. Read it before going further: if a bundle failed, flows 2
+   and 3 cannot mean anything.
+   expect: every step `ok` on its last line. Lint reports 0 errors; warnings are pre-existing
    (`no-explicit-any`) and are not a failure.
 
 2. **The change is actually in the built client.** Server and client are bundled by

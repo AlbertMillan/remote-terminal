@@ -10,12 +10,16 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 
 ## Commands and environment
 
-`npm run dev` (tsx watch) · `npm run build` · `npm start` · `npm test` (vitest) · `npm run lint`
+`npm run dev` (tsx watch) · `npm run build` · `npm start` · `npm test` (vitest) · `npm run lint` ·
+`npm run verify` (all of them side by side, ~20 s: run this before reporting done)
 
 - `npm test` is the **fast** set; the git- and process-heavy suites listed in
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the
   full suite) unless the user asks**: locally it takes 10+ minutes and times out under load.
   A new test that builds real repos or spawns processes per test goes in that list.
+- Run tests through vitest or `npm run verify`, whose `scripts/full-speed.mjs` takes what they
+  start out of Windows' efficiency mode; without it they run ~10x slower and time out.
+  → `docs/verify-speed.md`
 - No formatter. **Never run prettier**: with no `.prettierrc` it rewrites the tree to double
   quotes. Match the surrounding style by hand.
 - Port **4220** is the user's live server. In a track or factory worktree, **never ask for a
