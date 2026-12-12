@@ -14,7 +14,7 @@ A secure, self-hosted remote terminal system enabling web-based access to isolat
 
 ## Requirements
 
-- **Node.js 20+**
+- **Node.js 22.12+** (26+ to run `npm run verify`)
 - **Windows 10 1809+** (for ConPTY support) or **Linux/macOS**
 - **tmux** (recommended for Linux/macOS session persistence)
 - **Tailscale** (optional, for secure remote access)

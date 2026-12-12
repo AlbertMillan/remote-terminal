@@ -11,7 +11,7 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 ## Commands and environment
 
 `npm run dev` (tsx watch) · `npm run build` · `npm start` · `npm test` (vitest) · `npm run lint` ·
-`npm run verify` (all of them side by side, ~20 s: run this before reporting done)
+`npm run verify` (all of them side by side, ~20 s, needs Node 26: run this before reporting done)
 
 - `npm test` is the **fast** set; the git- and process-heavy suites listed in
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the

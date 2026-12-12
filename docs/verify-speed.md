@@ -14,7 +14,8 @@ process. The same CPU work took 38 s on 16 threads under the server and 2.4 s op
 A process may opt out (`SetProcessInformation`, `ProcessPowerThrottling`) with no admin
 rights, but its children don't inherit that. `scripts/full-speed.mjs` therefore puts the
 process in a job object, whose completion port names each new process, and opts each one out.
-It needs `node:ffi` (Node 26); on an older Node it says so and everything runs slower.
+It needs `node:ffi` (Node 26): `npm run verify` refuses an older Node, while a plain vitest
+run says so and goes on slower. The server itself still runs on 22.12+.
 `ABOVE_NORMAL` priority has the same effect but competes with the user's own programs, and
 isn't inherited either.
 

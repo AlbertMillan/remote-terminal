@@ -15,6 +15,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullSpeed } from './full-speed.mjs';
 
+// Refused rather than run: an older Node has no `node:ffi`, so full-speed.mjs could not leave
+// Windows' efficiency mode and the tests would take ~10x longer and time out as if broken.
+if (Number(process.versions.node.split('.')[0]) < 26) {
+  console.error(`verify: needs Node 26 or newer, this is ${process.version} (${process.execPath}). Try: nvm use 26.13.0`);
+  process.exit(1);
+}
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const bin = (...path) => join(root, 'node_modules', ...path);
 
