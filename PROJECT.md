@@ -257,4 +257,4 @@ status: active
 - [x] P2 Pause the factory — header switch, running steps finish, "safe to shut down" once idle, persisted → project/factory-park-history.md
 
 ## Track: Factory triage list
-- [ ] P2 Triage list — column folds into counts by source, grouped list with filters, ×N rows, drawer with ‹ ›, Accept primary, Dismiss with undo → project/factory-triage-list.md
+- [x] P2 Triage list — column folds into counts by source, grouped list with filters, ×N rows, drawer with ‹ ›, Accept primary, Dismiss with undo → project/factory-triage-list.md
