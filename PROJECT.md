@@ -270,4 +270,4 @@ status: active
 - [x] `f-dn0can` P2 Settings opens without waiting for the browser's notification prompt → project/factory-ui-cleanup.md
 
 ## Track: Factory board shortcut
-- [ ] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
+- [x] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
