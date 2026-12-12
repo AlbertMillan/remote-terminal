@@ -525,7 +525,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const filed = triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null;
   if (held) reason = 'held: nothing runs until you release it';
   // Your own work in triage came back there: reopened after a cancel, or out of the backlog.
-  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : filed?.source === 'bug' ? 'bug report' : 'filed by an agent'}: accept, backlog or dismiss`;
+  else if (!reason && triage) reason = filed?.source === 'intake' ? 'back in triage' : `${filed?.source === 'bug' ? 'bug report' : 'filed by an agent'}: needs triage`;
 
   // Not run yet, a loose item's size is its intake row's (one read, only while it is live).
   const sizeOf = smallItemView(progress, !isTrack && !progress && column !== 'done' ? getIntake(projectCwd, lead.featureId) : null, isTrack);

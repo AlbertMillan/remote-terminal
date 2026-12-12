@@ -208,6 +208,6 @@ describe('cardStatus', () => {
     expect(cardStatus(unit('a', { column: 'review' }))).toBe('reviewer agent checking');
     expect(cardStatus(unit('a', { column: 'merging', reason: 'Resolving conflicts in a.ts' }))).toBe('Resolving conflicts in a.ts');
     expect(cardStatus(unit('a', { stalled: 'no heartbeat for 9m' }))).toBe('stalled: no heartbeat for 9m');
-    expect(cardStatus(unit('a', { triage: true, needsYou: true }))).toBe('triage: accept, backlog or dismiss');
+    expect(cardStatus(unit('a', { triage: true, needsYou: true }))).toBe('needs triage');
   });
 });

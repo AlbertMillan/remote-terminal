@@ -163,13 +163,12 @@ status: active
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
 - [x] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
-- [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
-- [ ] `f-rtp0ek` Abandon an in-progress track merge
+- [x] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [x] `f-wv16t5` Overlay header shows modelTier during summary runs
-- [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
-- [ ] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
+- [x] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
+- [x] `f-tqanyi` Triage card reason still reads 'accept, backlog or dismiss'
 - [x] `f-7q99xf` Clear a blocking build report when a later fix run closes it
-- [ ] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
+- [x] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
 - [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
 - [x] `f-8tqq2i` Add a small-item fast path that skips shape, self-review and summary for small factory items

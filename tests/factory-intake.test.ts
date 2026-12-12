@@ -28,6 +28,8 @@ const triage = await import('../src/server/factory/triage.js');
 const store = await import('../src/server/factory/store.js');
 const { getIntake } = await import('../src/server/factory/intake-store.js');
 const { parseProjectDoc, findFeature } = await import('../src/server/projects/project-doc-format.js');
+const { ensureTrackBranch } = await import('../src/server/projects/track-branches.js');
+const { ProjectBusyError, withProjectLock } = await import('../src/server/projects/project-lock.js');
 
 const DOC = `## Track: Alpha
 - [ ] \`f-aaaaaa\` Existing work
@@ -275,6 +277,53 @@ describe('discovered work and triage', () => {
     await expect(triage.triageItem(project(), ids[0], 'accept')).rejects.toMatchObject({ status: 409 });
     await expect(triage.triageItem(project(), 'f-nonexist', 'accept')).rejects.toMatchObject({ status: 404 });
     await expect(triage.triageItem(project(), ids[0], 'maybe')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('resolve ticks the line in HEAD and the working copy, leaving staged work and other edits alone', async () => {
+    const [id] = await triage.fileDiscovered(project(), 'f-aaaaaa', [{ title: 'Footer overlaps', detail: null }]);
+    writeFileSync(join(repo, 'code.ts'), 'two\n');
+    git(repo, 'add', 'code.ts');
+    writeFileSync(join(repo, 'PROJECT.md'), `${readFileSync(join(repo, 'PROJECT.md'), 'utf-8')}- [ ] My uncommitted line\n`);
+    const before = git(repo, 'rev-parse', 'HEAD');
+
+    await triage.triageItem(project(), id, 'resolve', undefined, 'fixed by hand');
+
+    expect(git(repo, 'rev-parse', 'HEAD~1')).toBe(before);
+    expect(git(repo, 'show', '--name-only', '--format=%s', 'HEAD').split('\n').filter(Boolean)).toEqual([`plan: resolve ${id} (fixed by hand)`, 'PROJECT.md']);
+    expect(findFeature(headDoc(), id)?.feature.status).toBe('done');
+    expect(findFeature(workingDoc(), id)?.feature.status).toBe('done');
+    expect(git(repo, 'show', 'HEAD:PROJECT.md')).not.toContain('My uncommitted line');
+    expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('- [ ] My uncommitted line');
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('code.ts');
+    expect(store.getItem(repo, id)?.status).toBe('done');
+  });
+
+  it("resolve ticks a branched track's line in its worktree, one commit per plan file, and writes nothing while the project is busy", async () => {
+    const [inboxId] = await triage.fileDiscovered(project(), 'f-aaaaaa', [{ title: 'Footer overlaps', detail: null }]);
+    store.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'item', status: 'triage', step: 'triage' });
+    const { worktreePath } = await ensureTrackBranch(project(), 'Alpha');
+    const trackHead = () => parseProjectDoc(git(worktreePath, 'show', 'HEAD:PROJECT.md'));
+    const trackWorking = () => parseProjectDoc(readFileSync(join(worktreePath, 'PROJECT.md'), 'utf-8'));
+    const heads = () => [git(repo, 'rev-parse', 'HEAD'), git(worktreePath, 'rev-parse', 'HEAD')];
+    const before = heads();
+    const resolve = () => triage.triageItem(project(), 'f-aaaaaa', 'resolve', [inboxId], 'fixed by hand');
+
+    await withProjectLock(repo, 'a merge', async () => {
+      await expect(resolve()).rejects.toBeInstanceOf(ProjectBusyError);
+    });
+    expect(heads()).toEqual(before);
+    expect(findFeature(trackWorking(), 'f-aaaaaa')?.feature.status).toBe('pending');
+    expect(findFeature(workingDoc(), inboxId)?.feature.status).toBe('pending');
+    expect(store.getItem(repo, 'f-aaaaaa')?.status).toBe('triage');
+
+    expect((await resolve()).resolved).toEqual(['f-aaaaaa', inboxId]);
+    expect([git(repo, 'rev-parse', 'HEAD~1'), git(worktreePath, 'rev-parse', 'HEAD~1')]).toEqual(before);
+    expect(findFeature(trackHead(), 'f-aaaaaa')?.feature.status).toBe('done');
+    expect(findFeature(trackWorking(), 'f-aaaaaa')?.feature.status).toBe('done');
+    expect(findFeature(headDoc(), inboxId)?.feature.status).toBe('done');
+    // Main never gets the branched track's line back.
+    expect(findFeature(headDoc(), 'f-aaaaaa')).toBeNull();
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('');
   });
 
   it('caps what one step files', async () => {

@@ -151,7 +151,7 @@ describe('board columns', () => {
     store.createItem({ projectCwd: PROJECT, featureId: 'f-h1aaaa', trackName: 'Inbox', workflow: 'item', status: 'triage' }, T0);
     const b = build({ now: T0 + 120 * MIN });
     for (const id of ['f-aaaaaa', 'f-h1aaaa']) {
-      expect(unitOf(b, id), id).toMatchObject({ column: 'intake', triage: true, needsYou: true, status: 'open', reason: expect.stringMatching(/accept, backlog or dismiss/) });
+      expect(unitOf(b, id), id).toMatchObject({ column: 'intake', triage: true, needsYou: true, status: 'open', reason: 'back in triage' });
       expect(unitOf(b, id)?.stalled ?? null, id).toBeNull();
     }
     expect(b.counts).toEqual({ running: 0, reviewing: 0, needsYou: 2, merging: 0, done: 0 });

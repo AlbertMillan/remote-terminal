@@ -92,7 +92,7 @@
       "reviewer": null,
       "escalated": false,
       "triage": true,
-      "reason": "filed by an agent: accept, backlog or dismiss",
+      "reason": "filed by an agent: needs triage",
       "features": [],
       "waitsFor": [],
       "mergeId": null,
