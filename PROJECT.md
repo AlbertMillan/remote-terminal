@@ -255,3 +255,8 @@ status: active
 - [x] P1 Park history — typed reason, start and end per park; live status line on every card (step · elapsed, waits named, didn't start) → project/factory-park-history.md
 - [x] P1 Retry for failure parks — failed launch, timeout or kill gets a failure line and Retry in the drawer, not review decisions; shutdown kills requeue → project/factory-park-history.md
 - [x] P2 Pause the factory — header switch, running steps finish, "safe to shut down" once idle, persisted → project/factory-park-history.md
+
+## Track: Factory stuck and hold
+- [ ] P2 Stuck by file — park as stuck naming the file after three rounds of findings on it → project/factory-stuck-and-hold.md
+- [ ] P2 Reopen cancelled and Add-and-hold — cancelled items back to Triage with history; Hold in Add work → project/factory-stuck-and-hold.md
+- [ ] P2 Add work form — current project by default, Depth Auto · Quick · Thorough, Mockup first kept → project/factory-stuck-and-hold.md
