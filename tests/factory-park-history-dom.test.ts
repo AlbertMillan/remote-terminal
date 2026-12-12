@@ -232,7 +232,7 @@ describe('card status line', () => {
 
   it('a stuck park names the file it is stuck on, and nothing but "stuck" when no finding named one', async () => {
     const stuck = (file: string | null) => ({
-      ...YOURS,
+      ...YOURS, since: ago(30),
       park: { kind: 'stuck' as const, failure: false, step: 'review', detail: null, file, since: ago(30) },
     });
     replies['/api/factory/board'] = board({ units: [stuck('src\\queue/merge_queue.rs')] });
