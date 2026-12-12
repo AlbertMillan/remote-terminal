@@ -234,3 +234,6 @@ status: active
 
 ## Track: Triage from the CLI
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
+
+## Track: Workspace factory polish
+- [x] P2 Workspace — readable spend with a factory link, hide done tracks, factory status per track and feature, Send ▶ label, ⋯ menus for Delete and features → project/workspace-factory-polish.md
