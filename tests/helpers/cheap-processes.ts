@@ -1,5 +1,5 @@
 import { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 
@@ -53,7 +53,14 @@ function configFile(): string {
   // Renamed into place: another worker may be reading it.
   const fresh = join(dir, `gitconfig-${process.pid}-${Math.random().toString(36).slice(2)}`);
   writeFileSync(fresh, CONFIG);
-  renameSync(fresh, file);
+  try {
+    renameSync(fresh, file);
+  } catch (error) {
+    // Every worker does this at the start of a run, and Windows refuses to replace a file
+    // another one has open: theirs is then in place, with the same content.
+    rmSync(fresh, { force: true });
+    if (!existsSync(file) || readFileSync(file, 'utf-8') !== CONFIG) throw error;
+  }
   return file;
 }
 

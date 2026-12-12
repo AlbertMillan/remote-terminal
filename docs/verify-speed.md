@@ -79,3 +79,11 @@ What made a git-heavy file cheaper, measured:
   specs from about 9.5 s to 3 s on a busy machine, the same as with one spec.
 
 A timeout under load is this cost showing; raising the limit hides it.
+
+## Temp folders
+
+Each run has one temp folder of its own (`tests/helpers/run-temp.ts`), where everything its
+tests make under the OS temp dir lands; it goes when the run ends, and a killed run's goes at the
+start of the next. Before that, 1,200 folders had piled up, about one per test file for each run
+that was cut off. Windows' Storage Sense hid the cause: it deletes ordinary files from Temp but not
+read-only ones, so what was left of each repository was its git objects.
