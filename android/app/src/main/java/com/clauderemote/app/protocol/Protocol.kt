@@ -147,7 +147,7 @@ data class FactoryPauseState(
 
 // ---- Review follow-ups (project/review-follow-ups.md) ----
 
-/** A filed triage item: `source` intake, discovered or review; `severity` critical, important or nice. */
+/** A filed triage item: `source` intake, discovered, review or bug; `severity` critical, important or nice. */
 @Serializable
 data class FactoryFiled(
     val source: String,

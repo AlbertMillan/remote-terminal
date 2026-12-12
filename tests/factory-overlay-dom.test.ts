@@ -196,6 +196,9 @@ describe('escalation', () => {
   it('names only units that newly wait', () => {
     const units = [unit('a', { needsYou: true }), unit('b', { needsYou: true }), unit('c')];
     expect(newlyNeedingYou(new Set(['a']), units).map((u) => u.key)).toEqual(['b']);
+    // A bug you just reported waits in triage: the reporter's own toast says so.
+    const bug = { ...units.find((u) => u.key === 'b')!, triage: true, filed: { source: 'bug' } as never };
+    expect(newlyNeedingYou(new Set(), [bug])).toEqual([]);
   });
 });
 

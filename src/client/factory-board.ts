@@ -383,6 +383,13 @@ export class FactoryBoardView {
     await Promise.all(loads);
   }
 
+  /** Open a triage item over the triage list, whose other rows ‹ › then walk. */
+  async showInTriage(unitKey: string): Promise<void> {
+    this.triageList = true;
+    this.triageFilter = 'all';
+    await this.show(unitKey);
+  }
+
   /**
    * Open the board as hide() left it: the same drawer and list (Alt+F, factory-shortcut.ts).
    * With `unitKey`, on that unit's drawer; left on it already, its tab and half-written note stay.

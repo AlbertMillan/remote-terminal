@@ -5,6 +5,7 @@ import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
 import { projectHash, unitJobId } from './deps.js';
 import { attachmentLines, attachmentsBlock } from './attachments.js';
+import { detailBlock } from './report.js';
 import { getIntake, insertIntake, shapedFiles, updateIntake, type IntakeRecord, type ShapeQuestion } from './intake-store.js';
 import { isObject, jsonReply } from './json-reply.js';
 import { registerStepHandler, type StepContext, type StepResult } from './steps.js';
@@ -103,7 +104,7 @@ ONLY if you are truly blocked, instead:
 function shapePrompt(ctx: StepContext, intake: IntakeRecord | null): string {
   const f = ctx.features[0];
   const reqs = intake?.requirements.length ? `\nRequirements from the request:\n${intake.requirements.map((r) => `- ${r}`).join('\n')}\n` : '';
-  const detail = intake?.detail ? `\nWhat was seen when it was filed:\n${intake.detail}\n` : '';
+  const detail = detailBlock(intake?.detail);
   const images = attachmentsBlock(intake?.attachments ?? [], 'Images attached to the request (part of the brief: Read each one before you shape it)');
   // The mockup step builds and shows it (mockup-step.ts); a spec that plans one would put it in the repo.
   const mockup = intake?.mockupFirst

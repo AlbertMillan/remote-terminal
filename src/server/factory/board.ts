@@ -34,7 +34,7 @@ import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
 import { planEditCount } from './plan-lines.js';
-import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes } from './filed-info.js';
+import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes, type FiledBody } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
@@ -365,7 +365,7 @@ interface BuildContext {
   /** Per project: triage items' filed info (filed-info.ts), by feature id. */
   filed: Map<string, Map<string, FactoryFiled>>;
   /** Per project: what was seen, as filed, by triage item's feature id; empty for the pushed feed. */
-  filedDetails: Map<string, Map<string, string>>;
+  filedDetails: Map<string, Map<string, FiledBody>>;
   /** Per project: resolved triage items' notes (triage.ts resolve), by feature id. */
   resolutions: Map<string, Map<string, string>>;
 }
@@ -525,7 +525,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const filed = triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null;
   if (held) reason = 'held: nothing runs until you release it';
   // Your own work in triage came back there: reopened after a cancel, or out of the backlog.
-  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : 'filed by an agent'}: accept, backlog or dismiss`;
+  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : filed?.source === 'bug' ? 'bug report' : 'filed by an agent'}: accept, backlog or dismiss`;
 
   // Not run yet, a loose item's size is its intake row's (one read, only while it is live).
   const sizeOf = smallItemView(progress, !isTrack && !progress && column !== 'done' ? getIntake(projectCwd, lead.featureId) : null, isTrack);
@@ -574,6 +574,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     ...liveStatusOf({ projectCwd, unitId, status, state, items, waitsFor }),
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
+  const body = triage && !isTrack ? ctx.filedDetails.get(pathKey(projectCwd))?.get(lead.featureId) : undefined;
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
     verdict: progress?.notes.review ?? null,
@@ -588,7 +589,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
     reportsSince: state?.createdAt ?? null,
     reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
-    filedDetail: triage && !isTrack ? (ctx.filedDetails.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
+    filedDetail: body?.text ?? null,
+    filedContext: body?.context ?? [],
+    filedImages: body?.images ?? [],
   };
   return { ...unit, detail };
 }
@@ -651,7 +654,7 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
   const filed = new Map<string, Map<string, FactoryFiled>>();
-  const details = new Map<string, Map<string, string>>();
+  const details = new Map<string, Map<string, FiledBody>>();
   const resolutions = new Map<string, Map<string, string>>();
   for (const [pk, cwd] of projects) {
     const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
