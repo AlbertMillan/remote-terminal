@@ -341,14 +341,16 @@ export async function moveSectionOffMain(opts: {
     return true;
   });
 
-  const status = new Map(((await gitStatusEntries(cwd, { allUntracked: true })) ?? []).map((e) => [e.path.toLowerCase(), e]));
+  const entries = await gitStatusEntries(cwd, { allUntracked: true });
+  const dirty = new Set(entries?.map((e) => e.path.toLowerCase()));
   const specs = specsOf(mainSection).filter((s) => resolveInWorktree(cwd, s) && resolveInWorktree(worktreePath, s));
   const specsCopied: string[] = [];
   for (const spec of specs) {
     const from = resolveInWorktree(cwd, spec) as string;
     const to = resolveInWorktree(worktreePath, spec) as string;
     if (!existsSync(from)) continue;
-    const dirtyOnMain = status.has(spec.toLowerCase());
+    // Unreadable counts as edited: main's copy is then the one to bring along.
+    const dirtyOnMain = entries === null || dirty.has(spec.toLowerCase());
     // The track's own revision of a spec is never overwritten, except at
     // branch creation, when the worktree's copy is only HEAD's.
     if (existsSync(to) && !(mode === 'replace' && dirtyOnMain)) continue;

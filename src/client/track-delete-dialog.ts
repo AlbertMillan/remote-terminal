@@ -20,7 +20,7 @@ export interface TrackDeletePlan {
   features: { id: string; title: string; status: string }[];
   /** The track's live factory units, cancelled before anything is reverted. */
   cancel: { featureId: string; unitId: string; title: string; status: string }[];
-  branch: { name: string; worktreePath: string; uncommittedFiles: number; sessionsToClose: number } | null;
+  branch: { name: string; worktreePath: string; uncommittedFiles: number | null; sessionsToClose: number } | null;
   currentBranch: string | null;
   merges: { sha: string; subject: string; via: 'track' | 'job' | 'trailer' | 'message'; baseBranch: string }[];
   unresolved: { title: string; reason: string }[];
@@ -69,7 +69,9 @@ export function renderTrackDeletePlan(plan: TrackDeletePlan): SafeHtml {
   }
   if (plan.branch) {
     const lost =
-      plan.branch.uncommittedFiles > 0
+      plan.branch.uncommittedFiles === null
+        ? html` — <strong>any uncommitted files in it lost (they could not be read)</strong>`
+        : plan.branch.uncommittedFiles > 0
         ? html` — <strong>${plural(plan.branch.uncommittedFiles, 'uncommitted file')} lost</strong>`
         : '';
     const closes =

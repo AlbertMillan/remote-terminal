@@ -674,6 +674,16 @@ By default git collapses a new directory to one `?? dir/` entry. That hides ever
 in it from a per-file match, so Branch now would leave them behind and Delete's clean
 check would ask about a directory instead.
 
+**A status that can't be read is not a clean one.** A plain `git status` writes back the index it
+has refreshed, and on Windows another git opening the index in that moment fails with `index file
+open failed: Permission denied`: 1 in 800 with two statuses at once, 10 in 1,600 with eight, none
+in 1,600 with `--no-optional-locks`, which `gitStatusEntries` now passes. The failure used to read
+as "nothing uncommitted". The guess then showed no work, and Delete track passed its
+clean-checkout check, so a revert that conflicted reset over the user's uncommitted files. Delete,
+Branch now and the unbranched-work route now answer 503 and change nothing (`requireStatus`).
+A track worktree whose status can't be read stays deletable, since a half-removed one must be; the
+dialog then says its uncommitted files are not known.
+
 **Cost.** Each transcript is cached by size and read incrementally. Only appended whole
 lines are parsed, cut at the last newline byte, which can never fall inside a multi-byte
 UTF-8 character. On this repo (64 transcripts, 50 MB) the first scan took about 270 ms

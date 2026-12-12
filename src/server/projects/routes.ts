@@ -46,6 +46,7 @@ import {
   type FeatureStatus,
 } from './project-doc-format.js';
 import { withProjectUsage } from '../usage/store.js';
+import { GitStatusError } from '../utils/git.js';
 import { replyWithError, type StatusError } from '../utils/http-errors.js';
 import { isAccount } from '../accounts.js';
 import { projectForCwd } from '../agent/agent-common.js';
@@ -538,21 +539,23 @@ export function registerProjectRoutes(app: FastifyInstance): void {
       if (!cwd) return reply.status(400).send({ error: 'cwd required' });
       const project = projectOr404(reply, cwd);
       if (!project) return reply;
-      const tracks: Record<string, { files: { path: string; status: string }[]; commits: number }> = {};
-      // One context for every track: transcripts, status and the phase list
-      // are the same for all of them, and this runs on each project render.
-      const ctx = await attributionContext(project);
-      for (const t of ctx.doc.tracks) {
-        if (getActiveTrackBranch(project.cwd, t.name)) continue; // its work is attributable already
-        const guess = await guessTrackWork(project, t.name, ctx);
-        // Only uncommitted files: they are what Branch now can act on. Guessed
-        // commits alone flag every track with history from before track
-        // branches existed; Delete track still offers them, unticked.
-        if (guess.files.length > 0) {
-          tracks[t.name] = { files: guess.files, commits: guess.commits.length };
+      return withErrors(reply, async () => {
+        const tracks: Record<string, { files: { path: string; status: string }[]; commits: number }> = {};
+        // One context for every track: transcripts, status and the phase list
+        // are the same for all of them, and this runs on each project render.
+        const ctx = await attributionContext(project);
+        for (const t of ctx.doc.tracks) {
+          if (getActiveTrackBranch(project.cwd, t.name)) continue; // its work is attributable already
+          const guess = await guessTrackWork(project, t.name, ctx);
+          // Only uncommitted files: they are what Branch now can act on. Guessed
+          // commits alone flag every track with history from before track
+          // branches existed; Delete track still offers them, unticked.
+          if (guess.files.length > 0) {
+            tracks[t.name] = { files: guess.files, commits: guess.commits.length };
+          }
         }
-      }
-      return { tracks };
+        return { tracks };
+      });
     }
   );
 
@@ -686,5 +689,10 @@ async function withErrors<T>(
 
 /** The track-branch errors that carry their own status, for any route that starts track work. */
 export function isTrackError(error: unknown): error is StatusError {
-  return error instanceof TrackBranchError || error instanceof ProjectBusyError || error instanceof WorktreeError;
+  return (
+    error instanceof TrackBranchError ||
+    error instanceof ProjectBusyError ||
+    error instanceof WorktreeError ||
+    error instanceof GitStatusError
+  );
 }
