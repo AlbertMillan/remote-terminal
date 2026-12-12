@@ -15,7 +15,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 
 - `npm test` is the **fast** set; the git- and process-heavy suites listed in
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the
-  full suite) unless the user asks**: locally it takes 10+ minutes and times out under load.
+  full suite) unless the user asks**: it takes ~1.5 min of the whole machine, and has failed a
+  test while another build ran beside it.
   A new test that builds real repos or spawns processes per test goes in that list.
 - `leaveEfficiencyMode()` stays before anything the server spawns at boot: a process started
   earlier stays on Windows' slow cores with all it starts, so every build and test in that

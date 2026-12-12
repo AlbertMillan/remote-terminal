@@ -3,9 +3,9 @@ import { configDefaults } from 'vitest/config';
 /**
  * The slow suites: real git repositories and worktrees, or real child processes
  * (builds, installs, the statusline script). Each spawns hundreds of processes,
- * and on a Windows machine with Defender's real-time scanning a git spawn costs
- * ~90ms, so together they take 10+ minutes locally and time out under parallel
- * load. On a GitHub Windows runner the same files take ~1 minute in all.
+ * and on a Windows machine with Defender's real-time scanning those are started one
+ * at a time, so together they take ~1.5 minutes of the whole machine, against ~20 s
+ * for everything else (docs/verify-speed.md).
  *
  * `npm test` (what sessions and the factory's verify step run) leaves them out;
  * `npm run test:integration` runs only them. Add a file here when it builds real
