@@ -163,7 +163,7 @@ status: active
 - [ ] Attach videos to Add work: frames via youtuber (needs a local-file mode), attached as images → project/factory-add-attachments.md
 - [x] `f-pcsm6e` Let a session resolve merge conflicts when updating its own track from main
 - [ ] `f-xzkuyw` Clear a blocking build report when a later fix closes it
-- [ ] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
+- [x] `f-g7vzag` Move conflict-marker scan out of merge-queue.ts
 - [ ] `f-rtp0ek` Abandon an in-progress track merge
 - [x] `f-wv16t5` Overlay header shows modelTier during summary runs
 - [ ] `f-cwghzy` Git-backed test for tickPlanLines (HEAD commit + worktree copy under the lock)
