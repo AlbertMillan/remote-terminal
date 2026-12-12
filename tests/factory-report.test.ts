@@ -101,7 +101,7 @@ describe('POST /api/factory/report', () => {
 
     const unit = unitOf(filed.featureId);
     expect(unit?.key).toBe(filed.unitKey);
-    expect(unit).toMatchObject({ triage: true, filed: { source: 'bug' }, reason: 'bug report: accept, backlog or dismiss' });
+    expect(unit).toMatchObject({ triage: true, filed: { source: 'bug' }, reason: 'bug report: needs triage' });
     expect(unit?.detail).toMatchObject({
       filedDetail: description,
       filedContext: [{ label: 'View', value: 'Factory board' }, { label: 'Window', value: '1360 × 816' }],
