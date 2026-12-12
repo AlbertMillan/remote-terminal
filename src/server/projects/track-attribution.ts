@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { posixKey, relativeInside, toPosix } from '../utils/paths.js';
-import { git, gitStatusEntries, type GitStatusEntry } from '../utils/git.js';
+import { git, gitStatusEntries, GitStatusError, isGitRepo, requireStatus, type GitStatusEntry } from '../utils/git.js';
 import { parsePhasesBlock, type PhaseGroup } from '../sessions/session-log-format.js';
 import type { RegistryProject } from './registry.js';
 import { readProjectPlan } from './project-plan.js';
@@ -300,6 +300,7 @@ export interface AttributionContext {
   claims: SessionClaimRecord[];
 }
 
+/** Throws GitStatusError when the checkout's status can't be read; a project without git has none. */
 export async function attributionContext(project: RegistryProject): Promise<AttributionContext> {
   const logPath = join(project.cwd, getConfig().projectLog.fileName);
   let phaseGroups: PhaseGroup[] = [];
@@ -308,6 +309,8 @@ export async function attributionContext(project: RegistryProject): Promise<Attr
   } catch {
     phaseGroups = [];
   }
+  const transcripts = await projectTranscripts(project.cwd);
+  const status = await gitStatusEntries(project.cwd, { allUntracked: true });
   return {
     project,
     docRel: docRelOf(project),
@@ -315,8 +318,8 @@ export async function attributionContext(project: RegistryProject): Promise<Attr
     // a branched track's feature ids are no longer on main.
     doc: readProjectPlan(project).doc,
     phaseGroups,
-    transcripts: await projectTranscripts(project.cwd),
-    status: (await gitStatusEntries(project.cwd, { allUntracked: true })) ?? [],
+    transcripts,
+    status: status === null && !(await isGitRepo(project.cwd)) ? [] : requireStatus(status, project.cwd),
     claims: claimRecordsOf(project.cwd),
   };
 }
@@ -332,7 +335,8 @@ function claimRecordsOf(cwd: string): SessionClaimRecord[] {
 }
 
 /**
- * Guess a track's work on main. Never throws: a failed guess is an empty one.
+ * Guess a track's work on main. A failed guess is an empty one, except when the checkout's
+ * status can't be read (GitStatusError): that would show a track with work on main as having none.
  * Pass a shared `ctx` when guessing for several tracks of one project.
  */
 export async function guessTrackWork(
@@ -343,6 +347,7 @@ export async function guessTrackWork(
   try {
     return await guess(ctx ?? (await attributionContext(project)), trackName);
   } catch (error) {
+    if (error instanceof GitStatusError) throw error;
     logger.warn({ cwd: project.cwd, track: trackName, error: (error as Error).message }, 'attribution failed');
     return EMPTY;
   }

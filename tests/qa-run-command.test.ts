@@ -10,7 +10,8 @@ import { runCommand } from '../src/server/qa/run-command.js';
  */
 const SLOW = 'node -e "setTimeout(() => {}, 1500)"';
 
-describe('runCommand timeout', () => {
+// Side by side: each mostly waits, on a timer or a process.
+describe.concurrent('runCommand timeout', () => {
   it('fails a command that outlives its timeout', async () => {
     const check = await runCommand(tmpdir(), SLOW, 200);
     expect(check.status).toBe('failed');
@@ -31,7 +32,7 @@ const alive = (pid: number) => {
   }
 };
 
-describe('runCommand and processes the command starts', () => {
+describe.concurrent('runCommand and processes the command starts', () => {
   let dir: string;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'cr-run-command-'));
@@ -79,10 +80,13 @@ setTimeout(() => {}, 15000);`
 
   // killTree walks the tree with taskkill on Windows; elsewhere it kills the shell only.
   it.runIf(process.platform === 'win32')('kills the command’s whole tree on timeout', async () => {
-    // Room for the script to start its child on a loaded machine before the timeout fires.
-    const check = await runCommand(dir, 'node hangs.cjs', 6000);
-    expect(check.detail).toMatch(/Timed out/);
+    // Longer only if needed: on a loaded machine the timeout can fire before the script starts its child.
     const pidFile = join(dir, 'child.pid');
+    for (const timeoutMs of [1500, 10_000]) {
+      const check = await runCommand(dir, 'node hangs.cjs', timeoutMs);
+      expect(check.detail).toMatch(/Timed out/);
+      if (existsSync(pidFile)) break;
+    }
     expect(existsSync(pidFile), 'the child had not started when the timeout fired').toBe(true);
     const pid = Number(readFileSync(pidFile, 'utf-8'));
     const deadline = Date.now() + 10_000;
@@ -91,7 +95,7 @@ setTimeout(() => {}, 15000);`
   }, 30_000);
 });
 
-describe('runCommand streams its output', () => {
+describe.concurrent('runCommand streams its output', () => {
   it('hands each line to onLine as it arrives, both streams, and reports the time and a timeout', async () => {
     const script = 'process.stdout.write("one\\ntw"); setTimeout(() => { process.stdout.write("o\\n✓ three"); console.error("err"); }, 200);';
     const lines: string[] = [];

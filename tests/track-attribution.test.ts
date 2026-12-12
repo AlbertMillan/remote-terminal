@@ -35,6 +35,17 @@ vi.mock('fs/promises', async (importOriginal) => {
   };
 });
 
+// A `git status` that failed: two at once in one checkout could (utils/git.ts).
+const status = vi.hoisted(() => ({ fails: false }));
+vi.mock('../src/server/utils/git.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/server/utils/git.js')>();
+  return {
+    ...actual,
+    gitStatusEntries: async (...args: Parameters<typeof actual.gitStatusEntries>) =>
+      status.fails ? null : actual.gitStatusEntries(...args),
+  };
+});
+
 // The logger writes under homedir() — the fake one — and holds the file open,
 // which is what kept FAKE_HOME from being removed.
 vi.mock('../src/server/utils/logger.js', () => ({
@@ -169,6 +180,19 @@ describe('guessTrackWork', () => {
     usageSession();
     const guess = await guessTrackWork(project(), 'Usage');
     expect(guess.files).toEqual([]);
+  });
+
+  it('says so when the uncommitted files cannot be read, rather than guessing none', async () => {
+    usageSession();
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+    status.fails = true;
+    try {
+      await expect(guessTrackWork(project(), 'Usage')).rejects.toMatchObject({ status: 503 });
+      await expect(tracks.branchNow(project(), 'Usage', ['src/schema.ts'])).rejects.toMatchObject({ status: 503 });
+    } finally {
+      status.fails = false;
+    }
+    expect((await guessTrackWork(project(), 'Usage')).files).toHaveLength(1);
   });
 
   it('does not see an edit made only through a shell', async () => {

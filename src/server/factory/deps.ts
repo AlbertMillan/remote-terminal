@@ -7,7 +7,7 @@ import { factoryColdResumeMs, factoryStepTimeoutMs } from './limits.js';
 import { factoryRunSettings } from './run-settings.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
-import { git, gitStatusEntries } from '../utils/git.js';
+import { git, gitStatusEntries, requireStatus } from '../utils/git.js';
 import { pathKey } from '../utils/paths.js';
 import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
@@ -293,7 +293,7 @@ export function defaultEngineDeps(): EngineDeps {
     },
 
     async dirtyFiles(worktreePath) {
-      return ((await gitStatusEntries(worktreePath, { allUntracked: true })) ?? []).map((e) => e.path);
+      return requireStatus(await gitStatusEntries(worktreePath, { allUntracked: true }), worktreePath).map((e) => e.path);
     },
 
     commit: commitAll,

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
-import { COMMIT_IDENTITY, git, gitStatusEntries, isGitRepo } from '../utils/git.js';
+import { COMMIT_IDENTITY, git, gitStatusEntries, isGitRepo, requireStatus } from '../utils/git.js';
 import { sessionsInWorktree } from '../utils/paths.js';
 import { removeWorktree } from '../worktrees/worktree.js';
 import { MERGE_LOG_FORMAT, parseMergeLog, type MergeCommit } from './merge-trailers.js';
@@ -119,7 +119,8 @@ export interface TrackDeletePlan {
     id: string;
     name: string;
     worktreePath: string;
-    uncommittedFiles: number;
+    /** Null when they could not be read: a half-removed worktree must stay deletable. */
+    uncommittedFiles: number | null;
     sessionsToClose: number;
   } | null;
   currentBranch: string | null;
@@ -228,8 +229,10 @@ export async function planTrackDelete(
   const currentBranch = repo
     ? ((await git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim() ?? null)
     : null;
+  // Unreadable refuses the delete: read as "none" it passes preflight()'s clean-checkout
+  // check, and a revert that conflicts then resets over the user's uncommitted work.
   const mainDirty = repo
-    ? ((await gitStatusEntries(cwd, { allUntracked: true })) ?? []).map((e) => e.path)
+    ? requireStatus(await gitStatusEntries(cwd, { allUntracked: true }), cwd).map((e) => e.path)
     : [];
 
   const { merges, unresolved } =
@@ -255,7 +258,7 @@ export async function planTrackDelete(
       id: active.id,
       name: active.branch,
       worktreePath: active.worktreePath,
-      uncommittedFiles: entries?.length ?? 0,
+      uncommittedFiles: entries?.length ?? null,
       sessionsToClose: sessionsInWorktree(liveSessions, active.worktreePath).length,
     };
   }
@@ -450,7 +453,8 @@ async function planSpecs(opts: {
     if (!abs || !existsSync(abs)) continue; // nothing on main to delete
 
     const tracked = (await git(cwd, ['ls-files', '--error-unmatch', '--', path])) !== null;
-    const dirty = ((await git(cwd, ['status', '--porcelain', '--', path])) ?? '').trim() !== '';
+    // Unreadable counts as edited: never deleted by default.
+    const dirty = (await git(cwd, ['--no-optional-locks', 'status', '--porcelain', '--', path]))?.trim() !== '';
 
     const referencedBy: string[] = [];
     for (const t of others.tracks) {

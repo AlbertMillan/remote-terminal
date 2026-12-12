@@ -745,9 +745,14 @@ export class ProjectWorkspace {
     if (!project.vcs.canDispatch || this.unbranched.has(project.cwd)) return;
     this.unbranched.set(project.cwd, 'loading');
     void fetch(`/api/projects/unbranched-work?cwd=${encodeURIComponent(project.cwd)}`)
-      .then(async (res) => (res.ok ? ((await res.json()) as { tracks: UnbranchedWork }).tracks : {}))
-      .catch(() => ({}))
+      .then(async (res) => (res.ok ? ((await res.json()) as { tracks: UnbranchedWork }).tracks : null))
+      .catch(() => null)
       .then((tracks) => {
+        if (tracks === null) {
+          // Not known, so not kept as "none": the next render asks again.
+          this.unbranched.delete(project.cwd);
+          return;
+        }
         this.unbranched.set(project.cwd, tracks);
         if (Object.keys(tracks).length > 0) this.refreshDetail(project.cwd);
       });

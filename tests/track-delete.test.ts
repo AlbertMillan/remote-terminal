@@ -18,6 +18,18 @@ vi.setConfig({ testTimeout: 30_000 });
  * table — the runner has its own tests.
  */
 
+// What a `git status` that failed reads as. A real one can: two at once in one checkout
+// (docs/track-branches.md), too rarely to wait for here.
+const status = vi.hoisted(() => ({ fails: false }));
+vi.mock('../src/server/utils/git.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/server/utils/git.js')>();
+  return {
+    ...actual,
+    gitStatusEntries: async (...args: Parameters<typeof actual.gitStatusEntries>) =>
+      status.fails ? null : actual.gitStatusEntries(...args),
+  };
+});
+
 const dataDir = mkdtempSync(join(tmpdir(), 'cr-tdel-data-'));
 const configPath = join(dataDir, 'config.json');
 writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
@@ -236,6 +248,24 @@ describe('a landed track', () => {
     expect(git(repo, 'status', '--porcelain')).toBe('');
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toBe(docBefore);
     expect(tracks.listTrackBranches(repo)).toHaveLength(1);
+  });
+
+  it('refuses while the uncommitted files cannot be read, and keeps them', async () => {
+    // Read as "none", they pass the clean-checkout check, and a revert that conflicts resets over them.
+    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    commitFile(t.worktreePath, 'shared.ts', 'line 1\nline 2 by the track\nline 3\n', 'work');
+    await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
+    commitFile(repo, 'shared.ts', 'line 1\nline 2 rewritten later\nline 3\n', 'later edit');
+    commitFile(repo, 'mine.ts', 'committed\n', 'mine');
+    writeFileSync(join(repo, 'mine.ts'), 'not committed yet\n');
+
+    status.fails = true;
+    try {
+      await expect(planAndRun()).rejects.toMatchObject({ status: 503, message: expect.stringContaining('could not be read') });
+    } finally {
+      status.fails = false;
+    }
+    expect(readFileSync(join(repo, 'mine.ts'), 'utf-8')).toBe('not committed yet\n');
   });
 });
 

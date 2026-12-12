@@ -15,8 +15,7 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 
 - `npm test` is the **fast** set; the git- and process-heavy suites listed in
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the
-  full suite) unless the user asks**: it takes ~1.5 min of the whole machine, and has failed a
-  test while another build ran beside it.
+  full suite) unless the user asks**: it takes ~1.5 min of the whole machine.
   A test file that starts over 100 processes fails in the fast set: test the logic without git,
   share one repo between tests that only read it, or add the file to that list; don't raise
   the limit, or the suite grows back.
@@ -226,6 +225,10 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   (`project-lock.ts`); never make it wait, or Delete deadlocks against a merge.
 - `track-attribution.ts` is a guess (unticked in Delete); match files with
   `gitStatusEntries(cwd, { allUntracked: true })`.
+- `gitStatusEntries()` returning null is "could not read", never "clean": before changing or
+  deleting files on it use `requireStatus()`, never `?? []`, or Delete track resets over the
+  user's uncommitted work. Read status only with `--no-optional-locks`, or two at once fail on
+  Windows. → `docs/track-branches.md`
 
 ## Android app (`android/`) → `docs/android-app.md`
 

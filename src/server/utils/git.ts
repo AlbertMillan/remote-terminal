@@ -1,7 +1,9 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { createLogger } from './logger.js';
 
 const execFileAsync = promisify(execFile);
+const logger = createLogger('git');
 
 /**
  * The one place claude-remote runs git. Every helper here is non-throwing:
@@ -97,7 +99,28 @@ export interface GitStatusEntry {
   untracked: boolean;
 }
 
-/** `git status --porcelain`, one entry per path; null when not a repo / git unavailable. */
+/** The checkout's uncommitted files could not be read. Its own status: trying again usually works. */
+export class GitStatusError extends Error {
+  readonly status = 503;
+  constructor(cwd: string) {
+    super(`The uncommitted files in ${cwd} could not be read (git status failed) — try again`);
+    this.name = 'GitStatusError';
+  }
+}
+
+/**
+ * The entries, or a throw when they could not be read: for callers about to change or
+ * delete files on the strength of "nothing uncommitted", which a `?? []` would invent.
+ */
+export function requireStatus(entries: GitStatusEntry[] | null, cwd: string): GitStatusEntry[] {
+  if (entries === null) throw new GitStatusError(cwd);
+  return entries;
+}
+
+/**
+ * `git status --porcelain`, one entry per path; null when not a repo, or when git failed.
+ * Null is not "clean": see requireStatus.
+ */
 export async function gitStatusEntries(
   cwd: string,
   opts: { allUntracked?: boolean } = {}
@@ -107,14 +130,20 @@ export async function gitStatusEntries(
   // core.quotePath=false: a non-ASCII name comes back as itself, not as a
   // quoted C-escaped string the unquoting below leaves escaped, which no
   // `git diff -z` path (or file on disk) would ever match.
-  const out = await git(cwd, [
+  // --no-optional-locks: status otherwise rewrites the index it has just refreshed, and on
+  // Windows a second git opening it in that moment fails with "index file open failed".
+  const { ok, stdout: out, stderr } = await runGit(cwd, [
+    '--no-optional-locks',
     '-c',
     'core.quotePath=false',
     'status',
     '--porcelain',
     ...(opts.allUntracked ? ['--untracked-files=all'] : []),
   ]);
-  if (out === null) return null;
+  if (!ok) {
+    if (!/not a git repository/i.test(stderr)) logger.warn({ cwd, error: stderr }, 'git status failed');
+    return null;
+  }
   const entries: GitStatusEntry[] = [];
   for (const line of out.split('\n')) {
     if (!line.trim()) continue;
