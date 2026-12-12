@@ -25,7 +25,7 @@ const VIEW = {
   granularity: 'track',
   largeDiffRange: { min: 50, max: 100000 },
   fixLoopMax: 2,
-  limits: { pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60, mergeVerifyTimeoutMinutes: 5, intakeTimeoutMinutes: 2, coldResumeAfterMinutes: 55 },
+  limits: { pauseWhenParked: 3, fiveHourCapPct: 80, weeklyCapPct: 90, runawayTokens: 3000000, stepTimeoutMinutes: 60, mergeVerifyTimeoutMinutes: 5, mergeVerifyTimeoutMultiplier: 2, mergeVerifyRetryOutsideDiff: 1, intakeTimeoutMinutes: 2, coldResumeAfterMinutes: 55 },
   limitRanges: {
     pauseWhenParked: { min: 1, max: 50 },
     fiveHourCapPct: { min: 1, max: 100 },
@@ -33,6 +33,8 @@ const VIEW = {
     runawayTokens: { min: 100000, max: 1000000000 },
     stepTimeoutMinutes: { min: 0, max: 1440 },
     mergeVerifyTimeoutMinutes: { min: 0, max: 1440 },
+    mergeVerifyTimeoutMultiplier: { min: 0, max: 10 },
+    mergeVerifyRetryOutsideDiff: { min: 0, max: 1 },
     intakeTimeoutMinutes: { min: 1, max: 60 },
     coldResumeAfterMinutes: { min: 0, max: 1440 },
   },
@@ -117,6 +119,35 @@ describe('FactorySetting', () => {
         seats: { total: 5, backToBack: false },
       },
     ]);
+  });
+
+  it('shows and saves Merge verify: the timeout multiplier, the fixed timeout and the re-run switch', async () => {
+    const puts: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== 'PUT') return json(VIEW);
+        puts.push(JSON.parse(String(init.body)));
+        return json(VIEW);
+      })
+    );
+    const setting = new FactorySetting();
+    await setting.refresh();
+    const section = document.getElementById('setting-factory-merge-verify')!;
+    expect(section.querySelector('#setting-factory-merge-verify-timeout')).not.toBeNull();
+    // Help sits behind the section's ⓘ, as in every other group.
+    expect(section.querySelectorAll('.setting-help-btn')).toHaveLength(1);
+    expect(section.querySelectorAll('label .setting-description')).toHaveLength(3);
+    expect(el('setting-factory-merge-verify-multiplier').value).toBe('2');
+    expect(el('setting-factory-merge-verify-multiplier').max).toBe('10');
+    expect(el('setting-factory-merge-verify-retry').checked).toBe(true);
+    expect(el('setting-factory-merge-verify-retry').disabled).toBe(false);
+    expect(await setting.save()).toBe(true);
+    expect(puts).toEqual([]);
+    el('setting-factory-merge-verify-multiplier').value = '3';
+    el('setting-factory-merge-verify-retry').checked = false;
+    expect(await setting.save()).toBe(true);
+    expect(puts).toEqual([{ limits: { mergeVerifyTimeoutMultiplier: 3, mergeVerifyRetryOutsideDiff: 0 } }]);
   });
 
   it('greys out the rules outside "agent, escalate when risky"', async () => {

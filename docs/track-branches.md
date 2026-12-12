@@ -486,7 +486,16 @@ An entry, at its turn:
    the paths in `conflict_json`.
 3. **Verifies** with the project's declared commands (QA.md and `verify:`; the QA flows
    stay with the engine's own verify step) whenever the code to merge changed. A failure
-   parks: a red result never merges.
+   parks: a red result never merges. Two exceptions to parking at once
+   (project/factory-verify-retries.md, code in `verifyDeclaredChecks`): a command that
+   failed only on test files **outside** the merge's changed files (`base...HEAD` in the
+   verified checkout) runs just those files once more, after the other commands; a pass
+   there is a pass (recorded as flaky), a failure parks. A failure inside the diff, a
+   timeout, a failure the output names no test file for, or a command that can't be
+   pointed at single files (`cargo xtask ci`) parks as before. The re-run changes no code,
+   so this never merges anything unverified. Each command's timeout is its last full pass
+   × Settings → Factory's multiplier (`factory_verify_runs`), the fixed setting when it
+   has never passed.
 4. **Merges** under the lock, after checking the hold again and that the base has not
    moved since verification (if it has, back to 2, at most 3 times): `--no-ff` with
    subject `Merge job: <title>` (kept from the old pipeline), `Job-Id: <entry id>` and one

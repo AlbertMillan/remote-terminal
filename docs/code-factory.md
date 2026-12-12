@@ -421,6 +421,19 @@ QA stage's precedence (failed > skipped > passed, so a trivial pass cannot mask 
 that never ran) applies again only if a step starts running flows. Nothing declared is
 not a failure.
 
+**Merge verify retries and live counts** (spec `project/factory-verify-retries.md`).
+`runCommand` streams each output line to `onLine` while still keeping only the 64 KB
+tail; `qa/test-progress.ts` reads `cargo test` and vitest lines into counts and named
+failures (samples in `tests/fixtures/test-output/`). Anything else is an unknown runner:
+no counts, elapsed time only, never invented. vitest 4 under an AI agent (`CLAUDECODE`
+and the like in the server's environment) picks its `agent` reporter, which prints only
+failing files: the count then jumps at the end instead of climbing. The merge queue
+keeps the counts per entry in memory (`factory/verify-progress.ts`) and fires the factory
+change event at most every 2 s (plus a 10 s heartbeat for a silent command); a restart
+forgets them, the row's detail still says why it parked. Every command run is a row in
+`factory_verify_runs` (migration 048): the last full pass sizes the next timeout and gives
+the expected total; passing re-runs are the drawer's "Flaky · 7 days".
+
 ## Reading files in a worktree
 
 `resolveInWorktree()` (`worktrees/resolve.ts`) resolves a browser-supplied path inside a

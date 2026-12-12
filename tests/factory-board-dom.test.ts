@@ -82,6 +82,7 @@ const merge: FactoryMergeSummary = {
   conflictPaths: ['src/client/session-manager.ts'],
   mergeSha: null,
   updatedAt: new Date().toISOString(),
+  verify: null,
 };
 
 const land: FactoryMergeSummary = { ...merge, id: 'mq-2', kind: 'session-land', title: 'History search', status: 'queued', conflictPaths: [], detail: null };
@@ -394,6 +395,120 @@ describe('drawers', () => {
     await click('[data-merge-card="mq-2"]');
     expect(drawer().textContent).toContain('History search');
     expect(drawer().textContent).toContain('queued');
+  });
+});
+
+describe('merge verify (project/factory-verify-retries.md)', () => {
+  const started = new Date(Date.now() - 4 * 60_000 - 12_000).toISOString();
+  const verifying: FactoryMergeSummary = {
+    ...merge,
+    status: 'running',
+    detail: null,
+    conflictPaths: [],
+    verify: {
+      command: 'npm test',
+      running: true,
+      startedAt: started,
+      timeoutMs: 20 * 60_000,
+      timeoutLastPassMs: 580_000,
+      timeoutMultiplier: 2,
+      passed: 452,
+      failed: 1,
+      expected: 1190,
+      runningFile: 'tests/server/factory/merge-queue.test.ts',
+      failures: [{ file: 'tests/sidecar.test.ts', name: 'sidecar > restarts the sidecar after a crash', outsideDiff: null }],
+      output: null,
+      steps: [
+        { command: 'npm run build', rerunFiles: null, status: 'passed', passed: null, failed: null, startedAt: started, durationMs: 130_000 },
+        { command: 'npm test', rerunFiles: null, status: 'running', passed: null, failed: null, startedAt: started, durationMs: null },
+      ],
+      flaky: [{ file: 'tests/sidecar.test.ts', count: 5 }],
+    },
+  };
+  const board = (m: FactoryMergeSummary): FactoryBoard => ({
+    ...BOARD,
+    units: UNITS.map((u) => (u.key === 'f-merge' ? { ...u, mergeStatus: m.status, status: 'in_progress', needsYou: false } : u)),
+    merges: [m, land],
+  });
+
+  it('the merging card shows the command and its time, a bar, and ✓ / ✕ / ∑ counts', async () => {
+    responses['/api/factory/board'] = board(verifying);
+    await open();
+    const card = document.querySelector<HTMLElement>('[data-unit-key="f-merge"]')!;
+    expect(card.querySelector('.fb-vf-st')?.textContent).toMatch(/npm test · [45]m/);
+    expect(card.querySelector('.fb-vf-pass')?.textContent).toBe('✓ 452');
+    expect(card.querySelector('.fb-vf-fail')?.textContent).toBe('✕ 1');
+    expect(card.querySelector('.fb-vf-total')?.textContent).toBe('∑ 1,190');
+    expect(card.querySelector<HTMLElement>('.fb-vf-bar i.p')?.style.width).toBe('38.0%');
+  });
+
+  it('the merge drawer shows the Tests block: counts, the file running now, each failure with copy; steps, timeout and flaky files', async () => {
+    responses['/api/factory/board'] = board(verifying);
+    await open('f-merge');
+    const d = drawer();
+    expect(d.querySelector('.fb-vf .fb-chips')?.textContent).toMatch(/npm test · [45]m( \d+s)?⏱/);
+    expect(d.querySelector('.fb-vf .fb-chips')?.textContent).toContain('⏱ 20m');
+    const tests = d.querySelector('.fb-vf-tests')!;
+    expect(tests.querySelector('.fb-vf-big')?.textContent).toMatch(/✓ 452.*✕ 1.*∑ 1,190/);
+    expect(tests.querySelector('.fb-vf-now')?.textContent).toContain('tests/server/factory/merge-queue.test.ts');
+    const failure = tests.querySelector('.fb-vf-ftest')!;
+    expect(failure.textContent).toContain('tests/sidecar.test.ts › sidecar > restarts the sidecar after a crash');
+    expect(failure.querySelector<HTMLElement>('[data-fb="copy"]')?.dataset.copy).toBe('tests/sidecar.test.ts');
+    const steps = [...d.querySelectorAll('.fb-vf-step')].map((s) => s.className.replace('fb-vf-step ', ''));
+    expect(steps).toEqual(['passed', 'running']);
+    expect(d.textContent).toContain('20m = last pass (9m 40s) ×2');
+    expect(d.querySelector('.fb-vf-flaky')?.textContent).toContain('5× tests/sidecar.test.ts');
+  });
+
+  it('a failure outside the diff is tagged and its re-run listed last; the failed output opens under Output', async () => {
+    const v = verifying.verify!;
+    responses['/api/factory/board'] = board({
+      ...verifying,
+      verify: {
+        ...v,
+        running: true,
+        failures: [{ ...v.failures[0], outsideDiff: true }],
+        output: 'AssertionError: expected 1 to be 2',
+        steps: [
+          { ...v.steps[1], status: 'failed', passed: 1189, failed: 1, durationMs: 580_000 },
+          { command: 'npm test -- tests/sidecar.test.ts', rerunFiles: ['tests/sidecar.test.ts'], status: 'running', passed: null, failed: null, startedAt: new Date(Date.now() - 40_000).toISOString(), durationMs: null },
+        ],
+      },
+    });
+    await open('f-merge');
+    const d = drawer();
+    expect(d.querySelector('.fb-vf-tag')?.textContent).toBe('outside diff');
+    expect([...d.querySelectorAll('.fb-vf-step')].pop()?.textContent).toContain('re-run sidecar.test.ts');
+    expect(d.querySelector('.fb-vf-out pre')?.textContent).toBe('AssertionError: expected 1 to be 2');
+    const card = document.querySelector('[data-unit-key="f-merge"] .fb-vf-st')!;
+    expect(card.textContent).toContain('re-run · sidecar.test.ts · 40s');
+  });
+
+  it('a card keeps one status line: the verify while it runs, the merge status once parked', async () => {
+    const landing: FactoryMergeSummary = { ...verifying, id: 'mq-2', kind: 'session-land', detail: 'Resolving conflicts in a.ts' };
+    responses['/api/factory/board'] = { ...board(verifying), merges: [verifying, landing] };
+    await open();
+    for (const selector of ['[data-unit-key="f-merge"]', '[data-merge-card="mq-2"]']) {
+      const card = document.querySelector(selector)!;
+      expect(card.querySelectorAll('.fb-st, .fb-vf-st')).toHaveLength(1);
+      expect(card.textContent).not.toMatch(/Merge queue|Resolving conflicts/);
+      expect(card.querySelectorAll('button:not(.fb-hit):not(.fb-copy)')).toHaveLength(0);
+    }
+    responses['/api/factory/board'] = board({ ...verifying, status: 'parked', verify: { ...verifying.verify!, running: false } });
+    await view.load();
+    const parked = document.querySelector('[data-unit-key="f-merge"]')!;
+    expect(parked.querySelector('.fb-vf-st')).toBeNull();
+    expect(parked.querySelector('.fb-st-text')?.textContent).toBe('Merge parked');
+  });
+
+  it('an unknown runner shows elapsed time only, never counts', async () => {
+    responses['/api/factory/board'] = board({ ...verifying, verify: { ...verifying.verify!, passed: null, failed: null, expected: null, failures: [], runningFile: null } });
+    await open('f-merge');
+    const card = document.querySelector<HTMLElement>('[data-unit-key="f-merge"]')!;
+    expect(card.querySelector('.fb-vf-st')?.textContent).toMatch(/npm test · [45]m/);
+    expect(card.querySelector('.fb-vf-counts')).toBeNull();
+    expect(card.querySelector('.fb-vf-bar')).toBeNull();
+    expect(drawer().querySelector('.fb-vf-tests')?.textContent).toContain('Elapsed time only');
   });
 });
 

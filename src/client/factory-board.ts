@@ -9,6 +9,7 @@ import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, 
 import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
+import { liveVerify, renderVerifyCard, renderVerifyDrawer } from './factory-verify.js';
 // Re-exported: the board's tests and older callers import them from here.
 export { renderInline, renderMarkdown } from './factory-markdown.js';
 import {
@@ -1056,6 +1057,8 @@ export class FactoryBoardView {
     const tier = unitModel(u);
     const model = modelLabel(tier);
     const simple = state === 'done' || state === 'ready';
+    // One status line per card: a verify running before a merge takes the place of "Merge queue".
+    const verify = u.column === 'merging' ? liveVerify(this.data?.merges.find((m) => m.id === u.mergeId)) : null;
     // No action buttons and no repeated text (project/factory-board-trims.md): the id alone on
     // top, no "Merged" line in Done, the model only when it is not the default, and the long
     // sub-lines (stall, resolution, full checks, how the track split) live in the drawer.
@@ -1063,7 +1066,7 @@ export class FactoryBoardView {
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
       <span class="fb-src">${cardId(u)}</span>
       <span class="fb-title">${u.title}</span>
-      ${state !== 'done' && html`<span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>`}
+      ${verify ? renderVerifyCard(verify) : state !== 'done' && html`<span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${cardHeadline(u)}</span>${state === 'you' && html`<span class="fb-st-right">${shortAge(u.updatedAt)}</span>`}</span>`}
       ${!simple && stepBar(u)}
       <span class="fb-card-foot">${u.detail?.reportBlocking && html`<span class="fb-rep-mark" title="Its newest build report leaves work open: the merge waits for you">report</span>`}${!simple && model && !isDefaultModel(tier) && html`<span class="fb-model ${tier ?? ''}">${model}</span>`}${u.small && html`<span class="fo-id" title="${SMALL_TITLE}">small</span>`}${u.lane !== null && u.lane !== undefined && html`<span class="fo-id">${laneLabel(u)}</span>`}<span class="fb-proj">${u.projectName}</span>${copyButton(copyIdOf(u))}</span>
     </div>`;
@@ -1071,11 +1074,13 @@ export class FactoryBoardView {
 
   private renderMergeCard(m: FactoryMergeSummary): SafeHtml {
     const state = m.status === 'parked' ? 'you' : m.status === 'merged' ? 'done' : 'merge';
+    const verify = liveVerify(m);
     return html`<div class="fb-card ${state}" data-merge-card="${m.id}" data-phone="${m.status === 'parked' ? 'you' : m.status === 'merged' ? 'done' : 'run'}">
       <button type="button" class="fb-hit" aria-label="Open ${m.title}"></button>
-      <span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${m.kind === 'session-land' ? 'Land' : 'Merge queue'} · ${m.status}</span></span>
+      ${!verify && html`<span class="fb-st"><span class="fb-dot ${state}"></span><span class="fb-st-text">${m.kind === 'session-land' ? 'Land' : 'Merge queue'} · ${m.status}</span></span>`}
       <span class="fb-title">${m.title}</span>
-      ${m.detail && html`<span class="fb-sub">${m.detail}</span>`}
+      ${renderVerifyCard(verify)}
+      ${!verify && m.detail && html`<span class="fb-sub">${m.detail}</span>`}
       <span class="fb-card-foot"><span class="fb-proj">${m.projectName}</span>${copyButton(m.featureIds.join(' '))}</span>
     </div>`;
   }
@@ -1396,6 +1401,7 @@ export class FactoryBoardView {
         ${m.mergeSha && html`<dt>Merge commit</dt><dd class="fb-mono">${m.mergeSha.slice(0, 10)}</dd>`}
         <dt>Updated</dt><dd>${shortAge(m.updatedAt)} ago</dd>
       </dl>
+      ${renderVerifyDrawer(m.verify, copyButton)}
       ${m.detail && html`<div class="fb-verdict">${m.status === 'parked' ? html`<b>Parked</b>: ` : ''}${m.detail}</div>`}
       ${m.conflictPaths.length > 0 && html`<h4>Conflicts the resolver could not settle</h4><ul>${m.conflictPaths.map((p) => html`<li class="fb-mono">${p}</li>`)}</ul>`}
       ${m.status === 'parked' && html`<div class="fb-acts"><button type="button" class="btn-primary" data-fb="retry-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Retry merge</button></div>`}`;

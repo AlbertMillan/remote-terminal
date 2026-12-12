@@ -26,6 +26,8 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const queue = await import('../src/server/factory/merge-queue.js');
 const { getMerge } = await import('../src/server/factory/merge-queue-store.js');
+const { lastPass, flakyFiles, recordVerifyRun } = await import('../src/server/factory/verify-runs.js');
+const { verifyProgress } = await import('../src/server/factory/verify-progress.js');
 const factory = await import('../src/server/factory/store.js');
 const { ensureTrackBranch } = await import('../src/server/projects/track-branches.js');
 const { landTrack } = await import('../src/server/projects/track-land-core.js');
@@ -834,5 +836,95 @@ describe('a session’s Land joins the queue', () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatch(/uncommitted changes.*loose\.ts/);
+  });
+});
+
+describe('verify retries (project/factory-verify-retries.md)', () => {
+  type RunCall = { command: string; timeoutMs: number | undefined };
+  let calls: RunCall[];
+
+  /** vitest's own lines: tests/a.test.ts passes, `failing` fails one test. */
+  const vitestLines = (failing: string | null) => [
+    ' RUN  v4.1.12 /repo',
+    '',
+    ' ✓ tests/ok.test.ts (3 tests) 4ms',
+    ...(failing ? [` ❯ ${failing} (2 tests | 1 failed) 8ms`, '     × flips under load 6ms', ''] : []),
+    `      Tests  ${failing ? '1 failed | 4 passed' : '5 passed'} (${failing ? 5 : 5})`,
+  ];
+
+  /** The real verify, with a fake command: the first run fails in `failing`, the re-run as `rerunPasses` says. */
+  function fakeChecks(failing: string, rerunPasses: boolean) {
+    calls = [];
+    getDatabase().exec('DELETE FROM factory_verify_runs');
+    queue.resetMergeQueue();
+    queue.configureMergeQueue({
+      verifyCommands: () => ['npm test'],
+      runCheck: async (_cwd, command, opts) => {
+        calls.push({ command, timeoutMs: opts.timeoutMs });
+        const rerun = command !== 'npm test';
+        const fails = !rerun || !rerunPasses;
+        for (const line of rerun ? vitestLines(fails ? failing : null) : vitestLines(failing)) opts.onLine?.(line);
+        return { name: command, status: fails ? 'failed' : 'passed', detail: fails ? `${failing} failed` : null, durationMs: 1000 };
+      },
+      resolve: async () => {},
+      build: async () => ({ ran: false, ok: true, detail: 'no build script' }),
+      project: (cwd) => ({ cwd }),
+      holdPollMs: 50,
+      busyRetryMs: 50,
+    });
+  }
+
+  it('a failure outside the diff runs only its file again; a pass there merges, recorded as flaky', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    const a = itemWorktree('a', 'src/a.ts', 'a\n');
+    fakeChecks('tests/sidecar.test.ts', true);
+    // A last pass of 9m 40s sizes the timeout to 20m (Settings default ×2).
+    recordVerifyRun({ projectCwd: repo, mergeId: 'mq-old', command: 'npm test', rerun: false, status: 'passed', passed: 5, failed: 0, files: [], durationMs: 580_000, startedAt: new Date().toISOString() });
+
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status).toBe('merged');
+    expect(calls).toEqual([
+      { command: 'npm test', timeoutMs: 20 * 60_000 },
+      { command: 'npm test -- tests/sidecar.test.ts', timeoutMs: 20 * 60_000 },
+    ]);
+    expect(flakyFiles(repo, new Date(Date.now() - 60_000).toISOString())).toEqual([{ file: 'tests/sidecar.test.ts', count: 1 }]);
+    // The re-run is no full pass: the next timeout still comes from the 9m 40s run.
+    expect(lastPass(repo, 'npm test')).toEqual({ durationMs: 580_000, passed: 5 });
+    expect(verifyProgress(outcome.id)).toBeNull();
+  });
+
+  it('a failure inside the diff parks at once, with its failure kept for the drawer', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    const a = itemWorktree('a', 'tests/sidecar.test.ts', 'it()\n');
+    fakeChecks('tests/sidecar.test.ts', true);
+    const head = git(repo, 'rev-parse', 'HEAD');
+
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status).toBe('parked');
+    expect(outcome.detail).toMatch(/not re-run: a failing test is in this diff \(tests\/sidecar\.test\.ts\)/);
+    expect(calls.map((c) => c.command)).toEqual(['npm test']);
+    // No history: the fixed setting (5 minutes).
+    expect(calls[0].timeoutMs).toBe(5 * 60_000);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+    const progress = verifyProgress(outcome.id);
+    expect(progress).toMatchObject({ command: 'npm test', running: false, passed: 4, failed: 1, expected: null });
+    expect(progress?.failures).toEqual([{ file: 'tests/sidecar.test.ts', name: 'flips under load', outsideDiff: false }]);
+    expect(progress?.steps.map((s) => s.status)).toEqual(['failed']);
+  });
+
+  it('a re-run that fails again parks', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    const a = itemWorktree('a', 'src/a.ts', 'a\n');
+    fakeChecks('tests/sidecar.test.ts', false);
+
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status).toBe('parked');
+    expect(outcome.detail).toMatch(/failed again on a re-run/);
+    expect(calls).toHaveLength(2);
+    expect(verifyProgress(outcome.id)?.steps.map((s) => [s.rerunFiles, s.status])).toEqual([
+      [null, 'failed'],
+      [['tests/sidecar.test.ts'], 'failed'],
+    ]);
+    expect(flakyFiles(repo, new Date(Date.now() - 60_000).toISOString())).toEqual([]);
   });
 });

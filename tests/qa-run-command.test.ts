@@ -90,3 +90,17 @@ setTimeout(() => {}, 15000);`
     expect(alive(pid)).toBe(false);
   }, 30_000);
 });
+
+describe('runCommand streams its output', () => {
+  it('hands each line to onLine as it arrives, both streams, and reports the time and a timeout', async () => {
+    const script = 'process.stdout.write("one\\ntw"); setTimeout(() => { process.stdout.write("o\\n✓ three"); console.error("err"); }, 200);';
+    const lines: string[] = [];
+    const check = await runCommand(tmpdir(), `node -e "${script.replace(/"/g, '\\"')}"`, { timeoutMs: 20_000, onLine: (l) => lines.push(l.trim()) });
+    expect(check.status).toBe('passed');
+    expect(lines).toEqual(expect.arrayContaining(['one', 'two', '✓ three', 'err']));
+    expect(lines.indexOf('one')).toBeLessThan(lines.indexOf('two'));
+    expect(check.durationMs).toBeGreaterThanOrEqual(150);
+    const slow = await runCommand(tmpdir(), SLOW, { timeoutMs: 200, onLine: () => undefined });
+    expect(slow).toMatchObject({ status: 'failed', timedOut: true });
+  }, 20_000);
+});
