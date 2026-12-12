@@ -31,6 +31,7 @@ import type {
   FactoryCheckFinding,
   FactoryCheckResult,
   FactoryCheckSeverity,
+  FactoryDiffAreas,
   FactoryFiled,
   FactoryLimitInfo,
   FactoryReporter,
@@ -164,6 +165,9 @@ export class FactoryBoardView {
   private metrics = new Map<string, FactoryUnitMetrics>();
   private metricsError = new Map<string, string>();
   private metricsAsked = new Set<string>();
+  /** The brief's changes by area per `areasKey()`, or why they could not be read. */
+  private areas = new Map<string, FactoryDiffAreas | string>();
+  private areasLoading = new Set<string>();
   /** Review findings filed to triage from Decision, by `<check id>:<finding index>`. */
   private filedFindings = new Map<string, { featureId: string; filed: boolean }>();
   /** Fix rounds opened or closed by hand, by check id; the rest follow the default. */
@@ -550,6 +554,24 @@ export class FactoryBoardView {
         return this.act('Approved: it goes to the merge queue', () =>
           this.post(`/api/factory/items/${featureId}/release`, { cwd: unit.projectCwd, outcome: 'approved' })
         );
+      case 'ask-agent': {
+        // A briefed session beside the review (server ask-agent.ts); the unit stays parked.
+        if (!unit || !featureId) return;
+        let opened: string | null = null;
+        return this.act(
+          'Asked an agent: its terminal is open',
+          async () => {
+            const res = await this.post(`/api/factory/items/${featureId}/ask`, { cwd: unit.projectCwd });
+            if (res.ok) opened = (res.data as { sessionId?: string }).sessionId ?? null;
+            return res;
+          },
+          () => {
+            if (!opened) return;
+            this.hide();
+            this.host.openSession?.(opened);
+          }
+        );
+      }
       case 'send-changes': {
         if (!unit || !featureId) return;
         this.captureDrafts();
@@ -1154,39 +1176,73 @@ export class FactoryBoardView {
   }
 
   /**
-   * Decision, while a review waits for you: why it is your call, the reviewer's
-   * findings by severity, the worker's summary page, and approve / request changes.
+   * Decision, while a review waits for you, as a one-screen brief
+   * (project/factory-escalation-brief.md): why and how long, the reviewer's verdict and
+   * only the open findings, the changes by area, one primary action. The worker's
+   * summary page follows. Nothing here runs an agent: the areas are numstat.
    */
   private renderDecision(u: FactoryBoardUnit): SafeHtml {
     const metrics = this.metrics.get(u.key);
     const review = metrics ? latestReview(metrics) : undefined;
     const reasons = escalationReasons(u.detail.parkReason);
+    const waited = waitedFor(u.updatedAt, Date.now());
     // Sorted by severity, each keeping its index in the check: File follow-up names it by that.
     const findings = review
       ? review.findings.map((f, index) => ({ f, index })).sort((a, b) => SEVERITY_RANK[a.f.severity] - SEVERITY_RANK[b.f.severity])
       : [];
-    const count = (s: FactoryCheckSeverity) => findings.filter((x) => x.f.severity === s).length;
-    const open = review ? fileable(review, this.filedFindings) : [];
-    return html`<div class="fb-sec-head"><h4 class="fb-warn-h">${u.escalated ? "Why it's your call" : 'Waiting for your review'}</h4></div>
-      ${reasons.length > 0 && html`<div class="fb-chips fb-why">${reasons.map((r) => html`<span class="fb-chip y">${r}</span>`)}</div>`}
+    const openFindings = review ? findings.filter(({ index }) => !this.filedFindings.has(findingKey(review, index))) : [];
+    // Filed ones leave the list (only open findings show) for one line; an Inbox duplicate says so.
+    const filedIds = review
+      ? findings.flatMap(({ index }) => {
+          const r = this.filedFindings.get(findingKey(review, index));
+          return r ? [r.filed ? r.featureId : `${r.featureId} (already in the Inbox)`] : [];
+        })
+      : [];
+    const fileableCount = review ? fileable(review, this.filedFindings).length : 0;
+    return html`<div class="fb-why-line" role="note"><span>${reasons.length > 0 ? reasons.join(' · ') : 'Waiting for your review'}</span>${waited && html`<span class="fb-why-sep"></span><span>waiting ${waited}</span>`}</div>
       ${review
-        ? html`<div class="fb-sec-head"><h4>Reviewer</h4><span class="fb-verd${review.verdict === 'changes' ? ' back' : ''}">${review.verdict}</span>
-            <span class="fb-path">${count('critical')} critical · ${count('important')} important · ${count('nice')} nice</span>
-            <span class="fb-grow"></span>${open.length > 1 && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="all" ${this.busy ? 'disabled' : ''}>File all ${open.length} non-critical</button>`}</div>
-          ${findings.length > 0
-            ? html`<ul class="fb-findings">${findings.map(({ f, index }) => {
-                const filed = this.filedFindings.get(findingKey(review, index));
-                return html`<li><span class="fb-sev ${f.severity}">${SEVERITY_LABEL[f.severity]}</span><span class="fb-finding-body"><b>${f.title}</b>${f.file && html`<span class="fb-path">${f.file}${f.line !== null ? `:${f.line}` : ''}</span>`}${f.detail && html`<span class="fb-muted">${f.detail}</span>`}${filed && html`<span class="fb-filed">✓ ${filed.filed ? 'Filed to triage as' : 'Already in the Inbox as'} ${filed.featureId}</span>`}</span>${!filed && f.severity !== 'critical' && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="${index}" ${this.busy ? 'disabled' : ''}>File follow-up</button>`}</li>`;
-              })}</ul>`
-            : html`<p class="fb-path">No findings.</p>`}`
-        : u.detail.verdict && html`<h4>Reviewer agent</h4><pre class="fb-pre">${u.detail.verdict}</pre>`}
-      ${u.detail.hasSummary && this.inlineSummary(u)}
+        ? html`<div class="fb-sec-head"><h4>Reviewer</h4><span class="fb-grow"></span>${fileableCount > 1 && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="all" ${this.busy ? 'disabled' : ''}>File all ${fileableCount} non-critical</button>`}</div>
+          <div class="fb-brief-verdict${review.verdict === 'changes' ? ' back' : ''}"><b>${VERDICT_LABEL[review.verdict] ?? review.verdict}</b><span class="fb-path">${openFindings.length === 0 ? 'No open findings' : `${openFindings.length} open finding${openFindings.length === 1 ? '' : 's'}`}</span></div>
+          ${openFindings.length > 0 && html`<ul class="fb-findings">${openFindings.map(
+            ({ f, index }) => html`<li><span class="fb-sev ${f.severity}">${SEVERITY_LABEL[f.severity]}</span><span class="fb-finding-body"><b>${f.title}</b>${f.file && html`<span class="fb-path">${f.file}${f.line !== null ? `:${f.line}` : ''}</span>`}${f.detail && html`<span class="fb-muted">${f.detail}</span>`}</span>${f.severity !== 'critical' && html`<button type="button" class="btn-secondary fb-sm" data-fb="file-followup" data-index="${index}" ${this.busy ? 'disabled' : ''}>File follow-up</button>`}</li>`
+          )}</ul>`}
+          ${filedIds.length > 0 && html`<p class="fb-filed">✓ Filed to triage: ${filedIds.join(', ')}</p>`}`
+        : u.detail.verdict && html`<div class="fb-sec-head"><h4>Reviewer</h4></div><pre class="fb-pre">${u.detail.verdict}</pre>`}
+      ${u.detail.worktreePath && this.renderAreas(u)}
       <div class="fb-acts">
         <button type="button" class="btn-primary" data-fb="approve" ${this.busy ? 'disabled' : ''}>Approve</button>
-        ${this.viewButton('changes', 'Request changes')}
-        ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}
+        <button type="button" class="btn-secondary" data-fb="view" data-view="changes">Send back…</button>
+        <button type="button" class="btn-secondary" data-fb="ask-agent" ${this.busy ? 'disabled' : ''} title="Open a terminal session that starts with this brief">Ask an agent</button>
         ${cancellable(u) && this.viewButton('cancel', u.isTrack ? 'Cancel track' : 'Cancel item')}
-      </div>`;
+      </div>
+      ${u.detail.hasSummary && this.inlineSummary(u)}`;
+  }
+
+  /** The brief's Changed: lines per area (GET /api/factory/areas), the raw diff one button away. */
+  private renderAreas(u: FactoryBoardUnit): SafeHtml {
+    const got = this.areas.get(areasKey(u));
+    if (got === undefined) void this.loadAreas(u);
+    const head = html`<div class="fb-sec-head"><h4>Changed</h4>${got && typeof got !== 'string' && html`<span class="fb-path">${got.totalLines} lines · ${got.totalFiles} files</span>`}<span class="fb-grow"></span><button type="button" class="btn-secondary fb-sm" data-fb="view" data-view="diff">Open diff</button></div>`;
+    if (got === undefined) return html`${head}<p class="fb-path">Loading…</p>`;
+    if (typeof got === 'string') return html`${head}<p class="fb-path">${got}</p>`;
+    if (got.areas.length === 0) return html`${head}<p class="fb-path">No changes against ${got.range.split('...')[0]}.</p>`;
+    return html`${head}${renderAreaRows(got)}`;
+  }
+
+  private async loadAreas(u: FactoryBoardUnit): Promise<void> {
+    // Called from render(): every render before the answer must not start another fetch.
+    const key = areasKey(u);
+    if (this.areas.has(key) || this.areasLoading.has(key)) return;
+    this.areasLoading.add(key);
+    try {
+      const res = await requestJson<FactoryDiffAreas>(
+        `/api/factory/areas?cwd=${encodeURIComponent(u.projectCwd)}&unit=${encodeURIComponent(u.unitId)}`
+      );
+      this.areas.set(key, res.ok && Array.isArray(res.data.areas) ? res.data : failureMessage(res, 'Could not read the changes'));
+    } finally {
+      this.areasLoading.delete(key);
+    }
+    this.render();
   }
 
   /** The summary page inline under an escalated review: what you read before approving. */
@@ -1279,6 +1335,32 @@ export function reportGated(u: FactoryBoardUnit): boolean {
 /** The newest reviewer verdict (a whole track's review included); self-reviews are the Overview's. */
 export function latestReview(m: FactoryUnitMetrics): FactoryCheckResult | undefined {
   return [...m.checks].reverse().find((c) => c.step === 'review' || c.step === 'track-review');
+}
+
+const VERDICT_LABEL: Record<string, string> = { approve: 'Approve', changes: 'Changes requested', pass: 'Pass' };
+
+/** The areas fetched for a unit at its last commit: a fix round's commit asks again. */
+function areasKey(u: FactoryBoardUnit): string {
+  return `${u.key}@${u.detail.lastCommit ?? ''}`;
+}
+
+/** "8h 12m", "2d 3h", "45m": how long a review has waited; '' when unknown. */
+export function waitedFor(since: string | null | undefined, now: number): string {
+  const t = since ? Date.parse(since) : NaN;
+  if (Number.isNaN(t)) return '';
+  const mins = Math.max(0, Math.floor((now - t) / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ${mins % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+/** One row per area: its folder, its lines and a bar scaled to the largest. */
+export function renderAreaRows(d: FactoryDiffAreas): SafeHtml {
+  const max = Math.max(1, ...d.areas.map((a) => a.lines));
+  return html`<ul class="fb-areas">${d.areas.map(
+    (a) => html`<li class="${a.other ? 'other' : ''}"><span class="${a.other ? 'fb-path' : 'fb-mono'}" title="${a.files} file${a.files === 1 ? '' : 's'}">${a.area}</span><span class="fb-area-n">${a.lines}</span><span class="fb-area-bar"><i style="width:${Math.round((a.lines / max) * 100)}%"></i></span></li>`
+  )}</ul>`;
 }
 
 const SEVERITY_RANK: Record<FactoryCheckSeverity, number> = { critical: 0, important: 1, nice: 2 };
