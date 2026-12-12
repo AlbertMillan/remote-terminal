@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
@@ -146,7 +147,7 @@ afterEach(async () => {
 
 /** A started session (spawned by an orchestrator) in the track's worktree, as the usual caller is. */
 async function trackSession() {
-  const t = await tracks.ensureTrackBranch({ cwd: repo }, 'Alpha');
+  const t = await branchedTrack({ cwd: repo }, 'Alpha');
   sessions.set(ORCHESTRATOR, { id: ORCHESTRATOR, cwd: repo, spawnedBy: null });
   sessions.set(CALLER, { id: CALLER, cwd: t.worktreePath, spawnedBy: ORCHESTRATOR });
   return t;
@@ -220,7 +221,7 @@ describe('a parent lands a track its started session worked in', () => {
 
   it('refuses a track none of the caller’s started sessions works in (403), closing nobody', async () => {
     await trackSession();
-    const beta = await tracks.ensureTrackBranch({ cwd: repo }, 'Beta');
+    const beta = await branchedTrack({ cwd: repo }, 'Beta');
     // Someone else's session on Beta, not one the orchestrator started.
     sessions.set(OTHER, { id: OTHER, cwd: beta.worktreePath, spawnedBy: null });
 
@@ -234,7 +235,7 @@ describe('a parent lands a track its started session worked in', () => {
 
   it('refuses a started session naming a sibling’s track (403)', async () => {
     await trackSession();
-    const beta = await tracks.ensureTrackBranch({ cwd: repo }, 'Beta');
+    const beta = await branchedTrack({ cwd: repo }, 'Beta');
     sessions.set(OTHER, { id: OTHER, cwd: beta.worktreePath, spawnedBy: ORCHESTRATOR });
 
     expect((await land({ as: CALLER, track: 'Beta' })).statusCode).toBe(403);
@@ -437,7 +438,7 @@ describe('update from main', () => {
 
   it('lets the orchestrator update its child’s track, and refuses a track no session of its works in (403)', async () => {
     const t = await trackSession();
-    await tracks.ensureTrackBranch({ cwd: repo }, 'Beta');
+    await branchedTrack({ cwd: repo }, 'Beta');
     commitFile(repo, 'src/main.ts', 'x\n', 'code on main');
 
     const denied = await update({ as: ORCHESTRATOR, track: 'Beta' });

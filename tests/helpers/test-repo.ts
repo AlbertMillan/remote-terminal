@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterAll } from 'vitest';
 
 /** Ready-made repositories of this test file, by their content. */
 const made = new Map<string, string>();
+/** Each copy handed out, and the ready-made repository it is a copy of. */
+const copies = new Map<string, string>();
 let templates: string | null = null;
 
 function git(cwd: string, ...args: string[]): void {
@@ -47,11 +49,30 @@ const CONFIG = `[user]
  */
 export function testRepo(dir: string, files: Record<string, string>, message = 'plan'): void {
   // Times kept, or git reads every file again to see that nothing changed.
-  cpSync(template(files, message), dir, { recursive: true, preserveTimestamps: true });
+  const from = template(files, message);
+  cpSync(from, dir, { recursive: true, preserveTimestamps: true });
+  copies.set(dir, from);
+}
+
+/** The ready-made repository `dir` is still an exact copy of, `.git` included; null once anything in it changed. */
+export function untouchedCopyOf(dir: string): string | null {
+  const from = copies.get(dir);
+  if (!from) return null;
+  const files = filesIn(from);
+  if (files.join('\n') !== filesIn(dir).join('\n')) return null;
+  return files.every((f) => readFileSync(join(from, f)).equals(readFileSync(join(dir, f)))) ? from : null;
+}
+
+function filesIn(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => !e.isDirectory())
+    .map((e) => relative(dir, join(e.parentPath, e.name)))
+    .sort();
 }
 
 afterAll(() => {
   if (templates) rmSync(templates, { recursive: true, force: true });
   templates = null;
   made.clear();
+  copies.clear();
 });

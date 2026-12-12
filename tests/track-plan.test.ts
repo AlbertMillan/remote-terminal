@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
@@ -147,7 +148,7 @@ describe('ids', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('never hands out an id that exists only in a worktree', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     write(t.worktreePath, 'PROJECT.md', read(t.worktreePath).replace('`f-aaaaaa`', '`f-zzzzzz`'));
     const plan = tracks.readProjectPlan(project());
     expect(tracks.allFeatureIds(plan).has('f-zzzzzz')).toBe(true);
@@ -179,7 +180,7 @@ describe('board', () => {
   const boardProject = () => getWorkspaceBoard().find((p) => pathKey(p.cwd) === pathKey(repo));
 
   it('reads a branched track from its worktree and writes its ticks there, under that file’s revision', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const before = boardProject();
     const alpha = before?.tracks.find((x) => x.name === 'Alpha');
     expect(alpha?.features.map((f) => f.id)).toEqual(['f-aaaaaa', 'f-bbbbbb']);
@@ -228,7 +229,7 @@ describe('board', () => {
   }
 
   it('routes count and close only running sessions in the worktree (an exited shell does not block)', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const terminate = fakeSessions(t.worktreePath);
     try {
       const planRes = await app.inject({
@@ -258,7 +259,7 @@ describe('board', () => {
   });
 
   it('Update from main merges through updateAndInstall: plan kept, and the reply carries the install', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(repo, 'src/main.ts', 'x\n', 'code on main');
 
     const res = await app.inject({
@@ -274,7 +275,7 @@ describe('board', () => {
   });
 
   it('counts the running sessions inside a branched track’s worktree, for the Land confirm', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const board = getWorkspaceBoard({
       runningSessions: [{ cwd: t.worktreePath }, { cwd: join(t.worktreePath, 'src') }, { cwd: repo }],
     });
@@ -284,7 +285,7 @@ describe('board', () => {
   });
 
   it('shows one copy with a badge when main also has lines, and Move into branch takes them over', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     // A session on main writes a line for the in-progress track.
     write(repo, 'PROJECT.md', `${read(repo)}\n## Track: Alpha\n- [ ] \`f-eeeeee\` Added on main later\n`);
 
@@ -307,7 +308,7 @@ describe('board', () => {
 
 describe('land', () => {
   it('commits uncommitted planning in the worktree and goes through', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     write(t.worktreePath, 'PROJECT.md', read(t.worktreePath).replace('- [ ] `f-aaaaaa`', '- [x] `f-aaaaaa`'));
     write(t.worktreePath, 'project/alpha.md', '# Alpha\n\nRevised in the track.\n');
 
@@ -318,7 +319,7 @@ describe('land', () => {
   });
 
   it('refuses uncommitted code on main, naming it', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     write(repo, 'src/stray.ts', 'export {};\n');
     await expect(tracks.landTrack(project(), 'Alpha', NO_SESSIONS)).rejects.toMatchObject({
       status: 409,
@@ -332,7 +333,7 @@ describe('land', () => {
     git(repo, 'remote', 'add', 'origin', remote);
     git(repo, 'push', '-q', '-u', 'origin', 'main');
 
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     write(repo, 'PROJECT.md', read(repo).replace('`f-cccccc` Unrelated', '`f-cccccc` Unrelated, a backlog edit'));
     write(repo, 'project/backlog.md', '# Backlog idea\n');
@@ -355,7 +356,7 @@ describe('land', () => {
   });
 
   it('keeps a line written on main for the track after it branched', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     write(t.worktreePath, 'PROJECT.md', read(t.worktreePath).replace('- [ ] `f-bbbbbb`', '- [x] `f-bbbbbb`'));
     commitFile(repo, 'PROJECT.md', `${read(repo)}\n## Track: Alpha\n- [ ] \`f-eeeeee\` Added on main\n`, 'main line');
 
@@ -377,7 +378,7 @@ describe('delete', () => {
   });
 
   it('leaves main untouched for an in-progress track', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const head = git(repo, 'rev-parse', 'HEAD');
     const doc = read(repo);
 
@@ -395,7 +396,7 @@ describe('delete', () => {
   });
 
   it('removes the lines a "both copies" track has on main', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     write(repo, 'PROJECT.md', `${read(repo)}\n## Track: Alpha\n- [ ] \`f-eeeeee\` Added on main\n`);
 
     const plan = await planTrackDelete(project(), 'Alpha', []);
@@ -410,7 +411,7 @@ describe('delete', () => {
 describe('migration', () => {
   /** A row as it was before plans moved into branches: the section still on main. */
   const asOldRow = async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     getDatabase().prepare('UPDATE track_branches SET plan_in_branch = 0 WHERE id = ?').run(t.id);
     git(repo, 'reset', '-q', '--hard', 'HEAD~1'); // undo the move: the section is back on main
     return t;
@@ -454,7 +455,7 @@ describe('migration', () => {
   });
 
   it('leaves a track branched under the current model alone', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     expect(flag(t.id)).toBe(1);
     write(repo, 'PROJECT.md', `${read(repo)}\n## Track: Alpha\n- [ ] \`f-eeeeee\` Added on main\n`);
     const worktreeDoc = read(t.worktreePath);
@@ -485,7 +486,7 @@ describe('review fixes', () => {
   const alphaOnMain = (lines: string) => write(repo, 'PROJECT.md', `${read(repo)}\n## Track: Alpha\n${lines}`);
 
   it('Move into branch keeps a spec on main whose copy differs from the track’s', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'project/alpha.md', '# Alpha\n\nRevised in the track.\n', 'revise');
     // Main's own version: untracked, since the move took the file off main.
     write(repo, 'project/alpha.md', '# Alpha\n\nMain’s own notes.\n');
@@ -500,7 +501,7 @@ describe('review fixes', () => {
   });
 
   it('refuses a write to a branched track’s file while the project is locked, but not main’s', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     const before = boardProject();
     const alphaRev = before?.tracks.find((x) => x.name === 'Alpha')?.revision;
     let release: () => void = () => {};
@@ -529,13 +530,13 @@ describe('review fixes', () => {
   });
 
   it('counts only the lines main has that the worktree lacks', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     alphaOnMain('- [ ] `f-aaaaaa` First step → project/alpha.md\n- [ ] `f-eeeeee` Added on main\n');
     expect(boardProject()?.tracks.find((x) => x.name === 'Alpha')?.alsoOnMain).toBe(1);
   });
 
   it('says the worktree folder is missing, rather than that its section is', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     rmSync(t.worktreePath, { recursive: true, force: true });
     // Main has no heading either, so it is listed as an orphan branch.
     expect(boardProject()?.tracks.find((x) => x.name === 'Alpha')).toBeUndefined();
@@ -550,7 +551,7 @@ describe('review fixes', () => {
 describe('land rollback', () => {
   it('leaves uncommitted backlog planning on main exactly as it was when the merge conflicts', async () => {
     commitFile(repo, 'shared.ts', 'one\n', 'shared');
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
     commitFile(repo, 'shared.ts', 'main side\n', 'main edit');
     const head = git(repo, 'rev-parse', 'HEAD');
@@ -572,7 +573,7 @@ describe('land rollback', () => {
   });
 
   it('refuses while anything is staged on main, naming it — the rollback relies on that', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     write(repo, 'PROJECT.md', read(repo).replace('Unrelated', 'Unrelated, staged'));
     git(repo, 'add', 'PROJECT.md');
     await expect(tracks.landTrack(project(), 'Alpha', NO_SESSIONS)).rejects.toMatchObject({

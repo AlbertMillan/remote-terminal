@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
@@ -24,6 +25,7 @@ process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
 const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
+const { pathKey } = await import('../src/server/utils/paths.js');
 // Track branches, Land's git half and Update from main: one namespace, as before the split.
 const tracks = {
   ...(await import('../src/server/projects/track-branches.js')),
@@ -117,6 +119,46 @@ describe('ensureTrackBranch', () => {
   });
 });
 
+describe('branchedTrack, the copy other tests start from', () => {
+  /** What git and the app see of a branched track, without the ids and folders that differ. */
+  const seen = (t: Awaited<ReturnType<typeof branchedTrack>>) => ({
+    main: git(repo, 'log', '--format=%s %T'),
+    track: git(t.worktreePath, 'log', '--format=%s %T'),
+    status: [git(repo, 'status', '--porcelain'), git(t.worktreePath, 'status', '--porcelain')],
+    worktrees: git(repo, 'worktree', 'list', '--porcelain').match(/^worktree .+/gm)?.length,
+    onBranch: git(t.worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD') === t.branch,
+    linked: pathKey(git(t.worktreePath, 'rev-parse', '--git-common-dir')) === pathKey(join(repo, '.git')),
+    row: [t.trackName, t.baseBranch, t.landedAt, pathKey(t.projectCwd) === pathKey(repo)],
+  });
+  const fresh = () => {
+    rmSync(repo, { recursive: true, force: true });
+    testRepo(repo, { 'PROJECT.md': DOC, 'project/alpha.md': '# Alpha\n\nPlanned on main.\n' });
+    getDatabase().exec('DELETE FROM track_branches');
+  };
+
+  it('is what ensureTrackBranch leaves, on a repository and worktree of its own', async () => {
+    const real = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const expected = seen(real);
+    fresh();
+    const first = await branchedTrack(project(), 'Alpha');
+    expect(seen(first)).toEqual(expected);
+    fresh();
+    const copy = await branchedTrack(project(), 'Alpha');
+    expect(copy.branch).toBe(first.branch); // the copied one: a real call makes a new name
+    expect(copy.worktreePath).not.toBe(first.worktreePath);
+    expect(seen(copy)).toEqual(expected);
+  });
+
+  it('gives a repository the test changed the real one', async () => {
+    const first = await branchedTrack(project(), 'Alpha');
+    fresh();
+    writeFileSync(join(repo, 'PROJECT.md'), DOC.replace('First step', 'First step, edited'));
+    const t = await branchedTrack(project(), 'Alpha');
+    expect(t.branch).not.toBe(first.branch);
+    expect(readFileSync(join(t.worktreePath, 'PROJECT.md'), 'utf-8')).toContain('First step, edited');
+  });
+});
+
 describe('worktree creation', () => {
   // Git on Windows (2.39) refuses a worktree whose own path passes about 210
   // characters, whatever core.longpaths says.
@@ -192,7 +234,7 @@ describe('worktree creation', () => {
 
 describe('landTrack', () => {
   it('merges the code once, puts the section back on main, and never merges PROJECT.md', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
 
     // Implementation in the worktree: code, plus edits to the worktree's copy.
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'implement a');
@@ -230,9 +272,9 @@ describe('landTrack', () => {
   });
 
   it('keeps the landed row and starts a new one when the track is reopened', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
-    const reopened = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const reopened = await branchedTrack(project(), 'Alpha');
 
     const rows = tracks.listTrackBranches(repo);
     expect(rows).toHaveLength(2);
@@ -244,7 +286,7 @@ describe('landTrack', () => {
     writeFileSync(join(repo, 'shared.ts'), 'one\n');
     git(repo, 'add', 'shared.ts');
     git(repo, 'commit', '-q', '-m', 'shared');
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
     const ticked = readFileSync(join(t.worktreePath, 'PROJECT.md'), 'utf-8').replace(
       '- [ ] `f-aaaaaa`',
@@ -266,7 +308,7 @@ describe('landTrack', () => {
   });
 
   it('re-attaches a missing worktree before landing instead of failing', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     rmSync(t.worktreePath, { recursive: true, force: true });
 
@@ -276,7 +318,7 @@ describe('landTrack', () => {
   });
 
   it('refuses while the worktree has uncommitted code, naming the file', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     writeFileSync(join(t.worktreePath, 'scratch.ts'), 'wip\n');
     await expect(tracks.landTrack(project(), 'Alpha', NO_SESSIONS)).rejects.toMatchObject({
       status: 409,
@@ -311,8 +353,8 @@ describe('landTrack', () => {
   }
 
   it('closes the sessions running in the worktree before merging, and leaves the rest alone', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
-    const beta = await tracks.ensureTrackBranch(project(), 'Beta');
+    const t = await branchedTrack(project(), 'Alpha');
+    const beta = await branchedTrack(project(), 'Beta');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     const before = git(repo, 'rev-parse', 'HEAD');
     const fake = recordingSessions([
@@ -337,7 +379,7 @@ describe('landTrack', () => {
   });
 
   it('closes nothing, and keeps the session, when the worktree has uncommitted code', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     writeFileSync(join(t.worktreePath, 'scratch.ts'), 'wip\n');
     const fake = recordingSessions([{ id: 's1', cwd: t.worktreePath }]);
     await expect(tracks.landTrack(project(), 'Alpha', fake.deps)).rejects.toMatchObject({
@@ -351,7 +393,7 @@ describe('landTrack', () => {
     // What a closed session's log run could do: hold index.lock in the
     // worktree just as Land commits PROJECT.md back to its merge-base. Land
     // used to ignore the failed commit and merge the branch's PROJECT.md.
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     commitFile(t.worktreePath, 'src/a.ts', 'export const a = 1;\n', 'work');
     // A tick on the branch, so PROJECT.md differs from the merge-base and the
     // reset has something to commit.
@@ -380,7 +422,7 @@ describe('landTrack', () => {
   });
 
   it('closes nothing when an earlier check refuses', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     git(repo, 'checkout', '-q', '-b', 'elsewhere');
     const fake = recordingSessions([{ id: 's1', cwd: t.worktreePath }]);
     await expect(tracks.landTrack(project(), 'Alpha', fake.deps)).rejects.toMatchObject({ status: 409 });
@@ -391,7 +433,7 @@ describe('landTrack', () => {
     // Open session waits on the install before any session exists, so the
     // session check can't see it; the teardown would delete under npm.
     const { installDependencies } = await import('../src/server/projects/project-deps.js');
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     writeFileSync(join(t.worktreePath, 'package.json'), '{"name":"x","version":"1.0.0"}');
     writeFileSync(join(t.worktreePath, 'package-lock.json'), '{ not json');
     const installing = installDependencies(t.worktreePath);
@@ -406,7 +448,7 @@ describe('landTrack', () => {
   });
 
   it('refuses when the project is not on the branch the track came from', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     git(repo, 'checkout', '-q', '-b', 'elsewhere');
     await expect(tracks.landTrack(project(), 'Alpha', NO_SESSIONS)).rejects.toMatchObject({ status: 409 });
   });
@@ -414,9 +456,9 @@ describe('landTrack', () => {
 
 describe('deleteTrackBranchRows', () => {
   it('keeps the unlanded row when asked, and drops the landed ones', async () => {
-    await tracks.ensureTrackBranch(project(), 'Alpha');
+    await branchedTrack(project(), 'Alpha');
     await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
-    const reopened = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const reopened = await branchedTrack(project(), 'Alpha');
 
     tracks.deleteTrackBranchRows(repo, 'Alpha', { keepUnlanded: true });
     expect(tracks.listTrackBranches(repo).map((r) => r.id)).toEqual([reopened.id]);
@@ -428,7 +470,7 @@ describe('deleteTrackBranchRows', () => {
 
 describe('readSpecForTrack', () => {
   it('prefers the track worktree copy of a spec, and refuses paths outside it', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     writeFileSync(join(t.worktreePath, 'project', 'alpha.md'), '# Alpha\n\nRevised in the track.\n');
 
     expect(tracks.readSpecForTrack(project(), 'Alpha', 'project/alpha.md')).toContain(
@@ -439,7 +481,7 @@ describe('readSpecForTrack', () => {
   });
 
   it('refuses a spec that is a symlink to somewhere outside the worktree', async () => {
-    const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+    const t = await branchedTrack(project(), 'Alpha');
     const outside = mkdtempSync(join(tmpdir(), 'cr-outside-'));
     writeFileSync(join(outside, 'secret.md'), 'not yours');
     const link = join(t.worktreePath, 'project', 'linked.md');

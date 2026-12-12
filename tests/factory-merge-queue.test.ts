@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
@@ -31,7 +32,6 @@ const { lastPass, flakyFiles, recordVerifyRun } = await import('../src/server/fa
 const { verifyProgress } = await import('../src/server/factory/verify-progress.js');
 const { parkHistory } = await import('../src/server/factory/parks.js');
 const factory = await import('../src/server/factory/store.js');
-const { ensureTrackBranch } = await import('../src/server/projects/track-branches.js');
 const { landTrack } = await import('../src/server/projects/track-land-core.js');
 const { withProjectLock } = await import('../src/server/projects/project-lock.js');
 const api = await import('../src/server/agent/sessions-api.js');
@@ -239,7 +239,7 @@ describe('enqueueMerge is idempotent per (project, branch)', () => {
   });
 
   it('never dedupes a Land: a refused Land can be landed again', async () => {
-    await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    await branchedTrack({ cwd: repo }, 'Alpha');
     let refuse = true;
     queue.configureMergeQueue({
       land: async (project, name, ownMerge) => {
@@ -373,7 +373,7 @@ describe('conflicts', () => {
   });
 
   it('a session Land that would conflict is updated from main through the resolver, verified, then landed', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     commitFile(track.worktreePath, 'shared.ts', 'one\nTWO from the track\nthree\n', 'track work');
     commitFile(repo, 'shared.ts', 'one\nTWO from main\nthree\n', 'main moves on');
     resolve = async (c) => writeFileSync(join(c.cwd, 'shared.ts'), 'one\nTWO from both\nthree\n');
@@ -416,7 +416,7 @@ describe('after the merge', () => {
 
   it('a factory track lands, then its features are ticked on main and the tick is pushed after Land’s push', async () => {
     const remote = withRemote();
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     git(repo, 'push', '-q');
     commitFile(track.worktreePath, 'alpha.ts', 'alpha\n', 'track work');
     queue.configureMergeQueue({
@@ -457,7 +457,7 @@ describe('after the merge', () => {
 
 describe('a track lane (project/factory-track-lanes.md)', () => {
   it('merges into the track branch in the track worktree, ticks there, and holds while a session is open there', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track', lane: 1 });
     const branch = 'factory/lane-1-alpha';
     const worktreePath = join(scratch, 'lane-1');
@@ -483,7 +483,7 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
   });
 
   it('drops the ticks two lanes made in their own plans, so both merge and the track ticks both', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     queue.configureMergeQueue({ sessionsIn: () => [] });
     const lanes = (['f-aaaaaa', 'f-bbbbbb'] as const).map((id, n) => {
       factory.createItem({ projectCwd: repo, featureId: id, trackName: 'Alpha', workflow: 'track', lane: n + 1 });
@@ -510,7 +510,7 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
 
 describe('a second Land of a queued track', () => {
   it('is refused (409) instead of queueing a Land that can only fail', async () => {
-    await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    await branchedTrack({ cwd: repo }, 'Alpha');
     const a = itemWorktree('a', 'a.ts', 'a\n');
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -536,7 +536,7 @@ describe('a second Land of a queued track', () => {
 
 describe('the resolver never holds the project lock', () => {
   it('another track operation takes the lock while a track’s conflict is being resolved, and the track worktree stays untouched', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     commitFile(track.worktreePath, 'shared.ts', 'one\nTWO from the track\nthree\n', 'track work');
     commitFile(repo, 'shared.ts', 'one\nTWO from main\nthree\n', 'main moves on');
     const trackHead = git(track.worktreePath, 'rev-parse', 'HEAD');
@@ -607,7 +607,7 @@ describe('resume at boot', () => {
         build: { ran: false, ok: true, detail: 'no build script' },
       }),
     });
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     commitFile(track.worktreePath, 'alpha.ts', 'alpha\n', 'track work');
     // An item the last server was merging: its worktree was left mid-merge.
     const a = itemWorktree('a', 'shared.ts', 'one\nTWO from the item\nthree\n');
@@ -779,7 +779,7 @@ describe('a session’s Land joins the queue', () => {
   });
 
   it('is accepted (202) behind a factory merge in progress, instead of a 409, and lands after it', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     commitFile(track.worktreePath, 'alpha.ts', 'alpha\n', 'track work');
     sessions.set(CALLER, { id: CALLER, cwd: track.worktreePath, spawnedBy: null });
     const item = itemWorktree('c', 'c.ts', 'c\n');
@@ -820,7 +820,7 @@ describe('a session’s Land joins the queue', () => {
   });
 
   it('keeps Land’s refusals when the queue is idle (409 in phase 1)', async () => {
-    const track = await ensureTrackBranch({ cwd: repo }, 'Alpha');
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
     sessions.set(CALLER, { id: CALLER, cwd: track.worktreePath, spawnedBy: null });
     writeFileSync(join(track.worktreePath, 'loose.ts'), 'uncommitted\n');
     const res = await app.inject({
