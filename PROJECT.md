@@ -237,3 +237,6 @@ status: active
 
 ## Track: Workspace factory polish
 - [x] P2 Workspace — readable spend with a factory link, hide done tracks, factory status per track and feature, Send ▶ label, ⋯ menus for Delete and features → project/workspace-factory-polish.md
+
+## Track: Factory escalation brief
+- [x] P1 Escalation brief — why and how long, verdict and open findings first, changes by area with line counts, Ask an agent; no new agent run → project/factory-escalation-brief.md
