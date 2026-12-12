@@ -5548,11 +5548,13 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .fb-seg input:checked + span { background: var(--bg-tertiary); color: var(--text-primary); font-weight: 600; }
 .fb-seg input:focus-visible + span { box-shadow: inset 0 0 0 2px var(--accent); }
 .fb-add-acts { justify-content: flex-end; }
-.fb-card.held { border-style: dashed; }
+.fb-card.held { border: 1px dashed var(--border); }
 .fb-badge.held { color: var(--text-primary); border: 1px solid var(--border); }
 @media (max-width: 640px) {
   .fb-add-grid { grid-template-columns: minmax(0, 1fr); }
   .fb-seg label > span { height: 44px; padding: 0 14px; }
   .fb-add-opts .fb-check { min-height: 44px; }
+  /* Stacked full width here: the one you came for first. */
+  .fb-add-acts .btn-primary { order: -1; }
 }
 /* --- end factory stuck and hold --- */
