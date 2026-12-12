@@ -311,6 +311,124 @@ describe('the context', () => {
   });
 });
 
+describe('recording', () => {
+  const bar = () => text('#br-rec');
+  const thumbs = () => [...document.querySelectorAll('.br-thumb > button:first-child')].map((b) => b.textContent);
+  /** Recording with fake time; `during` moves it on. */
+  async function record(during: () => Promise<void>, stop = true) {
+    await click('[data-br="record"]');
+    await during();
+    if (stop) await click('[data-br-rec="stop"]');
+  }
+  const pass = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await settle();
+  };
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it('keeps the moments that say something, Alt+R marking one, and stops the capture', async () => {
+    start();
+    document.body.insertAdjacentHTML('beforeend', '<button id="open">Open board</button>');
+    await reporter.trigger();
+    write('kept');
+    await record(async () => {
+      expect(shown()).toBe(false);
+      expect(capture.live).toBe(1);
+      await pass(4200);
+      expect(bar()).toContain('0:04 / 1:00');
+      await reporter.trigger(); // Alt+R
+      expect(capture.asked).toHaveLength(2);
+      expect(bar()).toContain('1 marked');
+      await pass(3000);
+      $('#open')!.click();
+      await pass(3000);
+      capture.screen = flat(160, 96, 90); // another view
+      await pass(3000);
+    });
+    expect(capture.live).toBe(0);
+    expect(shown()).toBe(true);
+    expect($('#br-rec')!.classList.contains('hidden')).toBe(true);
+    expect($<HTMLTextAreaElement>('#br-text')!.value).toBe('kept');
+    expect(thumbs()).toEqual(['Screenshot', '0:00 Start', '0:02 Between', '0:04 Marked', '0:06 Between', '0:07.5 Click', '0:09 Between', '0:10.5 Changed', '0:13 End']);
+    expect(document.querySelector('.br-thumb.on')!.textContent).toContain('0:00 Start');
+    expect(text('#br-ctx')).toContain('button “Open board”');
+    await click('[data-br="file"]');
+    const names = server.uploads.map((u) => u.name);
+    expect(names).toHaveLength(9);
+    expect(names).toEqual(expect.arrayContaining(['screenshot-1.jpg', 'frame-0.0s-start.jpg', 'frame-4.2s-marked.jpg', 'frame-7.5s-click.jpg', 'frame-10.5s-changed.jpg']));
+    expect(capture.heldUrls).toBe(0);
+  });
+
+  it('stops by itself after a minute, and when the browser stops sharing', async () => {
+    start();
+    await reporter.trigger();
+    await record(() => pass(60_500), false);
+    expect(shown()).toBe(true);
+    expect(capture.live).toBe(0);
+    expect(thumbs().pop()).toBe('1:00 End');
+    expect(thumbs()).toHaveLength(1 + 8);
+
+    await record(() => pass(5000), false);
+    capture.tracks[2].end();
+    await settle();
+    expect(shown()).toBe(true);
+    // The new recording took the old one's place.
+    expect(thumbs()[0]).toBe('Screenshot');
+    expect(thumbs().slice(-1)).toEqual(['0:05 End']);
+  });
+
+  it('keeps what there was when recording is refused', async () => {
+    start();
+    await reporter.trigger();
+    await record(() => pass(2000));
+    const before = thumbs();
+    capture.refuse = Object.assign(new Error('denied'), { name: 'NotAllowedError' });
+    await click('[data-br="record"]');
+    expect(thumbs()).toEqual(before);
+    expect(text('#br-left .br-err')).toBe('The capture was not allowed.');
+  });
+
+  it('shows every picture, to keep or drop, at most eight', async () => {
+    start();
+    await reporter.trigger();
+    await record(() => pass(30_000));
+    expect(thumbs()).toHaveLength(9);
+    expect(text('[data-br="all"]')).toBe('Show all 62');
+    await click('[data-br="all"]');
+    expect(document.querySelectorAll('.br-all button')).toHaveLength(62);
+    expect(document.querySelectorAll('.br-all .on')).toHaveLength(8);
+    await click('[data-br="frame"][data-at="3"]');
+    expect(text('.br-all-head')).toContain('8 is the most a report takes. Drop one first.');
+    await click('[data-br="frame"][data-at="0"]');
+    await click('[data-br="frame"][data-at="3"]');
+    expect(text('.br-all-head')).toContain('8 of 62 kept');
+    await click('.br-all-head [data-br="all"]');
+    expect(thumbs()[1]).toBe('0:01.5 Picked');
+  });
+
+  it('plays the frames at their pace, and walks them with the arrow keys', async () => {
+    start();
+    await reporter.trigger();
+    await record(() => pass(5000));
+    const at = () => text('.br-bar .br-hint');
+    const n = thumbs().length - 1;
+    expect(at()).toBe(`0:00, frame 1 of ${n}`);
+    await click('[data-br="play"]');
+    expect(text('[data-br="play"]')).toBe('Pause');
+    await pass(2000);
+    expect(at()).toContain(`frame 2 of ${n}`);
+    await pass(2000 * n);
+    expect(text('[data-br="play"]')).toBe('Play');
+    expect(at()).toContain(`frame ${n} of ${n}`);
+    await key('ArrowLeft', {}, $('[data-br="play"]')!);
+    expect(at()).toContain(`frame ${n - 1} of ${n}`);
+    // Typing is typing.
+    await key('ArrowLeft', {}, $('#br-text')!);
+    expect(at()).toContain(`frame ${n - 1} of ${n}`);
+  });
+});
+
 describe('filing', () => {
   it('wants a description first', async () => {
     start();

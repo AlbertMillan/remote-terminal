@@ -475,6 +475,12 @@ Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-rep
   label; a list row is its class name, because a suggestion row repeats what was typed; of a
   console error only the fixed first string and error messages are kept, without what they
   quote. A new thing in it needs the same care: `tests/bug-report-dom.test.ts` plants secrets.
+- A recording (`screen-recorder.ts`) is JPEGs in memory, two a second for at most a minute, of
+  which `frame-choice.ts` keeps at most 8. Its "Changed" compares the background colour of the
+  screen's cells, not their pixels: output streaming in a terminal changes more pixels than
+  leaving the board does. `CHANGED_SHARE` carries the measurement; measure again on real
+  captures before moving it. A kept frame's file name says when and why (`frame-4.5s-click.jpg`),
+  which is all an agent is told beside the picture.
 - The drawer reads the two halves back apart (`splitReportDetail()`), and its images from
   `GET /api/factory/items/:featureId/images/:image`, which only picks among the item's own
   recorded paths and never builds one from the request.

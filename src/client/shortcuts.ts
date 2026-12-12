@@ -39,7 +39,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'General',
     shortcuts: [
-      { keys: ['Alt', 'R'], label: 'Report a bug' },
+      { keys: ['Alt', 'R'], label: 'Report a bug; while recording, mark the moment' },
       { keys: ['?'], label: 'Show keyboard shortcuts', welcome: true },
       { keys: ['Esc'], label: 'Close modal / dialog', welcome: true },
     ],

@@ -106,6 +106,8 @@ export class BugContext {
   private readonly errors: Noted[] = [];
   private readonly clicks: Noted[] = [];
   private build = 'unknown';
+  /** Told of each click noted, as it happens: a recording keeps a frame just after it. */
+  onClick: (() => void) | null = null;
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
@@ -135,7 +137,9 @@ export class BugContext {
         // The reporter's own controls are not what led to the bug.
         if (!(target instanceof Element) || target.closest('#bug-btn, #bug-modal, #br-rec, #br-toast')) return;
         const what = describeClick(target);
-        if (what) push(this.clicks, { at: this.now(), text: what }, MAX_CLICKS);
+        if (!what) return;
+        push(this.clicks, { at: this.now(), text: what }, MAX_CLICKS);
+        this.onClick?.();
       },
       { capture: true }
     );

@@ -82,16 +82,16 @@ export class ScreenStream {
     }
   }
 
-  /** What the stream shows now, drawn at its own size, or scaled down to `maxWidth`. */
-  draw(maxWidth = Infinity): HTMLCanvasElement {
+  /** What the stream shows now, drawn at its own size, or scaled down to `maxWidth`; on `canvas` when given. */
+  draw(maxWidth = Infinity, canvas = document.createElement('canvas')): HTMLCanvasElement {
     const { videoWidth, videoHeight } = this.video;
     if (!videoWidth || !videoHeight) throw new Error('the capture has no picture');
     const scale = Math.min(1, maxWidth / videoWidth);
-    const canvas = document.createElement('canvas');
     canvas.width = Math.round(videoWidth * scale);
     canvas.height = Math.round(videoHeight * scale);
     const g = canvas.getContext('2d');
     if (!g) throw new Error('the browser gave no canvas');
+    g.imageSmoothingQuality = 'high';
     g.drawImage(this.video, 0, 0, canvas.width, canvas.height);
     return canvas;
   }
