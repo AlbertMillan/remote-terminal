@@ -13,6 +13,7 @@ import { LOCKFILES, isInstalling } from './project-deps.js';
 import {
   commitWorktreePlanning,
   docRelOf,
+  entriesAt,
   hasConflictMarkers,
   mergeInProgress,
   mergeTrapAdvice,
@@ -131,11 +132,8 @@ async function dryRunConflicts(cwd: string, ours: string, theirs: string): Promi
  * main's edit when the track lands.
  */
 async function specsOffBase(cwd: string, baseSha: string, specs: string[]): Promise<string[]> {
-  const out: string[] = [];
-  for (const spec of specs) {
-    if ((await git(cwd, ['cat-file', '-e', `${baseSha}:${spec}`])) === null) out.push(spec);
-  }
-  return out;
+  const there = await entriesAt(cwd, baseSha, specs);
+  return specs.filter((s) => !there.has(s));
 }
 
 /** A track's section in the plan doc as committed at `rev`, or undefined. */
@@ -500,12 +498,9 @@ interface PlanToRestore {
 
 async function planToRestore(wt: string, docRel: string, trackName: string, baseSha: string): Promise<PlanToRestore> {
   const section = await sectionAt(wt, 'HEAD', docRel, trackName);
-  const specs: string[] = [];
-  for (const spec of await specsOffBase(wt, baseSha, specsOf(section))) {
-    if (!resolveInWorktree(wt, spec)) continue;
-    if ((await git(wt, ['cat-file', '-e', `HEAD:${spec}`])) !== null) specs.push(spec);
-  }
-  return { section, specs };
+  const off = await specsOffBase(wt, baseSha, specsOf(section));
+  const onBranch = await entriesAt(wt, 'HEAD', off);
+  return { section, specs: off.filter((s) => resolveInWorktree(wt, s) && onBranch.has(s)) };
 }
 
 /**

@@ -35,17 +35,25 @@ export interface GitResult {
 export interface GitOptions {
   /** Extra environment on top of the server's (e.g. `GIT_INDEX_FILE`). */
   env?: Record<string, string>;
+  /** Written to git's stdin, which is then closed. */
+  input?: string;
 }
 
 /** git with everything it said, for callers that read stderr or a non-zero exit's stdout. */
 export async function runGit(cwd: string, args: string[], opts: GitOptions = {}): Promise<GitResult> {
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const running = execFileAsync('git', args, {
       cwd,
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
       ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
     });
+    if (opts.input !== undefined) {
+      // A git that fails before reading it all breaks the pipe; its exit code says so.
+      running.child.stdin?.on('error', () => {});
+      running.child.stdin?.end(opts.input);
+    }
+    const { stdout, stderr } = await running;
     return { ok: true, stdout, stderr: stderr.trim(), code: 0 };
   } catch (error) {
     const e = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: string };
