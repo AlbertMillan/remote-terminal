@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { BugContext, browserName, describeClick, safeMessage } from '../src/client/bug-context.js';
 import { BugReporter } from '../src/client/bug-report.js';
 import { bindGlobalShortcuts, type GlobalShortcutActions } from '../src/client/global-shortcuts.js';
 import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
@@ -15,6 +16,8 @@ vi.setConfig({ testTimeout: 20_000 });
 
 let capture: FakeCapture;
 let server: ReturnType<typeof fakeServer>;
+let logged: ReturnType<typeof vi.fn>;
+const realError = console.error;
 let opened: [string, boolean][];
 let reporter: BugReporter;
 /** Aborted after each test, or the reporters of earlier ones would hear the keys too. */
@@ -52,7 +55,10 @@ async function paste(files: File[]) {
 
 function start(options: { capture?: boolean } = {}) {
   capture.install(options);
-  reporter = new BugReporter({ openItem: (unitKey, inTriage) => opened.push([unitKey, inTriage]) });
+  reporter = new BugReporter({
+    openItem: (unitKey, inTriage) => opened.push([unitKey, inTriage]),
+    where: () => ({ view: 'session', session: { id: 'id-1', name: 'builder' } }),
+  });
   reporter.attach();
 }
 
@@ -61,6 +67,8 @@ beforeEach(() => {
   capture = new FakeCapture();
   server = fakeServer();
   vi.stubGlobal('fetch', server.fetch);
+  logged = vi.fn();
+  console.error = logged;
   opened = [];
   for (const target of [window, document]) {
     const add = target.addEventListener.bind(target);
@@ -74,6 +82,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const [target, type, fn, o] of listeners.splice(0)) target.removeEventListener(type, fn as never, o as never);
   capture.uninstall();
+  console.error = realError;
   vi.unstubAllGlobals();
 });
 
@@ -209,13 +218,107 @@ describe('the images', () => {
   });
 });
 
+describe('the context', () => {
+  const rows = () => Object.fromEntries([...document.querySelectorAll('#br-ctx dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent ?? '']));
+
+  it('is collected as the report starts, shown, and sent exactly as shown', async () => {
+    start();
+    await settle(); // the build is read as the page loads
+    document.body.insertAdjacentHTML('beforeend', '<button id="open">Open board</button><div class="modal"><h3>Settings</h3></div>');
+    $('#open')!.click();
+    window.dispatchEvent(Object.assign(new Event('error'), { message: 'TypeError: x is undefined', filename: 'http://h/terminal.js?v=1', lineno: 7 }));
+    await reporter.trigger();
+    expect(rows()).toMatchObject({
+      View: 'session · dialog “Settings”',
+      Session: 'builder (id-1)',
+      Window: `${window.innerWidth} × ${window.innerHeight}, pixel ratio 1`,
+      Build: 'abc1234',
+      'Page error': expect.stringMatching(/^TypeError: x is undefined \(terminal\.js:7\) \(\d+ s ago\)$/),
+      Clicks: 'button “Open board”',
+    });
+    write('x');
+    await click('[data-br="file"]');
+    expect(Object.fromEntries(server.reports[0].context!.map((c) => [c.label, c.value]))).toMatchObject({ View: 'session · dialog “Settings”', Clicks: 'button “Open board”' });
+  });
+
+  it('never holds typed text, a field’s value or what a terminal shows', async () => {
+    start();
+    document.body.insertAdjacentHTML('beforeend', `<div id="terminal-container"><div class="xterm"><div class="xterm-rows" tabindex="0">SECRET-terminal</div></div></div>
+      <label id="lab">Name <input id="name" value="SECRET-value"></label>
+      <textarea id="note" aria-label="Note">SECRET-draft</textarea>
+      <input id="pw" type="password" placeholder="Password">
+      <div id="rich" contenteditable="true"><b>SECRET-rich</b></div>
+      <select id="pick"><option selected>SECRET-option</option></select>
+      <ul><li class="cwd-new-folder" role="option">New folder <code>SECRET-value</code></li></ul>
+      <button id="echo">Create SECRET-value</button>
+      <button id="wrap">Save <textarea>SECRET-inner</textarea></button>`);
+    $<HTMLInputElement>('#name')!.value = 'SECRET-value';
+    $<HTMLInputElement>('#pw')!.value = 'SECRET-password';
+    for (const sel of ['.xterm-rows', '#lab', '#name', '#note', '#pw', '#rich b', '#pick', '.cwd-new-folder code', '#echo', '#wrap']) $(sel)!.click();
+    await key('S', {}, $('#note')!);
+    // session-socket.ts logs the whole message it could not read, terminal output included.
+    console.error('Invalid message:', '{"type":"terminal.output","payload":"SECRET-output"}', { data: 'SECRET-object' });
+    console.error('Could not read it', new SyntaxError(`Unexpected token 'S', "SECRET-a "b" SECRET-c" is not valid JSON`));
+    window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: 'SECRET-reason' }));
+    window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: new Error('boom') }));
+    await reporter.trigger();
+    write('x');
+    await click('[data-br="file"]');
+    const sent = JSON.stringify(server.reports[0].context);
+    expect(sent).not.toContain('SECRET');
+    expect(sent).toContain('Invalid message:');
+    expect(sent).toContain('is not valid JSON');
+    expect(sent).toContain('Unhandled rejection: string');
+    expect(sent).toContain('Unhandled rejection: Error: boom');
+    expect(server.reports[0].context!.find((c) => c.label === 'Clicks')!.value).toBe(
+      'terminal → text field “Name” → text field “Name” → text field “Note” → text field “Password” → text field “rich” → list “pick” → row .cwd-new-folder → button → button “Save”'
+    );
+    // The console still gets everything.
+    expect(logged).toHaveBeenCalledWith('Invalid message:', expect.stringContaining('SECRET-output'), { data: 'SECRET-object' });
+  });
+
+  it('leaves out its own clicks, old errors and all but the last few of each', () => {
+    let now = 0;
+    const context = new BugContext(() => now);
+    context.start();
+    document.body.insertAdjacentHTML('beforeend', '<div id="bug-modal"><button id="mine">File bug</button></div>');
+    $('#mine')!.click();
+    $('#bug-btn')!.click();
+    console.error('old');
+    now = 6 * 60_000;
+    for (let i = 0; i < 20; i++) {
+      document.body.insertAdjacentHTML('beforeend', `<button id="b${i}">B${i}</button>`);
+      $(`#b${i}`)!.click();
+      console.error(`e${i}`);
+      console.error(`e${i}`);
+    }
+    const out = context.rows({ view: 'v', session: null });
+    expect(out.filter((r) => r.label === 'Page error').map((r) => r.value.split(' ')[0])).toEqual(Array.from({ length: 10 }, (_, i) => `e${i + 10}`));
+    expect(out.find((r) => r.label === 'Clicks')!.value.split(' → ')).toHaveLength(12);
+    expect(out.some((r) => r.label === 'Session')).toBe(false);
+    now += 6 * 60_000;
+    expect(context.rows({ view: 'v', session: null }).find((r) => r.label === 'Page errors')!.value).toBe('none in the last 5 minutes');
+  });
+
+  it('names controls and browsers', () => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="i" title="Settings">\n <svg></svg>\n</button><input id="c" type="checkbox" aria-label="Start now"><p id="bg">text</p>');
+    expect(describeClick($('#i svg')!)).toBe('button “Settings”');
+    expect(describeClick($('#c')!)).toBe('checkbox “Start now”');
+    expect(describeClick($('#bg')!)).toBeNull();
+    expect(safeMessage(`a\n${'b'.repeat(500)}`)).toHaveLength(200);
+    expect(browserName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0')).toBe('Edge 143 on Windows');
+    expect(browserName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')).toBe('Safari 18 on iOS');
+  });
+});
+
 describe('filing', () => {
   it('wants a description first', async () => {
     start();
     await reporter.trigger();
     await click('[data-br="file"]');
     expect($('#br-err')!.classList.contains('hidden')).toBe(false);
-    expect(server.fetch).not.toHaveBeenCalled();
+    expect(server.reports).toEqual([]);
+    expect(server.uploads).toEqual([]);
     expect(shown()).toBe(true);
   });
 

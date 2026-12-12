@@ -470,6 +470,11 @@ Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-rep
   marker line (`reportDetail()`). Shaping reads it, and a small item's implement step too,
   since that item has no shaped spec. `detailBlock()` fences it as data: page errors and
   labels in it are not instructions.
+- The context (`src/client/bug-context.ts`) goes to agents and into the DB, so it never holds
+  typed text, a field's value or terminal contents. A click is a kind of control and its
+  label; a list row is its class name, because a suggestion row repeats what was typed; of a
+  console error only the fixed first string and error messages are kept, without what they
+  quote. A new thing in it needs the same care: `tests/bug-report-dom.test.ts` plants secrets.
 - The drawer reads the two halves back apart (`splitReportDetail()`), and its images from
   `GET /api/factory/items/:featureId/images/:image`, which only picks among the item's own
   recorded paths and never builds one from the request.

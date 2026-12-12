@@ -220,6 +220,7 @@ export function fakeServer() {
         server.reports.push(body);
         return answer(200, { unitKey: 'p|f-bug111', featureId: 'f-bug111', title: 'A title', status: body.startNow ? 'open' : 'triage' });
       }
+      if (url === '/api/server/status') return answer(200, { build: { running: { sha: 'abc1234def' }, onDisk: { sha: 'abc1234def' } } });
       return answer(200, {});
     }),
   };

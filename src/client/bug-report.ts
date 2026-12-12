@@ -1,4 +1,6 @@
+import type { FactoryReportContext } from '../shared/protocol.js';
 import { failureMessage, jsonPost, requestJson } from './api.js';
+import { BugContext, type Where } from './bug-context.js';
 import { AddAttachments, MAX_ATTACHMENTS, pastesText, refusal } from './factory-add-attachments.js';
 import { html, patchHtml, setHtml, type SafeHtml } from './html-utils.js';
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
@@ -28,6 +30,8 @@ interface Report {
   selected: number;
   text: string;
   startNow: boolean;
+  /** Collected as the key was pressed: the window and the prompt are not where the bug was. */
+  context: FactoryReportContext[];
   /** Why this window can't capture: Screenshot and Record are then left out. Null when it can. */
   captureOff: string | null;
 }
@@ -41,6 +45,8 @@ interface FiledReport {
 export interface BugReporterHost {
   /** Open a filed report's item on the board. */
   openItem(unitKey: string, inTriage: boolean): void;
+  /** What is on screen. */
+  where(): Where;
 }
 
 const BY_HAND = 'Take a screenshot yourself, then attach, paste or drop it.';
@@ -61,8 +67,12 @@ export class BugReporter {
   private note = '';
   private nextId = 1;
   private focusBefore: HTMLElement | null = null;
+  private readonly context = new BugContext();
 
-  constructor(private readonly host: BugReporterHost) {}
+  constructor(private readonly host: BugReporterHost) {
+    // Here, not in attach(): an error while the app starts is worth reporting too.
+    this.context.start();
+  }
 
   attach(): void {
     document.getElementById('bug-btn')?.addEventListener('click', () => void this.trigger());
@@ -89,7 +99,7 @@ export class BugReporter {
     if (this.phase !== 'idle') return;
     this.focusBefore = document.activeElement as HTMLElement | null;
     this.note = '';
-    const report: Report = { shots: [], selected: 0, text: '', startNow: false, captureOff: null };
+    const report: Report = { shots: [], selected: 0, text: '', startNow: false, context: this.context.rows(this.host.where()), captureOff: null };
     this.report = report;
     if (!canCapture()) {
       report.captureOff = window.isSecureContext
@@ -144,6 +154,7 @@ export class BugReporter {
               <textarea id="br-text" class="fb-textarea" placeholder="What you did, what you expected, what happened"></textarea>
               <p id="br-err" class="br-err hidden" role="alert">Describe the bug in a sentence first.</p>
             </div>
+            <details class="br-ctx"><summary>Sent with it: view, window, build, errors</summary><dl id="br-ctx"></dl></details>
             <label class="fb-check"><input type="checkbox" id="br-now"> <span>Start now <span class="fb-path">(skip triage)</span></span></label>
             <p class="br-hint" id="br-dest"></p>
             <div class="modal-actions">
@@ -195,6 +206,8 @@ export class BugReporter {
     this.textarea().value = report.text;
     this.startNow().checked = report.startNow;
     modal.querySelector('#br-err')?.classList.add('hidden');
+    const context = modal.querySelector('#br-ctx');
+    if (context) setHtml(context, html`${report.context.map((c) => html`<dt>${c.label}</dt><dd>${c.value}</dd>`)}`);
     this.render();
     this.renderSide();
     modal.classList.remove('hidden');
@@ -356,7 +369,7 @@ export class BugReporter {
       const attachments = await images.upload();
       const res = await requestJson<FiledReport>(
         '/api/factory/report',
-        jsonPost({ description: report.text, attachments, startNow: report.startNow })
+        jsonPost({ description: report.text, context: report.context, attachments, startNow: report.startNow })
       );
       if (!res.ok) throw new Error(failureMessage(res, 'the server did not take it'));
       return res.data;
