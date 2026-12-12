@@ -258,8 +258,3 @@ status: active
 
 ## Track: Factory triage list
 - [x] P2 Triage list — column folds into counts by source, grouped list with filters, ×N rows, drawer with ‹ ›, Accept primary, Dismiss with undo → project/factory-triage-list.md
-
-## Track: Factory stuck and hold
-- [x] P2 Stuck by file — park as stuck naming the file after three rounds of findings on it → project/factory-stuck-and-hold.md
-- [x] P2 Reopen cancelled and Add-and-hold — cancelled items back to Triage with history; Hold in Add work → project/factory-stuck-and-hold.md
-- [x] P2 Add work form — current project by default, Depth Auto · Quick · Thorough, Mockup first kept → project/factory-stuck-and-hold.md
