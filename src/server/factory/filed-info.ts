@@ -1,8 +1,9 @@
-import type { FactoryBacklogItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
+import type { FactoryBacklogItem, FactoryCancelledItem, FactoryFiled, FactoryReporter } from '../../shared/protocol.js';
 import { pathKey } from '../utils/paths.js';
 import { listBacklogged, listIntake, ownReport, type IntakeRecord, type IntakeReporter } from './intake-store.js';
 import { sessionLiveness } from './session-claims.js';
 import { listDependencies, listItems } from './store.js';
+import { isTrackWorkflow } from './templates.js';
 
 /**
  * What the board shows of a filed item (project/review-follow-ups.md): its
@@ -103,4 +104,30 @@ export function backlogList(
     }
   }
   return out.sort((a, b) => a.backloggedAt.localeCompare(b.backloggedAt));
+}
+
+/** How many cancelled items the board lists, newest first: an older one is found by its line in the plan. */
+export const CANCELLED_SHOWN = 50;
+
+/**
+ * The cancelled loose items that can be reopened (triage.ts `reopenItem`), newest first.
+ * `pendingTitles` are a project's plan lines not yet ticked: an item whose line is gone
+ * (dismissed, merged into another) or done has nothing to reopen. Backlogged ones are the backlog's.
+ */
+export function cancelledList(
+  projectCwd: string | undefined,
+  nameOf: (cwd: string) => string,
+  pendingTitles: (cwd: string) => Map<string, string>
+): FactoryCancelledItem[] {
+  const backlogged = new Set(listBacklogged(projectCwd).map((b) => `${pathKey(b.projectCwd)}|${b.featureId}`));
+  return listItems({ ...(projectCwd !== undefined ? { projectCwd } : {}), status: ['cancelled'] })
+    .filter((i) => !isTrackWorkflow(i.workflow) && !backlogged.has(`${pathKey(i.projectCwd)}|${i.featureId}`))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .flatMap((i) => {
+      const title = pendingTitles(i.projectCwd).get(i.featureId);
+      return title === undefined
+        ? []
+        : [{ projectCwd: i.projectCwd, projectName: nameOf(i.projectCwd), featureId: i.featureId, title, trackName: i.trackName, cancelledAt: i.updatedAt }];
+    })
+    .slice(0, CANCELLED_SHOWN);
 }

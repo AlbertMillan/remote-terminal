@@ -73,7 +73,8 @@
       "smallFullChecks": null,
       "park": { "kind": "review-escalated", "failure": false, "step": "review", "detail": null, "file": null, "since": "2026-11-06T10:10:00.000Z" },
       "since": "2026-11-06T10:10:00.000Z",
-      "blockerNote": null
+      "blockerNote": null,
+      "held": false
     },
     "triage": {
       "key": "c:\\projects\\alpha|f-r3view",
@@ -124,7 +125,8 @@
       "smallFullChecks": null,
       "park": null,
       "since": null,
-      "blockerNote": null
+      "blockerNote": null,
+      "held": false
     },
     "merge": {
       "id": "mq-1",

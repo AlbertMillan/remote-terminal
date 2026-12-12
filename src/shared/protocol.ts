@@ -439,6 +439,19 @@ export interface FactoryBoardUnit extends FactoryUnitSummary {
 /** GET /api/factory/board: the summary with every card's drawer detail. */
 export interface FactoryBoard extends Omit<FactorySummary, 'units'> {
   units: FactoryBoardUnit[];
+  /** Cancelled loose items that can be reopened into triage, newest first. */
+  cancelled: FactoryCancelledItem[];
+}
+
+/** A cancelled item whose plan line is still pending: Reopen puts it back in triage, its history kept. */
+export interface FactoryCancelledItem {
+  projectCwd: string;
+  projectName: string;
+  featureId: string;
+  title: string;
+  trackName: string;
+  /** When it was cancelled, ISO. */
+  cancelledAt: string;
 }
 
 /** GET /api/factory/report?since=: what happened while you were away. */
@@ -563,6 +576,14 @@ export interface FactoryUnitSummary {
   /** Waiting on another item that isn't moving: "f-xzkuyw not started". Null otherwise. */
   blockerNote: string | null;
 }
+
+// --- Factory stuck and hold (project/factory-stuck-and-hold.md) -----------------
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryUnitSummary {
+  /** In triage because it was added with Hold: nothing runs until you release it, and it doesn't count as needing you. */
+  held: boolean;
+}
+// --- end Factory stuck and hold -----------------------------------------------
 
 /** The board's Pause switch (server factory/pause.ts): no new work starts; running steps finish. */
 export interface FactoryPauseState {

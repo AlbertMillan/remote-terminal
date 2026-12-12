@@ -208,7 +208,7 @@ describe('header', () => {
     expect(menu.classList.contains('hidden')).toBe(true);
     await click('[data-fb="more"]');
     expect($('[data-fb="more"]').getAttribute('aria-expanded')).toBe('true');
-    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Settings', 'Backlog (0)', 'Refresh']);
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Settings', 'Backlog (0)', 'Cancelled (0)', 'Refresh']);
     await click('#factory-board-menu [data-fb="settings"]');
     expect(host.openSettings).toHaveBeenCalledTimes(1);
     expect($('#factory-board-menu').classList.contains('hidden')).toBe(true);

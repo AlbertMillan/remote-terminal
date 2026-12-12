@@ -6,7 +6,7 @@ import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
-import { saveRunState } from './run-state.js';
+import { getRunState, saveRunState } from './run-state.js';
 import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { parseDiscovered, type DiscoveredWork } from './triage.js';
@@ -153,6 +153,7 @@ export async function runUnit(
   const claimant: Claimant = { owner: unit.owner, kind: 'run' };
   const jobId = unitJobId(cwd, ref.unitId);
   // A small loose item starts with shape, self-review and summary skipped (small-item.ts).
+  const startsOver = getRunState(cwd, ref.unitId) === null;
   const state = startRunState(cwd, ref, deps.now());
   const progress: Progress = state.progress;
   const save = () => saveRunState(cwd, ref.unitId, { progress }, deps.now());
@@ -188,6 +189,10 @@ export async function runUnit(
   if (opts.signal.aborted) stop('stopped');
   else opts.signal.addEventListener('abort', () => stop('stopped'), { once: true });
 
+  const workSteps = workStepIds(template);
+  // A reopened item (triage.ts reopenItem) or a track sent again: the ledger keeps every
+  // token its earlier runs spent, and the runaway guard must not count them again.
+  if (startsOver && deps.lastSessionOf(jobId, workSteps) !== null) progress.tokenBase = deps.tokensUsed(jobId);
   const overBudget = () => deps.tokensUsed(jobId) - progress.tokenBase > limits.runawayTokens;
   const beat = setInterval(() => {
     const now = deps.now();
@@ -202,10 +207,11 @@ export async function runUnit(
   // A terminal session held the unit since the last run (session-claims.ts): the
   // first agent call is told what it left, whichever step that call is.
   let handback: string | null = progress.notes[HANDBACK_NOTE] ?? null;
-  const workSteps = workStepIds(template);
   // The newest working session: recorded in agent_runs before each spawn, so it
   // survives a run killed before its envelope (and so before state.sessionId) existed.
-  let sessionId: string | null = deps.lastSessionOf(jobId, workSteps) ?? state.sessionId;
+  // Only this run state's: a session from before a cancel worked in a worktree that is gone,
+  // and resumed it would take its lost commits for done.
+  let sessionId: string | null = deps.lastSessionOf(jobId, workSteps, state.createdAt) ?? state.sessionId;
   let currentStep: string | null = null;
 
   try {

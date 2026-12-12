@@ -69,6 +69,8 @@ export interface FactoryItem {
    * worktree. Null: a loose item, or a track that runs whole as `track:<name>`.
    */
   lane: number | null;
+  /** Filed with Add work's Hold: waits in `triage` until released. Always false in any other status. */
+  held: boolean;
   claimOwner: string | null;
   claimKind: ClaimKind | null;
   leaseExpiresAt: string | null;

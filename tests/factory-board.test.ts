@@ -115,6 +115,21 @@ describe('board columns', () => {
     expect(unitOf(build(), 'f-aaaaaa')).toMatchObject({ column: 'intake', triage: true, needsYou: true });
   });
 
+  it('a held item waits without needing you or counting; a cancelled one is listed to reopen', () => {
+    store.createItem({ projectCwd: PROJECT, featureId: 'f-aaaaaa', trackName: 'Inbox', workflow: 'item', held: true, step: 'triage' }, T0);
+    item('f-h1aaaa');
+    store.updateItem(PROJECT, 'f-h1aaaa', { status: 'cancelled' }, T0);
+    // A track's feature goes back with its track, and an id with no plan line has nothing to reopen.
+    item('f-h2bbbb', { workflow: 'track', trackName: 'History search' });
+    store.updateItem(PROJECT, 'f-h2bbbb', { status: 'cancelled' }, T0);
+    item('f-noline');
+    store.updateItem(PROJECT, 'f-noline', { status: 'cancelled' }, T0);
+    const b = build();
+    expect(unitOf(b, 'f-aaaaaa')).toMatchObject({ triage: true, held: true, needsYou: false, reason: 'held: nothing runs until you release it' });
+    expect(b.counts).toMatchObject({ needsYou: 0, running: 0 });
+    expect(b.cancelled).toMatchObject([{ featureId: 'f-h1aaaa', title: 'Index transcripts', projectName: 'alpha' }]);
+  });
+
   it('shows triage-status items in intake as needing you, counted once and never as running or stalled', () => {
     // As triage.ts files them: status 'triage'; one also without the step, the status alone must do.
     store.createItem({ projectCwd: PROJECT, featureId: 'f-aaaaaa', trackName: 'Inbox', workflow: 'item', status: 'triage', step: 'triage' }, T0);

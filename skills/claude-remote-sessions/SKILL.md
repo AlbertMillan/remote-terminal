@@ -416,6 +416,8 @@ EOF
   shaping, self-review and the summary (review still runs). `--small` or
   `--full` overrides its guess for every feature filed; not both. A mockup-first
   item is never small, and Settings → Factory can turn small items off.
+- **Hold**: `--hold` files the work without starting it. It waits in triage, marked
+  held, until the user releases it on the board (or asks you to: `factory accept`).
 - Text with no work in it is refused (422) and nothing is written.
 - **Work you discovered** while on a factory item, outside its scope: file it
   with `--from <feature-id>` (repeatable). It goes into triage and runs only
@@ -498,7 +500,11 @@ node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
   pending; `dismiss` **deletes** its PROJECT.md line (use `resolve` for done work,
   or the tick is lost); `merge` keeps the survivor and dismisses its duplicates
   (`--others` omitted: its whole duplicate group).
-- Refused (409) for an item not waiting in triage. Sessions you started are
+- `factory reopen f-ab12cd` puts a **cancelled** item back in triage under the same
+  id, its earlier runs and findings kept; `accept` then starts it from the beginning
+  in a new worktree. Refused (409) for a track's feature (send the track again), a
+  backlogged item, or one whose PROJECT.md line is ticked or gone.
+- The others are refused (409) for an item not waiting in triage. Sessions you started are
   refused all of these (403).
 
 ## Limits

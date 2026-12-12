@@ -287,6 +287,16 @@ describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.m
     expect(bodyOf(one.fetchImpl)).toEqual({ action: 'resolve', note: 'already fixed by f-lcysg1' });
   });
 
+  it('reopens a cancelled item, and adds held work', async () => {
+    const res = await run(['factory', 'reopen', 'f-aaaaaa']);
+    expect(res.code).toBe(0);
+    expect(url(res)).toBe('http://127.0.0.1:4399/api/agent/factory/items/f-aaaaaa/reopen');
+    expect(bodyOf(res.fetchImpl)).toEqual({});
+    expect((await run(['factory', 'reopen'])).code).toBe(2);
+    expect(bodyOf((await run(['factory', 'add', '--hold'])).fetchImpl)).toMatchObject({ hold: true });
+    expect((await run(['factory', 'send', '--hold'])).code).toBe(2);
+  });
+
   it('accepts, backlogs and dismisses one id each', async () => {
     for (const action of ['accept', 'backlog', 'dismiss']) {
       const res = await run(['factory', action, 'f-aaaaaa']);

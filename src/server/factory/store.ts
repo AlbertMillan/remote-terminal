@@ -45,6 +45,7 @@ interface ItemRow {
   model_tier: string | null;
   review_granularity: string | null;
   lane: number | null;
+  held?: number;
   claim_owner: string | null;
   claim_kind: string | null;
   lease_expires_at: string | null;
@@ -75,6 +76,7 @@ function toItem(row: ItemRow): FactoryItem {
     modelTier: row.model_tier,
     reviewGranularity: isGranularity(row.review_granularity) ? row.review_granularity : null,
     lane: row.lane ?? null,
+    held: row.held === 1,
     claimOwner: row.claim_owner,
     claimKind: (row.claim_kind as ClaimKind | null) ?? null,
     leaseExpiresAt: row.lease_expires_at,
@@ -244,6 +246,8 @@ export interface CreateItemInput {
   lane?: number | null;
   /** `triage` files discovered work that never runs until accepted; `open` otherwise. */
   status?: 'open' | 'triage';
+  /** File it held (Add work's Hold): `triage`, so nothing runs it, until it is released (any other status). */
+  held?: boolean;
 }
 
 function isGranularity(value: unknown): value is ReviewGranularity {
@@ -271,8 +275,8 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
     .prepare(
       `INSERT INTO factory_items
          (project_key, project_cwd, feature_id, track_name, workflow, step, status,
-          priority, model_tier, review_granularity, lane, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          priority, model_tier, review_granularity, lane, held, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       key,
@@ -281,11 +285,12 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
       input.trackName,
       input.workflow,
       input.step ?? null,
-      input.status === 'triage' ? 'triage' : 'open',
+      input.status === 'triage' || input.held ? 'triage' : 'open',
       input.priority ?? DEFAULT_PRIORITY,
       input.modelTier ?? null,
       input.reviewGranularity ?? null,
       input.lane ?? null,
+      input.held ? 1 : 0,
       at,
       at
     );
@@ -379,6 +384,8 @@ export function updateItem(
   const values: (string | number | null)[] = entries.map((k) => patch[k] as string | number | null);
   if (patch.status !== undefined) {
     sets.push('claim_owner = NULL', 'claim_kind = NULL', 'lease_expires_at = NULL', 'heartbeat_at = NULL');
+    // Held only while it waits in triage: released, backlogged, dismissed or resolved ends it.
+    if (patch.status !== 'triage') sets.push('held = 0');
   }
   sets.push('updated_at = ?');
   values.push(iso(now));

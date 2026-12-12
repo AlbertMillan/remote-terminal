@@ -73,6 +73,7 @@ type Drawer =
   | { kind: 'unit'; key: string; view: UnitView; tab: UnitTab | null }
   | { kind: 'merge'; id: string }
   | { kind: 'backlog' }
+  | { kind: 'cancelled' }
   | { kind: 'add' };
 
 /**
@@ -84,12 +85,23 @@ interface AddResult {
   features: { id: string; title: string; requirements: string[]; mockupFirst: boolean; size: 'small' | 'normal' }[];
 }
 
-/** Add work's size toggle: intake's guess, or an override (POST /api/factory/add `size`). */
-const ADD_SIZES: { value: string; label: string }[] = [
-  { value: 'auto', label: 'Auto (intake decides)' },
-  { value: 'small', label: 'Small' },
-  { value: 'normal', label: 'Full' },
+/** Add work's Depth: intake's guess, or an override. The values are the route's `size` (POST /api/factory/add). */
+const ADD_SIZES: { value: string; label: string; title: string }[] = [
+  { value: 'auto', label: 'Auto', title: 'Intake picks Quick or Thorough per item' },
+  { value: 'small', label: 'Quick', title: 'Skips shaping, self-review and the summary; review still runs' },
+  { value: 'normal', label: 'Thorough', title: 'Every step' },
 ];
+
+/** Add work's project list: the name, plus the folder's last two segments where two projects share it. */
+export function projectLabels(projects: { cwd: string; name: string }[]): string[] {
+  const tail = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(cwd.includes('\\') ? '\\' : '/');
+  return projects.map((p) => {
+    const same = projects.filter((o) => o.name === p.name);
+    if (same.length < 2) return p.name;
+    // Two checkouts can share even those (C:\a\x\y, D:\b\x\y): then the whole path.
+    return `${p.name} · ${same.filter((o) => tail(o.cwd) === tail(p.cwd)).length > 1 ? p.cwd : tail(p.cwd)}`;
+  });
+}
 
 /** How often the open board re-renders so the cards' ages keep counting. */
 const AGE_TICK_MS = 60_000;
@@ -112,6 +124,8 @@ export interface FactoryBoardHost {
   openSession?(sessionId: string): void;
   /** The session's row is still in the sidebar. */
   sessionExists?(sessionId: string): boolean;
+  /** The folder on screen: the open project's, else the attached session's (may be a track's worktree). */
+  currentFolder?(): string | null;
   /** Settings, on its Factory tab: the header's agents chip and the ⋯ menu's Settings open it. */
   openSettings?(): void;
   /** A new terminal session in `cwd` (the drawer's Live block, "open a terminal here"). */
@@ -207,6 +221,12 @@ export class FactoryBoardView {
   /** Add work's images, kept in the browser until it files (factory-add-attachments.ts). */
   private readonly attachments = new AddAttachments();
   private projects: { cwd: string; name: string }[] = [];
+  /** What was on screen when the board opened: Add work starts on its project. */
+  private openedFrom: string | null = null;
+  /** The project Add work chose by itself; the user's own pick differs from it and is kept. */
+  private addDefault = '';
+  /** Add work just opened: the next render puts the caret in its text box. */
+  private focusAdd = false;
   private loading: Promise<void> | null = null;
   private reloadQueued = false;
   /** The drawer markup last set, so an unchanged mockup drawer is not replaced (render()). */
@@ -220,12 +240,7 @@ export class FactoryBoardView {
     post: (url, body) => this.post(url, body),
     busy: () => this.busy,
     draft: (key) => this.drafts.get(key) ?? '',
-    clearDraft: (key) => {
-      this.drafts.delete(key);
-      // render() captures drafts from the DOM first: a box still holding the text would bring it back.
-      const box = [...document.querySelectorAll<HTMLTextAreaElement>('#factory-board-view [data-draft]')].find((el) => el.dataset.draft === key);
-      if (box) box.value = '';
-    },
+    clearDraft: (key) => this.clearDraft(key),
     notify: (text) => {
       this.notice = { text, error: true };
       this.render();
@@ -315,6 +330,8 @@ export class FactoryBoardView {
   async show(unitKey?: string, add = false): Promise<void> {
     const wasVisible = this.visible;
     this.visible = true;
+    // Before takeMainArea(), which clears the selected project.
+    if (!wasVisible) this.openedFrom = this.host.currentFolder?.() ?? null;
     this.host.takeMainArea();
     document.getElementById('factory-board-view')?.classList.remove('hidden');
     // A phone hides the terminal's key bar while the board is up (styles.css, body.fb-board-open).
@@ -460,6 +477,9 @@ export class FactoryBoardView {
   private openAdd(): void {
     this.drawer = { kind: 'add' };
     this.addResult = null;
+    this.focusAdd = true;
+    // With nothing typed it opens on the current project again; a half-written item keeps its project.
+    if (!this.drafts.get('add:text')) this.drafts.delete('add:cwd');
     void this.loadProjects();
   }
 
@@ -471,12 +491,26 @@ export class FactoryBoardView {
   }
 
   private async loadProjects(): Promise<void> {
-    const res = await requestJson<{ registry?: { projects?: { cwd: string; name?: string }[] } }>('/api/projects/registry');
+    const from = this.openedFrom;
+    const res = await requestJson<{ registry?: { projects?: { cwd: string; name?: string }[] }; current?: { cwd: string; name?: string } }>(
+      `/api/projects/registry${from ? `?for=${encodeURIComponent(from)}` : ''}`
+    );
+    const current = res.ok ? res.data.current : undefined;
     const fromRegistry = res.ok ? (res.data.registry?.projects ?? []) : [];
     const seen = new Map<string, string>();
     for (const p of fromRegistry) seen.set(p.cwd, p.name || p.cwd.split(/[\\/]/).filter(Boolean).pop() || p.cwd);
     for (const u of this.data?.units ?? []) if (!seen.has(u.projectCwd)) seen.set(u.projectCwd, u.projectName);
+    if (current && !seen.has(current.cwd)) seen.set(current.cwd, current.name || current.cwd.split(/[\\/]/).filter(Boolean).pop() || current.cwd);
     this.projects = [...seen].map(([cwd, name]) => ({ cwd, name }));
+    // What the form showed while this loaded is read back first: a project picked meanwhile stays.
+    this.captureDrafts();
+    const shown = this.drafts.get('add:cwd') ?? '';
+    if (!shown || shown === this.addDefault) {
+      this.addDefault = current?.cwd ?? this.projects[0]?.cwd ?? '';
+      this.drafts.set('add:cwd', this.addDefault);
+      // render() reads the select again before it redraws it.
+      document.querySelector('#factory-drawer [data-draft="add:cwd"]')?.remove();
+    }
     this.render();
   }
 
@@ -719,7 +753,9 @@ export class FactoryBoardView {
           : verb === 'merge' ? `${n} reports merged into ${featureId}`
           : 'Dismissed';
         // Merge keeps this item and dismisses the duplicates waiting with it (server triage.ts).
-        return this.act(label, () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb }));
+        return this.act(unit.held && verb === 'accept' ? 'Released: the factory takes it from here' : label, () =>
+          this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb })
+        );
       }
       case 'resolve': {
         // Closes it as already done outside the factory: its line is ticked, the note says how (server triage.ts).
@@ -743,6 +779,15 @@ export class FactoryBoardView {
         this.drawer = { kind: 'backlog' };
         this.notice = null;
         return this.render();
+      case 'open-cancelled':
+        this.drawer = { kind: 'cancelled' };
+        this.notice = null;
+        return this.render();
+      case 'reopen-item': {
+        const item = this.data?.cancelled?.find((c) => c.featureId === el.dataset.featureId && c.projectCwd === el.dataset.cwd);
+        if (!item) return;
+        return this.act(`Back in triage: ${item.title}`, () => this.post(`/api/factory/items/${item.featureId}/reopen`, { cwd: item.projectCwd }));
+      }
       case 'backlog-item': {
         const item = this.data?.backlog?.find((b) => b.featureId === el.dataset.featureId && b.projectCwd === el.dataset.cwd);
         if (!item) return;
@@ -794,6 +839,7 @@ export class FactoryBoardView {
         const track = (this.drafts.get('add:track') ?? '').trim();
         const mockupFirst = this.drafts.get('add:mockup') === 'on';
         const size = this.drafts.get('add:size') || 'auto';
+        const hold = this.drafts.get('add:hold') === 'on';
         if (!cwd || !text) {
           this.notice = { text: 'Pick a project and describe the work.', error: true };
           return this.render();
@@ -815,16 +861,19 @@ export class FactoryBoardView {
           text,
           ...(track ? { track } : {}),
           ...(mockupFirst ? { mockupFirst } : {}),
-          // Auto leaves intake's guess; small or full ('normal') overrides it.
+          // Auto leaves intake's guess; Quick ('small') or Thorough ('normal') overrides it.
           ...(size === 'small' || size === 'normal' ? { size } : {}),
+          ...(hold ? { hold } : {}),
           ...(attachments.length ? { attachments } : {}),
         });
         this.busy = false;
         if (res.ok) {
           this.addResult = readAddResult(res.data as Record<string, unknown>);
-          this.drafts.delete('add:text');
+          this.clearDraft('add:text');
+          this.clearDraft('add:hold');
           this.attachments.clear();
-          this.notice = { text: 'Filed into the Inbox', error: false };
+          const n = this.addResult.features.length;
+          this.notice = { text: `Added ${n} item${n === 1 ? '' : 's'}${hold ? ' · held' : ''}`, error: false };
         } else {
           // 404: an uploaded image was swept before the add named it; the retry sends them again.
           if (res.status === 404) this.attachments.forgetUploads();
@@ -881,6 +930,16 @@ export class FactoryBoardView {
 
   // --- Drafts ----------------------------------------------------------------
 
+  private clearDraft(key: string): void {
+    this.drafts.delete(key);
+    // render() captures drafts from the DOM first: a box still holding the text would bring it back.
+    for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('#factory-board-view [data-draft]')) {
+      if (el.dataset.draft !== key) continue;
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = false;
+      else el.value = '';
+    }
+  }
+
   private captureDrafts(): void {
     const root = document.getElementById('factory-board-view');
     if (!root) return;
@@ -936,6 +995,10 @@ export class FactoryBoardView {
         if (selection && selection[0] !== null) again.setSelectionRange(selection[0], selection[1]);
       }
     }
+    if (this.focusAdd) {
+      this.focusAdd = false;
+      if (this.drawer?.kind === 'add') document.querySelector<HTMLTextAreaElement>('#factory-drawer [data-draft="add:text"]')?.focus({ preventScroll: true });
+    }
   }
 
   /**
@@ -950,7 +1013,7 @@ export class FactoryBoardView {
     setHtml(el, html`${renderAgentsChip(d)}${renderTokensToday(d)}${renderPauseSwitch(d.dispatch, this.busy)}`);
   }
 
-  /** "Since yesterday · 4", shown once a report has loaded, and the ⋯ menu (Settings, Backlog, Refresh). */
+  /** "Since yesterday · 4", shown once a report has loaded, and the ⋯ menu (Settings, Backlog, Cancelled, Refresh). */
   private renderHeaderActions(): void {
     const since = document.getElementById('factory-board-since');
     if (since) {
@@ -972,6 +1035,7 @@ export class FactoryBoardView {
           ? html`${this.lastReport && html`<button type="button" role="menuitem" class="fb-menu-phone" data-fb="show-report">Since ${sinceLabel(this.lastReport.since)} · ${this.lastReport.landed.length + this.lastReport.stalls.length}</button>`}
               <button type="button" role="menuitem" data-fb="settings">Settings</button>
               <button type="button" role="menuitem" data-fb="open-backlog">Backlog (${this.data?.backlog?.length ?? 0})</button>
+              <button type="button" role="menuitem" data-fb="open-cancelled">Cancelled (${this.data?.cancelled?.length ?? 0})</button>
               <button type="button" role="menuitem" data-fb="refresh">Refresh</button>`
           : html``
       );
@@ -981,7 +1045,7 @@ export class FactoryBoardView {
   /** "2 need you | 25 to triage" and Next; on a phone, the switcher of its one column under it. */
   private renderNeeds(d: FactoryBoard): SafeHtml {
     const you = needsYouList(d).length;
-    const triage = d.units.filter((u) => u.triage).length;
+    const triage = d.units.filter((u) => u.triage && !u.held).length;
     const phone = this.shownPhoneColumn(d);
     const count = (c: PhoneColumn) => phoneCount(d, c);
     return html`<div class="fb-needs" role="status">
@@ -1013,7 +1077,9 @@ export class FactoryBoardView {
       ${this.renderNeeds(d)}
       <div class="fb-scroll"><div class="fb-columns" data-phone-col="${this.shownPhoneColumn(d)}">
         ${BOARD_COLUMNS.map((col) => {
-          const units = d.units.filter((u) => boardColumn(u) === col.id);
+          const inCol = d.units.filter((u) => boardColumn(u) === col.id);
+          // Held items first: they wait for you to release them, not to be judged.
+          const units = [...inCol.filter((u) => u.held), ...inCol.filter((u) => !u.held)];
           const merges = looseMerges.filter((m) => (col.id === 'done' ? m.status === 'merged' : col.id === 'merging' && m.status !== 'merged'));
           const n = units.length + merges.length;
           return html`<section class="fb-col" data-column="${col.id}">
@@ -1059,6 +1125,21 @@ export class FactoryBoardView {
     </li>`;
   }
 
+  /** Cancelled items (⋯ menu): Reopen puts one back in triage under the same id, its runs and findings kept. */
+  private renderCancelled(): SafeHtml {
+    const items = this.data?.cancelled ?? [];
+    return html`<h3>Cancelled</h3>
+      ${items.length === 0
+        ? html`<div class="fb-col-empty">Nothing cancelled.</div>`
+        : html`<ul class="fb-backlog">${items.map(
+            (c) => html`<li>
+              <b>${c.title}</b>
+              <span class="fb-path">${c.featureId} · ${c.projectName} · cancelled ${shortAge(c.cancelledAt)} ago</span>
+              <span class="fb-acts"><button type="button" class="btn-secondary" data-fb="reopen-item" data-feature-id="${c.featureId}" data-cwd="${c.projectCwd}" title="Back to triage with its history" ${this.busy ? 'disabled' : ''}>Reopen</button></span>
+            </li>`
+          )}</ul>`}`;
+  }
+
   /** A triage card: where it came from, its severity, ×N for a duplicate group, the copy icon. */
   private renderTriageCard(u: FactoryBoardUnit): SafeHtml {
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
@@ -1066,9 +1147,11 @@ export class FactoryBoardView {
     const n = (filed?.duplicates.length ?? 0) + 1;
     const dup = n > 1;
     const review = filed?.source === 'review';
-    return html`<div class="fb-card triage${dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="tri">
+    return html`<div class="fb-card triage${u.held ? ' held' : dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="tri">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
-      ${filed && html`<span class="fb-tri-top"><span class="fb-chip fb-badge${review ? ' review' : ''}">${triageBadge(filed)}</span>${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}</span>`}
+      ${u.held
+        ? html`<span class="fb-tri-top"><span class="fb-chip fb-badge held">⏸ Held</span></span>`
+        : filed && html`<span class="fb-tri-top"><span class="fb-chip fb-badge${review ? ' review' : ''}">${triageBadge(filed)}</span>${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}</span>`}
       <span class="fb-title">${u.title}</span>
       <span class="fb-card-foot"><span class="fb-proj">${filed ? triageSource(filed) : u.projectName}</span>${dup && html`<span class="fb-dup" title="Likely duplicates: ${[u.featureIds[0], ...(filed?.duplicates ?? [])].join(', ')}">×${n}</span>`}${copyButton([u.featureIds[0], ...(filed?.duplicates ?? [])].join(' '))}</span>
     </div>`;
@@ -1136,6 +1219,7 @@ export class FactoryBoardView {
     if (!d) return html``;
     if (d.kind === 'add') return html`${close}${this.renderAdd()}${notice}`;
     if (d.kind === 'backlog') return html`${close}${this.renderBacklog()}${notice}`;
+    if (d.kind === 'cancelled') return html`${close}${this.renderCancelled()}${notice}`;
     if (d.kind === 'merge') {
       const m = this.data?.merges.find((x) => x.id === d.id);
       return html`${close}${m ? this.renderMerge(m, true) : html`<p class="fb-path">This merge entry is no longer listed.</p>`}${notice}`;
@@ -1226,7 +1310,20 @@ export class FactoryBoardView {
         </div>`;
     }
 
+    if (u.held) {
+      return html`${head}<p>Nothing runs until you release it.</p>
+        <div class="fb-acts">
+          <button type="button" class="btn-primary" data-fb="triage" data-action="accept" ${this.busy ? 'disabled' : ''}>Release</button>
+          <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
+          ${this.viewButton('resolve', 'Resolve…')}
+          <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
+        </div>`;
+    }
+
     if (u.triage) {
+      // A reopened item ran before: its findings and runs sit under the decision.
+      this.ensureMetrics(u);
+      const past = this.metrics.get(u.key);
       const filed = u.filed;
       const n = (filed?.duplicates.length ?? 0) + 1;
       return html`${head}${filed
@@ -1245,7 +1342,9 @@ export class FactoryBoardView {
           <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
           <button type="button" class="btn-secondary" data-fb="view" data-view="resolve">Resolve…</button>
           <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
-        </div>`;
+        </div>
+        ${past && past.checks.length > 0 && renderFixRounds(past, this.roundsOpen)}
+        ${past && past.runs.length > 0 && html`<div class="fb-sec-head"><h4>Earlier runs</h4></div>${renderRuns(past, undefined, unitLogUrl(u))}`}`;
     }
     if (isMockupPark(u)) {
       // Only the mockup: the Live block's ages would change the drawer, and reload the frame, every minute.
@@ -1434,29 +1533,36 @@ export class FactoryBoardView {
   private renderAdd(): SafeHtml {
     const cwd = this.drafts.get('add:cwd') ?? this.projects[0]?.cwd ?? '';
     const size = this.drafts.get('add:size') || 'auto';
+    const labels = projectLabels(this.projects);
     const result = this.addResult;
-    return html`<span class="fb-path">Add work</span><h3>File loose work</h3>
-      <p class="fb-path">A sentence, bullets, several asks mixed: intake decides what is a feature and what is a requirement of one, and files them into the project's Inbox track.</p>
-      <label class="fb-label">Project
-        <select class="fb-input" data-draft="add:cwd">${this.projects.map((p) => html`<option value="${p.cwd}" ${p.cwd === cwd ? 'selected' : ''}>${p.name}</option>`)}</select>
-      </label>
-      <label class="fb-label">Track <span class="fb-path">(optional; Inbox by default)</span>
-        <input type="text" class="fb-input" data-draft="add:track" value="${this.drafts.get('add:track') ?? ''}" placeholder="Inbox">
-      </label>
+    return html`<h3>Add work</h3>
+      <div class="fb-add-grid">
+        <label class="fb-label">Project
+          <select class="fb-input" data-draft="add:cwd">${this.projects.map((p, i) => html`<option value="${p.cwd}" ${p.cwd === cwd ? 'selected' : ''}>${labels[i]}</option>`)}</select>
+        </label>
+        <label class="fb-label">Track
+          <input type="text" class="fb-input" data-draft="add:track" value="${this.drafts.get('add:track') ?? ''}" placeholder="Inbox">
+        </label>
+      </div>
       <label class="fb-label">What to do
-        <textarea class="fb-textarea" rows="8" data-draft="add:text" placeholder="- fork loses the window title&#10;- android push should retry on 503, but don't spam">${this.drafts.get('add:text') ?? ''}</textarea>
+        <textarea class="fb-textarea" rows="8" data-draft="add:text" placeholder="e.g.&#10;- fork loses the window title&#10;- android push should retry on 503">${this.drafts.get('add:text') ?? ''}</textarea>
       </label>
       ${this.attachments.render(this.busy)}
-      <label class="fb-check"><input type="checkbox" data-draft="add:mockup" ${this.drafts.get('add:mockup') === 'on' ? 'checked' : ''}> Mockup first <span class="fb-path">(approve a clickable mockup before it is built)</span></label>
-      <div class="fb-label">Size <span class="fb-path">(small skips shaping, the self-review and the summary; review still runs)</span>
-        <div class="fb-radios">${ADD_SIZES.map(
-          (o) => html`<label class="fb-check"><input type="radio" name="add:size" value="${o.value}" data-draft="add:size" ${o.value === size ? 'checked' : ''}> ${o.label}</label>`
-        )}</div>
+      <div class="fb-add-opts">
+        <span class="fb-add-depth"><span id="fb-add-depth">Depth</span>
+          <span class="fb-seg" role="radiogroup" aria-labelledby="fb-add-depth">${ADD_SIZES.map(
+            (o) => html`<label title="${o.title}"><input type="radio" name="add:size" value="${o.value}" data-draft="add:size" ${o.value === size ? 'checked' : ''}><span>${o.label}</span></label>`
+          )}</span></span>
+        <label class="fb-check" title="Build a clickable mockup to approve first"><input type="checkbox" data-draft="add:mockup" ${this.drafts.get('add:mockup') === 'on' ? 'checked' : ''}> Mockup first</label>
+        <label class="fb-check" title="Filed to Triage; nothing runs until you release it"><input type="checkbox" data-draft="add:hold" ${this.drafts.get('add:hold') === 'on' ? 'checked' : ''}> Hold</label>
       </div>
-      <div class="fb-acts"><button type="button" class="btn-primary" data-fb="submit-add" ${this.busy ? 'disabled' : ''}>${this.busy ? 'Filing…' : 'Add work'}</button></div>
+      <div class="fb-acts fb-add-acts">
+        <button type="button" class="btn-secondary" data-fb="close">Cancel</button>
+        <button type="button" class="btn-primary" data-fb="submit-add" ${this.busy ? 'disabled' : ''}>${this.busy ? 'Adding…' : 'Add work'}</button>
+      </div>
       ${result && html`<h4>Intake filed</h4>${result.features.length > 0
         ? html`<ul class="fb-intake">${result.features.map(
-            (f) => html`<li><span class="fo-id">${f.id}</span> ${f.title}${f.mockupFirst ? html` <span class="fb-path">· mockup first</span>` : ''}${f.size === 'small' ? html` <span class="fb-path">· small</span>` : ''}${f.requirements.length > 0
+            (f) => html`<li><span class="fo-id">${f.id}</span> ${f.title}${f.mockupFirst ? html` <span class="fb-path">· mockup first</span>` : ''}${f.size === 'small' ? html` <span class="fb-path">· quick</span>` : ''}${f.requirements.length > 0
               ? html`<ul>${f.requirements.map((r) => html`<li class="fb-path">requirement: ${r}</li>`)}</ul>`
               : ''}</li>`
           )}</ul>`

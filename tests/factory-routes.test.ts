@@ -320,6 +320,81 @@ describe('/api/factory/add', () => {
   });
 });
 
+describe('hold and reopen (project/factory-stuck-and-hold.md)', () => {
+  const agentStatus = async () =>
+    (await app.inject({ method: 'GET', url: `/api/factory/status?cwd=${encodeURIComponent(project)}` })).json();
+
+  it('files held work in triage, never ready to dispatch until it is released', async () => {
+    expect((await post('/api/factory/add', { cwd: project, text: 'a', hold: 'yes' })).statusCode).toBe(400);
+    expect(asked).toEqual([]);
+    const res = await post('/api/factory/add', { cwd: project, text: 'a loose thing', hold: true });
+    const id = res.json().features[0].featureId;
+    expect(store.getItem(project, id)).toMatchObject({ status: 'triage', step: 'triage', held: true });
+    expect(store.readyItems(project)).toEqual([]);
+    expect(store.claimItem(project, id, { owner: 'run:x', kind: 'run' }).ok).toBe(false);
+    expect((await agentStatus()).items).toMatchObject([{ featureId: id, held: true }]);
+
+    expect((await post(`/api/factory/triage/${id}`, { cwd: project, action: 'accept' })).statusCode).toBe(200);
+    expect(store.getItem(project, id)).toMatchObject({ status: 'open', step: null, held: false });
+    expect(store.readyItems(project).map((i) => i.featureId)).toEqual([id]);
+  });
+
+  it('a follow-up that reads like a held item is not hidden behind it', async () => {
+    const held = (await post('/api/agent/factory/add', { text: 'x', hold: true }, bearer('tok-main'))).json().features[0].featureId;
+    expect(store.getItem(project, held)?.held).toBe(true);
+    const { fileWork } = await import('../src/server/factory/triage.js');
+    const [filed] = await fileWork({ cwd: project }, ['f-bbbbbb'], [{ title: 'Loose thing again', detail: null }], { source: 'review' });
+    expect(filed.duplicateOf).toBeUndefined();
+  });
+
+  const cancelled = (id = 'f-bbbbbb', workflow = 'item') => {
+    store.createItem({ projectCwd: project, featureId: id, trackName: 'Alpha', workflow });
+    intakeStore.insertIntake({ projectCwd: project, featureId: id, source: 'intake', detail: 'keep me' });
+    store.updateItem(project, id, { status: 'cancelled' });
+  };
+
+  it('reopens a cancelled item into triage: same id, its intake, runs and findings kept, its run state new', async () => {
+    cancelled();
+    ensureRunState(project, 'f-bbbbbb');
+    saveRunState(project, 'f-bbbbbb', { worktreePath: join(project, 'gone') });
+    getDatabase()
+      .prepare(`INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, started_at) VALUES ('s-old', ?, 'factory', 'f-bbbbbb', 'implement', '2026-12-01T00:00:00.000Z')`)
+      .run(project);
+    const res = await post('/api/factory/items/f-bbbbbb/reopen', { cwd: project });
+    expect(res.statusCode).toBe(200);
+    expect(store.getItem(project, 'f-bbbbbb')).toMatchObject({ status: 'triage', step: 'triage', held: false });
+    expect(intakeStore.getIntake(project, 'f-bbbbbb')?.detail).toBe('keep me');
+    expect(getRunState(project, 'f-bbbbbb')).toBeNull();
+    expect(getDatabase().prepare(`SELECT COUNT(*) AS n FROM agent_runs WHERE session_id = 's-old'`).get()).toEqual({ n: 1 });
+    // It can go round again, and only once per cancel.
+    expect((await post('/api/factory/items/f-bbbbbb/reopen', { cwd: project })).statusCode).toBe(409);
+    await post('/api/factory/triage/f-bbbbbb', { cwd: project, action: 'accept' });
+    expect(store.readyItems(project).map((i) => i.featureId)).toEqual(['f-bbbbbb']);
+  });
+
+  it('refuses what has nothing to reopen, and a started session', async () => {
+    expect((await post('/api/factory/items/f-zzzzzz/reopen', { cwd: project })).statusCode).toBe(404);
+    cancelled('f-cccccc', 'track');
+    const track = await post('/api/factory/items/f-cccccc/reopen', { cwd: project });
+    expect(track.statusCode).toBe(409);
+    expect(track.json().error).toMatch(/send "Alpha" to the factory again/);
+
+    // No line in PROJECT.md: dismissed, or merged into another.
+    cancelled('f-gone00');
+    expect((await post('/api/factory/items/f-gone00/reopen', { cwd: project })).json().error).toMatch(/no pending line/);
+
+    cancelled();
+    expect((await post('/api/agent/factory/items/f-bbbbbb/reopen', {}, bearer('tok-kid'))).statusCode).toBe(403);
+    ensureRunState(project, 'f-bbbbbb');
+    saveRunState(project, 'f-bbbbbb', { worktreePath: project });
+    expect((await post('/api/agent/factory/items/f-bbbbbb/reopen', {}, bearer('tok-main'))).json().error).toMatch(/still has the worktree/);
+    saveRunState(project, 'f-bbbbbb', { worktreePath: null });
+    intakeStore.setIntakeStatus(project, 'f-bbbbbb', 'backlog');
+    expect((await post('/api/factory/items/f-bbbbbb/reopen', { cwd: project })).json().error).toMatch(/in the backlog/);
+    expect(store.getItem(project, 'f-bbbbbb')?.status).toBe('cancelled');
+  });
+});
+
 describe('/api/factory/status, answer and triage', () => {
   it('summarises items, what they wait for, parked units with their question, and merges', async () => {
     for (const id of ['f-bbbbbb', 'f-cccccc', 'f-eeeeee']) {

@@ -807,6 +807,15 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory park history and pause ---------------------------------------
 
+  // --- Factory stuck and hold (project/factory-stuck-and-hold.md) ---------------
+  migrations.push({
+    // Filed with Add work's Hold: the item waits in triage until released. Only ever 1
+    // on a `triage` item (store.ts clears it with the status), which no dispatch claims.
+    name: '050_factory_held',
+    sql: `ALTER TABLE factory_items ADD COLUMN held INTEGER NOT NULL DEFAULT 0;`,
+  });
+  // --- end factory stuck and hold -------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

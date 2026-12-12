@@ -33,7 +33,7 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { backlogList, filedInfo, resolutionNotes } from './filed-info.js';
+import { backlogList, cancelledList, filedInfo, resolutionNotes } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
@@ -124,6 +124,8 @@ function registryProject(projectCwd: string): RegistryProject {
 interface PlanTitles {
   /** Feature id → title, in plan order (Map keeps insertion order). */
   titles: Map<string, string>;
+  /** Those not ticked yet. */
+  pending: Map<string, string>;
   readAt: number;
 }
 
@@ -148,15 +150,23 @@ export function planTitles(projectCwd: string, wanted: string[], now: number): M
   const fresh = cached && now - cached.readAt < (missing ? TITLES_MISS_MS : TITLES_TTL_MS);
   if (cached && fresh) return cached.titles;
   let titles = new Map<string, string>();
+  let pending = new Map<string, string>();
   try {
-    const doc = readProjectPlan(registryProject(projectCwd)).doc;
-    titles = new Map(allFeatures(doc).map((f) => [f.id, f.title]));
+    const all = allFeatures(readProjectPlan(registryProject(projectCwd)).doc);
+    titles = new Map(all.map((f) => [f.id, f.title]));
+    pending = new Map(all.filter((f) => f.status !== 'done').map((f) => [f.id, f.title]));
   } catch (error) {
     logger.warn({ cwd: projectCwd, error: (error as Error).message }, 'factory board: could not read the plan');
-    if (cached) titles = cached.titles;
+    if (cached) ({ titles, pending } = cached);
   }
-  titleCache.set(key, { titles, readAt: now });
+  titleCache.set(key, { titles, pending, readAt: now });
   return titles;
+}
+
+/** The titles of a project's lines not ticked yet, through the same cache. */
+function pendingTitles(projectCwd: string, now: number): Map<string, string> {
+  planTitles(projectCwd, [], now);
+  return titleCache.get(pathKey(projectCwd))?.pending ?? new Map();
 }
 
 /** Forget cached titles (tests; a plan rewritten from outside). */
@@ -486,7 +496,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const column = columnOf(group, status, step, state, merge, triage);
   const blockers = ctx.blockers.get(pathKey(projectCwd)) ?? new Map<string, string[]>();
   const waitsFor = [...new Set(ids.flatMap((id) => blockers.get(id) ?? []))].filter((id) => !ids.includes(id));
-  const needsYou = status === 'parked' || triage;
+  // Held is your own doing (Add work's Hold): it waits, but asks nothing of you.
+  const held = triage && items.some((i) => i.held);
+  const needsYou = status === 'parked' || (triage && !held);
   const escalated = !!state?.parkReason?.startsWith('review: escalated');
   const features = trackFeatures(group, titles, state, status);
   const stalled = stallOf(group, column, status, waitsFor, state, ctx);
@@ -503,7 +515,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     const left = lanesLeft(projectCwd, lead.trackName);
     reason = left.length > 0 ? `track review: waits for lane${left.length === 1 ? '' : 's'} ${left.join(', ')} to merge` : 'track review: waits for a seat';
   }
-  if (!reason && triage) reason = 'filed by an agent: accept, backlog or dismiss';
+  const filed = triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null;
+  if (held) reason = 'held: nothing runs until you release it';
+  // Your own work in triage came back there: reopened after a cancel, or out of the backlog.
+  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : 'filed by an agent'}: accept, backlog or dismiss`;
 
   // Not run yet, a loose item's size is its intake row's (one read, only while it is live).
   const sizeOf = smallItemView(progress, !isTrack && !progress && column !== 'done' ? getIntake(projectCwd, lead.featureId) : null, isTrack);
@@ -538,7 +553,8 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     claim: claimOf(items),
     lane: isTrack ? lead.lane : null,
     split: splitNote ? { reason: splitNote.reason as FactorySplitReason, lanes: splitNote.lanes } : null,
-    filed: triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
+    filed,
+    held,
     resolution: status === 'done' && !isTrack ? (ctx.resolutions.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
     runState: null,
     queuePos: null,
@@ -583,6 +599,8 @@ export function countUnits(units: FactoryUnitSummary[]): FactoryCounts {
   const counts: FactoryCounts = { running: 0, reviewing: 0, needsYou: 0, merging: 0, done: 0 };
   for (const u of units) {
     if (u.column === 'done') counts.done++;
+    // Held: neither running nor waiting for you.
+    else if (u.held) continue;
     else if (u.needsYou) counts.needsYou++;
     else if (u.column === 'merging') counts.merging++;
     else if (u.column === 'review') counts.reviewing++;
@@ -602,7 +620,7 @@ function dispatchState(dispatch: DispatchStatus | null, seats: SeatBoard): Facto
   };
 }
 
-function build(opts: BoardOptions, withDetail: boolean): FactoryBoard {
+function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'cancelled'> {
   const now = opts.now ?? Date.now();
   const since = opts.since ?? startOfToday(now);
   const limits = opts.limits ?? factoryLimits();
@@ -707,7 +725,9 @@ export function buildFactorySummary(opts: BoardOptions = {}): FactorySummary {
 
 /** GET /api/factory/board: the same cards, each with its drawer's detail. */
 export function buildFactoryBoard(opts: BoardOptions = {}): FactoryBoard {
-  return build(opts, true);
+  const now = opts.now ?? Date.now();
+  // Only here, not in the pushed feed: the drawer that lists them reads this route.
+  return { ...build({ ...opts, now }, true), cancelled: cancelledList(opts.projectCwd, nameResolver(), (cwd) => pendingTitles(cwd, now)) };
 }
 
 /**

@@ -57,7 +57,7 @@ function blockerNoteOf(projectCwd: string, blocker: string): string | null {
   const item = getItem(projectCwd, blocker);
   if (!item) return null;
   if (item.status === 'parked') return `${blocker} waits on you`;
-  if (item.status === 'triage') return `${blocker} is in triage`;
+  if (item.status === 'triage') return `${blocker} is ${item.held ? 'held' : 'in triage'}`;
   if (item.status === 'open' && !item.claimOwner && !getRunState(projectCwd, unitIdOf(item))) return `${blocker} not started`;
   return null;
 }

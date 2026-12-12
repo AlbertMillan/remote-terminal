@@ -195,6 +195,11 @@ export class Dispatcher {
     return true;
   }
 
+  /** A run of this unit is still going, or unwinding after a stop. */
+  isRunning(key: string): boolean {
+    return this.active.has(key);
+  }
+
   /** Settles once every run started so far has ended. */
   async idle(): Promise<void> {
     await Promise.all([...this.active.values()].map((a) => a.done));

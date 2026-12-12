@@ -416,6 +416,21 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   track send that picks its line up deletes and recreates the item as for any
   closed one, which drops the record with it.
 
+- **Hold files work without starting it** (`project/factory-stuck-and-hold.md`). A held
+  item is a `triage` item with `held = 1` (migration 050), not a status of its own: no
+  dispatch path claims `triage`, so holding needed no second check that a new claim path
+  could forget. *Release* is the triage `accept`; any status other than `triage` clears
+  the flag (`updateItem`). It doesn't count as needing you, and new reports are never
+  grouped with it, or they would wait unseen behind your own hold.
+- **Reopen puts a cancelled loose item back in triage** (`reopenItem()`, board ⋯ →
+  Cancelled, `cr factory reopen`) under the same id. Runs, findings, reports and parks are
+  keyed by that id and were never deleted, so the history needs no copying. The run state
+  starts over, since the cancel removed the worktree: the runner resumes only sessions
+  started after that state was created (an older one would take its lost commits for done)
+  and sets `tokenBase` to what was already spent, or the runaway guard parks it at once.
+  Refused for a track's feature, a backlogged item, a ticked or deleted plan line, and
+  while the cancelled run is unwinding or its worktree still exists.
+
 ## Usage accounting
 
 Token and cost figures come only from Claude Code's own transcripts, into a ledger

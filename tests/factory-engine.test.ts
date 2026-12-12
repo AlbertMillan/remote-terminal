@@ -1080,6 +1080,19 @@ describe('runaway guard', () => {
     expect(again).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
   });
 
+  it('a reopened item starts with a fresh allowance, whatever its cancelled runs spent', async () => {
+    loose('f-aaa111');
+    const f = fake();
+    f.state.tokens = DEFAULT_FACTORY_LIMITS.runawayTokens + 1;
+    // Sessions from before the cancel are asked for without a date; only those since this run state may be resumed.
+    const asked: (string | undefined)[] = [];
+    f.deps.lastSessionOf = (_job, _steps, since) => (asked.push(since), since === undefined ? 'sess-old' : null);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.tokenBase).toBe(f.state.tokens);
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(asked).toContain(runState.getRunState(ALPHA, 'f-aaa111')?.createdAt);
+  });
+
   it('stops a run mid-step once a heartbeat finds it over budget', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     loose('f-aaa111');

@@ -20,7 +20,7 @@ import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
-import { backlogAction, checkFollowups, fileWork, triageItem, TriageError, type FiledWork } from './triage.js';
+import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
 
 const logger = createLogger('factory-routes');
@@ -59,6 +59,8 @@ export interface StatusItem {
   track: string;
   status: ItemStatus;
   step: string | null;
+  /** In triage because it was added with Hold: accept releases it. */
+  held: boolean;
   priority: number;
   model: string | null;
   /** Open items this one waits for. */
@@ -113,6 +115,7 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
     track: i.trackName,
     status: i.status,
     step: i.step,
+    held: i.held,
     priority: i.priority,
     model: i.modelTier,
     waitsFor: deps
@@ -273,6 +276,9 @@ function sendError(reply: FastifyReply, error: unknown): unknown {
   return replyWithError(reply, error, { known: isKnownError, logger, message: 'factory: request failed' });
 }
 
+/** A cancelled unit whose run has not unwound yet. */
+const unitRunning = (key: string) => getDispatcher()?.isRunning(key) ?? false;
+
 type Body = Record<string, unknown>;
 const bodyOf = (b: unknown): Body => (b !== null && typeof b === 'object' && !Array.isArray(b) ? (b as Body) : {});
 
@@ -313,7 +319,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const body = bodyOf(request.body);
       const project = boardProject(deps, body.cwd);
       return await addWork(
-        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments, size: body.size },
+        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments, size: body.size, hold: body.hold },
         deps.intake
       );
     } catch (error) {
@@ -381,6 +387,15 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
+  // A cancelled item back into triage, its history kept.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/reopen', async (request, reply) => {
+    try {
+      return reopenItem(boardProject(deps, bodyOf(request.body).cwd), request.params.featureId, unitRunning);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
   // A review's follow-ups from the board's "File follow-up" buttons: into triage.
   app.post<{ Body?: unknown }>('/api/factory/followups', async (request, reply) => {
     try {
@@ -399,6 +414,17 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const result = await backlogAction(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.action);
       if (result.action === 'send') void getDispatcher()?.tick();
       return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/reopen', async (request, reply) => {
+    try {
+      const caller = agentCaller(deps, request, bodyOf(request.body).cwd);
+      // As settling triage: a started session never brings work back that was cancelled.
+      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot reopen work; ask the session that started it');
+      return reopenItem(caller.project, request.params.featureId, unitRunning);
     } catch (error) {
       return sendError(reply, error);
     }
@@ -428,7 +454,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         from = [...new Set(list as string[])];
       }
       return await addWork(
-        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, sourceSessionId: id },
+        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, hold: body.hold, sourceSessionId: id },
         deps.intake
       );
     } catch (error) {
