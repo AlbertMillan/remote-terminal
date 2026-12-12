@@ -398,6 +398,19 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   fixture: a false group costs the user a wrong merge suggestion on every card.
   *Merge* dismisses the others and moves their reports and found-on edges to the
   survivor, so who reported a problem survives the merge.
+  *Not a duplicate* (`separate`) takes the open item out of its group and leaves it waiting.
+- **The board folds triage** (`src/client/factory-triage.ts`, spec
+  `project/factory-triage-list.md`): the column is counts by source, the list one row per
+  duplicate group, and the drawer's ‹ › walks the list's rows in its order, filter
+  included. A folded group counts under its most severe member's source, so the counts
+  still add up to the column's header. The finding's body is `detail.filedDetail`, on
+  `GET /api/factory/board` only: the pushed feed leaves it out.
+- **Accept, Backlog and Dismiss wait for their Undo** (`TriageSettler`): the item is hidden
+  at once and the request goes out 10 s later, or when the next item is settled, the board
+  closes or the page is hidden. Undoing after the request could not restore what was
+  there: a dismiss commits the line's removal and drops the duplicate group, an accept may
+  start an agent within seconds. Merge and *Not a duplicate* flush it first, or an item
+  just dismissed would be merged.
 - **Backlog keeps the record.** It used to delete the item, so the board lost it
   while its line sat in the Inbox. Now the item is `cancelled` (closed: never
   claimed, blocks nothing) with its intake row `backlog`, listed in the feed's

@@ -329,8 +329,8 @@ export async function fileDiscovered(
   }
 }
 
-export type TriageAction = 'accept' | 'backlog' | 'dismiss' | 'merge' | 'resolve';
-export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss', 'merge', 'resolve'];
+export type TriageAction = 'accept' | 'backlog' | 'dismiss' | 'merge' | 'separate' | 'resolve';
+export const TRIAGE_ACTIONS: readonly TriageAction[] = ['accept', 'backlog', 'dismiss', 'merge', 'separate', 'resolve'];
 
 /** A resolve note's longest length: a one-line "fixed in 61d487e", not a report. */
 export const MAX_RESOLUTION_NOTE = 500;
@@ -360,7 +360,8 @@ export interface TriageResult {
  * Settle a triage item: `accept` queues it (shaping first, like any loose
  * work); `backlog` keeps it for later (backlogAction sends it on) and leaves
  * its line as a plain pending feature; `dismiss` cancels it and removes its line; `merge` keeps
- * it and dismisses its duplicates (mergeDuplicates); `resolve` closes it (and
+ * it and dismisses its duplicates (mergeDuplicates); `separate` takes it out of
+ * its duplicate group ("Not a duplicate") and leaves it waiting; `resolve` closes it (and
  * `others`) as already done outside the factory, with a `note` (resolveItems).
  */
 export async function triageItem(
@@ -379,6 +380,11 @@ export async function triageItem(
   if (!item) throw new TriageError(404, `${featureId} is not a factory item of this project`);
   if (item.status !== 'triage') throw new TriageError(409, `${featureId} is not waiting in triage (it is ${item.status})`);
   if (act === 'merge') return mergeDuplicates(project, featureId, others);
+  if (act === 'separate') {
+    if (!getIntake(project.cwd, featureId)?.dupGroup) throw new TriageError(409, `${featureId} is not in a duplicate group`);
+    getDatabase().transaction(() => leaveDupGroups(project.cwd, [featureId]))();
+    return { featureId, action: act, item };
+  }
   if (act === 'accept') {
     // Off the triage step: the runner starts it at its workflow's first step.
     const accepted = getDatabase().transaction(() => {
@@ -412,8 +418,8 @@ export async function triageItem(
 }
 
 /**
- * Take `ids` out of their duplicate groups as they leave triage for good (accepted,
- * dismissed, resolved), and drop the mark from what waits alone in a group:
+ * Take `ids` out of their duplicate groups (as they leave triage for good: accepted,
+ * dismissed, resolved; or as "not a duplicate"), and drop the mark from what waits alone in a group:
  * a group of one is no group. A backlogged item keeps its group, since it
  * stays in the pool new filings are compared with.
  */

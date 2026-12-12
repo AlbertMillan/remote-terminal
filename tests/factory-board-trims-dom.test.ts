@@ -344,7 +344,7 @@ describe('phone', () => {
     expect($('.fb-columns').dataset.phoneCol).toBe('you');
     expect($('[data-unit-key="f-old"]').dataset.phone).toBe('you');
     expect($('[data-merge-card="mq-land"]').dataset.phone).toBe('you');
-    expect($('[data-unit-key="f-tri1"]').dataset.phone).toBe('tri');
+    expect($('[data-column="triage"] .fb-tri').dataset.phone).toBe('tri');
     expect($('[data-unit-key="f-work"]').dataset.phone).toBe('run');
     expect($('[data-unit-key="f-done"]').dataset.phone).toBe('done');
     await click('.fb-colsw [data-col="done"]');

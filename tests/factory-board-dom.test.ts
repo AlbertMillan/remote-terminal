@@ -220,7 +220,9 @@ describe('the board', () => {
     const column = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-column="${id}"] [data-unit-key]`)].map((c) => c.dataset.unitKey);
     // Board v2: triage has its own column; shaping is in progress; whatever waits for you (a
     // question, a loop-cap park) is your call in Review; a parked merge stays in Merging.
-    expect(column('triage')).toEqual(['f-triage']);
+    // Triage folds into counts (tests/factory-triage-dom.test.ts).
+    expect(column('triage')).toEqual([]);
+    expect(document.querySelector('[data-column="triage"] h3 em')!.textContent).toBe('1');
     expect(column('ready')).toEqual(['f-ready']);
     expect(column('progress')).toEqual(['f-intake', 'track:History search']);
     expect(column('review')).toEqual(['f-ask', 'f-agent', 'f-esc', 'f-cap']);
@@ -304,9 +306,12 @@ describe('drawers', () => {
   });
 
   it('triages: accept, backlog, dismiss', async () => {
-    await open('f-triage');
     for (const action of ['accept', 'backlog', 'dismiss']) {
+      await open('f-triage');
       await click(`[data-fb="triage"][data-action="${action}"]`, drawer());
+      // Sent when its undo window closes, which leaving the board does (tests/factory-triage-dom.test.ts).
+      view.hide();
+      await flush();
       expect(lastPost()).toEqual({ url: '/api/factory/triage/f-triage', method: 'POST', body: { cwd: CWD, action } });
     }
   });

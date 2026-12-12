@@ -26,7 +26,7 @@ const store = await import('../src/server/factory/store.js');
 const { getIntake } = await import('../src/server/factory/intake-store.js');
 const triage = await import('../src/server/factory/triage.js');
 const { registerFactoryRoutes } = await import('../src/server/factory/factory-routes.js');
-const { buildFactorySummary } = await import('../src/server/factory/board.js');
+const { buildFactoryBoard, buildFactorySummary } = await import('../src/server/factory/board.js');
 const { isInside, pathKey } = await import('../src/server/utils/paths.js');
 const { parseProjectDoc, findFeature } = await import('../src/server/projects/project-doc-format.js');
 type FactoryRouteDeps = import('../src/server/factory/factory-routes.js').FactoryRouteDeps;
@@ -303,6 +303,36 @@ describe('duplicate groups and merge duplicates (f-qccgol)', () => {
     expect(res.statusCode).toBe(200);
     expect(getIntake(project, b.featureId)?.dupGroup).toBeNull();
     expect(getIntake(project, a.featureId)?.dupGroup).toBeNull();
+  });
+
+  it('never lists an item as its own duplicate, in any group size, on the board or the pushed feed', async () => {
+    await file([pick('f-6w9s3y')]);
+    await file([pick('f-8eh29h'), pick('f-dwmn07')]);
+    await file([{ title: 'Integration tests: a mid-test connection reset', detail: 'same port race in crates/daemon/tests/sidecar.rs' }]);
+    await file([pick('f-klcqxh')]);
+    for (const units of [buildFactoryBoard({ projectCwd: project }).units, buildFactorySummary({ projectCwd: project }).units]) {
+      const triage = units.filter((u) => u.triage);
+      expect(triage.map((u) => (u.filed?.duplicates.length ?? 0) + 1).sort()).toEqual([2, 2, 3, 3, 3]);
+      for (const u of triage) expect(u.filed?.duplicates).not.toContain(u.unitId);
+    }
+  });
+
+  it('takes an item that is not a duplicate out of its group and leaves it waiting', async () => {
+    const [a] = await file([pick('f-dwmn07')]);
+    const [b] = await file([pick('f-klcqxh')]);
+    const res = await post(`/api/factory/triage/${b.featureId}`, { cwd: project, action: 'separate' });
+    expect(res.statusCode).toBe(200);
+    expect(store.getItem(project, b.featureId)?.status).toBe('triage');
+    // A group of one is no group.
+    expect(getIntake(project, a.featureId)?.dupGroup).toBeNull();
+    expect(getIntake(project, b.featureId)?.dupGroup).toBeNull();
+    expect((await post(`/api/factory/triage/${b.featureId}`, { cwd: project, action: 'separate' })).statusCode).toBe(409);
+  });
+
+  it("gives the board the finding's body, and leaves it out of the pushed feed", async () => {
+    const [a] = await file([{ title: 'Alpha thing', detail: 'The gate is skipped in `auth.ts`.' }]);
+    expect(buildFactoryBoard({ projectCwd: project }).units.find((u) => u.unitId === a.featureId)?.detail.filedDetail).toBe('The gate is skipped in `auth.ts`.');
+    expect(JSON.stringify(buildFactorySummary({ projectCwd: project }))).not.toContain('The gate is skipped');
   });
 
   it('merges a group into one survivor, keeping every report and found-on edge', async () => {
