@@ -3,7 +3,7 @@ import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, hasRemote, offBranch, runGit } from '../utils/git.js';
-import { factoryMergeVerifyTimeoutMs, factoryStepTimeoutMs } from './limits.js';
+import { factoryLimits, factoryMergeVerifyTimeoutMs, factoryStepTimeoutMs } from './limits.js';
 import { runClaude } from '../agent/claude-run.js';
 import { sessionManager } from '../sessions/manager.js';
 import { broadcastLandResult, removeWorktreeSessions } from '../websocket/connections.js';
@@ -39,7 +39,11 @@ import { invalidateProjectCache } from '../projects/project-discovery.js';
 import { multiFeatureMergeMessageArgs } from '../projects/merge-trailers.js';
 import { readQaDoc } from '../qa/qa-doc.js';
 import { readProjectDoc } from '../projects/project-store.js';
-import { runCommand } from '../qa/run-command.js';
+import { runCommand, type QaCheck, type RunCommandOptions } from '../qa/run-command.js';
+import { failureInsideDiff, retryDecision, TestOutputParser, verifyTimeout, type TestCounts } from '../qa/test-progress.js';
+import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } from '../../shared/protocol.js';
+import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
+import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
 import { isLaneBranch } from './lanes.js';
 import { TRACK_REVIEW_TEMPLATE } from './templates.js';
@@ -137,9 +141,23 @@ export interface VerifyResult {
   detail: string;
 }
 
+/** What a verify is for: the entry it reports progress on, and the branch its diff is taken against. */
+export interface VerifyContext {
+  entryId: string;
+  projectCwd: string;
+  /** The branch the code merges into; the merge's changed files are `base...HEAD` in the verified checkout. */
+  base: string;
+}
+
 export interface MergeQueueDeps {
-  /** Run the project's declared checks in `cwd`. */
-  verify(cwd: string): Promise<VerifyResult>;
+  /** Run the project's declared checks in `cwd` (verifyDeclaredChecks: re-runs, sized timeout, live counts). */
+  verify(cwd: string, ctx: VerifyContext): Promise<VerifyResult>;
+  /** The project's declared verify commands at `cwd` (QA.md's and PROJECT.md's `verify:`). */
+  verifyCommands(cwd: string): string[];
+  /** Run one verify command (runCommand), its output lines streamed to `opts.onLine`. */
+  runCheck(cwd: string, command: string, opts: RunCommandOptions): Promise<QaCheck>;
+  /** The files `base...HEAD` changes at `cwd`; null when git can't say. */
+  changedFiles(cwd: string, base: string): Promise<string[] | null>;
   /**
    * The resolver agent: edit the conflicting files in `conflict.cwd` so no
    * conflict marker is left. The queue checks and stages the result itself.
@@ -168,6 +186,9 @@ export interface MergeQueueDeps {
 
 const defaultDeps: MergeQueueDeps = {
   verify: verifyDeclaredChecks,
+  verifyCommands: declaredCommands,
+  runCheck: runCommand,
+  changedFiles: diffFiles,
   resolve: resolveWithAgent,
   build: buildProject,
   land: (project, trackName, ownMerge) =>
@@ -323,6 +344,7 @@ export function requeueMerge(id: string): MergeTicket | null {
   const record = getMerge(id);
   if (!record || record.status !== 'parked') return null;
   tickets.delete(id);
+  clearVerifyProgress(id);
   updateMerge(id, { status: 'queued', detail: null, conflict: null });
   return schedule({ ...record, status: 'queued', detail: null, conflict: null });
 }
@@ -510,6 +532,7 @@ async function processEntry(lane: Lane, record: MergeRecord): Promise<MergeOutco
     const done =
       record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
+    clearVerifyProgress(record.id);
     if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
     else setItems(record, 'done');
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
@@ -673,7 +696,7 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
     if (track && isLaneBranch(record.branch)) await dropLanePlanEdits(record, docRel);
     // The item's worktree is its own: no lock while it updates and verifies.
     const updated = await updateItemBranch(record, base);
-    const verified = await deps.verify(record.worktreePath);
+    const verified = await deps.verify(record.worktreePath, { entryId: record.id, projectCwd: record.projectCwd, base });
     if (!verified.ok) {
       throw new ParkError(`Verification failed in ${record.worktreePath}${updated.merged ? ` after merging ${base} in` : ''}: ${verified.detail}`);
     }
@@ -901,7 +924,11 @@ async function mergeTrack(lane: Lane, record: MergeRecord): Promise<Done> {
       }
       const updated = await updateWithResolver(lane, record, project, track);
       if (factoryRun || updated) {
-        const verified = await deps.verify(track.worktreePath);
+        const verified = await deps.verify(track.worktreePath, {
+          entryId: record.id,
+          projectCwd: record.projectCwd,
+          base: track.baseBranch,
+        });
         if (!verified.ok) {
           throw new ParkError(`Verification failed in the track's worktree (${track.worktreePath}): ${verified.detail}`);
         }
@@ -1093,21 +1120,205 @@ RULES
 /**
  * The project's declared commands (QA.md's and PROJECT.md's `verify:`), as
  * the QA stage runs them. Only commands: the QA flows need an agent and a
- * driver and stay with the factory's own verify step. Nothing declared is
- * not a failure — there is nothing red to merge.
+ * driver and stay with the factory's own verify step.
  */
-async function verifyDeclaredChecks(cwd: string): Promise<VerifyResult> {
+function declaredCommands(cwd: string): string[] {
   const qa = readQaDoc(cwd);
   const verify = readProjectDoc({ cwd }).doc.frontmatter.verify;
-  const commands = [...new Set([...(qa?.commands ?? []), ...verify])];
+  return [...new Set([...(qa?.commands ?? []), ...verify])];
+}
+
+async function diffFiles(cwd: string, base: string): Promise<string[] | null> {
+  // -z: raw paths (a non-ASCII name is otherwise C-quoted). --no-renames: both sides of a rename count.
+  const out = await git(cwd, ['diff', '--name-only', '-z', '--no-renames', `${base}...HEAD`]);
+  return out === null ? null : out.split('\0').filter(Boolean);
+}
+
+/** "Flaky · 7 days" in the merge drawer. */
+const FLAKY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Output a failed command keeps for the drawer's Output. */
+const OUTPUT_KEPT = 4000;
+/** How often a running command's elapsed time is pushed when it prints nothing. */
+const VERIFY_HEARTBEAT_MS = 10_000;
+
+interface CommandRun {
+  check: QaCheck;
+  counts: TestCounts;
+}
+
+/**
+ * Run the declared commands in `cwd`, in order (project/factory-verify-retries.md).
+ * Nothing declared is not a failure: there is nothing red to merge.
+ *
+ *  - Each command's timeout is its last passing run (re-runs left out) times
+ *    Settings → Factory's multiplier, else the fixed setting (verifyTimeout).
+ *  - Its output is read as it arrives and its tests counted (TestOutputParser);
+ *    the counts go on the entry (verify-progress.ts) and out with the board.
+ *  - A command that fails only on test files outside the merge's changed files
+ *    (retryDecision) does not park yet: the other commands run, then those
+ *    files run again once, last. A pass there is a pass, recorded as flaky; a
+ *    failure parks. Any other failure parks at once, as before: a red result
+ *    never merges. A re-run changes no code, so nothing merges unverified.
+ *  - Every run is recorded (verify-runs.ts): it is the next timeout's history.
+ */
+async function verifyDeclaredChecks(cwd: string, ctx: VerifyContext): Promise<VerifyResult> {
+  const commands = deps.verifyCommands(cwd);
   if (commands.length === 0) return { ok: true, detail: 'no verify commands declared' };
   // Read once per verify, so a change applies from the next merge.
-  const timeoutMs = factoryMergeVerifyTimeoutMs();
-  for (const command of commands) {
-    const check = await runCommand(cwd, command, timeoutMs);
-    if (check.status !== 'passed') return { ok: false, detail: `${command}: ${check.detail ?? check.status}` };
+  const limits = factoryLimits();
+  const fixedMs = factoryMergeVerifyTimeoutMs(limits);
+  const retryOn = limits.mergeVerifyRetryOutsideDiff === 1;
+  const flaky = safe(() => flakyFiles(ctx.projectCwd, new Date(Date.now() - FLAKY_WINDOW_MS).toISOString()), []);
+  const steps: FactoryVerifyStep[] = commands.map((command) => ({
+    command,
+    rerunFiles: null,
+    status: 'pending',
+    passed: null,
+    failed: null,
+    startedAt: null,
+    durationMs: null,
+  }));
+  /** Failures of the commands already run, outside-diff marked. */
+  const failures: FactoryVerifyFailure[] = [];
+  const reruns: { step: number; command: string; files: string[]; timeoutMs: number; detail: string }[] = [];
+  let changed: string[] | null | undefined;
+  let output: string | null = null;
+
+  const runStep = async (index: number, command: string, timeout: ReturnType<typeof verifyTimeout>, expected: number | null): Promise<CommandRun> => {
+    const step = steps[index];
+    const startedAt = new Date().toISOString();
+    Object.assign(step, { status: 'running', startedAt });
+    const parser = new TestOutputParser();
+    const view = (counts: TestCounts, running: boolean): FactoryVerifyProgress => ({
+      command,
+      running,
+      startedAt,
+      timeoutMs: timeout.timeoutMs,
+      timeoutLastPassMs: timeout.lastPassMs,
+      timeoutMultiplier: timeout.multiplier,
+      passed: counts.runner ? counts.passed : null,
+      failed: counts.runner ? counts.failed : null,
+      expected: counts.runner ? expected : null,
+      runningFile: running ? counts.running : null,
+      failures: [...failures, ...counts.failures.map((f) => ({ file: f.file, name: f.name, outsideDiff: null }))],
+      output,
+      steps: steps.map((s) => ({ ...s })),
+      flaky,
+    });
+    setVerifyProgress(ctx.entryId, view(parser.counts, true), { now: true });
+    let lines = 0;
+    // A command quiet for minutes (a build before its tests) still shows its time going up.
+    const heartbeat = setInterval(() => setVerifyProgress(ctx.entryId, view(parser.counts, true)), VERIFY_HEARTBEAT_MS);
+    heartbeat.unref?.();
+    let check: QaCheck;
+    try {
+      check = await deps.runCheck(cwd, command, {
+        timeoutMs: timeout.timeoutMs,
+        onLine: (line) => {
+          parser.push(line);
+          lines++;
+          setVerifyProgress(ctx.entryId, view(parser.counts, true));
+        },
+      });
+    } finally {
+      clearInterval(heartbeat);
+    }
+    const counts = parser.counts;
+    Object.assign(step, {
+      status: check.status === 'passed' ? 'passed' : 'failed',
+      passed: counts.runner ? counts.passed : null,
+      failed: counts.runner ? counts.failed : null,
+      durationMs: check.durationMs ?? Date.now() - Date.parse(startedAt),
+    });
+    if (check.status !== 'passed') output = check.detail ? check.detail.slice(-OUTPUT_KEPT) : null;
+    setVerifyProgress(ctx.entryId, view(counts, false), { now: true });
+    logger.info({ id: ctx.entryId, command, status: check.status, lines, passed: counts.passed, failed: counts.failed }, 'merge queue: verify command ended');
+    return { check, counts };
+  };
+
+  const record = (command: string, rerun: boolean, run: CommandRun, files: string[], startedAt: string) =>
+    safe(() =>
+      recordVerifyRun({
+        projectCwd: ctx.projectCwd,
+        mergeId: ctx.entryId,
+        command,
+        rerun,
+        status: run.check.status === 'passed' ? 'passed' : run.check.timedOut ? 'timeout' : 'failed',
+        passed: run.counts.runner ? run.counts.passed : null,
+        failed: run.counts.runner ? run.counts.failed : null,
+        files,
+        durationMs: run.check.durationMs ?? 0,
+        startedAt,
+      }),
+      undefined
+    );
+
+  for (const [index, command] of commands.entries()) {
+    const history = safe(() => lastPass(ctx.projectCwd, command), null);
+    const timeout = verifyTimeout(fixedMs, limits.mergeVerifyTimeoutMultiplier, history?.durationMs ?? null);
+    const startedAt = new Date().toISOString();
+    const run = await runStep(index, command, timeout, history?.passed ?? null);
+    const failedFiles = [...new Set(run.counts.failures.map((f) => f.file).filter((f): f is string => f !== null))];
+    record(command, false, run, run.check.status === 'passed' ? [] : failedFiles, startedAt);
+    if (run.check.status === 'passed') continue;
+
+    const detail = `${command}: ${run.check.detail ?? run.check.status}`;
+    if (changed === undefined && run.counts.failures.length > 0) changed = await deps.changedFiles(cwd, ctx.base);
+    for (const f of run.counts.failures) {
+      failures.push({ file: f.file, name: f.name, outsideDiff: changed ? !failureInsideDiff(f, changed) : null });
+    }
+    const decision = retryDecision({
+      enabled: retryOn,
+      command,
+      timedOut: run.check.timedOut === true,
+      counts: run.counts,
+      changed: changed ?? null,
+    });
+    publish(ctx.entryId, { failures, output, steps });
+    if (!decision.retry) {
+      // Said only when a re-run was possible in principle: the reason it did not happen.
+      const why = run.counts.failures.length > 0 && retryOn ? ` (not re-run: ${decision.reason})` : '';
+      return { ok: false, detail: `${detail}${why}` };
+    }
+    reruns.push({ step: steps.length, command: decision.command, files: decision.files, timeoutMs: timeout.timeoutMs, detail });
+    steps.push({ command: decision.command, rerunFiles: decision.files, status: 'pending', passed: null, failed: null, startedAt: null, durationMs: null });
+    logger.info({ id: ctx.entryId, command, files: decision.files }, 'merge queue: verify failed outside the diff; re-running those files once it ends');
   }
-  return { ok: true, detail: `${commands.length} command${commands.length === 1 ? '' : 's'} passed` };
+
+  // The re-runs of failures outside the diff, last: a red command after them would have parked anyway.
+  const flakyPassed: string[] = [];
+  for (const r of reruns) {
+    const startedAt = new Date().toISOString();
+    const run = await runStep(r.step, r.command, { timeoutMs: r.timeoutMs, lastPassMs: null, multiplier: null }, null);
+    record(r.command, true, run, r.files, startedAt);
+    if (run.check.status !== 'passed') {
+      return {
+        ok: false,
+        detail: `${r.detail}; its failed test files outside the diff (${r.files.join(', ')}) failed again on a re-run: ${run.check.detail ?? run.check.status}`,
+      };
+    }
+    flakyPassed.push(...r.files);
+    logger.info({ id: ctx.entryId, files: r.files }, 'merge queue: verify passed on the re-run of failures outside the diff (flaky)');
+  }
+  const passed = `${commands.length} command${commands.length === 1 ? '' : 's'} passed`;
+  return { ok: true, detail: flakyPassed.length > 0 ? `${passed}; ${flakyPassed.join(', ')} passed on a re-run (flaky)` : passed };
+}
+
+/** Update parts of an entry's progress view, pushed at once. */
+function publish(entryId: string, part: { failures: FactoryVerifyFailure[]; output: string | null; steps: FactoryVerifyStep[] }): void {
+  const current = verifyProgressOf(entryId);
+  if (!current) return;
+  setVerifyProgress(entryId, { ...current, failures: [...part.failures], output: part.output, steps: part.steps.map((s) => ({ ...s })) }, { now: true });
+}
+
+/** History and progress are for the board: a database error there never fails a verify. */
+function safe<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch (error) {
+    logger.warn({ error: (error as Error).message }, 'merge queue: verify history not read or written');
+    return fallback;
+  }
 }
 
 // --- Ticking the plan --------------------------------------------------------------

@@ -266,12 +266,15 @@
             <span id="factory-board-status" class="fb-status"></span>
           </div>
           <div class="project-log-actions">
-            <!-- On a phone the CSS shows ↻ in place of the label (styles.css, .fb-refresh). -->
-            <button type="button" class="btn-secondary fb-refresh" data-fb="refresh" aria-label="Refresh"><span class="fb-refresh-label">Refresh</span></button>
-            <button type="button" class="btn-secondary" data-fb="add">Add work</button>
-            <!-- Hidden on a phone (styles.css): the seat meter opens Settings there. -->
-            <button type="button" class="btn-secondary fb-settings-btn" data-fb="settings">Settings</button>
-            <button type="button" class="btn-primary" data-fb="back">Back</button>
+            <!-- "Since yesterday · 4": reopens the summary panel once one has loaded (factory-board.ts). -->
+            <button type="button" id="factory-board-since" class="btn-secondary fb-since hidden" data-fb="show-report"></button>
+            <button type="button" class="btn-primary fb-add-btn" data-fb="add">+ Add work</button>
+            <!-- Settings, Backlog and Refresh live in ⋯, so nothing drops out of view on a phone. -->
+            <div class="fb-more-wrap">
+              <button type="button" id="factory-board-more" class="btn-secondary fb-icon-btn" data-fb="more" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">⋯</button>
+              <div id="factory-board-menu" class="fb-menu hidden" role="menu" aria-label="Factory"></div>
+            </div>
+            <button type="button" class="btn-secondary fb-icon-btn" data-fb="back" aria-label="Close factory" title="Close factory">✕</button>
           </div>
         </div>
         <div id="factory-board-body" class="fb-body"></div>
@@ -572,7 +575,7 @@
             </div>
           </div>
           <div class="settings-section" id="setting-factory-rules">
-            <div class="settings-section-title">Escalate to me when</div>
+            <div class="settings-section-title">Escalate to me when<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Escalate to me when" title="Help">i</button></div>
             <div class="setting-item">
               <input type="checkbox" id="setting-factory-rule-sensitive" disabled>
               <label for="setting-factory-rule-sensitive">It touches auth, the access gate, accounts or migrations</label>
@@ -584,7 +587,7 @@
                 <div class="setting-description">Tests, lockfiles and generated files excluded.</div>
               </label>
             </div>
-            <div class="setting-item setting-sub">
+            <div class="setting-item setting-sub" id="setting-factory-large-diff-row">
               <label for="setting-factory-large-diff">Changed lines over</label>
               <input type="number" id="setting-factory-large-diff" step="1" disabled>
             </div>
@@ -605,7 +608,7 @@
             </div>
           </div>
           <div class="settings-section">
-            <div class="settings-section-title">Review granularity</div>
+            <div class="settings-section-title">Review granularity<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Review granularity" title="Help">i</button></div>
             <div class="setting-item">
               <div class="setting-radios">
                 <label><input type="radio" name="factory-review-granularity" value="track" disabled> Per track: once, after all its features</label>
@@ -615,11 +618,11 @@
             <div class="settings-panel-note">A track sent with its own granularity keeps it.</div>
           </div>
           <div class="settings-section" id="setting-factory-seats">
-            <div class="settings-section-title">Seats</div>
-            <div class="settings-panel-note">A seat is one running agent, in any project; every seat draws on the same plan's limits. A unit holds one only while its agent runs: verify, merge and waiting hold none. Lowering it never stops a running agent; the next one waits.</div>
+            <div class="settings-section-title">Running<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Running" title="Help">i</button></div>
+            <div class="settings-panel-note">Every agent draws on the same plan's limits. An item counts only while its agent runs: verify, merge and waiting count for none. Lowering it never stops a running agent; the next one waits.</div>
             <div class="setting-item">
               <label for="setting-factory-seats-total">
-                Seats
+                Agents at once
                 <div class="setting-description">Agents running at once, every project together. Also how many lanes of one track run at once.</div>
               </label>
               <input type="number" id="setting-factory-seats-total" step="1" disabled>
@@ -627,52 +630,69 @@
             <div class="setting-item">
               <input type="checkbox" id="setting-factory-back-to-back" disabled>
               <label for="setting-factory-back-to-back">
-                Back-to-back
-                <div class="setting-description">A unit whose next step needs an agent takes the next free seat ahead of units that have not started, so its cache stays warm. Only until it is parked, requeued or handed to the merge queue.</div>
+                Keep a running item's agent warm
+                <div class="setting-description">An item whose next step needs an agent starts it ahead of items that have not started, so its cache stays warm. Only until it is parked, requeued or handed to the merge queue.</div>
               </label>
             </div>
           </div>
           <div class="settings-section">
-            <div class="settings-section-title">Dispatch limits</div>
-            <div class="settings-panel-note">When the factory stops starting new units. Running units always finish.</div>
+            <div class="settings-section-title">Starting new work<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Starting new work" title="Help">i</button></div>
+            <div class="settings-panel-note">When the factory stops starting new items. Running items always finish.</div>
             <div class="setting-item">
-              <label for="setting-factory-pause">Pause dispatch while this many units wait for you</label>
+              <label for="setting-factory-pause">Pause when decisions waiting reach</label>
               <input type="number" id="setting-factory-pause" data-limit="pauseWhenParked" step="1" disabled>
             </div>
             <div class="setting-item">
-              <label for="setting-factory-five-hour">No new units past this % of the 5-hour window</label>
+              <label for="setting-factory-five-hour">Start nothing new past this % of the 5-hour window</label>
               <input type="number" id="setting-factory-five-hour" data-limit="fiveHourCapPct" step="1" disabled>
             </div>
             <div class="setting-item">
               <label for="setting-factory-weekly">
-                No new units past this % of the weekly window
+                Start nothing new past this % of the weekly window
                 <div class="setting-description">Both read the plan usage chip's figures for the project's account.</div>
               </label>
               <input type="number" id="setting-factory-weekly" data-limit="weeklyCapPct" step="1" disabled>
             </div>
             <div class="setting-item">
               <label for="setting-factory-runaway">
-                Park a unit once it has used this many tokens
+                Park an item once it has used this many tokens
                 <div class="setting-description">Counted from the usage ledger: input, output and cache writes.</div>
               </label>
-              <input type="number" id="setting-factory-runaway" data-limit="runawayTokens" step="100000" disabled>
+              <input type="text" inputmode="numeric" id="setting-factory-runaway" data-limit="runawayTokens" data-format="thousands" disabled>
             </div>
           </div>
-          <div class="settings-section">
-            <div class="settings-section-title">Run time</div>
+          <div class="settings-section" id="setting-factory-merge-verify">
+            <div class="settings-section-title">Merge verify<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Merge verify" title="Help">i</button></div>
             <div class="setting-item">
-              <label for="setting-factory-step-timeout">
-                Stop an agent run after this many minutes
-                <div class="setting-description">Each step of a unit, and a merge conflict resolver. 0 means no time limit; the token limit above still applies. A change applies from the next run.</div>
+              <label for="setting-factory-merge-verify-multiplier">
+                Timeout: last pass ×
+                <div class="setting-description">Each verify command the merge queue runs before a merge stops after its own last passing run times this (9m 40s ×2 = 20m, rounded up to a minute). 0 is Fixed: always the fixed timeout below.</div>
               </label>
-              <input type="number" id="setting-factory-step-timeout" data-limit="stepTimeoutMinutes" step="5" disabled>
+              <input type="number" id="setting-factory-merge-verify-multiplier" data-limit="mergeVerifyTimeoutMultiplier" step="1" disabled>
             </div>
             <div class="setting-item">
               <label for="setting-factory-merge-verify-timeout">
-                Stop a verify command before a merge after this many minutes
-                <div class="setting-description">Each of the project's declared verify commands, run by the merge queue before it merges. A command that times out fails the merge. 0 means no time limit.</div>
+                Fixed timeout, minutes
+                <div class="setting-description">Used for a command that has never passed, or always when the multiplier is 0. A command that times out fails the merge. 0 means no time limit.</div>
               </label>
               <input type="number" id="setting-factory-merge-verify-timeout" data-limit="mergeVerifyTimeoutMinutes" step="5" disabled>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-factory-merge-verify-retry" data-limit="mergeVerifyRetryOutsideDiff" disabled>
+              <label for="setting-factory-merge-verify-retry">
+                A test fails outside the diff: re-run it once
+                <div class="setting-description">When every failing test file is outside the files the merge changes, only those files run again, once, after the other commands. A pass there merges (and is listed as flaky); a failure parks. A failure inside the diff, a timeout or a build error parks at once.</div>
+              </label>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">Run time<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Run time" title="Help">i</button></div>
+            <div class="setting-item">
+              <label for="setting-factory-step-timeout">
+                Stop an agent run after this many minutes
+                <div class="setting-description">Each step of an item, and a merge conflict resolver. 0 means no time limit; the token limit above still applies. A change applies from the next run.</div>
+              </label>
+              <input type="number" id="setting-factory-step-timeout" data-limit="stepTimeoutMinutes" step="5" disabled>
             </div>
             <div class="setting-item">
               <label for="setting-factory-intake-timeout">
@@ -684,7 +704,7 @@
             <div class="setting-item">
               <label for="setting-factory-cold-resume">
                 Start a fresh session instead of resuming one idle this many minutes
-                <div class="setting-description">A step that would continue a unit's session starts a new one with a handoff instead, once that session's last run ended this long ago: its prompt cache has expired, so resuming re-reads the whole conversation at full price. 0 always resumes.</div>
+                <div class="setting-description">A step that would continue an item's session starts a new one with a handoff instead, once that session's last run ended this long ago: its prompt cache has expired, so resuming re-reads the whole conversation at full price. 0 always resumes.</div>
               </label>
               <input type="number" id="setting-factory-cold-resume" data-limit="coldResumeAfterMinutes" step="5" disabled>
             </div>
@@ -704,7 +724,7 @@
             </div>
           </div>
           <div class="settings-section">
-            <div class="settings-section-title">Splitting tracks</div>
+            <div class="settings-section-title">Splitting tracks<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Splitting tracks" title="Help">i</button></div>
             <div class="setting-item">
               <div class="setting-radios">
                 <label><input type="radio" name="factory-split" value="auto" disabled> Split into lanes automatically, when 2 or more groups of features have no link</label>
@@ -731,7 +751,7 @@
             <div class="settings-panel-note">The summary runs in a fresh session from the diff, the specs and the builders' notes, not in the session that built the work.</div>
           </div>
           <div class="settings-section">
-            <div class="settings-section-title">Small items</div>
+            <div class="settings-section-title">Small items<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Small items" title="Help">i</button></div>
             <div class="setting-item">
               <label for="setting-factory-small-items">
                 Fast path for small items

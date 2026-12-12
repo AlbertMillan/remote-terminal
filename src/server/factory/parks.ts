@@ -5,7 +5,7 @@ import { REPORT_GATE_REASON } from './build-report.js';
 import type { FactoryParkInfo, FactoryParkKind } from '../../shared/protocol.js';
 
 /**
- * Park history (project/factory-park-history.md, `factory_parks`, migration 048).
+ * Park history (project/factory-park-history.md, `factory_parks`, migration 049).
  *
  * Every park of a unit is a row: its typed kind, the step, the reason, a failure
  * in a few words, and when it began and ended. Never cleared: `factory_runs.park_reason`

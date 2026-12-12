@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { FactoryBoardView, hasDecision } from '../src/client/factory-board.js';
+import { FactoryBoardView, hasDecision, needsYouList } from '../src/client/factory-board.js';
 import { renderRuns } from '../src/client/factory-metrics.js';
 import { ageText, pauseBarText } from '../src/client/factory-status.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryDispatchState, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
@@ -237,6 +237,50 @@ describe('card status line', () => {
   });
 });
 
+describe('with the trimmed board (main)', () => {
+  it('the id stays alone on top and the status line is the one line under the title', async () => {
+    await view.show();
+    await flush();
+    const kids = [...card('f-run').children].map((el) => el.className.split(' ')[0]);
+    expect(kids).toEqual(['fb-hit', 'fb-src', 'fb-title', 'fb-st', 'fb-steps', 'fb-card-foot']);
+  });
+
+  it("a merge verify's block is the single status line while it runs", async () => {
+    const merge = {
+      id: 'mq-1', projectCwd: CWD, projectName: 'alpha', kind: 'factory', title: 'M', branch: 'b', status: 'running', detail: null,
+      conflictPaths: [], featureIds: ['f-run'], mergeSha: null, updatedAt: ago(5),
+      verify: {
+        command: 'npm test', running: true, startedAt: ago(4), timeoutMs: 0, timeoutLastPassMs: null, timeoutMultiplier: null,
+        passed: null, failed: null, expected: null, runningFile: null, failures: [], output: '', flaky: [],
+        steps: [{ command: 'npm test', status: 'running', startedAt: ago(4), durationMs: null, passed: null, failed: null, rerunFiles: null }],
+      },
+    } as unknown as FactoryBoard['merges'][number];
+    replies['/api/factory/board'] = board({ units: [{ ...RUNNING, column: 'merging', runState: 'between', mergeId: 'mq-1', mergeStatus: 'running', step: 'merge' }], merges: [merge] });
+    await view.show();
+    await flush();
+    expect(card('f-run').querySelector('.fb-vf-st')!.textContent).toBe('npm test · 4m');
+    expect(card('f-run').querySelector('.fb-st')).toBeNull();
+  });
+
+  it('needs you counts failure parks, not waits on a blocker, and Next goes by when each parked', async () => {
+    // Both were written to just now; only the park start says which waited longer.
+    await view.show();
+    await flush();
+    expect(document.querySelector('.fb-needs-you')!.textContent).toBe('2 need you');
+    expect(needsYouList(board())).toEqual([
+      { kind: 'unit', key: 'f-esc' },
+      { kind: 'unit', key: 'track:Code factory' },
+    ]);
+  });
+
+  it("the brief's wait counts from the park, not the unit's last update", async () => {
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-why-line')!.textContent).toContain('waiting 8h 3m');
+  });
+});
+
 describe('failure park drawer', () => {
   it('shows the failure line with Retry above the tabs, and no Decision tab', async () => {
     await view.show('track:Code factory');
@@ -261,6 +305,10 @@ describe('failure park drawer', () => {
     drawer().querySelector<HTMLElement>('[data-tab="runs"]')!.click();
     await flush();
     expect(drawer().querySelector('.fb-failline [data-fb="retry"]')).not.toBeNull();
+    // The failed row links to the server log filtered to this unit.
+    const log = drawer().querySelector<HTMLAnchorElement>('.fb-runfail a')!;
+    expect(log.textContent).toBe('↗');
+    expect(log.getAttribute('href')).toBe('/api/factory/log?unit=track%3ACode%20factory&features=f-a1%2Cf-a2');
   });
 
   it('Retry releases the unit with no outcome and closes the drawer', async () => {
@@ -314,12 +362,14 @@ describe('pause', () => {
 
   it('paused: the bar says what still runs, then safe to shut down; the switch resumes', async () => {
     const finishBy = new Date(Date.now() + 12 * 60_000 + 20_000).toISOString();
-    replies['/api/factory/board'] = board({ dispatch: { ...DISPATCH, pause: { since: ago(1), running: 3, finishBy, safe: false } } });
+    replies['/api/factory/board'] = board({ dispatch: { ...DISPATCH, paused: 'paused from the board', pause: { since: ago(1), running: 3, finishBy, safe: false } } });
     await view.show();
     await flush();
     const sw = document.querySelector<HTMLElement>('#factory-board-status [data-fb="pause"]')!;
     expect(sw.getAttribute('aria-checked')).toBe('true');
     expect(sw.textContent).toBe('Paused');
+    // The agents chip beside it doesn't say it a second time.
+    expect(document.querySelector('.fb-agents')!.textContent!.trim()).toBe('1/3');
     expect(document.querySelector('.fb-pausebar')!.textContent).toBe("Paused. 3 running steps finish in about 12 min, then it's safe to shut down.");
     sw.click();
     await flush();

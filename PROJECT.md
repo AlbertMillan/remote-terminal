@@ -235,6 +235,22 @@ status: active
 ## Track: Triage from the CLI
 - [x] `f-ovzz9w` P1 Resolve triage items (keep and tick the line, required note on the board) and triage subcommands in cr-session → project/triage-resolve.md
 
+## Track: Workspace factory polish
+- [x] P2 Workspace — readable spend with a factory link, hide done tracks, factory status per track and feature, Send ▶ label, ⋯ menus for Delete and features → project/workspace-factory-polish.md
+
+## Track: Factory escalation brief
+- [x] P1 Escalation brief — why and how long, verdict and open findings first, changes by area with line counts, Ask an agent; no new agent run → project/factory-escalation-brief.md
+
+## Track: Factory board trims
+- [x] P1 Header and cards — 3/15 chip, token tooltip without UTC, ⋯ menu, needs/triage counts with Next, no buttons or repeated text on cards → project/factory-board-trims.md
+- [x] P2 Drawer Overview — one cost chip, aligned feature list with copy, Live block copy/open/log controls → project/factory-board-trims.md
+- [x] P2 Settings → Factory — wider modal, plain names, help behind ⓘ, unsaved-tab dot, no per-step models project/factory-board-trims.md
+- [x] P2 Phone board — one column with a switcher, key bar hidden, 44 px targets, full-screen drawer → project/factory-board-trims.md
+
+## Track: Factory verify retries
+- [x] P1 Merge verify retries before it parks — re-run only failed test files outside the diff once; timeout from the last passing run ×2; verify settings → project/factory-verify-retries.md
+- [x] P1 Live test counts — stream verify output, parse cargo/vitest counts, push ✓/✕/∑ to the merging card and merge drawer; flaky files over 7 days → project/factory-verify-retries.md
+
 ## Track: Factory park history and pause
 - [x] P1 Park history — typed reason, start and end per park; live status line on every card (step · elapsed, waits named, didn't start) → project/factory-park-history.md
 - [x] P1 Retry for failure parks — failed launch, timeout or kill gets a failure line and Retry in the drawer, not review decisions; shutdown kills requeue → project/factory-park-history.md

@@ -74,7 +74,10 @@ export function liveStatusOf(unit: {
   if (status === 'parked') {
     const row = openParkOf(projectCwd, unitId);
     const park = row && row.kind !== 'blocker' ? parkInfo(row) : state ? legacyPark(state) : null;
-    return { park, since: park?.since ?? state?.updatedAt ?? null, blockerNote: null };
+    // Parked by the merge queue there is no row, and the run state was last written at the
+    // hand-off: the items' own update is when it parked.
+    const itemsAt = items.map((i) => i.updatedAt).sort().pop() ?? null;
+    return { park, since: park?.since ?? itemsAt, blockerNote: null };
   }
   if (status === 'in_progress' && state?.progress.current) {
     return { park: null, since: state.progress.notes[STEP_AT_NOTE] ?? null, blockerNote: null };

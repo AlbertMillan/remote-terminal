@@ -747,6 +747,33 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end small-item fast path ------------------------------------------------
 
+  // --- Factory verify retries (project/factory-verify-retries.md) -----------------
+  migrations.push({
+    // One row per verify command the merge queue ran (factory/verify-runs.ts): how
+    // long it took and how it ended, so the next timeout is sized from the last
+    // pass and the expected test count is known. `rerun` 1 is the re-run of failed
+    // test files outside the diff; a passing one names its files in `files_json`
+    // (the drawer's "Flaky · 7 days"). Never deleted: it is the history.
+    name: '048_factory_verify_runs',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_verify_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        merge_id TEXT NOT NULL,
+        command TEXT NOT NULL,
+        rerun INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        passed INTEGER,
+        failed INTEGER,
+        files_json TEXT NOT NULL DEFAULT '[]',
+        duration_ms INTEGER NOT NULL,
+        started_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_verify_runs_command ON factory_verify_runs(project_key, command, rerun, status, id);
+    `,
+  });
+  // --- end factory verify retries -------------------------------------------------
+
   // --- Factory park history and pause (project/factory-park-history.md) -------
   migrations.push({
     // factory_parks: one row per park of a unit (factory/parks.ts), never cleared:
@@ -754,7 +781,7 @@ function runMigrations(database: Database.Database): void {
     // when it ended (released, resumed, cancelled). `factory_runs.park_reason` stays
     // the current park's text. factory_flags: factory-wide switches that survive a
     // restart (the board's Pause, factory/pause.ts).
-    name: '048_factory_park_history',
+    name: '049_factory_park_history',
     sql: `
       CREATE TABLE IF NOT EXISTS factory_parks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

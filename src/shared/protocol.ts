@@ -270,7 +270,61 @@ export interface FactoryMergeSummary {
   conflictPaths: string[];
   mergeSha: string | null;
   updatedAt: string;
+  /** Its verify commands, live while they run; kept after a park. Null before any ran in this server. */
+  verify: FactoryVerifyProgress | null;
 }
+
+// --- Factory verify retries (project/factory-verify-retries.md) ------------------
+
+/** One verify command of a merge entry, or the re-run of its failed tests outside the diff. */
+export interface FactoryVerifyStep {
+  command: string;
+  /** A re-run: the test files it runs again. Null for a declared command. */
+  rerunFiles: string[] | null;
+  status: 'pending' | 'running' | 'passed' | 'failed';
+  /** Null: the runner's output gives no counts. */
+  passed: number | null;
+  failed: number | null;
+  startedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface FactoryVerifyFailure {
+  /** The test file (or cargo test target); null when the output did not say. */
+  file: string | null;
+  name: string;
+  /** Outside the merge's changed files; null until the command ends. */
+  outsideDiff: boolean | null;
+}
+
+/** A merge entry's verify, pushed at most every ~2 s while a command runs. */
+export interface FactoryVerifyProgress {
+  /** The command running now, or the last one run. */
+  command: string;
+  running: boolean;
+  /** When that command started, ISO. */
+  startedAt: string;
+  /** Its timeout in ms; 0 is none. */
+  timeoutMs: number;
+  /** The last pass the timeout was sized from (ms) and the multiplier; null when it is the fixed setting. */
+  timeoutLastPassMs: number | null;
+  timeoutMultiplier: number | null;
+  /** Counts of the command now; null for a runner whose output is not understood (elapsed time only). */
+  passed: number | null;
+  failed: number | null;
+  /** Tests in its last passing run; null with no history or no counts. */
+  expected: number | null;
+  /** The file or test binary running now, when the runner says. */
+  runningFile: string | null;
+  /** Each failing test, named as it fails. */
+  failures: FactoryVerifyFailure[];
+  /** The end of a failed command's output. */
+  output: string | null;
+  steps: FactoryVerifyStep[];
+  /** Test files that failed then passed on their re-run in the last 7 days, with counts. */
+  flaky: { file: string; count: number }[];
+}
+// --- end factory verify retries ----------------------------------------------------
 
 export interface FactoryCounts {
   /** Intake, ready and running units that do not wait for you. */
@@ -529,6 +583,30 @@ export interface FactoryDispatchState {
 // FactoryRunMetrics' `failure` is added after the run telemetry block, below.
 
 // --- end factory park history and pause -------------------------------------------------
+
+// --- Factory escalation brief (project/factory-escalation-brief.md) -------------------
+// HTTP only (GET /api/factory/areas, asked for by the Decision tab), never on `/ws`.
+
+/** One area of a unit's diff: a folder's changed lines (factory/diff-areas.ts). */
+export interface FactoryDiffArea {
+  /** A folder path, `(root)`, or "n other areas" when `other`. */
+  area: string;
+  /** Added plus deleted lines (binary files count 0). */
+  lines: number;
+  files: number;
+  /** The smallest areas folded into one row. */
+  other: boolean;
+}
+
+/** GET /api/factory/areas?cwd=&unit=: `git diff --numstat` of the unit's branch, grouped by area. */
+export interface FactoryDiffAreas {
+  range: string;
+  areas: FactoryDiffArea[];
+  totalLines: number;
+  totalFiles: number;
+}
+
+// --- end factory escalation brief -----------------------------------------------------
 
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so

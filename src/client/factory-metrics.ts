@@ -183,8 +183,8 @@ function failCode(detail: string | null): string {
   return code ? ` · ${code[1] ?? code[2] ?? `exit ${code[3]}`}` : '';
 }
 
-/** The Runs tab: totals, then Start | Step | Time | Tokens | Cost | Context in → peak, with waits between. */
-export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: string | undefined): SafeHtml {
+/** The Runs tab: totals, then Start | Step | Time | Tokens | Cost | Context in → peak, with waits between. `logUrl`: a failed row's ↗. */
+export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: string | undefined, logUrl?: string): SafeHtml {
   if (error) return html`<p class="fb-path">${error}</p>`;
   if (!metrics) return html`<p class="fb-path">Loading the runs…</p>`;
   const runs = [...metrics.runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
@@ -202,7 +202,7 @@ export function renderRuns(metrics: FactoryUnitMetrics | undefined, error: strin
     // A run the unit parked on says why in a few words, not "0 · — · $0.00". `?.`: older servers send none.
     if (r.failure) {
       rows.push(html`<span class="fb-path">${clock(r.startedAt)}</span><span>${step}</span>
-        <span class="fb-runfail" title="${r.failure.detail ?? ''}">✕ ${failureWord(r.failure.kind)}${failCode(r.failure.detail)}</span>`);
+        <span class="fb-runfail" title="${r.failure.detail ?? ''}">✕ ${failureWord(r.failure.kind)}${failCode(r.failure.detail)}${logUrl && html` <a class="fb-copy" href="${logUrl}" target="_blank" rel="noopener" title="Open the server log filtered to this unit" aria-label="Open the server log filtered to this unit">↗</a>`}</span>`);
       return;
     }
     rows.push(html`<span class="fb-path">${clock(r.startedAt)}</span><span class="${r.step === 'features' && r.featureId ? 'fb-mono' : ''}">${step}</span>

@@ -1,0 +1,33 @@
+
+ RUN  v4.1.12 C:/Users/Albert/AppData/Local/Temp/claude/s/787549341575/scratchpad/vt
+
+ ✓ tests/a.test.ts (3 tests | 1 skipped) 3ms
+ ✓ tests/b.test.ts (1 test) 2ms
+ ❯ tests/server/sidecar.test.ts (2 tests | 1 failed) 626ms
+     ✓ starts 21ms
+     × restarts the sidecar after a crash 521ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/server/sidecar.test.ts > sidecar > restarts the sidecar after a crash
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ tests/server/sidecar.test.ts:1:125
+      1| describe('sidecar', () => { it('starts', () => expect(1).toBe(1)); it(…
+       |                                                                                                                             ^
+      2|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  1 failed | 4 passed | 1 skipped (6)
+   Start at  23:31:07
+   Duration  13.50s (transform 4.40s, setup 0ms, import 4.86s, tests 631ms, environment 1ms)
+

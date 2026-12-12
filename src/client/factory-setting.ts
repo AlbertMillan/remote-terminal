@@ -62,6 +62,20 @@ const RULES: { key: RuleKey; inputId: string }[] = [
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * A limit as its field shows it: "3,000,000" for a `data-format="thousands"` field (the
+ * token cap, a text input so the separators can show), the bare number otherwise.
+ */
+export function formatLimit(input: HTMLInputElement, value: number): string {
+  return input.dataset.format === 'thousands' ? value.toLocaleString('en-US') : String(value);
+}
+
+/** A limit field's text with its separators (commas, spaces, underscores) dropped, for Number(). */
+export function limitText(input: HTMLInputElement): string {
+  const raw = input.value.trim();
+  return input.dataset.format === 'thousands' ? raw.replace(/[,\s_]/g, '') : raw;
+}
+
 export class FactorySetting {
   private saved: FactorySettingsView | null = null;
   private loadId = 0;
@@ -77,7 +91,7 @@ export class FactorySetting {
   private trackReviewRadios = () => this.radios('factory-track-review');
   private summaryModelRadios = () => this.radios('factory-summary-model');
 
-  /** One number input per limit, keyed by its `data-limit`. */
+  /** One input per limit, keyed by its `data-limit`: a number, or a checkbox for a 0/1 limit (on is 1). */
   private limitInputs(): HTMLInputElement[] {
     return [...document.querySelectorAll<HTMLInputElement>('input[data-limit]')];
   }
@@ -133,8 +147,12 @@ export class FactorySetting {
     const on = mode === 'agent-escalate';
     document.getElementById('setting-factory-rules')?.classList.toggle('disabled', !on);
     for (const { input } of this.rules()) input.disabled = !on;
+    // The line limit is nested under "The diff is large": off with it.
+    const largeDiff = document.getElementById('setting-factory-rule-large-diff') as HTMLInputElement | null;
+    const linesOn = on && (largeDiff?.checked ?? true);
+    document.getElementById('setting-factory-large-diff-row')?.classList.toggle('disabled', !linesOn);
     const lines = this.lines();
-    if (lines) lines.disabled = !on;
+    if (lines) lines.disabled = !linesOn;
   }
 
   private showLimits(view: FactorySettingsView): void {
@@ -145,7 +163,10 @@ export class FactorySetting {
         input.min = String(range.min);
         input.max = String(range.max);
       }
-      if (typeof view.limits?.[key] === 'number') input.value = String(view.limits[key]);
+      if (typeof view.limits?.[key] === 'number') {
+        if (input.type === 'checkbox') input.checked = view.limits[key] === 1;
+        else input.value = formatLimit(input, view.limits[key]);
+      }
       input.disabled = false;
     }
   }
@@ -276,7 +297,14 @@ export class FactorySetting {
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;
-      const raw = input.value.trim();
+      // A limit this server does not know (an older one) is not sent.
+      if (typeof saved.limits?.[key] !== 'number') continue;
+      if (input.type === 'checkbox') {
+        const on = input.checked ? 1 : 0;
+        if (on !== saved.limits[key]) limits[key] = on;
+        continue;
+      }
+      const raw = limitText(input);
       // An empty or fractional field reaches the server's check, whose message names the range.
       if (raw === '' || Number(raw) !== saved.limits?.[key]) limits[key] = raw === '' ? null : Number(raw);
     }

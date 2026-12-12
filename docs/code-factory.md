@@ -276,7 +276,7 @@ marked with the `small-item` note.
 Spec `project/factory-park-history.md`. The 11 Dec 2026 review found `park_reason` NULL on
 every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
 
-- **Every park is a row** in `factory_parks` (migration 048): typed `kind`, step, reason,
+- **Every park is a row** in `factory_parks` (migration 049): typed `kind`, step, reason,
   failure `detail`, the failed `agent_runs` id, start and end. The runner's `park()`
   opens it (kind passed where the runner knows it, else `parkKindOf(reason)`); opening one
   closes any still open (`replaced`). It ends on release and Take over
@@ -302,7 +302,9 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   (`typicalStepMs`) less the time since `step-at`; a step with no history leaves it unknown.
   The dispatcher pushes once more after a run ends while paused, or the bar never says safe.
 - Card ages count from `since` (`live-status.ts`): the `step-at` note while a step runs,
-  the open park, or the wait (its `blocker` row, else the `blocks` edge's creation).
+  the open park, or the wait (its `blocker` row, else the `blocks` edge's creation). A
+  parked merge has no row: its items' last update, since the run state's is the hand-off.
+  The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
 
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
@@ -374,6 +376,20 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   non-critical findings of an outright approve go to triage as `review` work (important
   first, capped at 5), since after the merge nobody reads the verdict note. Only an
   outright approve: an escalated one parks with its verdict in front of the user.
+- **An escalated review opens on a brief, built with no agent run**
+  (`project/factory-escalation-brief.md`). The Decision tab leads with the escalation
+  rules and the wait (`escalationReasons()`, the unit's `updatedAt`), the reviewer's
+  verdict and only the findings not yet filed, then `git diff --numstat` grouped by
+  folder (`diff-areas.ts`, `GET /api/factory/areas`, HTTP only), and one primary action.
+  Adding an agent to summarise would cost a run per escalation, and 30k-line units
+  were where the user asked for one by hand. *Ask an agent*
+  (`POST /api/factory/items/:id/ask`, `ask-agent.ts`) opens a terminal session with the
+  same brief in its prompt file (`<dataDir>/prompts/<session>/`, never the worktree). It
+  claims nothing: the board's Approve / Send back still decide. It runs in the project
+  checkout with the worktree as an `--add-dir`, since a shell sitting in the worktree
+  would hold it open when the merge tears it down. Edit, Write and NotebookEdit are
+  disallowed on that launch only; a later Resume of the session loses that, and Bash is
+  fenced only by the brief's words.
 - **Duplicates are grouped, never dismissed automatically** (`duplicates.ts`).
   Real duplicates had different titles, so exact-title dedupe caught none; the
   test is deterministic (id named, shared file plus a shared word, or enough
@@ -439,6 +455,19 @@ availability check (`checkDriver()` in `qa/qa-doc.ts`) have no caller any more; 
 QA stage's precedence (failed > skipped > passed, so a trivial pass cannot mask a driver
 that never ran) applies again only if a step starts running flows. Nothing declared is
 not a failure.
+
+**Merge verify retries and live counts** (spec `project/factory-verify-retries.md`).
+`runCommand` streams each output line to `onLine` while still keeping only the 64 KB
+tail; `qa/test-progress.ts` reads `cargo test` and vitest lines into counts and named
+failures (samples in `tests/fixtures/test-output/`). Anything else is an unknown runner:
+no counts, elapsed time only, never invented. vitest 4 under an AI agent (`CLAUDECODE`
+and the like in the server's environment) picks its `agent` reporter, which prints only
+failing files: the count then jumps at the end instead of climbing. The merge queue
+keeps the counts per entry in memory (`factory/verify-progress.ts`) and fires the factory
+change event at most every 2 s (plus a 10 s heartbeat for a silent command); a restart
+forgets them, the row's detail still says why it parked. Every command run is a row in
+`factory_verify_runs` (migration 048): the last full pass sizes the next timeout and gives
+the expected total; passing re-runs are the drawer's "Flaky · 7 days".
 
 ## Reading files in a worktree
 

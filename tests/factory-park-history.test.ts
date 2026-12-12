@@ -344,6 +344,16 @@ describe('board status line data', () => {
     expect(seen).toBe(new Date(clock).toISOString());
   });
 
+  it('a merge the queue parked waits since its items parked, not since the hand-off', () => {
+    loose('f-ph0014');
+    runState.ensureRunState(ALPHA, 'f-ph0014', [], clock);
+    const parkedAt = clock + 60 * 60_000;
+    store.updateItem(ALPHA, 'f-ph0014', { status: 'parked' }, parkedAt);
+    const u = unitOf('f-ph0014');
+    expect(u?.park).toBeNull();
+    expect(u?.since).toBe(new Date(parkedAt).toISOString());
+  });
+
   it('a wait on another item says when it began and that the blocker has not started', () => {
     loose('f-ph0012');
     loose('f-ph0013');

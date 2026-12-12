@@ -6,7 +6,7 @@ import { factoryEvents } from './events.js';
  * dispatcher claims nothing new and each running unit stops after the step it is
  * in (runner.ts gives its claim back, progress kept), so once nothing runs it is
  * safe to shut the machine down. Resume lets dispatch claim them again, each from
- * where it stopped. Stored in `factory_flags` (migration 048), so a restart keeps it.
+ * where it stopped. Stored in `factory_flags` (migration 049), so a restart keeps it.
  */
 
 const KEY = 'paused';

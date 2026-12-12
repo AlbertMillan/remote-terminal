@@ -16,6 +16,8 @@ const DOM = `
     <div id="factory-board-view" class="hidden">
       <span id="factory-board-status"></span>
       <button data-fb="settings">Settings</button>
+      <button id="factory-board-more" data-fb="more">⋯</button>
+      <div id="factory-board-menu" class="hidden"></div>
       <div id="factory-board-body"></div>
       <div id="factory-drawer-backdrop" class="hidden" data-fb="close"></div>
       <aside id="factory-drawer" class="hidden"></aside>
@@ -216,18 +218,18 @@ beforeEach(() => {
 });
 
 describe('the header', () => {
-  it('shows a dot per seat, the other limits in its tooltip, and opens Settings', async () => {
+  it('shows agents running / at most, the other limits in its tooltip, and opens Settings', async () => {
     await view.show();
     await flush();
-    const meter = document.querySelector<HTMLElement>('#factory-board-status .fb-seats')!;
-    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'used', 'free']);
-    expect(meter.textContent).toContain('Seats 2/3');
-    expect(meter.title).toContain('Capped by plan usage: five-hour window at 86%');
+    const chip = document.querySelector<HTMLElement>('#factory-board-status .fb-agents')!;
+    expect(chip.querySelector('b')!.textContent).toBe('2/3');
+    expect(chip.title.split('\n')[0]).toBe('Agents running / at most');
+    expect(chip.title).toContain('Capped by plan usage: five-hour window at 86%');
     expect([...document.querySelectorAll('#factory-board-status .fb-tok')].map((c) => [c.className, c.textContent])).toEqual([
       ['fb-chip fb-tok opus', 'Opus 5.5 · 10M'],
       ['fb-chip fb-tok haiku', 'Haiku 5.5 · 10k'],
     ]);
-    await click('#factory-board-status .fb-seats');
+    await click('#factory-board-status .fb-agents');
     await click('[data-fb="settings"]');
     expect(host.openSettings).toHaveBeenCalledTimes(2);
   });
@@ -243,7 +245,8 @@ describe('cards', () => {
     expect(card.querySelector('.fb-st-text')!.textContent).toBe('fix');
     expect(card.querySelectorAll('.fb-steps i').length).toBe(10);
     expect(card.querySelector('.fb-steps i.now')!.getAttribute('title')).toBe('fix');
-    expect(card.querySelector('.fb-model')!.textContent).toBe('Opus');
+    // Opus is the default model: no chip for it (board trims).
+    expect(card.querySelector('.fb-model')).toBeNull();
     const copy = card.querySelector<HTMLElement>('.fb-copy')!;
     expect(copy.dataset.copy).toBe('f-work');
     expect(copy.textContent!.trim()).toBe('');
@@ -332,7 +335,7 @@ describe('the drawer', () => {
     await flush();
     expect(drawer().querySelector('.fb-tab.on')!.textContent).toBe('Decision');
     expect([...drawer().querySelectorAll('.fb-findings .fb-sev')].map((s) => s.textContent)).toEqual(['Critical', 'Nice']);
-    expect(drawer().textContent).toContain('1 critical · 0 important · 1 nice');
+    expect(drawer().querySelector('.fb-brief-verdict')!.textContent).toBe('Approve2 open findings');
     expect(drawer().querySelector('.fb-md li code')!.textContent).toBe('auth.allowedTags');
     expect(drawer().querySelector('.fb-md li b')!.textContent).toBe('on by default');
     expect(drawer().querySelector('[data-fb="approve"]')).not.toBeNull();
@@ -396,9 +399,11 @@ describe('triage', () => {
   it('opens the backlog from the column header and sends an item on, or back to triage', async () => {
     await view.show();
     await flush();
-    const link = document.querySelector<HTMLElement>('[data-column="triage"] [data-fb="open-backlog"]')!;
-    expect(link.textContent).toBe('Open backlog (1) →');
-    await click('[data-fb="open-backlog"]');
+    // Backlog moved from the Triage header into the header's ⋯ menu (board trims).
+    expect(document.querySelector('[data-column="triage"] [data-fb="open-backlog"]')).toBeNull();
+    await click('[data-fb="more"]');
+    expect(document.querySelector('#factory-board-menu [data-fb="open-backlog"]')!.textContent).toBe('Backlog (1)');
+    await click('#factory-board-menu [data-fb="open-backlog"]');
     expect(drawer().querySelector('.fb-backlog li b')!.textContent).toBe('Cache board titles');
     await click('[data-fb="backlog-item"][data-action="send"]', drawer());
     expect(posts.at(-1)).toEqual({ url: '/api/factory/backlog/f-bk1', body: { cwd: CWD, action: 'send' } });
@@ -420,8 +425,9 @@ describe('File follow-up', () => {
       url: '/api/factory/followups',
       body: { cwd: CWD, from: ['f-esc'], unitId: 'f-esc', stage: 'review', items: [{ title: 'Rename a helper', severity: 'nice' }] },
     });
-    expect(rows()[1].querySelector('.fb-filed')!.textContent).toBe('✓ Filed to triage as f-new111');
-    expect(rows()[1].querySelector('[data-fb="file-followup"]')).toBeNull();
+    // Only open findings stay listed: the filed one moves to the line under them.
+    expect(rows().map((r) => r.querySelector('b')!.textContent)).toEqual(['Admits the LAN']);
+    expect(drawer().querySelector('.fb-filed')!.textContent).toBe('✓ Filed to triage: f-new111');
   });
 
   it('files every non-critical finding, at most five per request', async () => {
@@ -454,7 +460,8 @@ describe('File follow-up', () => {
     await flush();
     const filed = posts.filter((p) => p.url === '/api/factory/followups').map((p) => (p.body as { items: unknown[] }).items.length);
     expect(filed).toEqual([5, 2]);
-    expect(drawer().querySelectorAll('.fb-filed').length).toBe(7);
+    expect(drawer().querySelector('.fb-filed')!.textContent).toBe(`✓ Filed to triage: ${Array.from({ length: 7 }, (_, i) => `f-fu${i}`).join(', ')}`);
+    expect(drawer().querySelector('.fb-findings')).toBeNull();
     expect(drawer().querySelector('[data-index="all"]')).toBeNull();
   });
 });
@@ -477,14 +484,13 @@ describe('seats (Factory seats payload)', () => {
     ],
   });
 
-  it('the meter draws a dashed dot per waiting agent and says who waits behind whom', async () => {
+  it('the agents chip says how many wait and who waits behind whom', async () => {
     replies['/api/factory/board'] = seated();
     await view.show();
     await flush();
-    const meter = document.querySelector<HTMLElement>('.fb-seats')!;
-    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'wait']);
+    const meter = document.querySelector<HTMLElement>('.fb-agents')!;
     expect(meter.classList.contains('waiting')).toBe(true);
-    expect(meter.textContent).toContain('Seats 1/1');
+    expect(meter.querySelector('b')!.textContent).toBe('1/1');
     expect(meter.textContent).toContain('· 1 waiting');
     expect(meter.title).toContain('Search waiting behind Unit f-work.');
     expect(meter.title).toContain('Pause when parked: 2 of 15');
@@ -503,7 +509,7 @@ describe('seats (Factory seats payload)', () => {
 });
 
 describe('escalation', () => {
-  it('lists each reason as a chip under "Why it\'s your call"; the card only says it waits on you', async () => {
+  it('puts every reason on the brief\'s why line; the card only says it waits on you', async () => {
     const reason = 'review: escalated: touches auth / migrations; 9 assumptions';
     replies['/api/factory/board'] = {
       ...BOARD,
@@ -512,8 +518,101 @@ describe('escalation', () => {
     await view.show('f-esc');
     await flush();
     await flush();
-    expect([...drawer().querySelectorAll('.fb-why .fb-chip')].map((c) => c.textContent)).toEqual(['touches auth / migrations', '9 assumptions']);
+    expect(drawer().querySelector('.fb-why-line span')!.textContent).toBe('touches auth / migrations · 9 assumptions');
     expect(document.querySelector('[data-unit-key="f-esc"] .fb-st-text')!.textContent).toBe('waiting on you');
+  });
+});
+
+describe('escalation brief (project/factory-escalation-brief.md)', () => {
+  const AREAS = {
+    range: 'main...HEAD',
+    totalLines: 760,
+    totalFiles: 9,
+    areas: [
+      { area: 'src/server/factory', lines: 400, files: 4, other: false },
+      { area: 'tests', lines: 300, files: 4, other: false },
+      { area: 'project', lines: 60, files: 1, other: false },
+    ],
+  };
+  const parkedAt = new Date(Date.now() - (8 * 60 + 12) * 60_000).toISOString();
+  const escalated = (): FactoryBoard => ({
+    ...BOARD,
+    units: BOARD.units.map((u) =>
+      u.key === 'f-esc'
+        ? { ...u, updatedAt: parkedAt, detail: { ...u.detail, parkReason: 'review: escalated: Diff over 600 lines\n\nReviewer: approve' } }
+        : u
+    ),
+  });
+
+  it("an escalated unit's Decision tab shows why, the verdict, open findings only, areas and one primary button", async () => {
+    replies['/api/factory/board'] = escalated();
+    replies['/api/factory/areas'] = AREAS;
+    replies['/api/factory/followups'] = [{ index: 0, featureId: 'f-new333', filed: true }];
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    await flush();
+    const d = drawer();
+    expect(d.querySelector('.fb-tab.on')!.textContent).toBe('Decision');
+    // 1. why and how long, on one line, first in the tab.
+    const why = d.querySelector('.fb-tabbody')!.firstElementChild!;
+    expect(why.className).toBe('fb-why-line');
+    expect(why.textContent).toBe('Diff over 600 lines' + 'waiting 8h 12m');
+    // 2. the reviewer: verdict first, then the open findings.
+    const heads = [...d.querySelectorAll('.fb-tabbody .fb-sec-head h4')].map((h) => h.textContent);
+    expect(heads.slice(0, 2)).toEqual(['Reviewer', 'Changed']);
+    expect(d.querySelector('.fb-brief-verdict b')!.textContent).toBe('Approve');
+    expect(d.querySelectorAll('.fb-findings li').length).toBe(2);
+    await click('.fb-findings [data-fb="file-followup"]', d);
+    expect([...drawer().querySelectorAll('.fb-findings li b')].map((b) => b.textContent)).toEqual(['Admits the LAN']);
+    expect(drawer().querySelector('.fb-brief-verdict')!.textContent).toBe('Approve1 open finding');
+    // 3. changed, by area with line counts; the raw diff a button away.
+    expect(calls.some((c) => c.startsWith('/api/factory/areas?') && c.includes('unit=f-esc'))).toBe(true);
+    const rows = [...drawer().querySelectorAll('.fb-areas li')].map((li) => [...li.children].slice(0, 2).map((c) => c.textContent));
+    expect(rows).toEqual([['src/server/factory', '400'], ['tests', '300'], ['project', '60']]);
+    expect(drawer().querySelector<HTMLElement>('.fb-areas li .fb-area-bar i')!.style.width).toBe('100%');
+    expect(drawer().textContent).toContain('760 lines · 9 files');
+    expect(drawer().querySelector('.fb-sec-head [data-view="diff"]')).not.toBeNull();
+    // 4. one primary action, then Send back… and Ask an agent.
+    const acts = drawer().querySelector('.fb-tabbody > .fb-acts')!;
+    expect(acts.querySelectorAll('.btn-primary').length).toBe(1);
+    expect(drawer().querySelectorAll('.fb-tabbody .btn-primary').length).toBe(1);
+    expect([...acts.querySelectorAll('button')].map((b) => b.textContent!.trim()).slice(0, 3)).toEqual(['Approve', 'Send back…', 'Ask an agent']);
+    // The worker's summary stays, below the brief.
+    expect(acts.nextElementSibling!.textContent).toBe("Worker's report");
+  });
+
+  it('Ask an agent opens a briefed session and leaves the board for its terminal', async () => {
+    const openSession = vi.fn();
+    view = new FactoryBoardView({ ...host, openSession });
+    view.attach();
+    replies['/api/factory/board'] = escalated();
+    replies['/api/factory/areas'] = AREAS;
+    replies['/api/factory/items/f-esc/ask'] = { sessionId: 's-ask', name: 'Ask: Unit f-esc', unitId: 'f-esc' };
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    await click('[data-fb="ask-agent"]', drawer());
+    expect(posts.at(-1)).toEqual({ url: '/api/factory/items/f-esc/ask', body: { cwd: CWD } });
+    expect(openSession).toHaveBeenCalledWith('s-ask');
+  });
+
+  it('says why the areas are missing rather than drawing none', async () => {
+    replies['/api/factory/board'] = escalated();
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      const u = String(url);
+      calls.push(u);
+      const path = u.split('?')[0];
+      if (path === '/api/factory/areas') return new Response(JSON.stringify({ error: 'This unit has no worktree yet' }), { status: 404 });
+      const body = path === '/api/factory/board' ? escalated() : path === '/api/factory/metrics' ? REVIEW_METRICS : { markdown: '' };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    await view.show('f-esc');
+    await flush();
+    await flush();
+    await flush();
+    expect(drawer().querySelector('.fb-areas')).toBeNull();
+    expect(drawer().textContent).toContain('This unit has no worktree yet');
   });
 });
 
@@ -725,7 +824,8 @@ describe('the model chip (f-6n164m)', () => {
     const chip = document.querySelector<HTMLElement>('[data-unit-key="f-work"] .fb-model')!;
     expect(chip.textContent).toBe('Haiku');
     expect(chip.classList.contains('haiku')).toBe(true);
-    expect(drawer().querySelector('.fb-chips .fb-model')!.textContent).toBe('Haiku');
+    // The drawer has no model chip (board trims); the stepper names it.
+    expect(drawer().querySelector('.fb-chips .fb-model')).toBeNull();
     expect(drawer().querySelector('.fb-stepper .now small')!.textContent).toBe('now · Haiku');
     // The track has no runModel (a server from before it): its tier.
     expect(document.querySelector('[data-unit-key="track:Search"] .fb-model')!.textContent).toBe('Sonnet');

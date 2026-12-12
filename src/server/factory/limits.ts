@@ -38,6 +38,19 @@ export interface FactoryLimits {
    * this never merges.
    */
   mergeVerifyTimeoutMinutes: number;
+  /**
+   * Size each verify command's timeout from its last passing run before a merge,
+   * times this (project/factory-verify-retries.md); `mergeVerifyTimeoutMinutes`
+   * stays the timeout of a command that has never passed. 0 is Fixed: always
+   * `mergeVerifyTimeoutMinutes`.
+   */
+  mergeVerifyTimeoutMultiplier: number;
+  /**
+   * 1: when a verify command fails only on test files outside the merge's
+   * changed files, re-run just those once, and a pass is a pass (merge-queue.ts).
+   * 0: every failure parks.
+   */
+  mergeVerifyRetryOutsideDiff: number;
   /** Kill the intake run that turns a request into features after this many minutes. */
   intakeTimeoutMinutes: number;
   /**
@@ -56,6 +69,8 @@ export const DEFAULT_FACTORY_LIMITS: FactoryLimits = {
   runawayTokens: 3_000_000,
   stepTimeoutMinutes: 60,
   mergeVerifyTimeoutMinutes: 5,
+  mergeVerifyTimeoutMultiplier: 2,
+  mergeVerifyRetryOutsideDiff: 1,
   intakeTimeoutMinutes: 2,
   coldResumeAfterMinutes: 55,
 };
@@ -68,6 +83,8 @@ export const LIMIT_RANGES: Record<keyof FactoryLimits, { min: number; max: numbe
   runawayTokens: { min: 100_000, max: 1_000_000_000 },
   stepTimeoutMinutes: { min: 0, max: 1440 },
   mergeVerifyTimeoutMinutes: { min: 0, max: 1440 },
+  mergeVerifyTimeoutMultiplier: { min: 0, max: 10 },
+  mergeVerifyRetryOutsideDiff: { min: 0, max: 1 },
   // No 0: a run with no limit that never answers holds the request open for good.
   intakeTimeoutMinutes: { min: 1, max: 60 },
   coldResumeAfterMinutes: { min: 0, max: 1440 },

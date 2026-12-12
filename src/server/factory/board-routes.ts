@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { readFileSync } from 'fs';
 import { isAbsolute, join, relative, resolve } from 'path';
 import { getConfig } from '../config.js';
-import { createLogger } from '../utils/logger.js';
+import { createLogger, logDir } from '../utils/logger.js';
+import { readLogTail, TAIL_BYTES, unitLogLines } from './unit-log.js';
 import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
@@ -20,6 +21,7 @@ import { listCheckResults, stepCounts } from './check-results.js';
 import { listBuildReports } from './build-report.js';
 import { setFactoryPaused } from './pause.js';
 import { isFailureKind, parkHistory } from './parks.js';
+import { AREAS_ERROR, diffAreas } from './diff-areas.js';
 import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-board-routes');
@@ -123,6 +125,16 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     return body;
   });
 
+  // The drawer's Log link: server.log's lines naming the unit or its features, as text (unit-log.ts).
+  app.get<{ Querystring: { unit?: string; features?: string } }>('/api/factory/log', async (request, reply) => {
+    const { unit, features } = request.query;
+    if (!isUnitId(unit)) return reply.status(400).send({ error: 'unit required' });
+    const featureIds = (features ?? '').split(',').filter((f) => /^f-[a-z0-9]{3,16}$/.test(f)).slice(0, 100);
+    const lines = unitLogLines(readLogTail(logDir), [unit, ...featureIds]);
+    reply.type('text/plain; charset=utf-8');
+    return lines.length > 0 ? `${lines.join('\n')}\n` : `No lines in server.log name ${unit} (the log keeps its last ${TAIL_BYTES / 1024 / 1024} MB here).\n`;
+  });
+
   // What the unit changed against its base: stat and patch, cut at MAX_DIFF.
   app.get<{ Querystring: { cwd?: string; unit?: string } }>('/api/factory/diff', async (request, reply) => {
     const { cwd, unit } = request.query;
@@ -138,6 +150,15 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (stat === null || patch === null) return reply.status(409).send({ error: 'git could not diff the unit\'s worktree' });
     const truncated = patch.length > MAX_DIFF;
     return { range, stat, patch: truncated ? patch.slice(0, MAX_DIFF) : patch, truncated };
+  });
+
+  // The escalation brief's "Changed": numstat of the unit's branch, grouped by area (diff-areas.ts).
+  app.get<{ Querystring: { cwd?: string; unit?: string } }>('/api/factory/areas', async (request, reply) => {
+    const { cwd, unit } = request.query;
+    if (!isText(cwd) || !isUnitId(unit)) return reply.status(400).send({ error: 'cwd and unit required' });
+    const result = await diffAreas(cwd, unit);
+    if (typeof result === 'string') return reply.status(result === 'none' ? 404 : 409).send({ error: AREAS_ERROR[result] });
+    return result;
   });
 
   /**

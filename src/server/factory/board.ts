@@ -27,6 +27,7 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
 import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
+import { verifyProgress } from './verify-progress.js';
 import { isTrackReviewWorkflow, isTrackWorkflow, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
@@ -284,6 +285,7 @@ function toMergeSummary(r: MergeRecord, projectName: string, titles: Map<string,
     conflictPaths: r.conflict?.paths ?? [],
     mergeSha: r.mergeSha,
     updatedAt: r.updatedAt,
+    verify: verifyProgress(r.id),
   };
 }
 
