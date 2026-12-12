@@ -250,8 +250,3 @@ status: active
 ## Track: Factory verify retries
 - [x] P1 Merge verify retries before it parks — re-run only failed test files outside the diff once; timeout from the last passing run ×2; verify settings → project/factory-verify-retries.md
 - [x] P1 Live test counts — stream verify output, parse cargo/vitest counts, push ✓/✕/∑ to the merging card and merge drawer; flaky files over 7 days → project/factory-verify-retries.md
-
-## Track: Factory park history and pause
-- [x] P1 Park history — typed reason, start and end per park; live status line on every card (step · elapsed, waits named, didn't start) → project/factory-park-history.md
-- [x] P1 Retry for failure parks — failed launch, timeout or kill gets a failure line and Retry in the drawer, not review decisions; shutdown kills requeue → project/factory-park-history.md
-- [x] P2 Pause the factory — header switch, running steps finish, "safe to shut down" once idle, persisted → project/factory-park-history.md
