@@ -370,15 +370,11 @@ describe('helpers', () => {
 });
 
 describe('triage', () => {
-  it('cards say where the issue came from, its severity and ×N, and copy every id of the group', async () => {
-    await view.show();
+  it('shows what a reopened item ran before under its decision', async () => {
+    await view.show('f-tri1');
     await flush();
-    const card = document.querySelector<HTMLElement>('[data-column="triage"] [data-unit-key="f-tri1"]')!;
-    expect(card.querySelector('.fb-badge')!.textContent).toBe('From review of Search');
-    expect(card.querySelector('.fb-sev')!.textContent).toBe('Important');
-    expect(card.querySelector('.fb-dup')!.textContent).toBe('×2');
-    expect(card.querySelector('.fb-proj')!.textContent).toBe('Search, f-work · fetch.ts:42');
-    expect(card.querySelector<HTMLElement>('.fb-copy')!.dataset.copy).toBe('f-tri1 f-tri2');
+    expect(drawer().querySelector('[data-fb="triage"][data-action="accept"]')!.textContent).toBe('Accept');
+    expect(drawer().textContent).toContain('Earlier runs');
   });
 
   it('merges a duplicate group from the drawer, after listing who reported it', async () => {
@@ -390,7 +386,7 @@ describe('triage', () => {
       ['filed by an agent · f-work · implement', 'f-tri2'],
     ]);
     expect(drawer().textContent).toContain('src/net/fetch.ts:42');
-    expect(drawer().querySelector('.fb-dhead .fb-path')!.textContent).toContain('Triage · follow-up from a review');
+    expect(drawer().querySelector('.fb-dhead .fb-path')!.textContent).toBe('Review of Search · alpha');
     expect(drawer().querySelector<HTMLElement>('.fb-dhead .fb-copy')!.dataset.copy).toBe('f-tri1 f-tri2');
     await click('[data-fb="triage"][data-action="merge"]', drawer());
     expect(posts.at(-1)).toEqual({ url: '/api/factory/triage/f-tri1', body: { cwd: CWD, action: 'merge' } });

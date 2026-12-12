@@ -6,11 +6,24 @@ import { isClaimAction, renderClaimActions, runClaimAction } from './factory-cla
 import { formatCost, formatTokens, shortAge } from './format.js';
 import { copyText } from './clipboard.js';
 import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, copyIdOf, isDefaultModel, modelLabel, stepBar, unitModel } from './factory-workflow.js';
-import { clock, renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
+import { renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
 import { isFailurePark, renderCardStatus, renderFailureLine, renderPauseBar, renderPauseSwitch } from './factory-status.js';
 import { liveVerify, renderVerifyCard, renderVerifyDrawer } from './factory-verify.js';
+import {
+  renderTriageColumn,
+  renderTriageHead,
+  renderTriageItem,
+  renderTriageList,
+  SEVERITY_LABEL,
+  TriageSettler,
+  triageRows,
+  triageSource,
+  triageWalk,
+  withoutSettled,
+  type TriageFilter,
+} from './factory-triage.js';
 // Re-exported: the board's tests and older callers import them from here.
 export { renderInline, renderMarkdown } from './factory-markdown.js';
 import {
@@ -33,9 +46,7 @@ import type {
   FactoryCheckResult,
   FactoryCheckSeverity,
   FactoryDiffAreas,
-  FactoryFiled,
   FactoryLimitInfo,
-  FactoryReporter,
   FactoryUnitMetrics,
 } from '../shared/protocol.js';
 
@@ -188,6 +199,22 @@ export function readAddResult(data: Record<string, unknown>): AddResult {
 
 export class FactoryBoardView {
   private data: FactoryBoard | null = null;
+  /** The board as fetched; `data` is it without the triage items just settled (foldTriage()). */
+  private fetched: FactoryBoard | null = null;
+  /** The triage list shows in the columns' place, with its filter. */
+  private triageList = false;
+  private triageFilter: TriageFilter = 'all';
+  private readonly settler = new TriageSettler({
+    changed: () => this.render(),
+    failed: (text) => {
+      this.notice = { text, error: true };
+      this.foldTriage();
+      this.render();
+    },
+    sent: () => {
+      if (this.visible) void this.load();
+    },
+  });
   private error: string | null = null;
   private visible = false;
   private drawer: Drawer | null = null;
@@ -318,6 +345,13 @@ export class FactoryBoardView {
         this.render();
       }
     });
+    // A triage action still in its undo window goes out before the page does. A phone kills a
+    // background tab with no pagehide, so hiding the page counts as leaving it.
+    const leave = () => void this.settler.flush(true);
+    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') leave();
+    });
     // The ⋯ menu closes on a click anywhere else, the board's own clicks included (onClick).
     document.addEventListener('click', (event) => {
       if (!this.menuOpen || (event.target as HTMLElement | null)?.closest?.('#factory-board-view')) return;
@@ -355,6 +389,10 @@ export class FactoryBoardView {
     this.drawer = null;
     this.notice = null;
     this.menuOpen = false;
+    this.triageList = false;
+    this.triageFilter = 'all';
+    // Its Undo goes with the board.
+    void this.settler.flush();
     document.getElementById('factory-board-view')?.classList.add('hidden');
     document.body.classList.remove('fb-board-open', 'fb-drawer-open');
     this.host.syncOverlay();
@@ -371,9 +409,12 @@ export class FactoryBoardView {
       return this.loading;
     }
     this.loading = (async () => {
+      const arrived = this.settler.fetching();
       const res = await requestJson<FactoryBoard>('/api/factory/board');
       if (res.ok) {
-        this.data = res.data;
+        this.fetched = res.data;
+        arrived();
+        this.foldTriage();
         this.error = null;
       } else {
         this.error = failureMessage(res, 'Could not load the factory board');
@@ -471,7 +512,10 @@ export class FactoryBoardView {
     } else {
       this.metricsError.set(unit.key, res.ok ? 'The runs came back in a shape this page does not read' : failureMessage(res, 'Could not load the runs'));
     }
+    // A triage item's earlier runs arrive just after ‹ › opened it.
+    const step = (document.activeElement as HTMLElement | null)?.dataset?.step;
     this.render();
+    if (step) this.focusPager(step);
   }
 
   private openAdd(): void {
@@ -537,12 +581,56 @@ export class FactoryBoardView {
     if (res.ok) await this.load();
   }
 
-  private post(url: string, body?: object) {
+  /** `keepalive`: the request outlives the page that sends it. */
+  private post(url: string, body?: object, keepalive = false) {
     return requestJson(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
+      ...(keepalive ? { keepalive } : {}),
     });
+  }
+
+  // --- Triage (factory-triage.ts) --------------------------------------------
+
+  private foldTriage(): void {
+    if (this.fetched) this.data = withoutSettled(this.fetched, this.settler.keys());
+  }
+
+  /** ‹ ›: the previous or next row of the list, over whatever the drawer covers. */
+  private stepTriage(key: string, step: number): void {
+    const { rows, at } = triageWalk(this.data?.units ?? [], this.triageFilter, key);
+    const next = at < 0 ? undefined : rows[at + step];
+    if (!next) return;
+    this.openUnit(next.unit.key);
+    this.notice = null;
+    this.render();
+    const drawer = document.getElementById('factory-drawer');
+    if (!drawer) return;
+    drawer.scrollTop = 0;
+    this.focusPager(String(step));
+  }
+
+  /** A render replaced ‹ ›: keep the focus on the one that had it, or on the other at either end. */
+  private focusPager(step: string): void {
+    const pager = [...document.querySelectorAll<HTMLButtonElement>('#factory-drawer [data-fb="triage-step"]')];
+    (pager.find((b) => b.dataset.step === step && !b.disabled) ?? pager.find((b) => !b.disabled))?.focus({ preventScroll: true });
+  }
+
+  /** `settle` takes the open item out of triage; the drawer goes on to the one that takes its place. */
+  private advanceTriage(key: string, settle: () => void): void {
+    const { at, filter } = triageWalk(this.data?.units ?? [], this.triageFilter, key);
+    settle();
+    this.foldTriage();
+    // Closed, or another item opened, while a resolve was on its way: leave it there.
+    if (this.drawer?.kind !== 'unit' || this.drawer.key !== key) return;
+    const rows = triageRows(this.data?.units ?? [], filter);
+    // A held item is in no list (at -1): settling it goes back to the board.
+    const next = at < 0 ? undefined : rows[Math.min(at, rows.length - 1)];
+    if (next) this.openUnit(next.unit.key);
+    else this.drawer = null;
+    const drawer = document.getElementById('factory-drawer');
+    if (drawer) drawer.scrollTop = 0;
   }
 
   private async onClick(event: Event): Promise<void> {
@@ -745,18 +833,52 @@ export class FactoryBoardView {
       }
       case 'triage': {
         if (!unit || !featureId) return;
-        const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss' | 'merge';
-        const n = (unit.filed?.duplicates.length ?? 0) + 1;
-        const label =
-          verb === 'accept' ? 'Accepted into the factory'
-          : verb === 'backlog' ? 'Moved to the backlog'
-          : verb === 'merge' ? `${n} reports merged into ${featureId}`
-          : 'Dismissed';
-        // Merge keeps this item and dismisses the duplicates waiting with it (server triage.ts).
-        return this.act(unit.held && verb === 'accept' ? 'Released: the factory takes it from here' : label, () =>
-          this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: verb })
+        const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss' | 'merge' | 'separate';
+        const url = `/api/factory/triage/${featureId}`;
+        const body = { cwd: unit.projectCwd, action: verb };
+        if (unit.held && verb === 'accept') {
+          return this.act('Released: the factory takes it from here', () => this.post(url, body));
+        }
+        if (verb === 'merge' || verb === 'separate') {
+          const n = (unit.filed?.duplicates.length ?? 0) + 1;
+          // Merge keeps this item and dismisses the duplicates waiting with it (server triage.ts):
+          // one just dismissed or accepted here must reach the server first, or it is merged too.
+          return this.act(verb === 'merge' ? `${n} reports merged into ${featureId}` : `${featureId} is on its own`, async () => {
+            await this.settler.flush();
+            return this.post(url, body);
+          });
+        }
+        const done = verb === 'accept' ? 'Accepted' : verb === 'backlog' ? 'Backlogged' : 'Dismissed';
+        this.notice = null;
+        this.advanceTriage(unit.key, () =>
+          this.settler.settle(unit.key, `${done} ${featureId}`, async (leaving) => {
+            const res = await this.post(url, body, leaving);
+            return res.ok ? null : `${featureId}: ${failureMessage(res, `${verb} failed`)}`;
+          })
         );
+        return this.render();
       }
+      case 'undo': {
+        const key = this.settler.undo();
+        this.foldTriage();
+        if (key) this.openUnit(key);
+        return this.render();
+      }
+      case 'triage-list':
+      case 'triage-board': {
+        this.triageList = kind === 'triage-list';
+        this.triageFilter = 'all';
+        this.render();
+        const board = document.getElementById('factory-board-body');
+        if (board) board.scrollTop = 0;
+        return;
+      }
+      case 'triage-filter':
+        this.triageFilter = (el.dataset.filter as TriageFilter) ?? 'all';
+        return this.render();
+      case 'triage-step':
+        if (drawer?.kind === 'unit') this.stepTriage(drawer.key, Number(el.dataset.step));
+        return;
       case 'resolve': {
         // Closes it as already done outside the factory: its line is ticked, the note says how (server triage.ts).
         if (!unit || !featureId) return;
@@ -767,11 +889,12 @@ export class FactoryBoardView {
           return this.render();
         }
         return this.act(
-          `Resolved: ${note}`,
+          // The drawer goes on to the next item, so the notice names this one.
+          `Resolved ${featureId}: ${note}`,
           () => this.post(`/api/factory/triage/${featureId}`, { cwd: unit.projectCwd, action: 'resolve', note }),
           () => {
             this.drafts.delete(`resolve:${unit.key}`);
-            if (this.drawer?.kind === 'unit') this.drawer.view = 'main';
+            this.advanceTriage(unit.key, () => this.settler.drop(unit.key));
           }
         );
       }
@@ -984,6 +1107,7 @@ export class FactoryBoardView {
       if (!mockup || markup.value !== this.drawnDrawer) setHtml(drawer, markup);
       this.drawnDrawer = markup.value;
     }
+    this.renderUndo();
 
     if (focusDraft) {
       // Matched by dataset, not a selector: the key holds a project path.
@@ -999,6 +1123,19 @@ export class FactoryBoardView {
       this.focusAdd = false;
       if (this.drawer?.kind === 'add') document.querySelector<HTMLTextAreaElement>('#factory-drawer [data-draft="add:text"]')?.focus({ preventScroll: true });
     }
+  }
+
+  /** "Dismissed f-nq6tvr · Undo", over the drawer or the board; replaced only when its text changes, to keep the focus. */
+  private renderUndo(): void {
+    const el = document.getElementById('factory-undo');
+    if (!el) return;
+    const label = this.settler.undoable();
+    el.classList.toggle('hidden', !label);
+    el.classList.toggle('in-drawer', !!this.drawer);
+    // The drawer's buttons scroll clear of the toast.
+    document.getElementById('factory-drawer')?.classList.toggle('fb-undoing', !!label);
+    if (el.querySelector('span')?.textContent === (label ?? undefined)) return;
+    setHtml(el, label ? html`<span>${label}</span><button type="button" class="btn-secondary fb-sm" data-fb="undo">Undo</button>` : html``);
   }
 
   /**
@@ -1074,18 +1211,23 @@ export class FactoryBoardView {
       ${renderPauseBar(d.dispatch)}
       ${this.report ? this.renderReport(this.report) : ''}
       ${this.notice && !this.drawer ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : ''}
-      ${this.renderNeeds(d)}
+      ${this.triageList ? renderTriageList(d.units, this.triageFilter, this.drawer?.kind === 'unit' ? this.drawer.key : null) : this.renderColumns(d, looseMerges)}`;
+  }
+
+  private renderColumns(d: FactoryBoard, looseMerges: FactoryMergeSummary[]): SafeHtml {
+    return html`${this.renderNeeds(d)}
       <div class="fb-scroll"><div class="fb-columns" data-phone-col="${this.shownPhoneColumn(d)}">
         ${BOARD_COLUMNS.map((col) => {
           const inCol = d.units.filter((u) => boardColumn(u) === col.id);
-          // Held items first: they wait for you to release them, not to be judged.
-          const units = [...inCol.filter((u) => u.held), ...inCol.filter((u) => !u.held)];
+          const held = inCol.filter((u) => u.held);
+          const units = inCol.filter((u) => !u.held);
           const merges = looseMerges.filter((m) => (col.id === 'done' ? m.status === 'merged' : col.id === 'merging' && m.status !== 'merged'));
           const n = units.length + merges.length;
           return html`<section class="fb-col" data-column="${col.id}">
-            <h3>${col.label} <em>${columnCount(col.id, units, n)}</em></h3>
-            ${n === 0 && html`<div class="fb-col-empty">${EMPTY_COLUMN[col.id]}</div>`}
-            ${units.map((u) => this.renderCard(u))}
+            <h3>${col.label} <em>${columnCount(col.id, units, n)}${held.length > 0 && ` · ${held.length} held`}</em></h3>
+            ${held.map((u) => this.renderHeldCard(u))}
+            ${n + held.length === 0 && html`<div class="fb-col-empty">${EMPTY_COLUMN[col.id]}</div>`}
+            ${col.id === 'triage' ? n > 0 && renderTriageColumn(units) : units.map((u) => this.renderCard(u))}
             ${merges.map((m) => this.renderMergeCard(m))}
           </section>`;
         })}
@@ -1140,25 +1282,18 @@ export class FactoryBoardView {
           )}</ul>`}`;
   }
 
-  /** A triage card: where it came from, its severity, ×N for a duplicate group, the copy icon. */
-  private renderTriageCard(u: FactoryBoardUnit): SafeHtml {
+  /** A held item, above the folded triage: it waits for Release, not to be judged, so it is in no count or group there. */
+  private renderHeldCard(u: FactoryBoardUnit): SafeHtml {
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
-    const filed = u.filed;
-    const n = (filed?.duplicates.length ?? 0) + 1;
-    const dup = n > 1;
-    const review = filed?.source === 'review';
-    return html`<div class="fb-card triage${u.held ? ' held' : dup ? ' dup' : review ? ' review' : ''}${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="tri">
+    return html`<div class="fb-card triage held${open ? ' open' : ''}" data-unit-key="${u.key}" data-phone="tri">
       <button type="button" class="fb-hit" aria-label="Open ${u.title}"></button>
-      ${u.held
-        ? html`<span class="fb-tri-top"><span class="fb-chip fb-badge held">⏸ Held</span></span>`
-        : filed && html`<span class="fb-tri-top"><span class="fb-chip fb-badge${review ? ' review' : ''}">${triageBadge(filed)}</span>${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}</span>`}
+      <span class="fb-tri-top"><span class="fb-chip fb-badge held">⏸ Held</span></span>
       <span class="fb-title">${u.title}</span>
-      <span class="fb-card-foot"><span class="fb-proj">${filed ? triageSource(filed) : u.projectName}</span>${dup && html`<span class="fb-dup" title="Likely duplicates: ${[u.featureIds[0], ...(filed?.duplicates ?? [])].join(', ')}">×${n}</span>`}${copyButton([u.featureIds[0], ...(filed?.duplicates ?? [])].join(' '))}</span>
+      <span class="fb-card-foot"><span class="fb-proj">${u.projectName}</span>${copyButton(u.featureIds[0] ?? u.unitId)}</span>
     </div>`;
   }
 
   private renderCard(u: FactoryBoardUnit): SafeHtml {
-    if (u.triage) return this.renderTriageCard(u);
     const open = this.drawer?.kind === 'unit' && this.drawer.key === u.key;
     const state = cardState(u);
     const tier = unitModel(u);
@@ -1233,19 +1368,14 @@ export class FactoryBoardView {
 
   private renderUnit(u: FactoryBoardUnit, view: UnitView, tab: UnitTab | null): SafeHtml {
     const isLane = u.lane !== null && u.lane !== undefined;
+    if (u.triage) return this.renderTriage(u, view);
     const metrics = this.metrics.get(u.key);
-    const kind = u.triage
-      ? u.filed?.source === 'review' ? 'Triage · follow-up from a review' : u.filed?.source === 'intake' ? 'Triage · added by you' : 'Triage · filed by an agent run'
-      : isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
-    // A duplicate group's ids together, as its card copies them.
-    const copyIds = u.triage ? [u.featureIds[0], ...(u.filed?.duplicates ?? [])].join(' ') : copyIdOf(u);
+    const kind = isLane ? `Lane ${u.lane} of ${u.split?.lanes ?? '?'}` : u.isTrack ? 'Track' : 'Item';
     // One cost chip (project/factory-board-trims.md): no status chip repeating the card or
-    // the park line, no "Opus · 1 agent, own worktree" (the stepper names the model). A
-    // triage drawer keeps its status chip: the triage list's track owns that drawer.
-    const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIds, u.isTrack ? u.unitId : `${u.featureIds[0] ?? u.unitId}${u.triage && u.filed?.duplicates.length ? ` +${u.filed.duplicates.length}` : ''}`)}</div>
+    // the park line, no "Opus · 1 agent, own worktree" (the stepper names the model).
+    const head = html`<div class="fb-dhead"><span class="fb-path">${kind} · ${u.projectName}</span>${copyButton(copyIdOf(u), u.isTrack ? u.unitId : (u.featureIds[0] ?? u.unitId))}</div>
       <h3>${u.title}</h3>
       <div class="fb-chips">
-        ${u.triage && html`<span class="fb-chip ${u.needsYou ? 'y' : ''}">${u.needsYou ? 'your call' : cardHeadline(u)}</span>`}
         ${metrics && metrics.totals.runs > 0 && html`<span class="fb-chip fb-cost">${formatCost(metrics.totals.costUsd)}${metrics.totals.unpriced ? ' + unpriced' : ''} · ${metrics.totals.runs} run${metrics.totals.runs === 1 ? '' : 's'}</span>`}
         ${u.reviewer === 'agent' && html`<span class="fb-chip v">reviewer agent checking</span>`}
         ${u.waitsFor.length > 0 && html`<span class="fb-chip">waits for ${u.waitsFor.join(', ')}</span>`}
@@ -1276,18 +1406,6 @@ export class FactoryBoardView {
         </div>`;
     }
 
-    if (view === 'resolve' && u.triage) {
-      return html`${head}<h4>Resolve as already done</h4>
-        <p class="fb-path">For work already fixed outside the factory. Its PROJECT.md line is kept and ticked, and it moves to Done.</p>
-        <label class="fb-label">How was it resolved?
-          <input type="text" class="fb-input" maxlength="500" data-draft="resolve:${u.key}" value="${this.drafts.get(`resolve:${u.key}`) ?? ''}" placeholder="fixed in 61d487e">
-        </label>
-        <div class="fb-acts">
-          <button type="button" class="btn-primary" data-fb="resolve" ${this.busy ? 'disabled' : ''}>Resolve</button>
-          ${this.viewButton('main', 'Cancel')}
-        </div>`;
-    }
-
     if (view === 'lanes') {
       const draft = this.laneDrafts.get(`${u.projectCwd}|${u.trackName}`);
       if (!draft || !this.data || !canSplitByHand(this.data.units, u)) {
@@ -1310,42 +1428,6 @@ export class FactoryBoardView {
         </div>`;
     }
 
-    if (u.held) {
-      return html`${head}<p>Nothing runs until you release it.</p>
-        <div class="fb-acts">
-          <button type="button" class="btn-primary" data-fb="triage" data-action="accept" ${this.busy ? 'disabled' : ''}>Release</button>
-          <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
-          ${this.viewButton('resolve', 'Resolve…')}
-          <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
-        </div>`;
-    }
-
-    if (u.triage) {
-      // A reopened item ran before: its findings and runs sit under the decision.
-      this.ensureMetrics(u);
-      const past = this.metrics.get(u.key);
-      const filed = u.filed;
-      const n = (filed?.duplicates.length ?? 0) + 1;
-      return html`${head}${filed
-        ? html`<div class="fb-sec-head"><h4>Where it came from</h4></div>
-            <ul class="fb-reports">${filed.reporters.map(
-              (r) => html`<li><span class="fb-path">${r.at ? clock(r.at) : ''}</span><span>${reporterLine(r)}</span><span class="fb-path">${r.featureId}</span></li>`
-            )}</ul>
-            ${(filed.file || filed.severity) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
-              <div class="fb-chips">${filed.severity && html`<span class="fb-sev ${filed.severity}">${SEVERITY_LABEL[filed.severity]}</span>`}${filed.file && html`<span class="fb-chip fb-mono">${filedPlace(filed)}</span>`}</div>`}
-            ${n > 1 && html`<div class="fb-verdict fb-dups"><b>×${n} likely duplicates</b>: ${[u.featureIds[0], ...filed.duplicates].join(', ')}. Merging keeps this one, with every report, and dismisses the others.</div>`}`
-        : html`<p>An agent filed this while working on something else.</p>`}
-        <p class="fb-path">Accept it into the factory, move it to the backlog, resolve it if it is already done, or dismiss it (its line is deleted).</p>
-        <div class="fb-acts">
-          ${n > 1 && html`<button type="button" class="btn-primary fb-amber" data-fb="triage" data-action="merge" ${this.busy ? 'disabled' : ''}>Merge ${n} reports into one</button>`}
-          <button type="button" class="btn-primary" data-fb="triage" data-action="accept">Accept</button>
-          <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog">Backlog</button>
-          <button type="button" class="btn-secondary" data-fb="view" data-view="resolve">Resolve…</button>
-          <button type="button" class="btn-secondary" data-fb="triage" data-action="dismiss">Dismiss</button>
-        </div>
-        ${past && past.checks.length > 0 && renderFixRounds(past, this.roundsOpen)}
-        ${past && past.runs.length > 0 && html`<div class="fb-sec-head"><h4>Earlier runs</h4></div>${renderRuns(past, undefined, unitLogUrl(u))}`}`;
-    }
     if (isMockupPark(u)) {
       // Only the mockup: the Live block's ages would change the drawer, and reload the frame, every minute.
       return joinHtml([head, this.mockup.render(u), cancellable(u) ? html`<div class="fb-acts">${this.viewButton('cancel', 'Cancel item')}</div>` : html``]);
@@ -1361,6 +1443,29 @@ export class FactoryBoardView {
     const body = picked === 'runs' ? renderRuns(this.metrics.get(u.key), this.metricsError.get(u.key), unitLogUrl(u)) : picked === 'decision' ? (reportGated(u) ? this.renderGateDecision(u) : this.renderDecision(u)) : this.renderOverview(u);
     // A failure park's line sits above the tabs, so Retry shows on every tab.
     return html`${head}${renderFailureLine(u, this.busy)}${nav}<div class="fb-tabbody">${body}</div>`;
+  }
+
+  /** A triage item (factory-triage.ts), or its Resolve form. */
+  private renderTriage(u: FactoryBoardUnit, view: UnitView): SafeHtml {
+    const units = this.data?.units ?? [];
+    const head = renderTriageHead(u, units, this.triageFilter, copyButton);
+    if (view !== 'resolve') {
+      // A reopened item ran before: its findings and runs sit under the decision.
+      this.ensureMetrics(u);
+      const past = this.metrics.get(u.key);
+      return html`${head}${renderTriageItem(u, units, this.busy)}
+        ${past && past.checks.length > 0 && renderFixRounds(past, this.roundsOpen)}
+        ${past && past.runs.length > 0 && html`<div class="fb-sec-head"><h4>Earlier runs</h4></div>${renderRuns(past, undefined, unitLogUrl(u))}`}`;
+    }
+    return html`${head}<h4>Resolve as already done</h4>
+      <p class="fb-path">For work already fixed outside the factory. Its PROJECT.md line is kept and ticked, and it moves to Done.</p>
+      <label class="fb-label">How was it resolved?
+        <input type="text" class="fb-input" maxlength="500" data-draft="resolve:${u.key}" value="${this.drafts.get(`resolve:${u.key}`) ?? ''}" placeholder="fixed in 61d487e">
+      </label>
+      <div class="fb-acts">
+        <button type="button" class="btn-primary" data-fb="resolve" ${this.busy ? 'disabled' : ''}>Resolve</button>
+        ${this.viewButton('main', 'Cancel')}
+      </div>`;
   }
 
   /** Overview: where it is (stepper and feature ids), what holds it, fix rounds, then live facts and actions. */
@@ -1550,7 +1655,7 @@ export class FactoryBoardView {
       ${this.attachments.render(this.busy)}
       <div class="fb-add-opts">
         <span class="fb-add-depth"><span id="fb-add-depth">Depth</span>
-          <span class="fb-seg" role="radiogroup" aria-labelledby="fb-add-depth">${ADD_SIZES.map(
+          <span class="fb-add-seg" role="radiogroup" aria-labelledby="fb-add-depth">${ADD_SIZES.map(
             (o) => html`<label title="${o.title}"><input type="radio" name="add:size" value="${o.value}" data-draft="add:size" ${o.value === size ? 'checked' : ''}><span>${o.label}</span></label>`
           )}</span></span>
         <label class="fb-check" title="Build a clickable mockup to approve first"><input type="checkbox" data-draft="add:mockup" ${this.drafts.get('add:mockup') === 'on' ? 'checked' : ''}> Mockup first</label>
@@ -1620,46 +1725,6 @@ export function renderAreaRows(d: FactoryDiffAreas): SafeHtml {
 }
 
 const SEVERITY_RANK: Record<FactoryCheckSeverity, number> = { critical: 0, important: 1, nice: 2 };
-const SEVERITY_LABEL: Record<FactoryCheckSeverity, string> = { critical: 'Critical', important: 'Important', nice: 'Nice' };
-
-/** "src/a.ts:12", or the file alone. */
-export function filedPlace(f: FactoryFiled): string {
-  if (!f.file) return '';
-  return f.line !== null ? `${f.file}:${f.line}` : f.file;
-}
-
-/** The unit a report came from, as the card names it: a track by name, an item by id. */
-function unitName(unitId: string | null): string {
-  if (!unitId) return '';
-  return unitId.startsWith('track:') ? unitId.slice('track:'.length) : unitId.startsWith('lane:') ? unitId.split(':').slice(1).join(' lane ') : unitId;
-}
-
-/** The card's badge: "From review of X", or who filed it and at which step. */
-export function triageBadge(f: FactoryFiled): string {
-  const first = f.reporters[0];
-  if (f.source === 'review') return `From review of ${unitName(first?.unitId ?? null) || first?.fromFeatures.join(', ') || 'a unit'}`;
-  if (f.source === 'intake') return 'Added by you';
-  const by = first?.sessionName ?? (first?.unitId ? unitName(first.unitId) : 'an agent');
-  return first?.stage ? `${by} · ${first.stage}` : by;
-}
-
-/** The card's context line: the reporters of a duplicate group, then where the issue is. */
-export function triageSource(f: FactoryFiled): string {
-  const place = f.file ? `${f.file.split('/').pop()}${f.line !== null ? `:${f.line}` : ''}` : '';
-  if (f.reporters.length > 1) {
-    const who = [...new Set(f.reporters.map((r) => r.sessionName ?? (unitName(r.unitId) || r.source)))];
-    return [who.join(', '), place].filter(Boolean).join(' · ');
-  }
-  return place || (f.reporters[0]?.fromFeatures.length ? `found on ${f.reporters[0].fromFeatures.join(', ')}` : '');
-}
-
-/** One line of "Where it came from": source, unit and step, the session that filed it. */
-export function reporterLine(r: FactoryReporter): string {
-  const what = r.source === 'review' ? 'review' : r.source === 'intake' ? 'Add work' : 'filed by an agent';
-  const where = [unitName(r.unitId), r.stage].filter(Boolean).join(' · ');
-  const session = r.sessionName ? `session ${r.sessionName}` : '';
-  return [what, where, session].filter(Boolean).join(' · ');
-}
 
 /** What POST /api/factory/followups takes per request (server triage.ts MAX_DISCOVERED_PER_STEP). */
 export const FOLLOWUPS_PER_REQUEST = 5;

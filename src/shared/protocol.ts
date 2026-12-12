@@ -631,6 +631,17 @@ export interface FactoryDiffAreas {
 
 // --- end factory escalation brief -----------------------------------------------------
 
+// --- Factory triage list (project/factory-triage-list.md) -----------------------------
+// HTTP only (GET /api/factory/board's drawer detail), never on `/ws`.
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryUnitDetail {
+  /** A triage item's body as filed (what was seen, where), as short markdown; null when it has none. */
+  filedDetail: string | null;
+}
+
+// --- end factory triage list ----------------------------------------------------------
+
 // --- Factory run telemetry (project/factory-run-telemetry.md) -------------------------
 // HTTP only (GET /api/factory/metrics, asked for by a unit's drawer), never on `/ws`, so
 // no board push carries it and the Android app has no copy. Built by usage/run-metrics.ts.

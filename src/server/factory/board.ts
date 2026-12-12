@@ -33,7 +33,7 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { backlogList, cancelledList, filedInfo, resolutionNotes } from './filed-info.js';
+import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
@@ -359,6 +359,8 @@ interface BuildContext {
   merges: Map<string, MergeRecord[]>;
   /** Per project: triage items' filed info (filed-info.ts), by feature id. */
   filed: Map<string, Map<string, FactoryFiled>>;
+  /** Per project: what was seen, as filed, by triage item's feature id; empty for the pushed feed. */
+  filedDetails: Map<string, Map<string, string>>;
   /** Per project: resolved triage items' notes (triage.ts resolve), by feature id. */
   resolutions: Map<string, Map<string, string>>;
 }
@@ -581,6 +583,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
     reportsSince: state?.createdAt ?? null,
     reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
+    filedDetail: triage && !isTrack ? (ctx.filedDetails.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
   };
   return { ...unit, detail };
 }
@@ -643,10 +646,12 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
   const filed = new Map<string, Map<string, FactoryFiled>>();
+  const details = new Map<string, Map<string, string>>();
   const resolutions = new Map<string, Map<string, string>>();
   for (const [pk, cwd] of projects) {
     const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
     if (waiting.length > 0) filed.set(pk, filedInfo(cwd, waiting));
+    if (withDetail && waiting.length > 0) details.set(pk, filedDetails(cwd, waiting));
     const done = doneToday.filter((i) => pathKey(i.projectCwd) === pk && i.lane === null).map((i) => i.featureId);
     if (done.length > 0) resolutions.set(pk, resolutionNotes(cwd, done));
     const open = new Map(live.filter((i) => pathKey(i.projectCwd) === pk).map((i) => [i.featureId, i]));
@@ -664,6 +669,7 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
     blockers,
     merges,
     filed,
+    filedDetails: details,
     resolutions,
   };
 

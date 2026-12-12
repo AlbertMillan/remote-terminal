@@ -220,7 +220,9 @@ describe('the board', () => {
     const column = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-column="${id}"] [data-unit-key]`)].map((c) => c.dataset.unitKey);
     // Board v2: triage has its own column; shaping is in progress; whatever waits for you (a
     // question, a loop-cap park) is your call in Review; a parked merge stays in Merging.
-    expect(column('triage')).toEqual(['f-triage']);
+    // Triage folds into counts (tests/factory-triage-dom.test.ts).
+    expect(column('triage')).toEqual([]);
+    expect(document.querySelector('[data-column="triage"] h3 em')!.textContent).toBe('1');
     expect(column('ready')).toEqual(['f-ready']);
     expect(column('progress')).toEqual(['f-intake', 'track:History search']);
     expect(column('review')).toEqual(['f-ask', 'f-agent', 'f-esc', 'f-cap']);
@@ -304,9 +306,12 @@ describe('drawers', () => {
   });
 
   it('triages: accept, backlog, dismiss', async () => {
-    await open('f-triage');
     for (const action of ['accept', 'backlog', 'dismiss']) {
+      await open('f-triage');
       await click(`[data-fb="triage"][data-action="${action}"]`, drawer());
+      // Sent when its undo window closes, which leaving the board does (tests/factory-triage-dom.test.ts).
+      view.hide();
+      await flush();
       expect(lastPost()).toEqual({ url: '/api/factory/triage/f-triage', method: 'POST', body: { cwd: CWD, action } });
     }
   });
@@ -519,7 +524,8 @@ describe('hold and reopen (project/factory-stuck-and-hold.md)', () => {
     responses['/api/factory/board'] = { ...BOARD, units: [...UNITS, held] };
     await open();
     const cards = [...document.querySelectorAll<HTMLElement>('[data-column="triage"] .fb-card')];
-    expect(cards.map((c) => c.dataset.unitKey)).toEqual(['f-held', 'f-triage']);
+    // The ordinary item is in the fold under it (tests/factory-triage-dom.test.ts).
+    expect(cards.map((c) => c.dataset.unitKey)).toEqual(['f-held']);
     expect(cards[0].textContent).toContain('⏸ Held');
     expect(document.querySelector('.fb-needs')!.textContent).toContain('1 to triage');
     await click('[data-unit-key="f-held"] .fb-hit');
@@ -574,7 +580,7 @@ describe('Add work', () => {
 
   it('offers Depth, Mockup first and Hold, each explained only on hover', async () => {
     await add();
-    const depth = [...drawer().querySelectorAll<HTMLElement>('.fb-seg label')];
+    const depth = [...drawer().querySelectorAll<HTMLElement>('.fb-add-seg label')];
     expect(depth.map((l) => l.textContent!.trim())).toEqual(['Auto', 'Quick', 'Thorough']);
     expect(depth.every((l) => l.title.length > 0)).toBe(true);
     expect(depth[0].querySelector('input')!.checked).toBe(true);

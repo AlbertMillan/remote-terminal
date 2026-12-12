@@ -63,6 +63,13 @@ export function filedInfo(projectCwd: string, featureIds: string[], groupPeers: 
   return out;
 }
 
+/** What was seen, as filed (a finding's body), of those of `featureIds` that have one, by feature id. */
+export function filedDetails(projectCwd: string, featureIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [id, row] of listIntake(projectCwd, featureIds)) if (row.detail) out.set(id, row.detail);
+  return out;
+}
+
 /** The resolve notes of those of `featureIds` resolved from triage (triage.ts), by feature id. */
 export function resolutionNotes(projectCwd: string, featureIds: string[]): Map<string, string> {
   const out = new Map<string, string>();
