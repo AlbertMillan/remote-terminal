@@ -200,6 +200,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Land copies the section back to main **before** merging and resets the branch's copy to
   its merge-base. Merging main into a track branch must restore the track's section and
   specs (`updateTrackFromMain`): main holds the commit that deleted them.
+- Ask git about many paths in one call (`entriesAt`), never one per path in a loop: each costs
+  tens of ms on Windows. It throws when the read failed, which is never "not there".
 - Plan commits on main use a **temporary index** (`commitOnHead`), never `git add`, or the
   user's staged work rides along. Land refuses staged files and uncommitted code, naming them.
 - A merge into a track branch happens **in the track worktree**, never pushes.

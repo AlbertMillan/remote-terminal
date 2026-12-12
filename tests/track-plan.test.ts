@@ -36,6 +36,7 @@ const tracks = {
 };
 /** Land with no running sessions anywhere. */
 const NO_SESSIONS = { sessions: [], terminateSession: async () => true, removeSessions: async () => undefined };
+const { commitOnHead, entriesAt } = await import('../src/server/projects/track-plan.js');
 const { getRegistryPath } = await import('../src/server/projects/registry.js');
 const { getWorkspaceBoard } = await import('../src/server/projects/workspace.js');
 const { registerProjectRoutes } = await import('../src/server/projects/routes.js');
@@ -141,6 +142,64 @@ describe('branch creation', () => {
     expect(read(repo)).not.toContain('## Track: Alpha');
     expect(git(repo, 'status', '--porcelain')).toBe('M PROJECT.md');
     expect(git(repo, 'show', 'HEAD:PROJECT.md')).not.toContain('edited on main');
+  });
+});
+
+describe('commitOnHead', () => {
+  const index = (path: string) => git(repo, 'ls-files', '-s', '--', path);
+
+  it('commits several paths at once and leaves each one the user staged as they staged it', async () => {
+    write(repo, 'project/shared.md', '# Shared, staged by the user\n');
+    git(repo, 'add', 'project/shared.md');
+    const staged = index('project/shared.md');
+
+    const done = await commitOnHead(
+      repo,
+      [
+        { path: 'PROJECT.md', content: 'new plan\n' },
+        { path: 'project/alpha.md', content: null },
+        { path: 'project/shared.md', content: '# Shared, from the app\n' },
+        { path: './project/ünï [1].md', content: 'added\n' },
+        { path: 'project/never-there.md', content: null },
+      ],
+      'several'
+    );
+
+    expect(done?.after).toBe(git(repo, 'rev-parse', 'HEAD'));
+    expect(git(repo, '-c', 'core.quotePath=false', 'show', '--name-status', '--format=', 'HEAD').split('\n')).toEqual([
+      'M\tPROJECT.md',
+      'D\tproject/alpha.md',
+      'M\tproject/shared.md',
+      'A\tproject/ünï [1].md',
+    ]);
+    expect(index('project/shared.md')).toBe(staged);
+    expect(git(repo, 'diff', '--cached', '--name-only')).toBe('project/shared.md');
+  });
+
+  it('leaves a path with an unresolved conflict unresolved', async () => {
+    const blob = git(repo, 'rev-parse', 'HEAD:PROJECT.md');
+    const stages = [1, 2, 3].map((n) => `100644 ${blob} ${n}\tPROJECT.md`).join('\n');
+    git(repo, 'update-index', '--force-remove', 'PROJECT.md');
+    execFileSync('git', ['update-index', '--index-info'], { cwd: repo, input: `${stages}\n` });
+    await commitOnHead(repo, [{ path: 'PROJECT.md', content: 'new plan\n' }], 'plan');
+    expect(git(repo, 'show', 'HEAD:PROJECT.md')).toBe('new plan');
+    expect(index('PROJECT.md').split('\n')).toHaveLength(3);
+  });
+
+  it('makes no commit for changes HEAD already holds', async () => {
+    const before = git(repo, 'rev-parse', 'HEAD');
+    const same = [
+      { path: 'PROJECT.md', content: DOC },
+      { path: 'project/never-there.md', content: null },
+    ];
+    expect(await commitOnHead(repo, same, 'nothing')).toBeNull();
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
+  });
+
+  it('reads what a commit holds in one go: a path outside the repo is absent, a failed read throws', async () => {
+    const there = await entriesAt(repo, 'HEAD', ['./PROJECT.md', '../elsewhere.md', 'C:/x.md', 'project/none.md']);
+    expect([...there.keys()]).toEqual(['./PROJECT.md']);
+    await expect(entriesAt(repo, 'no-such-rev', ['PROJECT.md'])).rejects.toThrow(/Could not read no-such-rev/);
   });
 });
 

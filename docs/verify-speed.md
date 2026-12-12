@@ -73,6 +73,9 @@ What made a git-heavy file cheaper, measured:
   starts, and some 115 integration tests did it only to have one to start from. 8,523 starts
   became 6,196 (with two tests more); three alternating runs each took 51-62 s before and
   45-55 s after, so about 12% on average, with the ranges overlapping.
-- **Fewer git calls in the app's own code**: most of what is left there, and it speeds up the app too.
+- **Fewer git calls in the app's own code**: most of what is left there, and it speeds up the app
+  too. `commitOnHead` ran six per path and now takes all the paths in one call per step: the
+  integration suites went from 6,196 starts to 5,609, and branching a track whose plan links ten
+  specs from about 9.5 s to 3 s on a busy machine, the same as with one spec.
 
 A timeout under load is this cost showing; raising the limit hides it.

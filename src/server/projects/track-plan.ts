@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, posix } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { posixKey, toPosix } from '../utils/paths.js';
-import { COMMIT_IDENTITY, git, gitStatusEntries } from '../utils/git.js';
+import { COMMIT_IDENTITY, git, gitStatusEntries, runGit } from '../utils/git.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
 import type { RegistryProject } from './registry.js';
 import { readProjectDoc, writeProjectDoc } from './project-store.js';
@@ -142,8 +142,41 @@ export async function commitWorktreePlanning(
 
 // --- Commits through a temporary index ------------------------------------
 
-function gitWithIndex(cwd: string, indexFile: string, args: string[]): Promise<string | null> {
-  return git(cwd, args, { env: { GIT_INDEX_FILE: indexFile } });
+function gitWithIndex(cwd: string, indexFile: string, args: string[], input?: string): Promise<string | null> {
+  return git(cwd, args, { env: { GIT_INDEX_FILE: indexFile }, input });
+}
+
+/** `./a//b` as git records it, `a/b`; null for a path no commit can hold (outside the repo). */
+function repoPath(path: string): string | null {
+  const p = posix.normalize(path);
+  return p === '.' || p.endsWith('/') || /^(\/|\.\.(\/|$)|[A-Za-z]:)/.test(p) ? null : p;
+}
+
+/**
+ * Which of `paths` the commit `rev` holds, each with its `mode sha`. One call for all of them:
+ * each git process costs tens of milliseconds on Windows. Throws when git can't say, which is
+ * never "not there": callers write or delete files on that.
+ */
+export async function entriesAt(cwd: string, rev: string, paths: string[]): Promise<Map<string, string>> {
+  // Asked by the path git records: one it refuses would fail the call for all the others.
+  const asked = new Map(paths.map((p) => [p, repoPath(p)]));
+  const askable = [...new Set([...asked.values()].filter((p) => p !== null))];
+  if (askable.length === 0) return new Map();
+  const { ok, stdout, stderr } = await runGit(cwd, ['ls-tree', '-z', '--full-tree', rev, '--', ...askable]);
+  if (!ok) throw new Error(`Could not read ${rev} in ${cwd}: ${stderr}`);
+  const entries = new Map<string, string>();
+  for (const line of stdout.split('\0')) {
+    const tab = line.indexOf('\t'); // `mode type sha<TAB>path`
+    if (tab === -1) continue;
+    const [mode, , sha] = line.slice(0, tab).split(' ');
+    entries.set(line.slice(tab + 1), `${mode} ${sha}`);
+  }
+  const found = new Map<string, string>();
+  for (const [path, recorded] of asked) {
+    const entry = recorded && entries.get(recorded);
+    if (entry) found.set(path, entry);
+  }
+  return found;
 }
 
 export interface PathChange {
@@ -159,6 +192,9 @@ export interface PathChange {
  * where it still matched HEAD, so something the user staged is never
  * overwritten. The working copy is the caller's to update. Returns the old
  * and new HEAD, or null when the changes made no difference.
+ *
+ * Every step but storing content takes all the paths in one git call, so a
+ * plan with many specs costs no more than one with none.
  */
 export async function commitOnHead(
   cwd: string,
@@ -167,37 +203,47 @@ export async function commitOnHead(
 ): Promise<{ before: string; after: string } | null> {
   const before = (await git(cwd, ['rev-parse', 'HEAD']))?.trim();
   if (!before || changes.length === 0) return null;
+  // Paths as git records them: an `--index-info` line takes no other spelling.
+  changes = changes.map((c) => ({ ...c, path: repoPath(c.path) ?? c.path }));
+  const head = await entriesAt(
+    cwd,
+    before,
+    changes.map((c) => c.path)
+  );
 
   const scratch = mkdtempSync(join(tmpdir(), 'cr-plan-index-'));
   const index = join(scratch, 'index');
   try {
-    if ((await gitWithIndex(cwd, index, ['read-tree', 'HEAD'])) === null) {
+    // Path to its new `mode sha`, or null for a deletion; only what differs from HEAD.
+    const staged = new Map<string, string | null>();
+    for (const [i, change] of changes.entries()) {
+      const old = head.get(change.path);
+      let entry: string | null = null;
+      if (change.content !== null) {
+        const file = join(scratch, `blob-${i}`);
+        writeFileSync(file, change.content);
+        // --path applies the repo's clean filters (autocrlf), as `git add` would. One call per
+        // file: --stdin-paths would filter by the scratch file's name.
+        const sha = (await git(cwd, ['hash-object', '-w', `--path=${change.path}`, file]))?.trim();
+        if (!sha) throw new Error(`Could not store ${change.path}`);
+        entry = `${old?.split(' ')[0] ?? '100644'} ${sha}`;
+      }
+      if (entry !== (old ?? null)) staged.set(change.path, entry);
+    }
+    if (staged.size === 0) return null;
+
+    // `update-index --index-info` lines; mode 0 removes the path.
+    const gone = `0 ${'0'.repeat(before.length)}`;
+    const info = (which: string[]) => which.map((p) => `${staged.get(p) ?? gone}\t${p}\0`).join('');
+    const updateIndex = ['update-index', '-z', '--index-info'];
+    if ((await gitWithIndex(cwd, index, ['read-tree', before])) === null) {
       throw new Error('Could not read HEAD into a temporary index');
     }
-    const staged: { path: string; entry: string | null; old: string | null }[] = [];
-    for (const [i, change] of changes.entries()) {
-      const old = (await git(cwd, ['rev-parse', '-q', '--verify', `${before}:${change.path}`]))?.trim() || null;
-      if (change.content === null) {
-        await gitWithIndex(cwd, index, ['update-index', '--force-remove', '--', change.path]);
-        staged.push({ path: change.path, entry: null, old });
-        continue;
-      }
-      const file = join(scratch, `blob-${i}`);
-      writeFileSync(file, change.content);
-      // --path applies the repo's clean filters (autocrlf), as `git add` would.
-      const sha = (await git(cwd, ['hash-object', '-w', `--path=${change.path}`, file]))?.trim();
-      if (!sha) throw new Error(`Could not store ${change.path}`);
-      const mode = (await git(cwd, ['ls-tree', before, '--', change.path]))?.trim().split(/\s+/)[0] || '100644';
-      const entry = `${mode},${sha},${change.path}`;
-      if ((await gitWithIndex(cwd, index, ['update-index', '--add', '--cacheinfo', entry])) === null) {
-        throw new Error(`Could not stage ${change.path}`);
-      }
-      staged.push({ path: change.path, entry, old });
+    if ((await gitWithIndex(cwd, index, updateIndex, info([...staged.keys()]))) === null) {
+      throw new Error(`Could not stage ${[...staged.keys()].join(', ')}`);
     }
-
     const tree = (await gitWithIndex(cwd, index, ['write-tree']))?.trim();
     if (!tree) throw new Error('Could not write the commit tree');
-    if (tree === (await git(cwd, ['rev-parse', `${before}^{tree}`]))?.trim()) return null;
     const after = (await git(cwd, [...COMMIT_IDENTITY, 'commit-tree', tree, '-p', before, '-m', message]))?.trim();
     if (!after) throw new Error('Could not create the commit');
     // The expected old value makes this fail, rather than drop a commit, if
@@ -206,11 +252,20 @@ export async function commitOnHead(
       throw new Error('HEAD moved while committing — try again');
     }
 
-    for (const s of staged) {
-      const cur = (await git(cwd, ['ls-files', '-s', '--', s.path]))?.trim().split(/\s+/)[1] ?? null;
-      if ((cur || null) !== s.old) continue; // the user staged something here: leave it
-      if (s.entry === null) await git(cwd, ['update-index', '--force-remove', '--', s.path]);
-      else await git(cwd, ['update-index', '--add', '--cacheinfo', s.entry]);
+    // Bring the real index along where it still holds HEAD's entry. Anything else is the
+    // user's: staged, staged for deletion, or unmerged (stages 1-3, never `mode sha 0`).
+    const listed = await git(cwd, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...staged.keys()]);
+    const real = new Map<string, string>();
+    for (const line of (listed ?? '').split('\0')) {
+      const tab = line.indexOf('\t'); // `mode sha stage<TAB>path`
+      if (tab !== -1) real.set(line.slice(tab + 1), line.slice(0, tab));
+    }
+    const follows = [...staged.keys()].filter((p) => {
+      const old = head.get(p);
+      return real.get(p) === (old && `${old} 0`);
+    });
+    if (listed === null || (follows.length > 0 && (await git(cwd, updateIndex, { input: info(follows) })) === null)) {
+      logger.warn({ cwd, paths: [...staged.keys()] }, 'plan commit made, but the index could not follow it');
     }
     return { before, after };
   } finally {
@@ -387,9 +442,8 @@ export async function moveSectionOffMain(opts: {
     const headDoc = parseProjectDoc(headText);
     if (removeTrack(headDoc, trackName)) changes.push({ path: docRel, content: renderProjectDoc(headDoc) });
   }
-  for (const spec of removable) {
-    if ((await git(cwd, ['cat-file', '-e', `HEAD:${spec}`])) !== null) changes.push({ path: spec, content: null });
-  }
+  // One HEAD never had is no change: commitOnHead leaves it out.
+  for (const spec of removable) changes.push({ path: spec, content: null });
   const committed = await commitOnHead(cwd, changes, `Move "${trackName}" plan into its track branch`);
 
   editWorkingDoc(project, (doc) => removeTrack(doc, trackName));
@@ -457,10 +511,12 @@ export async function returnSectionToMain(opts: {
   const head = withSection((await headDocText(cwd, docRel)) ?? '');
   changes.push({ path: docRel, content: head.text });
   const specs: { path: string; content: Buffer }[] = [];
-  for (const spec of specsOf(wtSection)) {
+  const wanted = specsOf(wtSection);
+  const onHead = await entriesAt(cwd, 'HEAD', wanted);
+  for (const spec of wanted) {
     const from = resolveInWorktree(worktreePath, spec);
     if (!from || !existsSync(from) || !resolveInWorktree(cwd, spec)) continue;
-    if ((await git(cwd, ['cat-file', '-e', `HEAD:${spec}`])) !== null) continue;
+    if (onHead.has(spec)) continue;
     specs.push({ path: spec, content: readFileSync(from) });
   }
   changes.push(...specs.map((s) => ({ path: s.path, content: s.content })));
