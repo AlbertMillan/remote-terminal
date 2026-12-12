@@ -187,6 +187,7 @@ class SessionManager {
     // The drawer's Live block: a new terminal in the unit's worktree.
     openTerminal: (cwd, name) => this.createSession(name, cwd),
     sessionExists: (id) => this.sessions.has(id),
+    currentFolder: () => this.projectLogView.selectedCwd() ?? this.sessions.get(this.currentSessionId ?? '')?.cwd ?? null,
     // Read when clicked: settingsModal is built below.
     openSettings: () => void this.settingsModal.show('factory'),
   });

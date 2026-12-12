@@ -35,6 +35,10 @@ interface FactorySettingsView {
   /** Changed lines past which a small item gets the full checks back. */
   smallItemLines: number;
   smallItemLinesRange: { min: number; max: number };
+  /** Park a unit as stuck once one file had findings in this many check rounds running. */
+  stuckByFile: boolean;
+  stuckByFileRounds: number;
+  stuckByFileRoundsRange: { min: number; max: number };
   /** Seats and Back-to-back (src/server/factory/seats.ts). */
   seats?: { total: number; backToBack: boolean };
   seatsRange?: { min: number; max: number };
@@ -43,12 +47,13 @@ interface FactorySettingsView {
 /** Number fields of `factory.runs` (run-settings.ts): the input, its key and its range. */
 const RUN_NUMBERS: {
   inputId: string;
-  key: 'contextCap' | 'timeoutContinuations' | 'smallItemLines';
-  range: 'contextCapRange' | 'continuationsRange' | 'smallItemLinesRange';
+  key: 'contextCap' | 'timeoutContinuations' | 'smallItemLines' | 'stuckByFileRounds';
+  range: 'contextCapRange' | 'continuationsRange' | 'smallItemLinesRange' | 'stuckByFileRoundsRange';
 }[] = [
   { inputId: 'setting-factory-context-cap', key: 'contextCap', range: 'contextCapRange' },
   { inputId: 'setting-factory-timeout-continuations', key: 'timeoutContinuations', range: 'continuationsRange' },
   { inputId: 'setting-factory-small-item-lines', key: 'smallItemLines', range: 'smallItemLinesRange' },
+  { inputId: 'setting-factory-stuck-rounds', key: 'stuckByFileRounds', range: 'stuckByFileRoundsRange' },
 ];
 
 const RULES: { key: RuleKey; inputId: string }[] = [
@@ -107,6 +112,7 @@ export class FactorySetting {
   private seatsInput = () => document.getElementById('setting-factory-seats-total') as HTMLInputElement | null;
   private backToBack = () => document.getElementById('setting-factory-back-to-back') as HTMLInputElement | null;
   private smallItems = () => document.getElementById('setting-factory-small-items') as HTMLInputElement | null;
+  private stuckByFile = () => document.getElementById('setting-factory-stuck-file') as HTMLInputElement | null;
   private runNumbers(): { key: (typeof RUN_NUMBERS)[number]['key']; range: (typeof RUN_NUMBERS)[number]['range']; input: HTMLInputElement }[] {
     return RUN_NUMBERS.flatMap(({ inputId, key, range }) => {
       const input = document.getElementById(inputId) as HTMLInputElement | null;
@@ -119,9 +125,11 @@ export class FactorySetting {
     const seats = this.seatsInput();
     const backToBack = this.backToBack();
     const small = this.smallItems();
+    const stuck = this.stuckByFile();
     return [
       ...(seats ? [seats] : []),
       ...(small ? [small] : []),
+      ...(stuck ? [stuck] : []),
       ...(backToBack ? [backToBack] : []),
       ...this.runNumbers().map((r) => r.input),
       ...this.modeRadios(),
@@ -153,6 +161,15 @@ export class FactorySetting {
     document.getElementById('setting-factory-large-diff-row')?.classList.toggle('disabled', !linesOn);
     const lines = this.lines();
     if (lines) lines.disabled = !linesOn;
+  }
+
+  /** The round count is nested under its checkbox: off with it. Every review mode runs the checks, so no mode greys them. */
+  updateStuckEnabled(): void {
+    if (!this.saved) return;
+    const on = this.stuckByFile()?.checked ?? false;
+    document.getElementById('setting-factory-stuck-rounds-row')?.classList.toggle('disabled', !on);
+    const rounds = document.getElementById('setting-factory-stuck-rounds') as HTMLInputElement | null;
+    if (rounds) rounds.disabled = !on;
   }
 
   private showLimits(view: FactorySettingsView): void {
@@ -251,6 +268,12 @@ export class FactorySetting {
         small.checked = body.smallItems;
         small.disabled = false;
       }
+      const stuck = this.stuckByFile();
+      if (stuck && typeof body.stuckByFile === 'boolean') {
+        stuck.checked = body.stuckByFile;
+        stuck.disabled = false;
+      }
+      this.updateStuckEnabled();
       const loops = document.getElementById('setting-factory-fix-loops');
       if (loops) loops.textContent = String(body.fixLoopMax);
       this.showLimits(body);
@@ -294,6 +317,8 @@ export class FactorySetting {
     }
     const small = this.smallItems();
     if (small && typeof saved.smallItems === 'boolean' && small.checked !== saved.smallItems) changes.smallItems = small.checked;
+    const stuck = this.stuckByFile();
+    if (stuck && typeof saved.stuckByFile === 'boolean' && stuck.checked !== saved.stuckByFile) changes.stuckByFile = stuck.checked;
     const limits: Record<string, number | null> = {};
     for (const input of this.limitInputs()) {
       const key = input.dataset.limit as string;

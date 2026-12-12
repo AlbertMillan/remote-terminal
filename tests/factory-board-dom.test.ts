@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { FactoryBoardView, LAST_OPENED_KEY, cancellable, joinAnswers, readAddResult, renderMarkdown } from '../src/client/factory-board.js';
+import { FactoryBoardView, LAST_OPENED_KEY, cancellable, joinAnswers, projectLabels, readAddResult, renderMarkdown } from '../src/client/factory-board.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryMergeSummary, FactoryReport } from '../src/shared/protocol.js';
 import { silenceIframePageLoads } from './helpers/happy-dom-iframe.js';
 
@@ -517,7 +517,104 @@ describe('merge verify (project/factory-verify-retries.md)', () => {
   });
 });
 
+describe('hold and reopen (project/factory-stuck-and-hold.md)', () => {
+  const held = unit('f-held', { column: 'intake', status: 'open', step: 'triage', triage: true, held: true, title: 'Wait for me' });
+
+  it('puts a held card on top of Triage, out of the counts, with Release in its drawer', async () => {
+    responses['/api/factory/board'] = { ...BOARD, units: [...UNITS, held] };
+    await open();
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-column="triage"] .fb-card')];
+    // The ordinary item is in the fold under it (tests/factory-triage-dom.test.ts).
+    expect(cards.map((c) => c.dataset.unitKey)).toEqual(['f-held']);
+    expect(cards[0].textContent).toContain('⏸ Held');
+    expect(document.querySelector('.fb-needs')!.textContent).toContain('1 to triage');
+    await click('[data-unit-key="f-held"] .fb-hit');
+    expect(drawer().textContent).toContain('Nothing runs until you release it.');
+    await click('[data-fb="triage"][data-action="accept"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/triage/f-held', method: 'POST', body: { cwd: CWD, action: 'accept' } });
+    expect(drawer().textContent).toContain('Released');
+  });
+
+  it('lists cancelled items from the ⋯ menu and reopens one', async () => {
+    const item = { projectCwd: CWD, projectName: 'alpha', featureId: 'f-cxlled', title: 'Came back', trackName: 'Inbox', cancelledAt: new Date().toISOString() };
+    responses['/api/factory/board'] = { ...BOARD, cancelled: [item] };
+    document.getElementById('factory-board-view')!.insertAdjacentHTML('afterbegin', '<button id="factory-board-more" data-fb="more"></button><div id="factory-board-menu" class="hidden"></div>');
+    await open();
+    await click('#factory-board-more');
+    expect(document.querySelector('[data-fb="open-cancelled"]')!.textContent).toBe('Cancelled (1)');
+    await click('[data-fb="open-cancelled"]');
+    expect(drawer().textContent).toContain('Came back');
+    await click('[data-fb="reopen-item"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/items/f-cxlled/reopen', method: 'POST', body: { cwd: CWD } });
+  });
+});
+
 describe('Add work', () => {
+  const add = async () => {
+    await view.show(undefined, true);
+    await flush();
+    await flush();
+  };
+  const field = (key: string) => drawer().querySelector<HTMLInputElement>(`[data-draft="${key}"]`)!;
+
+  it('opens on the project on screen, a track worktree included, with the caret in the text box', async () => {
+    const wt = 'C:\\wt\\tracks\\1234';
+    Object.assign(host, { currentFolder: () => wt });
+    responses['/api/projects/registry'] = {
+      registry: { projects: [{ cwd: CWD, name: 'alpha' }, { cwd: 'C:\\p\\beta' }] },
+      current: { cwd: 'C:\\p\\beta', name: 'beta' },
+    };
+    await add();
+    expect(calls.some((c) => c.url === `/api/projects/registry?for=${encodeURIComponent(wt)}`)).toBe(true);
+    expect(field('add:cwd').value).toBe('C:\\p\\beta');
+    expect((document.activeElement as HTMLElement).dataset.draft).toBe('add:text');
+
+    // A project picked by hand stays with what was typed for it.
+    field('add:cwd').value = CWD;
+    field('add:text').value = 'half written';
+    await click('[data-fb="close"]', drawer());
+    await add();
+    expect(field('add:cwd').value).toBe(CWD);
+    expect(field('add:text').value).toBe('half written');
+  });
+
+  it('offers Depth, Mockup first and Hold, each explained only on hover', async () => {
+    await add();
+    const depth = [...drawer().querySelectorAll<HTMLElement>('.fb-add-seg label')];
+    expect(depth.map((l) => l.textContent!.trim())).toEqual(['Auto', 'Quick', 'Thorough']);
+    expect(depth.every((l) => l.title.length > 0)).toBe(true);
+    expect(depth[0].querySelector('input')!.checked).toBe(true);
+    const checks = [...drawer().querySelectorAll<HTMLElement>('.fb-check')];
+    expect(checks.map((l) => l.textContent!.trim())).toEqual(['Mockup first', 'Hold']);
+    expect(checks[1].title).toBe('Filed to Triage; nothing runs until you release it');
+    expect(field('add:text').getAttribute('placeholder')).toMatch(/^e\.g\./);
+    expect(field('add:track').getAttribute('placeholder')).toBe('Inbox');
+    expect(drawer().querySelector('p')).toBeNull();
+  });
+
+  it('sends the depth and the hold, then clears the text and the hold', async () => {
+    await add();
+    field('add:text').value = 'do it';
+    drawer().querySelector<HTMLInputElement>('[name="add:size"][value="normal"]')!.checked = true;
+    field('add:hold').checked = true;
+    await click('[data-fb="submit-add"]', drawer());
+    expect(lastPost()!.body).toEqual({ cwd: CWD, text: 'do it', size: 'normal', hold: true });
+    expect(drawer().querySelector('.fb-notice')!.textContent).toBe('Added 1 item · held');
+    expect(field('add:text').value).toBe('');
+    expect(field('add:hold').checked).toBe(false);
+  });
+
+  it('shows the folder beside a project name two checkouts share', () => {
+    expect(
+      projectLabels([
+        { cwd: 'C:\\Users\\a\\NodeProjects\\cr', name: 'cr' },
+        { cwd: 'C:\\work\\second\\cr', name: 'cr' },
+        { cwd: 'C:\\p\\beta', name: 'beta' },
+      ])
+    ).toEqual(['cr · NodeProjects\\cr', 'cr · second\\cr', 'beta']);
+    expect(projectLabels([{ cwd: 'C:\\a\\x\\y', name: 'y' }, { cwd: 'D:\\b\\x\\y', name: 'y' }])).toEqual(['y · C:\\a\\x\\y', 'y · D:\\b\\x\\y']);
+  });
+
   it('files free-form text through intake and shows what it parsed', async () => {
     await view.show(undefined, true);
     await flush();

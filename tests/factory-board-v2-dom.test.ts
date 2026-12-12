@@ -370,6 +370,13 @@ describe('helpers', () => {
 });
 
 describe('triage', () => {
+  it('shows what a reopened item ran before under its decision', async () => {
+    await view.show('f-tri1');
+    await flush();
+    expect(drawer().querySelector('[data-fb="triage"][data-action="accept"]')!.textContent).toBe('Accept');
+    expect(drawer().textContent).toContain('Earlier runs');
+  });
+
   it('merges a duplicate group from the drawer, after listing who reported it', async () => {
     await view.show('f-tri1');
     await flush();

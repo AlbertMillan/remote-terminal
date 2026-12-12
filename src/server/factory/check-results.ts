@@ -20,10 +20,13 @@ const logger = createLogger('factory-checks');
  * and a unit note. Like the ledger, nothing deletes these rows: Cancel and a
  * new send start a new run state, and reads scope to it by time.
  *
- * Also the loop check: a unit is stuck when the SAME finding (same file,
- * similar title) comes back in consecutive rounds of a check, a fix between
- * them. Counting rounds is not the test: four rounds of four different
- * problems are progress (FIX_LOOP_MAX stays the outer bound).
+ * Also the loop check, two ways to be stuck (FIX_LOOP_MAX stays the outer bound):
+ * - the SAME finding (same file, similar title) comes back in consecutive rounds
+ *   of a check, a fix between them (`stuckOn`);
+ * - one FILE collects findings, the same or not, in several check rounds running
+ *   (`stuckFile`; Settings → Factory, three by default): each fix there leaves or
+ *   opens another problem, and one more pass rarely settles it.
+ * Rounds of different problems in different files are progress, not a loop.
  */
 
 const SEVERITIES = new Set<FactoryCheckSeverity>(['critical', 'important', 'nice']);
@@ -245,6 +248,46 @@ export function stuckOn(projectCwd: string, unitId: string, current: FactoryChec
   const previous = earlier[earlier.length - 1];
   if (!previous || previous.verdict !== 'changes' || previous.stuck || current.round <= previous.round) return [];
   return repeatedFindings(previous.findings, current.findings);
+}
+
+export interface StuckFile {
+  /** As the newest finding spells it. */
+  file: string;
+  rounds: number;
+  /** The newest round's findings in it. */
+  findings: FactoryCheckFinding[];
+}
+
+/**
+ * The file that collected findings in `rounds` check rounds running, ending with
+ * `current`, or null. A round is everything checked between two fixes: self-review
+ * and review count together, since both send the same work back to the same fixer.
+ * `nice` findings don't count (they send nothing back). A round that ran no check
+ * (its fix was for a failed verify) is no gap; one whose checks left the file alone
+ * is. A result the runner parked on as stuck ends the count, so a release gets the
+ * whole number of rounds again. Several files: the one with the most findings.
+ */
+export function stuckFile(projectCwd: string, unitId: string, current: FactoryCheckResult, since: string, rounds: number): StuckFile | null {
+  if (current.verdict !== 'changes') return null;
+  let results = listCheckResults(projectCwd, unitId, since).filter((r) => r.featureId === current.featureId && r.id <= current.id);
+  const parked = results.map((r) => r.stuck && r.id !== current.id).lastIndexOf(true);
+  if (parked >= 0) results = results.slice(parked + 1);
+  const byRound = new Map<number, FactoryCheckFinding[]>();
+  for (const r of results) {
+    const found = r.verdict === 'changes' ? r.findings.filter((f) => f.file && f.severity !== 'nice') : [];
+    byRound.set(r.round, [...(byRound.get(r.round) ?? []), ...found]);
+  }
+  const last = [...byRound.keys()].sort((a, b) => b - a).slice(0, rounds);
+  if (last.length < rounds) return null;
+  const inFile = (round: number, key: string | null) => (byRound.get(round) ?? []).filter((f) => fileKey(f.file) === key);
+  let best: (StuckFile & { total: number }) | null = null;
+  for (const key of new Set((byRound.get(last[0]) ?? []).map((f) => fileKey(f.file)))) {
+    const each = last.map((round) => inFile(round, key));
+    if (each.some((found) => found.length === 0)) continue;
+    const total = each.reduce((n, found) => n + found.length, 0);
+    if (!best || total > best.total) best = { file: each[0][0].file as string, rounds, findings: each[0], total };
+  }
+  return best && { file: best.file, rounds: best.rounds, findings: best.findings };
 }
 
 /**

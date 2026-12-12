@@ -196,13 +196,24 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 - Parsing is lenient where it is old shapes: a bare-string self-review finding, or a
   finding with no or an unknown severity, reads as `important`; a missing title is the
   detail's first sentence. The reviewer's verdict is otherwise still strict.
-- **Stuck = the same finding back after a fix**, not a round count: the previous result
+- **Stuck, the same finding back after a fix**: the previous result
   of the same step and feature, in the same run state, also said `changes`, a fix ran
   between (`round` grew) and a non-`nice` finding has the same file and a title
-  sharing ≥ 60% of its words. Four rounds of four different problems are progress
-  (the Device pairing unit) and must not trip it; `FIX_LOOP_MAX` stays the outer bound.
+  sharing ≥ 60% of its words. `FIX_LOOP_MAX` stays the outer bound.
   The runner parks on the check step and marks the row `stuck`, so a release re-runs
   the check without comparing it to the parked one before a fix tries.
+- **Stuck by file** (`stuckFile()`, `project/factory-stuck-and-hold.md`): one file with
+  non-`nice` findings, the same or not, in three check rounds running parks the unit too
+  (one file once took 18 findings over 7 checks). A round is everything checked between
+  two fixes, self-review and review together; a round with no check at all (the fix was for a
+  failed verify) is no gap. Settings → Factory, `factory.runs.stuckByFile` and
+  `stuckByFileRounds` (2–10), read on every check. Rounds of problems in different files
+  are progress and don't trip it. A `stuck` row restarts the count, so a release gets the
+  whole number again. When the reviewer escalates at its own cap in that same round, the
+  park keeps the escalation's text (the drawer's brief reads the verdict from it) and is
+  typed `stuck`.
+- Either way the park row's `detail` holds the file; `parkInfo()` sends it as `park.file`
+  and the card reads "⟳ stuck · merge_queue.rs".
 - `GET /api/factory/metrics` returns the results (every send's) and per step `runCount`
   (agent_runs) and `sentBackCount` (`changes` verdicts) beside the run metrics.
 
@@ -417,6 +428,23 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   `backlog`; *Send to factory* reopens it, *Back to triage* re-triages it. A
   track send that picks its line up deletes and recreates the item as for any
   closed one, which drops the record with it.
+
+- **Hold files work without starting it** (`project/factory-stuck-and-hold.md`). A held
+  item is a `triage` item with `held = 1` (migration 050), not a status of its own: no
+  dispatch path claims `triage`, so holding needed no second check that a new claim path
+  could forget. *Release* is the triage `accept`; any status other than `triage` clears
+  the flag (`updateItem`). It doesn't count as needing you, and new reports are never
+  grouped with it, or they would wait unseen behind your own hold. On the board it is a
+  card above the folded triage and in none of its counts, groups, filters or ‹ › steps;
+  *Release* is sent at once, while its Backlog and Dismiss wait for their Undo like any other.
+- **Reopen puts a cancelled loose item back in triage** (`reopenItem()`, board ⋯ →
+  Cancelled, `cr factory reopen`) under the same id. Runs, findings, reports and parks are
+  keyed by that id and were never deleted, so the history needs no copying. The run state
+  starts over, since the cancel removed the worktree: the runner resumes only sessions
+  started after that state was created (an older one would take its lost commits for done)
+  and sets `tokenBase` to what was already spent, or the runaway guard parks it at once.
+  Refused for a track's feature, a backlogged item, a ticked or deleted plan line, and
+  while the cancelled run is unwinding or its worktree still exists.
 
 ## Usage accounting
 

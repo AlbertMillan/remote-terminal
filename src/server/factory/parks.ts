@@ -131,7 +131,15 @@ export function parkHistory(projectCwd: string, unitId: string): ParkRow[] {
 /** The card's and drawer's view of an open park. */
 export function parkInfo(row: ParkRow): FactoryParkInfo {
   const failure = isFailureKind(row.kind);
-  return { kind: row.kind, failure, step: row.step, detail: failure ? row.detail : null, since: row.startedAt };
+  return {
+    kind: row.kind,
+    failure,
+    step: row.step,
+    detail: failure ? row.detail : null,
+    // A stuck park keeps the file it is stuck on in `detail` (runner.ts).
+    file: row.kind === 'stuck' ? row.detail : null,
+    since: row.startedAt,
+  };
 }
 
 /** The newest agent run of a unit's step (agent_runs, tagged before the spawn): what a failure is pinned to. */

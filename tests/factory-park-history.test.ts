@@ -116,7 +116,7 @@ describe('park history', () => {
 
     const [row] = parks.parkHistory(ALPHA, 'f-ph0001');
     expect(row).toMatchObject({ kind: 'review-waiting', step: 'review', endedAt: null, endedBy: null, startedAt: new Date(clock).toISOString() });
-    expect(unitOf('f-ph0001')?.park).toEqual({ kind: 'review-waiting', failure: false, step: 'review', detail: null, since: row.startedAt });
+    expect(unitOf('f-ph0001')?.park).toEqual({ file: null, kind: 'review-waiting', failure: false, step: 'review', detail: null, since: row.startedAt });
 
     clock += 3_600_000;
     releaseParked(ALPHA, 'f-ph0001', { outcome: 'approved' }, f.deps);

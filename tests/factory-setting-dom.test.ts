@@ -43,6 +43,9 @@ const VIEW = {
   summaryModel: 'sonnet',
   seats: { total: 3, backToBack: true },
   seatsRange: { min: 1, max: 20 },
+  stuckByFile: true,
+  stuckByFileRounds: 3,
+  stuckByFileRoundsRange: { min: 2, max: 10 },
 };
 
 const el = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
@@ -158,6 +161,29 @@ describe('FactorySetting', () => {
     radio('factory-review-mode', 'agent-escalate').checked = true;
     setting.updateRulesEnabled();
     expect(el('setting-factory-rule-sensitive').disabled).toBe(false);
+  });
+
+  it('Stuck on a file: on with its rounds in every review mode, saved as what changed', async () => {
+    const puts: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)));
+        return json({ ...VIEW, mode: 'me' });
+      })
+    );
+    const setting = new FactorySetting();
+    await setting.refresh();
+    expect(el('setting-factory-stuck-file').checked).toBe(true);
+    expect(el('setting-factory-stuck-file').disabled).toBe(false);
+    expect(el('setting-factory-stuck-rounds').value).toBe('3');
+    expect(el('setting-factory-stuck-rounds').disabled).toBe(false);
+    el('setting-factory-stuck-rounds').value = '4';
+    el('setting-factory-stuck-file').checked = false;
+    setting.updateStuckEnabled();
+    expect(el('setting-factory-stuck-rounds').disabled).toBe(true);
+    expect(await setting.save()).toBe(true);
+    expect(puts).toEqual([{ stuckByFileRounds: 4, stuckByFile: false }]);
   });
 
   it('saves only what changed, and keeps the reason when the server refuses', async () => {

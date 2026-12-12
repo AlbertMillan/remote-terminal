@@ -11,7 +11,7 @@
  *   node "$CLAUDE_REMOTE_CLI" list
  *   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
  *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]
- *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] <<'EOF'
+ *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold] <<'EOF'
  *   <free-form work>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
@@ -25,7 +25,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
- *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <feature-id>
+ *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
  *
  * `factory` drives the code factory (project/code-factory.md) for this
@@ -90,7 +90,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" list
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]  (a conflict is left in progress: resolve, git add, then update --continue)
-  node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full]  (the work, free-form, on stdin)
+  node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold]  (the work, free-form, on stdin)
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
@@ -100,20 +100,20 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
-  node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <feature-id>
+  node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
 
 const REVIEWS = ['track', 'feature'];
 /** Subcommands that act on one factory unit by name (claimRequest). */
 const CLAIM_SUBS = ['take', 'return', 'done', 'cancel'];
-/** Subcommands that settle triage items (triageRequest). */
-const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge'];
+/** Subcommands that settle triage items, or put a cancelled one back there (triageRequest). */
+const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge', 'reopen'];
 
 /**
  * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
  * `--model` takes `<feature-id>=<model>` and collects into a map, `--lane` a
  * comma-separated list of feature ids (one lane each time), `--after`
- * `<waiting>=<waited-on>`. `--mockup`, `--small`, `--full` and `--one-agent` take no value.
+ * `<waiting>=<waited-on>`. `--mockup`, `--small`, `--full`, `--hold` and `--one-agent` take no value.
  */
 export function parseFactoryArgs(argv) {
   const [sub, ...rest] = argv;
@@ -123,7 +123,7 @@ export function parseFactoryArgs(argv) {
       flags.mockup = true;
       continue;
     }
-    if (rest[i] === '--small' || rest[i] === '--full') {
+    if (rest[i] === '--small' || rest[i] === '--full' || rest[i] === '--hold') {
       flags[rest[i].slice(2)] = true;
       continue;
     }
@@ -164,12 +164,12 @@ export function parseFactoryArgs(argv) {
 async function factoryRequest(argv, stdin, headers) {
   const { sub, flags } = parseFactoryArgs(argv);
   const allowed = {
-    add: ['track', 'from', 'mockup', 'small', 'full'],
+    add: ['track', 'from', 'mockup', 'small', 'full', 'hold'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
     status: [],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, resolve, accept, backlog, dismiss or merge)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -209,6 +209,8 @@ async function factoryRequest(argv, stdin, headers) {
   // The size over intake's guess: small skips shape, self-review and summary (--full: never).
   if (flags.small) body.size = 'small';
   if (flags.full) body.size = 'normal';
+  // Filed, but nothing runs until the user releases it (or `factory accept`).
+  if (flags.hold) body.hold = true;
   return { path: '/api/agent/factory/add', request: post(body) };
 }
 
@@ -300,7 +302,8 @@ function triageRequest(argv, headers) {
   if (sub !== 'resolve' && ids.length > 1) {
     throw new UsageError(sub === 'merge' ? 'factory merge takes one survivor; name the others with --others' : `factory ${sub} takes one feature id`);
   }
-  const body = { action: sub };
+  const reopen = sub === 'reopen';
+  const body = reopen ? {} : { action: sub };
   if (sub === 'resolve') {
     if (note === undefined || !note.trim()) throw new UsageError('factory resolve needs --note "<how it was resolved>" (e.g. "fixed in 61d487e")');
     body.note = note;
@@ -311,7 +314,7 @@ function triageRequest(argv, headers) {
     body.others = others;
   }
   return {
-    path: `/api/agent/factory/triage/${ids[0]}`,
+    path: reopen ? `/api/agent/factory/items/${ids[0]}/reopen` : `/api/agent/factory/triage/${ids[0]}`,
     request: {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

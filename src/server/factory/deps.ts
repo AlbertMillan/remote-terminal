@@ -89,8 +89,8 @@ export interface EngineDeps {
   tickFeature(projectCwd: string, worktreePath: string, featureId: string): Promise<void>;
   /** Tokens the unit's runs have spent so far, from the usage ledger (see unitTokens). */
   tokensUsed(jobId: string): number;
-  /** The newest session one of these steps ran in, recorded before its spawn. */
-  lastSessionOf(jobId: string, steps: string[]): string | null;
+  /** The newest session one of these steps ran in, recorded before its spawn; `since` (ISO) leaves out older runs. */
+  lastSessionOf(jobId: string, steps: string[], since?: string): string | null;
   writeSummary(projectCwd: string, unitId: string, markdown: string): string;
   /**
    * `git diff --stat <base>...HEAD` in the worktree, for a fresh session's handoff
@@ -335,14 +335,14 @@ export function defaultEngineDeps(): EngineDeps {
 
     tokensUsed: unitTokens,
 
-    lastSessionOf(jobId, steps) {
+    lastSessionOf(jobId, steps, since = '') {
       if (steps.length === 0) return null;
       const row = getDatabase()
         .prepare(
-          `SELECT session_id FROM agent_runs WHERE job_id = ? AND stage IN (${steps.map(() => '?').join(', ')})
+          `SELECT session_id FROM agent_runs WHERE job_id = ? AND stage IN (${steps.map(() => '?').join(', ')}) AND started_at >= ?
             ORDER BY id DESC LIMIT 1`
         )
-        .get(jobId, ...steps) as { session_id: string } | undefined;
+        .get(jobId, ...steps, since) as { session_id: string } | undefined;
       return row?.session_id ?? null;
     },
 

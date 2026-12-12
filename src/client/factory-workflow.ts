@@ -64,6 +64,7 @@ export function cardState(u: FactoryUnitSummary): CardState {
 export function cardHeadline(u: FactoryUnitSummary): string {
   const claimed = claimStatus(u);
   if (claimed) return claimed;
+  if (u.held) return 'Held';
   const step = u.step ?? (u.column === 'intake' ? 'shape' : 'start');
   const pos = u.queuePos ? ` #${u.queuePos}` : '';
   switch (cardState(u)) {

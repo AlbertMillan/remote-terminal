@@ -330,6 +330,9 @@ describe('Settings → Factory: small items', () => {
   it('checks a patch of either key', () => {
     expect(checkSettingsPatch({ smallItems: false })).toMatchObject({ patch: { runs: { smallItems: false } } });
     expect(checkSettingsPatch({ smallItemLines: 500 })).toMatchObject({ patch: { runs: { smallItemLines: 500 } } });
+    expect(checkSettingsPatch({ stuckByFile: false, stuckByFileRounds: 4 })).toMatchObject({ patch: { runs: { stuckByFile: false, stuckByFileRounds: 4 } } });
+    expect(checkSettingsPatch({ stuckByFileRounds: 1 })).toMatchObject({ error: expect.stringMatching(/stuckByFileRounds must be a whole number from 2 to 10/) });
+    expect(factoryRunSettings({ stuckByFile: 1, stuckByFileRounds: 0 })).toMatchObject({ stuckByFile: true, stuckByFileRounds: 3 });
     expect(checkSettingsPatch({ smallItems: 'off' })).toMatchObject({ error: expect.stringMatching(/smallItems/) });
     for (const bad of [0, 5, 100_000, 12.5, null, '300']) {
       expect(checkSettingsPatch({ smallItemLines: bad })).toMatchObject({ error: expect.stringMatching(/smallItemLines/) });

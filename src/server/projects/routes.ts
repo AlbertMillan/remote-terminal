@@ -48,6 +48,7 @@ import {
 import { withProjectUsage } from '../usage/store.js';
 import { replyWithError, type StatusError } from '../utils/http-errors.js';
 import { isAccount } from '../accounts.js';
+import { projectForCwd } from '../agent/agent-common.js';
 
 const logger = createLogger('project-routes');
 
@@ -141,8 +142,16 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   );
 
   // --- Registry ----------------------------------------------------------
-  app.get('/api/projects/registry', async () => {
-    return { registry: loadRegistry(), path: undefined };
+  // `?for=<cwd>` also answers the project that folder belongs to, a track's worktree
+  // included: what Add work opens on (factory-board.ts).
+  app.get<{ Querystring: { for?: string } }>('/api/projects/registry', async (request) => {
+    const folder = request.query.for;
+    const current = typeof folder === 'string' && folder ? projectForCwd(folder) : null;
+    return {
+      registry: loadRegistry(),
+      path: undefined,
+      ...(current ? { current: { cwd: current.cwd, name: current.name } } : {}),
+    };
   });
 
   // Replace the registry wholesale. It is a small, hand-editable file, so the

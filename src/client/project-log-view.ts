@@ -110,6 +110,11 @@ export class ProjectLogView {
     return this.selectedProjectCwd !== null;
   }
 
+  /** The project on screen, or null. */
+  selectedCwd(): string | null {
+    return this.selectedProjectCwd;
+  }
+
   /** A session is about to take over the main area -- the project view no longer owns it. */
   clearSelection(): void {
     this.selectedProjectCwd = null;

@@ -73,6 +73,7 @@ export class SettingsModal {
     }
     // "Changed lines over" is nested under "The diff is large" and off while it is.
     document.getElementById('setting-factory-rule-large-diff')?.addEventListener('change', () => this.factory.updateRulesEnabled());
+    document.getElementById('setting-factory-stuck-file')?.addEventListener('change', () => this.factory.updateStuckEnabled());
     // Help text sits behind each section's ⓘ (a click, so it works on tap), not under every field.
     for (const help of document.querySelectorAll<HTMLButtonElement>('#settings-panels .setting-help-btn')) {
       help.addEventListener('click', () => {

@@ -348,3 +348,73 @@ describe('settling an item', () => {
     expect(text(drawer().querySelector('.fb-notice'))).toBe('Resolved f-a1: fixed in 61d487e');
   });
 });
+
+describe('held items beside ordinary ones (project/factory-stuck-and-hold.md)', () => {
+  const heldItem = (id = 'f-held') => item(id, filed('', { source: 'intake', severity: null, file: null, line: null }), null, { held: true, needsYou: false });
+  beforeEach(() => {
+    units.push(heldItem());
+  });
+
+  it('is a card above the folded counts, and in none of them', async () => {
+    await view.show();
+    await flush();
+    expect(text(column().querySelector('h3'))).toBe('Triage 5 · 1 held');
+    expect([...column().children].map((c) => c.className.split(' ')[0])).toEqual(['', 'fb-card', 'fb-tri']);
+    expect([...column().querySelectorAll<HTMLElement>('[data-unit-key]')].map((c) => c.dataset.unitKey)).toEqual(['f-held']);
+    expect(text(column().querySelector('.fb-tri'))).not.toContain('Added by you');
+    expect(text(document.querySelector('.fb-needs'))).toContain('5 to triage');
+  });
+
+  it('shows alone, without an empty fold under it', async () => {
+    units = [heldItem()];
+    await view.show();
+    await flush();
+    expect(column().querySelector('.fb-card.held')).not.toBeNull();
+    expect(column().querySelector('.fb-tri, .fb-col-empty')).toBeNull();
+  });
+
+  it('is in no row, filter or ‹ › step of the list', async () => {
+    // Even if a payload named it as a duplicate or gave it a severity.
+    Object.assign(units.at(-1)!.filed!, { severity: 'critical', duplicates: ['f-dup1'] });
+    await openList();
+    expect(text(document.querySelector('.fb-tl-head h3'))).toBe('Triage 5');
+    for (const f of ['important', 'dup', 'all']) {
+      await click(`[data-filter="${f}"]`);
+      expect(rows()).not.toContain('f-held');
+    }
+    await click('[data-unit-key="f-dup1"]');
+    expect(pager()).toBe('1 of 4');
+  });
+
+  it('Release is its one primary action, sent at once with nothing to undo', async () => {
+    await view.show('f-held');
+    await flush();
+    expect(drawer().querySelector('.fb-pager')).toBeNull();
+    expect(text(drawer())).toContain('Nothing runs until you release it.');
+    expect([...drawer().querySelectorAll('.btn-primary')].map(text)).toEqual(['Release']);
+    await action('accept');
+    expect(posts).toEqual([{ url: '/api/factory/triage/f-held', body: { cwd: CWD, action: 'accept' }, keepalive: false }]);
+    expect(undo().classList.contains('hidden')).toBe(true);
+  });
+
+  it('Dismiss can be undone, and goes back to the board, not on to an ordinary item', async () => {
+    await view.show('f-held');
+    await flush();
+    await action('dismiss');
+    expect(drawer().classList.contains('hidden')).toBe(true);
+    expect(column().querySelector('.fb-card.held')).toBeNull();
+    expect(posts).toEqual([]);
+    await click('[data-fb="undo"]');
+    expect(openId()).toBe('f-held');
+    expect(column().querySelector('.fb-card.held')).not.toBeNull();
+  });
+
+  it('merging an ordinary duplicate group names only its own items', async () => {
+    await view.show('f-dup1');
+    await flush();
+    expect([...drawer().querySelectorAll('.fb-tri-dups li')].map(text)).toEqual(['f-dup2 Title of f-dup2']);
+    await action('merge');
+    expect(posts).toHaveLength(1);
+    expect(column().querySelector('.fb-card.held')).not.toBeNull();
+  });
+});

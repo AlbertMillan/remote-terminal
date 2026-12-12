@@ -45,6 +45,7 @@ export function unitPill(unit: FactoryUnitSummary): FactoryPill {
     title: cardStatus(unit),
   });
   if (unit.column === 'done') return pill('merged', 'done');
+  if (unit.held) return pill('held', 'wait');
   if (unit.triage) return pill('triage · waiting on you', 'you');
   if (unit.needsYou) {
     const age = shortAge(unit.updatedAt);

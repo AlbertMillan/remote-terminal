@@ -224,6 +224,8 @@ export interface AddInput {
    * toggle): `small` or `normal`, over intake's guess for every feature filed.
    */
   size?: unknown;
+  /** Add work's Hold (`--hold`): filed into triage as held, so nothing runs until it is released. */
+  hold?: unknown;
 }
 
 /** A size override as sent: undefined (none, or `auto`), else `small` or `normal`. */
@@ -257,6 +259,8 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     throw new IntakeError(400, 'mockupFirst must be true or false');
   }
   const forceMockup = input.mockupFirst === true;
+  if (input.hold !== undefined && typeof input.hold !== 'boolean') throw new IntakeError(400, 'hold must be true or false');
+  const held = input.hold === true;
   const sizeOverride = checkSizeOverride(input.size);
   let attachments: string[];
   try {
@@ -297,9 +301,10 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       trackName: track,
       workflow: ITEM_TEMPLATE.name,
       priority: f.priority ?? DEFAULT_PRIORITY,
-      status: triage ? 'triage' : 'open',
+      status: triage || held ? 'triage' : 'open',
+      held,
       // The overlay reads triage from the step as well (TRIAGE_STEP).
-      ...(triage ? { step: TRIAGE_STEP } : {}),
+      ...(triage || held ? { step: TRIAGE_STEP } : {}),
     });
     insertIntake({
       projectCwd: project.cwd,
@@ -330,9 +335,9 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     }
   });
 
-  logger.info({ cwd: project.cwd, track, ids, triage, attachments: attachments.length }, 'factory intake: filed');
+  logger.info({ cwd: project.cwd, track, ids, triage, held, attachments: attachments.length }, 'factory intake: filed');
   if (triage) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
-  if (!triage) void getDispatcher()?.tick();
+  if (!triage && !held) void getDispatcher()?.tick();
   return {
     features: features.map((f, i) => ({
       featureId: ids[i],

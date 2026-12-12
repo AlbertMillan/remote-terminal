@@ -1,3 +1,4 @@
+import { existsSync } from 'fs';
 import { createLogger } from '../utils/logger.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { readProjectPlan } from '../projects/project-plan.js';
@@ -23,7 +24,8 @@ import {
 import { findDuplicate, type DupCandidate } from './duplicates.js';
 import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
-import { ITEM_TEMPLATE } from './templates.js';
+import { deleteRunState, getRunState, unitKey } from './run-state.js';
+import { ITEM_TEMPLATE, isTrackWorkflow } from './templates.js';
 import type { FactoryItem } from './types.js';
 
 const logger = createLogger('factory-triage');
@@ -255,7 +257,8 @@ type PoolEntry = DupCandidate & { dupGroup: string | null };
 /** What new work is compared with: the project's items waiting in triage, and those in the backlog. */
 function duplicatePool(projectCwd: string, titles: Map<string, string>): PoolEntry[] {
   const waiting = [
-    ...listItems({ projectCwd, status: ['triage'] }).map((i) => i.featureId),
+    // Not a held item: a report grouped with it would wait, unseen, behind your own hold.
+    ...listItems({ projectCwd, status: ['triage'] }).filter((i) => !i.held).map((i) => i.featureId),
     ...listBacklogged(projectCwd).map((b) => b.featureId),
   ];
   const intake = listIntake(projectCwd, waiting);
@@ -386,6 +389,7 @@ export async function triageItem(
     return { featureId, action: act, item };
   }
   if (act === 'accept') {
+    // Also how a held item is released: leaving triage clears its hold (store.ts).
     // Off the triage step: the runner starts it at its workflow's first step.
     const accepted = getDatabase().transaction(() => {
       const next = updateItem(project.cwd, featureId, { status: 'open', step: null });
@@ -526,6 +530,43 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   if (left.length <= 1) setDupGroup(cwd, left, null);
   logger.info({ cwd, survivor: survivorId, merged: ids }, 'factory: merged duplicates in triage');
   return { featureId: survivorId, action: 'merge', item: getItem(cwd, survivorId), merged: ids };
+}
+
+/**
+ * Put a cancelled loose item back in triage, under the same feature id, with its history:
+ * its runs, check results, build reports, parks and intake row are keyed by that id and
+ * were never deleted. Its run state starts over, since its worktree went with the cancel.
+ * Refused (409) when there is nothing to take up again: not cancelled, backlogged (that has
+ * its own way back), a track's feature (send the track again), or its PROJECT.md line
+ * ticked or gone (dismiss and merge delete it); and while the cancel still holds its worktree.
+ * `isRunning` is the dispatcher's (passed in: it imports this module).
+ */
+export function reopenItem(
+  project: RegistryProject,
+  featureId: string,
+  isRunning: (unitKey: string) => boolean
+): { featureId: string; item: FactoryItem | null } {
+  const cwd = project.cwd;
+  const item = getItem(cwd, featureId);
+  if (!item) throw new TriageError(404, `${featureId} is not a factory item of this project`);
+  if (item.status !== 'cancelled') throw new TriageError(409, `${featureId} is not cancelled (it is ${item.status})`);
+  if (getIntake(cwd, featureId)?.status === 'backlog') throw new TriageError(409, `${featureId} is in the backlog; send it back to triage from there`);
+  if (isTrackWorkflow(item.workflow)) {
+    throw new TriageError(409, `${featureId} was sent with its track; send "${item.trackName}" to the factory again instead`);
+  }
+  const line = allFeatures(readProjectPlan(project).doc).find((f) => f.id === featureId);
+  if (!line || line.status === 'done') throw new TriageError(409, `${featureId} has no pending line in PROJECT.md any more; nothing to reopen`);
+  if (isRunning(unitKey(cwd, featureId))) throw new TriageError(409, `${featureId} is still being cancelled; try again in a moment`);
+  const left = getRunState(cwd, featureId)?.worktreePath;
+  if (left && existsSync(left)) {
+    throw new TriageError(409, `${featureId} still has the worktree of its cancelled run at ${left}; remove that folder first`);
+  }
+  const next = getDatabase().transaction(() => {
+    deleteRunState(cwd, featureId);
+    return updateItem(cwd, featureId, { status: 'triage', step: TRIAGE_STEP });
+  })();
+  logger.info({ cwd, featureId }, 'factory: reopened a cancelled item into triage');
+  return { featureId, item: next };
 }
 
 export type BacklogAction = 'send' | 'triage';

@@ -30,6 +30,7 @@ const runState = await import('../src/server/factory/run-state.js');
 const checks = await import('../src/server/factory/check-results.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
 const { passingReport } = await import('./helpers/build-report.js');
+const parks = await import('../src/server/factory/parks.js');
 const buildReports = await import('../src/server/factory/build-report.js');
 const { DEFAULT_FACTORY_LIMITS } = await import('../src/server/factory/limits.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
@@ -508,13 +509,84 @@ describe('runner: one loose item', () => {
     expect(again).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^self-review: stuck/) });
   });
 
+  describe('stuck by file (project/factory-stuck-and-hold.md)', () => {
+    const PROBLEMS = ['a missing test', 'the wrong status code', 'an unclosed handle', 'a stale cache entry', 'an unused flag', 'a typo in the log'];
+    const inFile = (file: (n: number) => string, severity = 'important') =>
+      fake({
+        reply: (step, n) =>
+          step === 'self-review'
+            ? JSON.stringify({ verdict: 'changes', findings: [{ severity, title: PROBLEMS[n - 1], file: file(n), line: null, detail: 'fix it' }] })
+            : 'ok',
+      });
+    afterEach(() => setFactoryConfig('runs', { stuckByFile: true, stuckByFileRounds: 3 }));
+
+    it('parks after three rounds of different findings in one file, naming it, and a release gets three more', async () => {
+      loose('f-aaa111');
+      const f = inFile((n) => (n === 2 ? 'SRC\\merge_queue.rs' : 'src/merge_queue.rs'));
+      const end = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
+      expect(end).toMatchObject({
+        kind: 'parked',
+        reason: expect.stringMatching(/^self-review: stuck: src\/merge_queue\.rs had findings in 3 check rounds running\n- \[important\] an unclosed handle/),
+      });
+      expect(parks.parkInfo(parks.openParkOf(ALPHA, 'f-aaa111')!)).toMatchObject({ kind: 'stuck', failure: false, detail: null, file: 'src/merge_queue.rs' });
+      expect(checks.listCheckResults(ALPHA, 'f-aaa111').map((r) => r.stuck)).toEqual([false, false, true]);
+
+      // Released, the count starts over and its fix loops are given back: three more rounds, two more fixes.
+      releaseParked(ALPHA, 'f-aaa111', {}, f.deps);
+      expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/^self-review: stuck: src\/merge_queue\.rs/) });
+      expect(stepsRun(f.runs).filter((s) => s === 'self-review')).toHaveLength(6);
+      expect(stepsRun(f.runs).filter((s) => s === 'fix')).toHaveLength(4);
+    });
+
+    it('is not stuck when the findings move between files', async () => {
+      loose('f-aaa111');
+      const f = inFile((n) => (n === 2 ? 'src/other.rs' : 'src/merge_queue.rs'));
+      expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/fix ran 2 times/) });
+    });
+
+    it('does not count nice-to-have findings', async () => {
+      loose('f-aaa111');
+      const f = inFile(() => 'src/merge_queue.rs', 'nice');
+      expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/fix ran 2 times/) });
+    });
+
+    it('follows Settings → Factory: the rounds, and off', async () => {
+      loose('f-aaa111');
+      setFactoryConfig('runs', { stuckByFileRounds: 2 });
+      expect(await runUnit(claimed('f-aaa111'), inFile(() => 'src/a.rs').deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/in 2 check rounds running/) });
+
+      loose('f-bbb222');
+      setFactoryConfig('runs', { stuckByFile: false });
+      expect(await runUnit(claimed('f-bbb222'), inFile(() => 'src/a.rs').deps, { signal: signal() })).toMatchObject({ reason: expect.stringMatching(/fix ran 2 times/) });
+    });
+
+    it('counts self-review and review rounds together, and a round with no check is no gap', () => {
+      const at = (round: number, step: string, verdict: 'changes' | 'pass', file: string | null) =>
+        checks.recordCheckResult(
+          ALPHA,
+          'f-ccc333',
+          { step, featureId: 'f-ccc333', sessionId: null, verdict, round, findings: file ? [{ severity: 'important', title: `problem ${round}`, file, line: null, detail: 'x' }] : [] },
+          clock + round
+        )!;
+      at(0, 'self-review', 'changes', 'src/a.rs');
+      at(1, 'self-review', 'pass', null);
+      at(1, 'review', 'changes', 'src/a.rs');
+      // Round 2 was a fix for a failed verify: nothing checked.
+      const last = at(3, 'review', 'changes', 'src/a.rs');
+      expect(checks.stuckFile(ALPHA, 'f-ccc333', last, '', 3)).toMatchObject({ file: 'src/a.rs', rounds: 3 });
+      expect(checks.stuckFile(ALPHA, 'f-ccc333', last, '', 4)).toBeNull();
+      // Another feature's results never count.
+      expect(checks.stuckFile(ALPHA, 'f-ccc333', { ...last, featureId: 'f-other1' }, '', 3)).toBeNull();
+    });
+  });
+
   it('is not stuck after four rounds of four different findings', async () => {
     loose('f-aaa111');
     const found = ['a missing test', 'the wrong status code', 'an unclosed handle', 'a stale cache entry'];
     const f = fake({
       reply: (step, n) =>
         step === 'self-review'
-          ? JSON.stringify({ verdict: n <= 4 ? 'changes' : 'pass', findings: n <= 4 ? [{ title: found[n - 1], file: 'src/pair.ts', line: null, detail: 'fix it' }] : [] })
+          ? JSON.stringify({ verdict: n <= 4 ? 'changes' : 'pass', findings: n <= 4 ? [{ title: found[n - 1], file: `src/pair${n}.ts`, line: null, detail: 'fix it' }] : [] })
           : 'ok',
     });
     // Two rounds hit the cap; released, two more rounds of new problems, then a pass.
@@ -1006,6 +1078,19 @@ describe('runaway guard', () => {
     expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.tokenBase).toBe(f.state.tokens);
     const again = await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() });
     expect(again).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
+  });
+
+  it('a reopened item starts with a fresh allowance, whatever its cancelled runs spent', async () => {
+    loose('f-aaa111');
+    const f = fake();
+    f.state.tokens = DEFAULT_FACTORY_LIMITS.runawayTokens + 1;
+    // Sessions from before the cancel are asked for without a date; only those since this run state may be resumed.
+    const asked: (string | undefined)[] = [];
+    f.deps.lastSessionOf = (_job, _steps, since) => (asked.push(since), since === undefined ? 'sess-old' : null);
+    expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^review/) });
+    expect(runState.getRunState(ALPHA, 'f-aaa111')?.progress.tokenBase).toBe(f.state.tokens);
+    expect(f.runs[0].opts.resumeSessionId).toBeUndefined();
+    expect(asked).toContain(runState.getRunState(ALPHA, 'f-aaa111')?.createdAt);
   });
 
   it('stops a run mid-step once a heartbeat finds it over budget', async () => {

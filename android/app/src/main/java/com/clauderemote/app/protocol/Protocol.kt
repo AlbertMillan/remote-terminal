@@ -120,6 +120,8 @@ data class FactoryUnitSummary(
     /** Waiting on another item that isn't moving: "f-xzkuyw not started". */
     val blockerNote: String? = null,
     // --- end Factory park history ---
+    /** In triage because it was added with Hold: nothing runs until it is released. */
+    val held: Boolean = false,
 )
 
 /** A unit's open park: `kind` failed-launch, timeout, killed, step-failed, review-escalated, …; failures get Retry. */
@@ -129,6 +131,8 @@ data class FactoryParkInfo(
     val failure: Boolean = false,
     val step: String? = null,
     val detail: String? = null,
+    /** `stuck` only: the file that keeps getting findings. */
+    val file: String? = null,
     val since: String,
 )
 

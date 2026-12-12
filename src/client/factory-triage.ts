@@ -101,10 +101,11 @@ export function triageIds(u: FactoryBoardUnit): string[] {
 /**
  * The triage items grouped by source, each duplicate group one row under its most
  * severe member's source. Groups with the worst item first, then the larger ones;
- * the drawer's ‹ › walks the rows in this same order.
+ * the drawer's ‹ › walks the rows in this same order. Held items are in none of them:
+ * the board shows those as cards of their own, to release rather than judge.
  */
 export function triageGroups(units: FactoryBoardUnit[], filter: TriageFilter = 'all'): TriageGroup[] {
-  const items = units.filter((u) => u.triage).sort((a, b) => severityRank(a) - severityRank(b));
+  const items = units.filter((u) => u.triage && !u.held).sort((a, b) => severityRank(a) - severityRank(b));
   const idKey = (u: FactoryBoardUnit, id: string) => `${u.projectCwd}|${id}`;
   const byId = new Map(items.map((u) => [idKey(u, u.featureIds[0] ?? u.unitId), u]));
   const folded = new Set<FactoryBoardUnit>();
@@ -195,7 +196,7 @@ const FILTERS: { id: TriageFilter; label: string }[] = [
 
 /** The list that takes the columns' place: a row per item under its source, and the filter. */
 export function renderTriageList(units: FactoryBoardUnit[], filter: TriageFilter, openKey: string | null): SafeHtml {
-  const triage = units.filter((u) => u.triage);
+  const triage = units.filter((u) => u.triage && !u.held);
   const groups = triageGroups(triage, filter);
   // The project only says something when there is more than one; two folders of one name show their parent's too.
   const projects = new Map(triage.map((u) => [u.projectCwd, u.projectName]));
@@ -227,7 +228,7 @@ export function renderTriageHead(u: FactoryBoardUnit, units: FactoryBoardUnit[],
   const own = u.filed?.reporters[0];
   const when = filedWhen(own?.at);
   return html`<div class="fb-dhead fb-tri-head">
-      <span class="fb-pager"><button type="button" class="btn-secondary fb-sm" data-fb="triage-step" data-step="-1" aria-label="Previous" ${at <= 0 ? 'disabled' : ''}>‹</button><span>${at + 1} of ${rows.length}</span><button type="button" class="btn-secondary fb-sm" data-fb="triage-step" data-step="1" aria-label="Next" ${at < 0 || at >= rows.length - 1 ? 'disabled' : ''}>›</button></span>
+      ${!u.held && html`<span class="fb-pager"><button type="button" class="btn-secondary fb-sm" data-fb="triage-step" data-step="-1" aria-label="Previous" ${at <= 0 ? 'disabled' : ''}>‹</button><span>${at + 1} of ${rows.length}</span><button type="button" class="btn-secondary fb-sm" data-fb="triage-step" data-step="1" aria-label="Next" ${at < 0 || at >= rows.length - 1 ? 'disabled' : ''}>›</button></span>`}
       <span class="fb-path" title="${own ? reporterLine(own) : ''}">${triageGroupLabel(u.filed)} · ${u.projectName}</span>
       ${copyButton(ids.join(' '), ids.length > 1 ? `${ids[0]} ×${ids.length}` : ids[0])}
     </div>
@@ -241,7 +242,8 @@ export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[],
   const detail = u.detail.filedDetail ?? '';
   const others = triageIds(u).slice(1);
   const off = busy ? 'disabled' : '';
-  return html`${(filed?.severity || filed?.file || detail) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
+  return html`${u.held && html`<p>Nothing runs until you release it.</p>`}
+    ${(filed?.severity || filed?.file || detail) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
       ${(filed?.severity || filed?.file) && html`<div class="fb-chips">${filed?.severity && severityBadge(u)}${filed?.file && html`<code class="fb-tri-file">${filedPlace(filed)}</code>`}</div>`}
       ${detail && html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`}`}
     ${filed && filed.reporters.length > 1 && html`<div class="fb-sec-head"><h4>${filed.reporters.length} reports</h4></div>
@@ -258,7 +260,7 @@ export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[],
           <button type="button" class="btn-secondary fb-sm" data-fb="triage" data-action="separate" ${off}>Not a duplicate</button>
         </div></div>`}
     <div class="fb-acts">
-      <button type="button" class="btn-primary" data-fb="triage" data-action="accept" ${off}>Accept</button>
+      <button type="button" class="btn-primary" data-fb="triage" data-action="accept" ${off}>${u.held ? 'Release' : 'Accept'}</button>
       <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog" ${off}>Backlog</button>
       <button type="button" class="btn-secondary" data-fb="view" data-view="resolve">Resolve…</button>
       <span class="fb-grow"></span>

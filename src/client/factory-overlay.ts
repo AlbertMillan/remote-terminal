@@ -73,6 +73,7 @@ export function cardStatus(unit: FactoryUnitSummary): string {
   const claimed = claimStatus(unit);
   if (claimed) return claimed;
   if (unit.stalled) return `stalled: ${unit.stalled}`;
+  if (unit.held) return 'held: nothing runs until you release it';
   if (unit.triage) return 'triage: accept, backlog or dismiss';
   if (unit.needsYou && unit.escalated) return unit.reason?.replace(/^review: /, '') ?? 'escalated to you';
   if (unit.needsYou) return unit.reason ?? `waits for you at ${unit.step ?? unit.column}`;
