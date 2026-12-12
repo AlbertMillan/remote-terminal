@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import '../src/client/session-manager.js';
 import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
 import type { FactoryBoard, FactoryBoardUnit } from '../src/shared/protocol.js';
 import type { SessionInfo } from '../src/client/session-types.js';
+import { FakeCapture } from './helpers/fake-capture.js';
 
 /**
  * Alt+F and the header's Factory button (project/factory-board-shortcut.md), through the
@@ -36,6 +37,8 @@ const board = (needsYou: number, units: FactoryBoardUnit[] = []): FactoryBoard =
 let sent: { type: string; payload?: unknown }[] = [];
 let socket: FakeSocket;
 let current = board(0);
+/** What filing a bug report answers. */
+let reportAnswer: unknown = null;
 let fits = 0;
 
 class FakeSocket {
@@ -127,6 +130,7 @@ beforeAll(async () => {
   vi.stubGlobal('WebLinksAddon', { WebLinksAddon: class {} });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.startsWith('/api/factory/board')) return new Response(JSON.stringify(current), { status: 200 });
+    if (url === '/api/factory/report') return new Response(JSON.stringify(reportAnswer), { status: 200 });
     if (url.startsWith('/api/projects/registry')) {
       return new Response(JSON.stringify({ registry: { projects: [{ cwd: CWD, name: 'alpha' }] } }), { status: 200 });
     }
@@ -304,5 +308,101 @@ describe('the header button', () => {
 
   it('is first in the terminal controls', () => {
     expect(document.querySelector('.terminal-controls')?.firstElementChild).toBe($('open-factory-btn'));
+  });
+});
+
+describe('beside the bug reporter (project/bug-reporter.md)', () => {
+  const capture = new FakeCapture();
+  const open = () => !!document.getElementById('bug-modal') && shown('bug-modal');
+  const settle = async () => {
+    for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
+  };
+  async function altR(): Promise<void> {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'r', altKey: true, bubbles: true, cancelable: true }));
+    await settle();
+  }
+  const click = async (selector: string) => {
+    document.querySelector<HTMLElement>(selector)!.click();
+    await settle();
+  };
+  beforeEach(() => capture.install());
+  afterEach(async () => {
+    if (open()) await click('[data-br="cancel"]');
+    capture.uninstall();
+  });
+
+  it('has both buttons', () => {
+    expect($('open-factory-btn').closest('.terminal-controls')).not.toBeNull();
+    expect($('bug-btn').closest('.sidebar-header-actions')).not.toBeNull();
+  });
+
+  it('reports with Alt+R from the terminal and from the board, where Alt+F then does nothing', async () => {
+    await altR();
+    expect(open()).toBe(true);
+    expect(sent.filter((m) => m.type === 'terminal.data')).toEqual([]);
+    expect((await altF()).defaultPrevented).toBe(true); // the caret is in the description
+    (document.activeElement as HTMLElement).blur();
+    await altF();
+    expect(shown('factory-board-view')).toBe(false);
+    await click('[data-br="cancel"]');
+
+    await altF();
+    dropFocus();
+    await altR();
+    expect(open()).toBe(true);
+    expect($('br-ctx').textContent).toContain('factory board');
+    dropFocus();
+    await altF();
+    expect(shown('factory-board-view')).toBe(true);
+    expect(open()).toBe(true);
+  });
+
+  it('switches views with Alt+F while recording, and Alt+R marks on the board', async () => {
+    await altR();
+    await click('[data-br="record"]');
+    expect(open()).toBe(false);
+    await altF();
+    expect(shown('factory-board-view')).toBe(true);
+    await altR();
+    expect(open()).toBe(false);
+    expect($('br-rec').textContent).toContain('1 marked');
+    await altF();
+    expect(shown('factory-board-view')).toBe(false);
+    expect(shown('br-rec')).toBe(true);
+    await click('[data-br-rec="stop"]');
+    expect(open()).toBe(true);
+    expect(capture.live).toBe(0);
+  });
+
+  it("shows the filed item from the toast, over a drawer the board was left on, and Alt+F comes back to it", async () => {
+    // Leave the board on Add work, which resume() would bring back.
+    await altF();
+    dropFocus();
+    await click('#factory-board-view [data-fb="add"]');
+    await altF();
+
+    const filed = { source: 'bug', severity: null, file: null, line: null, reporters: [], duplicates: [] };
+    const bug = unit('f-bug', { column: 'intake', status: 'open', step: 'triage', triage: true, needsYou: true, filed } as never);
+    Object.assign(bug.detail, { links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail: 'It jumps.', filedContext: [], filedImages: [] });
+    reportAnswer = { unitKey: 'f-bug', title: 'Unit f-bug', status: 'triage' };
+    await altR();
+    (document.getElementById('br-text') as HTMLTextAreaElement).value = 'It jumps.';
+    await click('[data-br="remove"]');
+    await click('[data-br="file"]');
+    summary(board(1, [bug]));
+    await click('#br-toast [data-br-open]');
+    const isOnIt = () => {
+      expect(shown('factory-board-view')).toBe(true);
+      expect($('factory-drawer').textContent).toContain('Unit f-bug');
+      expect($('factory-drawer').textContent).toContain('It jumps.');
+      expect(document.querySelector('.fb-tl')).not.toBeNull();
+    };
+    isOnIt();
+
+    dropFocus();
+    await altF();
+    expect(shown('factory-board-view')).toBe(false);
+    await altF();
+    isOnIt();
   });
 });

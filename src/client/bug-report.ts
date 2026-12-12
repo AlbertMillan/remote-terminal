@@ -210,6 +210,8 @@ export class BugReporter {
     this.phase = 'recording';
     this.context.onClick = () => this.recorder?.click();
     this.showBar();
+    // The keyboard goes back to where it was (the terminal, mostly): the bug is about to be shown.
+    if (this.focusBefore?.isConnected) this.focusBefore.focus();
   }
 
   private mark(): void {
