@@ -916,10 +916,13 @@ describe('verify retries (project/factory-verify-retries.md)', () => {
     factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
     const a = itemWorktree('a', 'src/a.ts', 'a\n');
     fakeChecks('tests/sidecar.test.ts', false);
+    recordVerifyRun({ projectCwd: repo, mergeId: 'mq-old', command: 'npm test', rerun: false, status: 'passed', passed: 5, failed: 0, files: [], durationMs: 580_000, startedAt: new Date().toISOString() });
 
     const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
     expect(outcome.status).toBe('parked');
     expect(outcome.detail).toMatch(/failed again on a re-run/);
+    // The re-run keeps the first run's limit, so the drawer names where it came from.
+    expect(verifyProgress(outcome.id)).toMatchObject({ timeoutMs: 20 * 60_000, timeoutLastPassMs: 580_000, timeoutMultiplier: 2 });
     expect(calls).toHaveLength(2);
     expect(verifyProgress(outcome.id)?.steps.map((s) => [s.rerunFiles, s.status])).toEqual([
       [null, 'failed'],

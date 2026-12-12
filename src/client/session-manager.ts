@@ -203,6 +203,7 @@ class SessionManager {
     notificationPreferences: () => this.notifications.preferences,
     setNotificationPreferences: (prefs) => this.notifications.setPreferences(prefs),
     notificationPermission: () => this.notifications.permission(),
+    requestNotificationPermission: () => this.notifications.requestPermission(),
     factoryOverlay: this.factoryOverlay,
     syncFactoryOverlay: () => this.syncFactoryOverlay(),
     renderSessionList: () => this.renderSessionList(),

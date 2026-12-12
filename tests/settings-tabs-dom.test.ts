@@ -29,12 +29,14 @@ const change = (input: HTMLInputElement, apply: (i: HTMLInputElement) => void) =
 
 let behind = false;
 let permission: 'default' | 'granted' | 'denied' = 'granted';
+let ask = vi.fn(async () => permission);
 
 function host(): SettingsModalHost {
   return {
     notificationPreferences: () => ({ browserEnabled: true, visualEnabled: true, notifyOnInput: true, notifyOnCompleted: true }),
     setNotificationPreferences: vi.fn(),
-    notificationPermission: async () => permission,
+    notificationPermission: () => permission,
+    requestNotificationPermission: () => ask(),
     factoryOverlay: { isEnabled: () => true, getPlacement: () => 'below', setPreferences: vi.fn() },
     syncFactoryOverlay: vi.fn(),
     renderSessionList: vi.fn(),
@@ -54,6 +56,7 @@ async function open(): Promise<SettingsModal> {
 beforeEach(() => {
   behind = false;
   permission = 'granted';
+  ask = vi.fn(async () => permission);
   document.body.innerHTML = `<button id="settings-btn"></button>${MODAL}`;
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/server/settings') {
@@ -174,6 +177,33 @@ describe('Settings tabs', () => {
     const warning = el('setting-browser-notifications-warning');
     expect(warning.classList.contains('hidden')).toBe(false);
     expect(warning.textContent).toMatch(/^Blocked by this browser/);
+    expect(el('setting-browser-notifications-allow').classList.contains('hidden')).toBe(true);
+  });
+
+  it('opens without asking the browser; Allow or turning them on asks, however long the answer takes', async () => {
+    permission = 'default';
+    let answer!: (p: 'granted') => void;
+    ask = vi.fn(() => new Promise<'granted'>((resolve) => { answer = resolve; }));
+    await open();
+    expect(el('settings-modal').classList.contains('hidden')).toBe(false);
+    expect(ask).not.toHaveBeenCalled();
+
+    const warning = el('setting-browser-notifications-warning');
+    const allow = el('setting-browser-notifications-allow');
+    const box = el<HTMLInputElement>('setting-browser-notifications');
+    expect(allow.classList.contains('hidden')).toBe(false);
+    allow.click();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(box.checked).toBe(true);
+    expect(warning.classList.contains('hidden')).toBe(false);
+    answer('granted');
+    await flush();
+    expect(warning.classList.contains('hidden')).toBe(true);
+
+    change(box, (i) => { i.checked = false; });
+    expect(ask).toHaveBeenCalledTimes(1);
+    change(box, (i) => { i.checked = true; });
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it('lists the changed files one per line, the folder apart, capped with "and N more"', async () => {

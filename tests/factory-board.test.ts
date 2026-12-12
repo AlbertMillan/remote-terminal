@@ -23,6 +23,7 @@ const runState = await import('../src/server/factory/run-state.js');
 const mergeStore = await import('../src/server/factory/merge-queue-store.js');
 const board = await import('../src/server/factory/board.js');
 const { factoryEvents } = await import('../src/server/factory/events.js');
+const { removePlanLine } = await import('../src/server/factory/plan-lines.js');
 const { unitJobId } = await import('../src/server/factory/deps.js');
 const { emptyProgress, TRACK_TEMPLATE } = await import('../src/server/factory/templates.js');
 const { registerFactoryBoardRoutes, summaryPathAllowed } = await import('../src/server/factory/board-routes.js');
@@ -128,6 +129,20 @@ describe('board columns', () => {
     expect(unitOf(b, 'f-aaaaaa')).toMatchObject({ triage: true, held: true, needsYou: false, reason: 'held: nothing runs until you release it' });
     expect(b.counts).toMatchObject({ needsYou: 0, running: 0 });
     expect(b.cancelled).toMatchObject([{ featureId: 'f-h1aaaa', title: 'Index transcripts', projectName: 'alpha' }]);
+  });
+
+  it('a line the factory removes leaves the cancelled list at once, not when the title cache expires', async () => {
+    const path = join(PROJECT, 'PROJECT.md');
+    const plan = readFileSync(path, 'utf-8');
+    try {
+      item('f-h1aaaa');
+      store.updateItem(PROJECT, 'f-h1aaaa', { status: 'cancelled' }, T0);
+      expect(build().cancelled.map((c) => c.featureId)).toEqual(['f-h1aaaa']);
+      expect(await removePlanLine({ cwd: PROJECT }, 'f-h1aaaa', 'Index transcripts')).toBe(true);
+      expect(build().cancelled).toEqual([]);
+    } finally {
+      writeFileSync(path, plan);
+    }
   });
 
   it('shows triage-status items in intake as needing you, counted once and never as running or stalled', () => {

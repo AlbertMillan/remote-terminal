@@ -263,3 +263,8 @@ status: active
 - [x] P2 Stuck by file — park as stuck naming the file after three rounds of findings on it → project/factory-stuck-and-hold.md
 - [x] P2 Reopen cancelled and Add-and-hold — cancelled items back to Triage with history; Hold in Add work → project/factory-stuck-and-hold.md
 - [x] P2 Add work form — current project by default, Depth Auto · Quick · Thorough, Mockup first kept → project/factory-stuck-and-hold.md
+
+## Track: Factory UI cleanup
+- [x] `f-3560yv` P2 Wrong or late text — waiting items not counted as verifying, a re-run's timeout names its source, merged duplicates leave Cancelled at once → project/factory-ui-cleanup.md
+- [x] `f-litm8q` P3 Layout — dot clear of the chip text, step names never break mid-word, long paths wrap instead of scrolling sideways → project/factory-ui-cleanup.md
+- [x] `f-dn0can` P2 Settings opens without waiting for the browser's notification prompt → project/factory-ui-cleanup.md

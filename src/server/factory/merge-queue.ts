@@ -1180,7 +1180,7 @@ async function verifyDeclaredChecks(cwd: string, ctx: VerifyContext): Promise<Ve
   }));
   /** Failures of the commands already run, outside-diff marked. */
   const failures: FactoryVerifyFailure[] = [];
-  const reruns: { step: number; command: string; files: string[]; timeoutMs: number; detail: string }[] = [];
+  const reruns: { step: number; command: string; files: string[]; timeout: ReturnType<typeof verifyTimeout>; detail: string }[] = [];
   let changed: string[] | null | undefined;
   let output: string | null = null;
 
@@ -1280,7 +1280,7 @@ async function verifyDeclaredChecks(cwd: string, ctx: VerifyContext): Promise<Ve
       const why = run.counts.failures.length > 0 && retryOn ? ` (not re-run: ${decision.reason})` : '';
       return { ok: false, detail: `${detail}${why}` };
     }
-    reruns.push({ step: steps.length, command: decision.command, files: decision.files, timeoutMs: timeout.timeoutMs, detail });
+    reruns.push({ step: steps.length, command: decision.command, files: decision.files, timeout, detail });
     steps.push({ command: decision.command, rerunFiles: decision.files, status: 'pending', passed: null, failed: null, startedAt: null, durationMs: null });
     logger.info({ id: ctx.entryId, command, files: decision.files }, 'merge queue: verify failed outside the diff; re-running those files once it ends');
   }
@@ -1289,7 +1289,7 @@ async function verifyDeclaredChecks(cwd: string, ctx: VerifyContext): Promise<Ve
   const flakyPassed: string[] = [];
   for (const r of reruns) {
     const startedAt = new Date().toISOString();
-    const run = await runStep(r.step, r.command, { timeoutMs: r.timeoutMs, lastPassMs: null, multiplier: null }, null);
+    const run = await runStep(r.step, r.command, r.timeout, null);
     record(r.command, true, run, r.files, startedAt);
     if (run.check.status !== 'passed') {
       return {

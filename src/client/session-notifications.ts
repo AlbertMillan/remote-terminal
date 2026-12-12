@@ -80,8 +80,13 @@ export class SessionNotifications {
     this.host.send('notification.preferences.set', prefs);
   }
 
-  /** The browser's permission, asking for it first when it was never asked. */
-  async permission(): Promise<NotificationPermissionState> {
+  /** The browser's permission as it stands; never asks. */
+  permission(): NotificationPermissionState {
+    return this.notifier.permission;
+  }
+
+  /** Ask the browser when it was never asked; resolves once the user answers its prompt. */
+  async requestPermission(): Promise<NotificationPermissionState> {
     if (this.notifier.permission === 'default') await this.notifier.requestPermission();
     return this.notifier.permission;
   }

@@ -9,8 +9,10 @@ import { KEEP_STOPPED_IN_PLACE_KEY, readFlag, writeFlag } from './session-list-v
 export interface SettingsModalHost {
   notificationPreferences(): NotificationPreferencesPayload;
   setNotificationPreferences(prefs: NotificationPreferencesPayload): void;
-  /** Asks the browser if it hasn't been asked yet; resolves to the permission now held. */
-  notificationPermission(): Promise<'default' | 'granted' | 'denied'>;
+  /** The browser's permission as it stands. */
+  notificationPermission(): 'default' | 'granted' | 'denied';
+  /** Asks the browser if it hasn't been asked yet; pending until the user answers, then the permission held. */
+  requestNotificationPermission(): Promise<'default' | 'granted' | 'denied'>;
   factoryOverlay: Pick<FactoryOverlay, 'isEnabled' | 'getPlacement' | 'setPreferences'>;
   syncFactoryOverlay(): void;
   /** Re-render the session list after a sidebar preference changed. */
@@ -65,6 +67,15 @@ export class SettingsModal {
     document
       .getElementById('setting-factory-overlay')
       ?.addEventListener('change', () => this.updatePlacementEnabled());
+    const browser = document.getElementById('setting-browser-notifications') as HTMLInputElement | null;
+    browser?.addEventListener('change', () => {
+      if (browser.checked) void this.askPermission();
+    });
+    document.getElementById('setting-browser-notifications-allow')?.addEventListener('click', (e) => {
+      // It sits inside the checkbox's label: without this the click could untick the box too.
+      e.preventDefault();
+      void this.askPermission();
+    });
     document.getElementById('settings-modal')?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) this.hide();
     });
@@ -96,16 +107,7 @@ export class SettingsModal {
     const modal = document.getElementById('settings-modal');
     if (!modal) return;
 
-    // Request browser notification permission if not yet granted; say so only when it isn't.
-    const permission = await this.host.notificationPermission();
-    const warning = document.getElementById('setting-browser-notifications-warning');
-    if (warning) {
-      warning.classList.toggle('hidden', permission === 'granted');
-      warning.textContent =
-        permission === 'denied'
-          ? 'Blocked by this browser. Allow notifications for this site to get them.'
-          : 'Not allowed by this browser yet. Allow notifications for this site to get them.';
-    }
+    this.showPermission(this.host.notificationPermission());
 
     const openId = ++this.openId;
     // Until the limits reload, what their fields hold is the last open's: no dot for it.
@@ -126,6 +128,24 @@ export class SettingsModal {
       this.remember('factory');
       this.refreshDirty();
     });
+  }
+
+  /** Says under "Browser notifications" when this browser doesn't allow them, with Allow while it was never asked. */
+  private showPermission(permission: 'default' | 'granted' | 'denied'): void {
+    document.getElementById('setting-browser-notifications-warning')?.classList.toggle('hidden', permission === 'granted');
+    const text = document.getElementById('setting-browser-notifications-warning-text');
+    if (text) {
+      text.textContent =
+        permission === 'denied'
+          ? 'Blocked by this browser. Allow notifications for this site to get them.'
+          : 'Not allowed by this browser yet.';
+    }
+    document.getElementById('setting-browser-notifications-allow')?.classList.toggle('hidden', permission !== 'default');
+  }
+
+  /** Never awaited by show(): the browser's prompt can stay unanswered, and Settings must open anyway. */
+  private async askPermission(): Promise<void> {
+    this.showPermission(await this.host.requestNotificationPermission());
   }
 
   hide(): void {

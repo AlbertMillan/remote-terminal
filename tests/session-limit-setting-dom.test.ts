@@ -254,7 +254,8 @@ describe('SettingsModal', () => {
     return {
       notificationPreferences: () => ({ browserEnabled: true, visualEnabled: true, notifyOnInput: true, notifyOnCompleted: true }),
       setNotificationPreferences: vi.fn(),
-      notificationPermission: async () => 'granted',
+      notificationPermission: () => 'granted',
+      requestNotificationPermission: async () => 'granted',
       factoryOverlay: { isEnabled: () => true, getPlacement: () => 'below', setPreferences: vi.fn() },
       syncFactoryOverlay: vi.fn(),
       renderSessionList: vi.fn(),

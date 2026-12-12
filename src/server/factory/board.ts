@@ -33,6 +33,7 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
+import { planEditCount } from './plan-lines.js';
 import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
@@ -127,6 +128,8 @@ interface PlanTitles {
   /** Those not ticked yet. */
   pending: Map<string, string>;
   readAt: number;
+  /** `planEditCount()` when it was read. */
+  edits: number;
 }
 
 /** Re-read a project's plan at most this often while it stays whole. */
@@ -140,14 +143,16 @@ const titleCache = new Map<string, PlanTitles>();
  * Feature titles of a project's plan (main and every track worktree's copy),
  * read through a cache: the feed is rebuilt on every factory write, and parsing
  * PROJECT.md each time is what the live-job-overlay design rules out. A read
- * happens when the cache is older than TITLES_TTL_MS, or when a wanted id is
- * missing and the last read is older than TITLES_MISS_MS.
+ * happens when the cache is older than TITLES_TTL_MS, when a wanted id is
+ * missing and the last read is older than TITLES_MISS_MS, or when the factory has
+ * edited a plan since (a dismissed line must not stay listed as cancelled).
  */
 export function planTitles(projectCwd: string, wanted: string[], now: number): Map<string, string> {
   const key = pathKey(projectCwd);
   const cached = titleCache.get(key);
   const missing = cached ? wanted.some((id) => !cached.titles.has(id)) : true;
-  const fresh = cached && now - cached.readAt < (missing ? TITLES_MISS_MS : TITLES_TTL_MS);
+  const edits = planEditCount();
+  const fresh = cached && cached.edits === edits && now - cached.readAt < (missing ? TITLES_MISS_MS : TITLES_TTL_MS);
   if (cached && fresh) return cached.titles;
   let titles = new Map<string, string>();
   let pending = new Map<string, string>();
@@ -159,7 +164,7 @@ export function planTitles(projectCwd: string, wanted: string[], now: number): M
     logger.warn({ cwd: projectCwd, error: (error as Error).message }, 'factory board: could not read the plan');
     if (cached) ({ titles, pending } = cached);
   }
-  titleCache.set(key, { titles, pending, readAt: now });
+  titleCache.set(key, { titles, pending, readAt: now, edits });
   return titles;
 }
 

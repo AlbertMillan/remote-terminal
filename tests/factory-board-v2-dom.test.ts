@@ -502,6 +502,20 @@ describe('seats (Factory seats payload)', () => {
     expect(card('track:Search').querySelector('.fb-dot')!.className).toBe('fb-dot queued');
     expect(card('track:Search').querySelector('.fb-st-text')!.textContent).toBe('Queued #1 · features');
   });
+
+  it('the In progress header counts a unit waiting on another item as waiting, not verifying', async () => {
+    const between = { column: 'running', status: 'in_progress', runState: 'between' } as const;
+    const header = async (units: FactoryBoardUnit[]) => {
+      replies['/api/factory/board'] = { ...BOARD, units };
+      await view.show();
+      await flush();
+      return [...document.querySelectorAll('.fb-col > h3')].find((h) => h.textContent!.includes('In progress'))!.textContent!.replace(/\s+/g, ' ');
+    };
+    const waiting = unit('f-wait', { ...between, status: 'open', waitsFor: ['f-work'] });
+    expect(await header([unit('f-work'), waiting])).toContain('1 working · 1 waiting');
+    expect(await header([unit('f-work'), waiting])).not.toContain('verifying');
+    expect(await header([unit('f-check', between)])).toContain('1 verifying');
+  });
 });
 
 describe('escalation', () => {

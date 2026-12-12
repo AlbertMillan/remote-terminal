@@ -1861,8 +1861,16 @@ const EMPTY_COLUMN: Record<BoardColumn, string> = {
 /** A column header's count; In progress and Review say what kind. */
 function columnCount(col: BoardColumn, units: FactoryBoardUnit[], n: number): string {
   if (col === 'progress' && units.length > 0) {
-    const by = (s: string) => units.filter((u) => cardState(u) === s).length;
-    return `${by('working')} working · ${by('queued')} queued · ${by('verify')} verifying`;
+    // A unit waiting on another item has no run either, so its run state is `between` too.
+    const waits = (u: FactoryBoardUnit) => cardState(u) === 'verify' && u.status === 'open' && u.waitsFor.length > 0;
+    const by = (s: string) => units.filter((u) => cardState(u) === s && !waits(u)).length;
+    const kinds: [number, string][] = [
+      [by('working'), 'working'],
+      [by('queued'), 'queued'],
+      [by('verify'), 'verifying'],
+      [units.filter(waits).length, 'waiting'],
+    ];
+    return kinds.filter(([count]) => count > 0).map(([count, what]) => `${count} ${what}`).join(' · ') || String(n);
   }
   if (col === 'review' && units.length > 0) {
     const you = units.filter((u) => u.needsYou).length;

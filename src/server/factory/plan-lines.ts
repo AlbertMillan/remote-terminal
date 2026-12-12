@@ -62,6 +62,13 @@ function serialized<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+let planEdits = 0;
+
+/** Goes up with every plan edit made here: a cache of plan lines (board.ts) read before one is stale. */
+export function planEditCount(): number {
+  return planEdits;
+}
+
 /** Edit the plan doc at `cwd` both in HEAD (one commit) and in the working copy. */
 async function editPlanFile(
   cwd: string,
@@ -98,6 +105,7 @@ async function editPlanFile(
     writeFileSync(abs, next, 'utf-8');
   }
   invalidateProjectCache();
+  planEdits++;
   return headNext !== null || next !== null;
 }
 
