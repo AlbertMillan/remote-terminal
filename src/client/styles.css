@@ -1150,6 +1150,38 @@ body {
   position: relative;
 }
 
+/* The factory board, with how many units need you (factory-shortcut.ts). */
+.open-factory-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 9px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.open-factory-btn:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.open-factory-btn b {
+  min-width: 17px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(224, 175, 104, 0.16);
+  color: var(--warning);
+  font: 700 11px/17px var(--font-mono);
+  text-align: center;
+}
+
 /* The session's Claude account, before Fork; opens the move menu (account-menu.ts). */
 .account-chip {
   display: inline-flex;
@@ -2317,11 +2349,61 @@ body {
     padding-left: 60px;
   }
 
+  .open-factory-btn {
+    height: 36px;
+    padding: 0 7px;
+  }
+
+  .open-factory-label {
+    display: none;
+  }
+
   .modal-content {
     min-width: auto;
     width: calc(100vw - 32px);
     max-width: 400px;
     margin: 16px;
+  }
+}
+
+/* A phone's header at its fullest (Factory, Return to factory, the account chip, the icons)
+   still fits 390px: the session name gives way first, and the chip is its dot (the name is
+   in its tooltip and menu). */
+@media (max-width: 480px) {
+  .terminal-header {
+    padding-right: 8px;
+  }
+
+  .terminal-header #session-name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .terminal-header #session-name::before {
+    margin-right: 8px;
+  }
+
+  .terminal-controls {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .terminal-controls > button {
+    margin-right: 0;
+  }
+
+  .terminal-controls .return-factory-btn {
+    max-width: 62px;
+    padding: 2px 5px;
+    font-size: 11px;
+    line-height: 1.15;
+  }
+
+  .account-chip > span:not(.session-account-dot):not(.account-chip-caret) {
+    display: none;
   }
 }
 

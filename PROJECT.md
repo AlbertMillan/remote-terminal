@@ -269,6 +269,9 @@ status: active
 - [x] `f-litm8q` P3 Layout — dot clear of the chip text, step names never break mid-word, long paths wrap instead of scrolling sideways → project/factory-ui-cleanup.md
 - [x] `f-dn0can` P2 Settings opens without waiting for the browser's notification prompt → project/factory-ui-cleanup.md
 
+## Track: Factory board shortcut
+- [x] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
+
 ## Track: Bug reporter
 - [x] P1 Report a bug — button and Alt+R, screenshot or attached images, one Triage item under "Bug reports" with its images in the drawer → project/bug-reporter.md
 - [x] P1 Report context — view, session, build, page errors and click trail shown before sending and given to the agents, never typed text → project/bug-reporter.md
