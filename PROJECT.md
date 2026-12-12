@@ -271,3 +271,9 @@ status: active
 
 ## Track: Factory board shortcut
 - [x] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
+
+## Track: Bug reporter
+- [x] P1 Report a bug — button and Alt+R, screenshot or attached images, one Triage item under "Bug reports" with its images in the drawer → project/bug-reporter.md
+- [x] P1 Report context — view, session, build, page errors and click trail shown before sending and given to the agents, never typed text → project/bug-reporter.md
+- [x] P2 Record — 60 s at 2 pictures a second, Mark, at most 8 frames chosen by reason, Play and Show all → project/bug-reporter.md
+- [x] P2 Highlight and Hide — hide painted in before upload, on all captures or one, filing waits until each is checked → project/bug-reporter.md
