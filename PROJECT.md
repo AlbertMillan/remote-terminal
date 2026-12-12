@@ -246,3 +246,7 @@ status: active
 - [x] P2 Drawer Overview — one cost chip, aligned feature list with copy, Live block copy/open/log controls → project/factory-board-trims.md
 - [x] P2 Settings → Factory — wider modal, plain names, help behind ⓘ, unsaved-tab dot, no per-step models project/factory-board-trims.md
 - [x] P2 Phone board — one column with a switcher, key bar hidden, 44 px targets, full-screen drawer → project/factory-board-trims.md
+
+## Track: Factory verify retries
+- [x] P1 Merge verify retries before it parks — re-run only failed test files outside the diff once; timeout from the last passing run ×2; verify settings → project/factory-verify-retries.md
+- [x] P1 Live test counts — stream verify output, parse cargo/vitest counts, push ✓/✕/∑ to the merging card and merge drawer; flaky files over 7 days → project/factory-verify-retries.md
