@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -97,14 +98,7 @@ beforeEach(() => {
   getDatabase().exec('DELETE FROM track_branches');
   getDatabase().exec('DELETE FROM jobs');
   repo = mkdtempSync(join(tmpdir(), 'cr-slog-repo-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), '## Track: Alpha\n- [ ] `f-aaaaaa` First step\n');
-  writeFileSync(join(repo, '.gitignore'), 'SESSION-LOG.md\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
+  testRepo(repo, { 'PROJECT.md': '## Track: Alpha\n- [ ] `f-aaaaaa` First step\n', '.gitignore': 'SESSION-LOG.md\n' });
 });
 
 afterEach(() => {

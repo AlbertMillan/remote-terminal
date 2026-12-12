@@ -11,6 +11,8 @@
 // must see them. Plain Node, one process per tool with no npm or shell in between.
 
 import { spawn } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullSpeed } from './full-speed.mjs';
@@ -64,6 +66,10 @@ const steps = files.length
       ['bundle', () => inOrder([['scripts/bundle.mjs'], ['scripts/copy-client-assets.mjs'], ['scripts/write-build-info.mjs']])],
     ];
 
+// The slowest test files, written by tests/helpers/test-cost-report.ts when the tests pass.
+const costFile = join(tmpdir(), `cr-verify-${process.pid}.txt`);
+process.env.CR_TEST_COST_FILE = costFile;
+
 await fullSpeed();
 const results = await Promise.all(
   steps.map(async ([name, run]) => {
@@ -77,5 +83,12 @@ const failed = results.filter((r) => r.code !== 0);
 // Only when all passed: a lint warning after vitest's report would push it out of that end.
 if (!failed.length) for (const r of results) if (r.output.trim()) console.log(`\n--- ${r.name}\n${r.output.trim()}`);
 for (const r of failed) if (r.output.trim()) console.log(`\n--- ${r.name} FAILED (exit ${r.code})\n${r.output.trim()}`);
+try {
+  // After a failure its output comes last, for a caller that keeps only the end.
+  if (!failed.length) console.log(`\n${readFileSync(costFile, 'utf8')}`);
+} catch {
+  // None: a run of one file has no list.
+}
+rmSync(costFile, { force: true });
 console.log(`\nverify: ${results.map((r) => `${r.name} ${r.code === 0 ? 'ok' : 'FAILED'} ${r.seconds}s`).join(', ')}`);
 process.exitCode = failed.length ? 1 : 0;

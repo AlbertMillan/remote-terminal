@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
 // suites run in parallel, so the 5s default is too tight under load.
@@ -137,16 +138,7 @@ afterAll(() => {
 beforeEach(() => {
   getDatabase().exec('DELETE FROM track_branches; DELETE FROM job_stages; DELETE FROM jobs; DELETE FROM factory_items;');
   repo = mkdtempSync(join(tmpdir(), 'cr-tdel-repo-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), DOC);
-  mkdirSync(join(repo, 'project'));
-  writeFileSync(join(repo, 'project', 'alpha.md'), '# Alpha\n');
-  writeFileSync(join(repo, 'shared.ts'), 'line 1\nline 2\nline 3\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
+  testRepo(repo, { 'PROJECT.md': DOC, 'project/alpha.md': '# Alpha\n', 'shared.ts': 'line 1\nline 2\nline 3\n' });
 });
 
 afterEach(() => {
