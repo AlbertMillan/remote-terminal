@@ -2644,7 +2644,9 @@ body {
 .modal-content.settings-content {
   display: flex;
   flex-direction: column;
-  width: 480px;
+  /* About 780 px (project/factory-board-trims.md): room for label beside control. */
+  width: 780px;
+  max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
 }
@@ -3022,6 +3024,55 @@ body {
 
 .setting-item input[type="number"]:disabled {
   opacity: 0.45;
+}
+
+/* The token cap: a text field so "3,000,000" can show its separators (factory-setting.ts). */
+.setting-item input[inputmode="numeric"] {
+  width: 120px;
+  padding: 6px 8px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.setting-item input[inputmode="numeric"]:disabled {
+  opacity: 0.45;
+}
+
+/* Settings → Factory: help text sits behind each section's ⓘ, shown while it is open. */
+#settings-panel-factory .settings-section:not(.show-help) :is(.setting-description, .settings-panel-note) {
+  display: none;
+}
+
+.setting-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 8px;
+  vertical-align: middle;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font: italic 700 11px Georgia, serif;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.setting-help-btn:hover,
+.setting-help-btn[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (max-width: 640px) {
+  .setting-help-btn { width: 32px; height: 32px; }
 }
 
 .setting-error {
@@ -5228,6 +5279,67 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .fb-rep-items { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; border-radius: 9px; border: 1px solid rgba(247, 118, 142, 0.6); background: rgba(247, 118, 142, 0.07); }
 .fb-gate .fb-rep-item { font-size: 13px; }
 
+/* Board trims (project/factory-board-trims.md): the header's agents chip, Since and ⋯ menu,
+   the needs bar, the card's id line, the drawer's feature list and Live controls, and the
+   phone's one column with a switcher. */
+.fb-agents {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+  border: 1px solid rgba(158, 206, 106, 0.4); border-radius: 999px; background: transparent;
+  color: var(--success); font: 500 11.5px var(--font-ui); cursor: pointer; white-space: nowrap;
+}
+.fb-agents b { font-weight: 700; }
+.fb-agents.waiting { color: var(--danger); border-color: rgba(247, 118, 142, 0.45); background: rgba(247, 118, 142, 0.1); }
+.fb-agents.held, .fb-agents.capped { color: var(--warning); border-color: rgba(224, 175, 104, 0.4); }
+.fb-agents-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
+.fb-agents-dot.on { background: currentColor; animation: fb-pulse 1.8s ease-in-out infinite; }
+.factory-board-view .project-log-actions { align-items: center; }
+.factory-board-view .project-log-actions :is(.btn-primary, .btn-secondary) { height: 32px; padding-top: 0; padding-bottom: 0; }
+/* The view clips (overflow: hidden): the body scrolls, or a long column is cut off. */
+.factory-board-view .fb-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.fb-since.hidden { display: none; }
+/* "Since …" moves into ⋯ on a phone (the header has no room for it). */
+.fb-menu .fb-menu-phone { display: none; }
+.fb-since[aria-pressed="true"] { border-color: var(--accent); }
+.fb-icon-btn { min-width: 30px; padding-left: 8px; padding-right: 8px; font-size: 14px; line-height: 1; }
+.fb-more-wrap { position: relative; display: inline-flex; }
+.fb-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 170px;
+  display: flex; flex-direction: column; padding: 4px;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+.fb-menu.hidden { display: none; }
+.fb-menu button {
+  all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 6px;
+  font: 13px var(--font-ui); color: var(--text-primary); cursor: pointer; white-space: nowrap;
+}
+.fb-menu button:hover, .fb-menu button:focus-visible { background: var(--bg-tertiary); }
+.fb-needs {
+  display: flex; align-items: center; gap: 12px; margin: 8px 22px 0; padding: 7px 12px;
+  border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated);
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.fb-needs b { color: var(--text-primary); }
+.fb-needs-you.on, .fb-needs-you.on b { color: var(--warning); }
+.fb-needs-sep { width: 1px; height: 14px; background: var(--border); }
+.fb-next { height: 26px; padding: 0 12px; font-size: 12px; }
+.fb-next:disabled { opacity: 0.5; cursor: default; }
+/* The switcher and the per-column phone placeholders only show on a phone. */
+.fb-colsw, .fb-phone-empty { display: none; }
+.fb-src { font: 500 11px var(--font-mono); color: #8089b3; }
+.fb-flist-h { margin-top: 16px !important; }
+.fb-flist { list-style: none; margin: 0; padding: 0 !important; }
+.fb-flist li { display: grid; grid-template-columns: 10px auto minmax(0, 1fr); gap: 10px; align-items: center; padding: 3px 0; font-size: 12.5px; }
+.fb-fl-dot { width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--border); }
+.fb-fl-dot.done { background: var(--success); border-color: var(--success); }
+.fb-fl-dot.now { background: var(--accent); border-color: var(--accent); }
+.fb-fl-id { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.fb-fl-id .fb-copy { margin-left: 0; }
+.fb-fl-title { min-width: 0; color: var(--text-secondary); }
+.fb-flist li.now .fb-fl-title { color: var(--text-primary); font-weight: 600; }
+.fb-kv.fb-live { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.fb-live-acts { display: inline-flex; gap: 2px; justify-content: flex-end; }
+.fb-live-acts .fb-copy { margin-left: 0; font-size: 12px; text-decoration: none; }
+
 @media (max-width: 640px) {
   .factory-toast { max-width: calc(100% - 24px); top: auto; bottom: 14px; }
   .fb-columns { padding: 6px 12px 16px; }
@@ -5253,7 +5365,46 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
   /* Board v2 on a phone: the seat meter opens Settings, so the header keeps one row of
      buttons; the drawer clears the fixed menu button; the runs table scrolls sideways. */
   .factory-board-view .project-log-header .fb-settings-btn { display: none; }
-  .fb-drawer { top: 4px; right: 4px; bottom: 4px; width: calc(100% - 8px); padding: 60px 14px 16px; }
+  /* Board trims: the drawer is full screen with ← back, and the fixed menu button hides
+     under it (body.fb-drawer-open, factory-board.ts) instead of covering its header. */
+  .fb-drawer { position: fixed; inset: 0; z-index: 1001; width: 100%; border: 0; border-radius: 0; padding: 8px 14px 16px; }
+  body.fb-drawer-open .mobile-menu-btn { display: none; }
+  .fb-drawer > .fb-x { float: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-left: -10px; font-size: 0; }
+  .fb-drawer > .fb-x::before { content: '\2190'; font-size: 22px; color: var(--text-primary); }
+  /* No terminal key bar while the board is open. */
+  body.fb-board-open .mobile-nav-toggle, body.fb-board-open .mobile-nav-bar { display: none !important; }
+  /* 44 px touch targets in the header, the switcher, the menu and the drawer. */
+  .factory-board-view .project-log-header :is(.btn-secondary, .btn-primary) { min-height: 44px; }
+  .factory-board-view .project-log-header .fb-icon-btn { min-width: 44px; }
+  .factory-board-view .project-log-actions :is(.btn-primary, .btn-secondary) { height: 44px; }
+  .factory-board-view .project-log-actions .fb-since { display: none; }
+  .fb-menu .fb-menu-phone { display: flex; }
+  .fb-drawer :is(.btn-secondary, .btn-primary, .fb-tab) { min-height: 44px; }
+  .fb-menu button { min-height: 44px; display: flex; align-items: center; }
+  .fb-copy { min-width: 44px; height: 44px; }
+  .fb-agents { height: 32px; }
+  /* Decision and every drawer action stacked at full width. */
+  .fb-drawer .fb-acts { flex-direction: column; align-items: stretch; }
+  .fb-drawer .fb-acts > :is(button, a) { width: 100%; }
+  .fb-needs { margin: 8px 12px 0; }
+  .fb-next { height: 44px; }
+  /* One column at a time, picked by the switcher, instead of a 1040 px sideways scroll. */
+  .fb-colsw { display: flex; gap: 4px; margin: 8px 12px 0; padding: 3px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); }
+  .fb-colsw button {
+    flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: 600 12px var(--font-ui); cursor: pointer;
+  }
+  .fb-colsw button span { font: 500 11px var(--font-mono); color: var(--text-muted); }
+  .fb-colsw button[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--text-primary); }
+  .fb-scroll { overflow-x: visible; }
+  .fb-columns { display: block; min-width: 0; }
+  .fb-col { display: contents; }
+  .fb-col > h3, .fb-col > .fb-col-empty { display: none; }
+  .fb-columns .fb-phone-empty { display: block; }
+  .fb-columns[data-phone-col="tri"] [data-phone]:not([data-phone="tri"]),
+  .fb-columns[data-phone-col="you"] [data-phone]:not([data-phone="you"]),
+  .fb-columns[data-phone-col="run"] [data-phone]:not([data-phone="run"]),
+  .fb-columns[data-phone-col="done"] [data-phone]:not([data-phone="done"]) { display: none; }
   .fb-runs { overflow-x: auto; grid-template-columns: 40px 84px 52px 48px 50px 210px; }
   .fb-stats { grid-template-columns: 1fr 1fr; }
   /* A report's boxes stack: two columns leave ~150px each for a sentence. */

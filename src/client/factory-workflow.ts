@@ -103,6 +103,17 @@ export function modelLabel(tier: string | null): string | null {
 }
 
 /**
+ * The model a card leaves unsaid (project/factory-board-trims.md): Opus, what a run with
+ * no tier gets from Claude Code on the plans the factory runs under, and the reviewer's
+ * model (server factory/run-settings.ts REVIEWER_MODEL). A card names any other.
+ */
+export const DEFAULT_MODEL = 'opus';
+
+export function isDefaultModel(tier: string | null): boolean {
+  return !tier || tier === DEFAULT_MODEL;
+}
+
+/**
  * The model the unit's current step runs on: `runModel` where that step has its own
  * (the summary's Settings model, the reviewer's), else the unit's tier.
  * `?? null`: a server from before `runModel` sends none.

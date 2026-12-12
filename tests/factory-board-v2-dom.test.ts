@@ -16,6 +16,8 @@ const DOM = `
     <div id="factory-board-view" class="hidden">
       <span id="factory-board-status"></span>
       <button data-fb="settings">Settings</button>
+      <button id="factory-board-more" data-fb="more">⋯</button>
+      <div id="factory-board-menu" class="hidden"></div>
       <div id="factory-board-body"></div>
       <div id="factory-drawer-backdrop" class="hidden" data-fb="close"></div>
       <aside id="factory-drawer" class="hidden"></aside>
@@ -216,18 +218,18 @@ beforeEach(() => {
 });
 
 describe('the header', () => {
-  it('shows a dot per seat, the other limits in its tooltip, and opens Settings', async () => {
+  it('shows agents running / at most, the other limits in its tooltip, and opens Settings', async () => {
     await view.show();
     await flush();
-    const meter = document.querySelector<HTMLElement>('#factory-board-status .fb-seats')!;
-    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'used', 'free']);
-    expect(meter.textContent).toContain('Seats 2/3');
-    expect(meter.title).toContain('Capped by plan usage: five-hour window at 86%');
+    const chip = document.querySelector<HTMLElement>('#factory-board-status .fb-agents')!;
+    expect(chip.querySelector('b')!.textContent).toBe('2/3');
+    expect(chip.title.split('\n')[0]).toBe('Agents running / at most');
+    expect(chip.title).toContain('Capped by plan usage: five-hour window at 86%');
     expect([...document.querySelectorAll('#factory-board-status .fb-tok')].map((c) => [c.className, c.textContent])).toEqual([
       ['fb-chip fb-tok opus', 'Opus 5.5 · 10M'],
       ['fb-chip fb-tok haiku', 'Haiku 5.5 · 10k'],
     ]);
-    await click('#factory-board-status .fb-seats');
+    await click('#factory-board-status .fb-agents');
     await click('[data-fb="settings"]');
     expect(host.openSettings).toHaveBeenCalledTimes(2);
   });
@@ -242,7 +244,8 @@ describe('cards', () => {
     expect(card.querySelector('.fb-st-text')!.textContent).toBe('Working · fix');
     expect(card.querySelectorAll('.fb-steps i').length).toBe(10);
     expect(card.querySelector('.fb-steps i.now')!.getAttribute('title')).toBe('fix');
-    expect(card.querySelector('.fb-model')!.textContent).toBe('Opus');
+    // Opus is the default model: no chip for it (board trims).
+    expect(card.querySelector('.fb-model')).toBeNull();
     const copy = card.querySelector<HTMLElement>('.fb-copy')!;
     expect(copy.dataset.copy).toBe('f-work');
     expect(copy.textContent!.trim()).toBe('');
@@ -395,9 +398,11 @@ describe('triage', () => {
   it('opens the backlog from the column header and sends an item on, or back to triage', async () => {
     await view.show();
     await flush();
-    const link = document.querySelector<HTMLElement>('[data-column="triage"] [data-fb="open-backlog"]')!;
-    expect(link.textContent).toBe('Open backlog (1) →');
-    await click('[data-fb="open-backlog"]');
+    // Backlog moved from the Triage header into the header's ⋯ menu (board trims).
+    expect(document.querySelector('[data-column="triage"] [data-fb="open-backlog"]')).toBeNull();
+    await click('[data-fb="more"]');
+    expect(document.querySelector('#factory-board-menu [data-fb="open-backlog"]')!.textContent).toBe('Backlog (1)');
+    await click('#factory-board-menu [data-fb="open-backlog"]');
     expect(drawer().querySelector('.fb-backlog li b')!.textContent).toBe('Cache board titles');
     await click('[data-fb="backlog-item"][data-action="send"]', drawer());
     expect(posts.at(-1)).toEqual({ url: '/api/factory/backlog/f-bk1', body: { cwd: CWD, action: 'send' } });
@@ -478,14 +483,13 @@ describe('seats (Factory seats payload)', () => {
     ],
   });
 
-  it('the meter draws a dashed dot per waiting agent and says who waits behind whom', async () => {
+  it('the agents chip says how many wait and who waits behind whom', async () => {
     replies['/api/factory/board'] = seated();
     await view.show();
     await flush();
-    const meter = document.querySelector<HTMLElement>('.fb-seats')!;
-    expect([...meter.querySelectorAll('.fb-seat-dots i')].map((i) => i.className)).toEqual(['used', 'wait']);
+    const meter = document.querySelector<HTMLElement>('.fb-agents')!;
     expect(meter.classList.contains('waiting')).toBe(true);
-    expect(meter.textContent).toContain('Seats 1/1');
+    expect(meter.querySelector('b')!.textContent).toBe('1/1');
     expect(meter.textContent).toContain('· 1 waiting');
     expect(meter.title).toContain('Search waiting behind Unit f-work.');
     expect(meter.title).toContain('Pause when parked: 2 of 15');
@@ -819,7 +823,8 @@ describe('the model chip (f-6n164m)', () => {
     const chip = document.querySelector<HTMLElement>('[data-unit-key="f-work"] .fb-model')!;
     expect(chip.textContent).toBe('Haiku');
     expect(chip.classList.contains('haiku')).toBe(true);
-    expect(drawer().querySelector('.fb-chips .fb-model')!.textContent).toBe('Haiku');
+    // The drawer has no model chip (board trims); the stepper names it.
+    expect(drawer().querySelector('.fb-chips .fb-model')).toBeNull();
     expect(drawer().querySelector('.fb-stepper .now small')!.textContent).toBe('now · Haiku');
     // The track has no runModel (a server from before it): its tier.
     expect(document.querySelector('[data-unit-key="track:Search"] .fb-model')!.textContent).toBe('Sonnet');
