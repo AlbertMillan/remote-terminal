@@ -5508,3 +5508,32 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .server-restart-status.error {
   color: var(--danger);
 }
+
+/* --- Factory park history and pause (src/client/factory-status.ts, project/factory-park-history.md) --- */
+.fb-st.fb-line { font-family: var(--font-mono); font-weight: 500; font-size: 11.5px; }
+.fb-st.fb-line.run { color: var(--success); }
+.fb-st.fb-line.wait, .fb-st.fb-line.you { color: var(--warning); }
+.fb-st.fb-line.bad { color: var(--danger); }
+.fb-st-icon { flex: none; width: 10px; text-align: center; font-weight: 700; }
+.fb-line-sub { margin-top: 3px; }
+.fb-card:has(.fb-line.bad) { border-color: rgba(247, 118, 142, 0.5); box-shadow: inset 3px 0 0 var(--danger); }
+.fb-failline { display: flex; gap: 10px; align-items: center; margin: 12px 0 0; padding: 8px 10px 8px 12px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--border-subtle); border-left: 3px solid var(--danger); font-size: 13px; color: var(--text-secondary); }
+.fb-failline-ic { color: var(--danger); font-weight: 700; }
+.fb-failline-tx { flex: 1; min-width: 0; }
+.fb-failline b { color: var(--text-primary); }
+.fb-stepper .you.fail .fb-sd { background: rgba(247, 118, 142, 0.15); color: var(--danger); border: 1px solid var(--danger); }
+.fb-stepper .you.fail small { color: var(--danger); }
+.fb-runs > .fb-runfail { grid-column: 3 / -1; color: var(--danger); font-size: 12px; }
+.fb-pause-switch { display: inline-flex; align-items: center; gap: 8px; font: 600 12px var(--font-ui); color: var(--text-secondary); cursor: pointer; background: none; border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; }
+.fb-pause-switch .fb-knob { width: 28px; height: 16px; border-radius: 999px; background: var(--success); position: relative; flex: none; }
+.fb-pause-switch .fb-knob::after { content: ""; position: absolute; top: 2px; left: 14px; width: 12px; height: 12px; border-radius: 50%; background: #14161f; transition: left var(--transition-fast); }
+.fb-pause-switch.paused .fb-knob { background: var(--warning); }
+.fb-pause-switch.paused .fb-knob::after { left: 2px; }
+.fb-pause-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fb-pausebar { margin: 8px 22px 0; padding: 9px 12px; border-radius: 9px; background: rgba(224, 175, 104, 0.1); border: 1px solid rgba(224, 175, 104, 0.4); color: var(--warning); font-size: 12.5px; }
+.fb-pausebar.safe { background: rgba(158, 206, 106, 0.1); border-color: rgba(158, 206, 106, 0.4); color: var(--success); }
+@media (max-width: 640px) {
+  .fb-pausebar { margin: 8px 12px 0; }
+  .fb-pause-switch { height: 32px; }
+}
+/* --- end factory park history and pause --- */

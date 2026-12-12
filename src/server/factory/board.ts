@@ -43,6 +43,7 @@ import { hasBlockingReport, reportGateIds } from './build-report.js';
 import { stepModel } from './run-settings.js';
 import { getIntake } from './intake-store.js';
 import { SMALL_ITEM_MODEL, smallItemView } from './small-item.js';
+import { liveStatusOf } from './live-status.js';
 
 const logger = createLogger('factory-board');
 
@@ -546,6 +547,8 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     // A small item with no tier runs on SMALL_ITEM_MODEL (runner.ts), which the chip says.
     runModel: status === 'parked' ? null : (stepModel(step) ?? (sizeOf.small && !lead.modelTier && step ? SMALL_ITEM_MODEL : null)),
     ...sizeOf,
+    // The card's status line: its open park (typed), since when, a blocker that isn't moving.
+    ...liveStatusOf({ projectCwd, unitId, status, state, items, waitsFor }),
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
   const detail: FactoryUnitDetail = {
@@ -595,6 +598,7 @@ function dispatchState(dispatch: DispatchStatus | null, seats: SeatBoard): Facto
     capped: { ...(dispatch?.capped ?? {}) },
     seats: seats.seats.total,
     running: dispatch?.running ?? 0,
+    pause: dispatch?.pause ?? null,
   };
 }
 

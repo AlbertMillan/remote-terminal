@@ -509,6 +509,81 @@ export interface FactoryUnitSummary {
 
 // --- end small-item fast path ---------------------------------------------------------
 
+// --- Factory park history and pause (project/factory-park-history.md) -----------------
+
+/**
+ * Why a unit parked, typed (server factory/parks.ts). The first four are failures:
+ * the agent never started, ran out of time, its process died, or a step threw.
+ * They get Retry, never review decisions. `blocker` is a wait on another item
+ * (a requeue, not a park of the item store); the rest wait for you.
+ */
+export type FactoryParkKind =
+  | 'failed-launch'
+  | 'timeout'
+  | 'killed'
+  | 'step-failed'
+  | 'verify-failed'
+  | 'review-escalated'
+  | 'review-waiting'
+  | 'loop-cap'
+  | 'stuck'
+  | 'runaway'
+  | 'report-gate'
+  | 'question'
+  | 'mockup'
+  | 'dirty-worktree'
+  | 'blocker'
+  | 'cancelled'
+  | 'other';
+
+/** The unit's open park, from its park history. */
+export interface FactoryParkInfo {
+  kind: FactoryParkKind;
+  /** A failed launch, timeout, killed process or failed step: Retry, not a decision. */
+  failure: boolean;
+  /** The step it parked at; null before the first step (setup). */
+  step: string | null;
+  /** A failure in a few words ("killed at logoff (0xC0000142)"); null otherwise. */
+  detail: string | null;
+  /** When it parked, ISO. */
+  since: string;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
+export interface FactoryUnitSummary {
+  /** Its open park while it is parked; null otherwise. */
+  park: FactoryParkInfo | null;
+  /**
+   * When what the card shows began, ISO: the running step's start, the park, or the
+   * wait on another item. Null when unknown. The card's age counts from it.
+   */
+  since: string | null;
+  /** Waiting on another item that isn't moving: "f-xzkuyw not started". Null otherwise. */
+  blockerNote: string | null;
+}
+
+/** The board's Pause switch (server factory/pause.ts): no new work starts; running steps finish. */
+export interface FactoryPauseState {
+  /** When it was paused, ISO. */
+  since: string;
+  /** Units still finishing their step here, and merge entries running. */
+  running: number;
+  /** When the last of them should be done, ISO, from each step's typical run time; null when unknown. */
+  finishBy: string | null;
+  /** Nothing runs: safe to shut down. */
+  safe: boolean;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryDispatchState {
+  /** Paused from the board: what still runs; null while running. */
+  pause: FactoryPauseState | null;
+}
+
+// FactoryRunMetrics' `failure` is added after the run telemetry block, below.
+
+// --- end factory park history and pause -------------------------------------------------
+
 // --- Factory escalation brief (project/factory-escalation-brief.md) -------------------
 // HTTP only (GET /api/factory/areas, asked for by the Decision tab), never on `/ws`.
 
@@ -678,6 +753,16 @@ export interface FactoryBuildReport {
 }
 
 // --- end factory run telemetry --------------------------------------------------------
+
+// --- Factory park history: the Runs tab's failed row (project/factory-park-history.md) ---
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactoryRunMetrics {
+  /** It failed (the unit parked on it): the failure in a few words, from the park history. Null otherwise. */
+  failure: { kind: FactoryParkKind; detail: string | null } | null;
+}
+
+// --- end factory park history: the Runs tab's failed row --------------------------------
 
 // --- Payloads -----------------------------------------------------------------
 

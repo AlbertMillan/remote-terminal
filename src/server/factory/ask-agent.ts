@@ -4,6 +4,7 @@ import { AccountRefusedError } from '../accounts.js';
 import { createLogger } from '../utils/logger.js';
 import { listCheckResults } from './check-results.js';
 import { diffAreas } from './diff-areas.js';
+import { openParkOf } from './parks.js';
 import { getRunState } from './run-state.js';
 import { ClaimError, unitOf, type TakeoverDeps } from './takeover.js';
 import type { FactoryCheckResult, FactoryDiffAreas } from '../../shared/protocol.js';
@@ -179,7 +180,7 @@ export async function askAgent(
     branch: state.branch,
     baseBranch: state.baseBranch,
     parkReason: state.parkReason,
-    waitingSince: state.updatedAt,
+    waitingSince: openParkOf(projectCwd, unit.unitId)?.startedAt ?? state.updatedAt,
     review,
     areas: typeof areas === 'string' ? null : areas,
     summary: readSummary(state.progress.notes.summary, (p) => summaryAllowed(p, dataDir)),

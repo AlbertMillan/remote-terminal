@@ -51,6 +51,24 @@ export class RunTimedOutError extends Error {
   }
 }
 
+/**
+ * A `claude` that exited non-zero. The message is the one every caller already
+ * logs; the code and how long the process lived let the factory tell a launch
+ * that never started, or a process killed at logoff, from a run that failed
+ * (factory/parks.ts `classifyRunFailure()`).
+ */
+export class RunExitError extends Error {
+  constructor(
+    readonly exitCode: number | null,
+    /** Milliseconds from spawn to exit. */
+    readonly ranMs: number,
+    stderr: string
+  ) {
+    super(`claude exited with code ${exitCode}: ${stderr.slice(0, 500)}`);
+    this.name = 'RunExitError';
+  }
+}
+
 /** "1200000ms" is not a number anyone reads as 20 minutes on a failed job row. */
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
@@ -623,6 +641,7 @@ export function spawnClaude(
     // stage that reports itself as running while it waits is the reason a job
     // looks hung when it is merely behind something else.
     options.onSpawn?.();
+    const spawnedAt = Date.now();
 
     let stdout = '';
     let stderr = '';
@@ -666,7 +685,7 @@ export function spawnClaude(
       // Killed at the timeout: the timer's kill settles it, as a timeout, not as an exit code.
       if (timedOut) return;
       if (code === 0) return finish(() => resolve(parseClaudeResult(stdout)));
-      finish(() => reject(new Error(`claude exited with code ${code}: ${stderr.slice(0, 500)}`)));
+      finish(() => reject(new RunExitError(code, Date.now() - spawnedAt, stderr)));
     });
 
     // claude may close stdin before we finish writing (fast failure / auth

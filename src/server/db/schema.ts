@@ -774,6 +774,39 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory verify retries -------------------------------------------------
 
+  // --- Factory park history and pause (project/factory-park-history.md) -------
+  migrations.push({
+    // factory_parks: one row per park of a unit (factory/parks.ts), never cleared:
+    // its typed kind, the step, the reason, short failure words, when it began and
+    // when it ended (released, resumed, cancelled). `factory_runs.park_reason` stays
+    // the current park's text. factory_flags: factory-wide switches that survive a
+    // restart (the board's Pause, factory/pause.ts).
+    name: '049_factory_park_history',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_parks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        step TEXT,
+        kind TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        detail TEXT,
+        run_id INTEGER,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        ended_by TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_parks_unit ON factory_parks(project_key, unit_id, id);
+      CREATE TABLE IF NOT EXISTS factory_flags (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  });
+  // --- end factory park history and pause ---------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

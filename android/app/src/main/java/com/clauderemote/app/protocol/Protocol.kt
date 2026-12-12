@@ -111,6 +111,34 @@ data class FactoryUnitSummary(
     /** 1-based place in line for a seat; null when not queued. */
     val queuePos: Int? = null,
     // --- end Factory seats ---
+
+    // --- Factory park history (project/factory-park-history.md) ---
+    /** Its open park while parked (typed, failure or not); null otherwise. */
+    val park: FactoryParkInfo? = null,
+    /** When what the card shows began (step start, park, wait), ISO; null when unknown. */
+    val since: String? = null,
+    /** Waiting on another item that isn't moving: "f-xzkuyw not started". */
+    val blockerNote: String? = null,
+    // --- end Factory park history ---
+)
+
+/** A unit's open park: `kind` failed-launch, timeout, killed, step-failed, review-escalated, …; failures get Retry. */
+@Serializable
+data class FactoryParkInfo(
+    val kind: String,
+    val failure: Boolean = false,
+    val step: String? = null,
+    val detail: String? = null,
+    val since: String,
+)
+
+/** The board's Pause switch: what still runs; `safe` once nothing does. */
+@Serializable
+data class FactoryPauseState(
+    val since: String,
+    val running: Int = 0,
+    val finishBy: String? = null,
+    val safe: Boolean = false,
 )
 
 // ---- Review follow-ups (project/review-follow-ups.md) ----
@@ -228,6 +256,8 @@ data class FactoryDispatchState(
     val capped: Map<String, String> = emptyMap(),
     val seats: Int,
     val running: Int,
+    /** Paused from the board: what still runs; null while running. */
+    val pause: FactoryPauseState? = null,
 )
 
 // ---- Client payloads ----

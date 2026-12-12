@@ -19,6 +19,8 @@ import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
 import { listBuildReports } from './build-report.js';
+import { setFactoryPaused } from './pause.js';
+import { isFailureKind, parkHistory } from './parks.js';
 import { AREAS_ERROR, diffAreas } from './diff-areas.js';
 import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
@@ -104,9 +106,17 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!metrics) return reply.status(503).send({ error: 'The usage ledger could not be read' });
     // Every check of the unit, earlier sends included (each result says when it ran).
     const checks = listCheckResults(cwd, unit);
+    // A run the unit parked on (a failed launch, a timeout, a killed process): the Runs
+    // tab says so on its row instead of "0 · — · $0.00" (park history, parks.ts).
+    const failed = new Map(
+      parkHistory(cwd, unit)
+        .filter((p) => p.runId !== null && isFailureKind(p.kind))
+        .map((p) => [p.runId as number, { kind: p.kind, detail: p.detail }])
+    );
     const body: FactoryUnitMetrics = {
       unitId: unit,
       ...metrics,
+      runs: metrics.runs.map((r) => (failed.has(r.runId) ? { ...r, failure: failed.get(r.runId) ?? null } : r)),
       checks,
       steps: stepCounts(jobId, checks),
       // Build reports for the Decision drawer (build-report.ts), every send's, like the checks.
@@ -210,6 +220,17 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
       return { ok: true };
     }
   );
+
+  // The board's Pause switch (pause.ts): paused, nothing new starts and running units stop
+  // after their step; resumed, dispatch picks each up where it stopped. Kept across restarts.
+  app.post<{ Body?: { paused?: unknown } }>('/api/factory/pause', async (request, reply) => {
+    const paused = request.body?.paused;
+    if (typeof paused !== 'boolean') return reply.status(400).send({ error: 'paused must be true or false' });
+    setFactoryPaused(paused);
+    logger.info({ paused }, paused ? 'factory: paused from the board' : 'factory: resumed from the board');
+    if (!paused) void getDispatcher()?.tick();
+    return { ok: true, pause: getDispatcher()?.pauseState() ?? null };
+  });
 
   // Run a parked merge entry again once you settled what parked it (merge-queue.ts requeueMerge).
   app.post<{ Params: { id: string } }>('/api/factory/merges/:id/retry', async (request, reply) => {

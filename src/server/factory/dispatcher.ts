@@ -12,6 +12,11 @@ import { factorySeatSettings } from './seats.js';
 import { onSeatFreed, seatState, type SeatState } from '../agent/claude-run.js';
 import { isTrackReviewWorkflow, isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
+import { closePark, type ParkEnd } from './parks.js';
+import { factoryEvents } from './events.js';
+import { factoryPausedSince, runningMergeCount, typicalStepMs } from './pause.js';
+import { STEP_AT_NOTE } from './live-status.js';
+import type { FactoryPauseState } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-dispatch');
 
@@ -38,6 +43,8 @@ export interface DispatchStatus {
   /** Projects held back by plan usage, with why. */
   capped: Record<string, string>;
   running: number;
+  /** Paused from the board (pause.ts): what still runs; null while running. */
+  pause?: FactoryPauseState | null;
 }
 
 interface Active {
@@ -102,7 +109,34 @@ export class Dispatcher {
   }
 
   status(): DispatchStatus {
-    return { ...this.last, capped: { ...this.last.capped }, running: this.active.size };
+    return { ...this.last, capped: { ...this.last.capped }, running: this.active.size, pause: this.pauseState() };
+  }
+
+  /**
+   * The board's pause bar: what still runs (units finishing their step here, merge
+   * entries running), when they should be done, and whether nothing runs. A unit's
+   * estimate is its step's typical run time (pause.ts) less what it has run so far;
+   * steps with no history leave `finishBy` unknown rather than guessed.
+   */
+  pauseState(): FactoryPauseState | null {
+    const since = factoryPausedSince();
+    if (!since) return null;
+    const now = this.deps.now();
+    let last: number | null = null;
+    const claimed = this.active.size > 0 ? listItems({ status: ['in_progress'] }) : [];
+    for (const key of this.active.keys()) {
+      const item = claimed.find((i) => groupKey(i) === key);
+      const unitId = item ? unitIdOf(item) : null;
+      const progress = item && unitId ? getRunState(item.projectCwd, unitId)?.progress : undefined;
+      const step = progress?.current;
+      const typical = step ? typicalStepMs(step) : null;
+      if (!step || typical === null) continue;
+      const startedAt = Date.parse(progress?.notes[STEP_AT_NOTE] ?? '');
+      const left = Math.max(60_000, typical - (Number.isFinite(startedAt) ? now - startedAt : 0));
+      last = Math.max(last ?? 0, now + left);
+    }
+    const running = this.active.size + runningMergeCount();
+    return { since, running, finishBy: running > 0 && last !== null ? new Date(last).toISOString() : null, safe: running === 0 };
   }
 
   start(intervalMs = TICK_MS): void {
@@ -191,6 +225,11 @@ export class Dispatcher {
     }
 
     const capped: Record<string, string> = {};
+    // Paused from the board (pause.ts): nothing new starts; running units finish their step.
+    if (factoryPausedSince()) {
+      this.last = { paused: 'paused from the board', capped, running: this.active.size };
+      return [];
+    }
     const parked = new Set(listItems({ status: ['parked'] }).map(groupKey));
     if (parked.size >= this.limits.pauseWhenParked) {
       this.last = { paused: `${parked.size} waiting for you`, capped, running: this.active.size };
@@ -337,6 +376,9 @@ export class Dispatcher {
       })
       .finally(() => {
         this.active.delete(key);
+        // Paused: the board's bar counts the units still running, and this one just
+        // stopped after its own writes were pushed; push again so it can say "safe".
+        if (factoryPausedSince()) factoryEvents.emitChange();
         // A seat came free: fill it now rather than at the next interval.
         if (this.timer) void this.tick();
       });
@@ -377,11 +419,13 @@ export function releaseParked(
  */
 export function clearParkedProgress(
   item: FactoryItem,
-  opts: { outcome?: string },
+  opts: { outcome?: string; endedBy?: ParkEnd },
   deps: Pick<EngineDeps, 'tokensUsed' | 'now'>
 ): void {
   const { projectCwd } = item;
   const unitId = unitIdOf(item);
+  // The park history keeps it: ended now, by a release or a Take over (parks.ts).
+  closePark(projectCwd, unitId, opts.endedBy ?? 'released', deps.now());
   const state = getRunState(projectCwd, unitId);
   const template = templateFor(item.workflow);
   if (!state || !template) return;

@@ -469,7 +469,7 @@ describe('the pushed summary', () => {
     const s = board.buildFactorySummary({ now: T0 });
     expect(s.units).toHaveLength(1);
     expect('detail' in s.units[0]).toBe(false);
-    expect(s.dispatch).toEqual({ started: false, paused: null, capped: {}, seats: 3, running: 0 });
+    expect(s.dispatch).toEqual({ started: false, paused: null, capped: {}, seats: 3, running: 0, pause: null });
   });
 
   it('reads the plan once, not per build, while every title is known', () => {

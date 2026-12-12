@@ -271,6 +271,41 @@ marked with the `small-item` note.
 - `diff-rules.ts` exists because `review-step.ts` registers handlers on import:
   `steps.ts` importing it would be a cycle that runs `registerStepHandler` too early.
 
+## Park history, Retry and Pause (`factory/parks.ts`, `pause.ts`, `live-status.ts`)
+
+Spec `project/factory-park-history.md`. The 11 Dec 2026 review found `park_reason` NULL on
+every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
+
+- **Every park is a row** in `factory_parks` (migration 049): typed `kind`, step, reason,
+  failure `detail`, the failed `agent_runs` id, start and end. The runner's `park()`
+  opens it (kind passed where the runner knows it, else `parkKindOf(reason)`); opening one
+  closes any still open (`replaced`). It ends on release and Take over
+  (`clearParkedProgress`, `released`/`taken`), on cancel, and when `runUnit` claims the unit
+  again (`resumed`). A shaping requeue opens a `blocker` row, the wait's start.
+  `factory_runs.park_reason` stays the current park's text.
+- **Failures are classified, not guessed from the step.** `classifyRunFailure()`:
+  `RunTimedOutError` → timeout; `RunExitError` (claude-run.ts, with the exit code and how
+  long it ran) → failed launch under `LAUNCH_WINDOW_MS`, else killed; a spawn error →
+  failed launch; anything else → step failed. These four are failure kinds: the board
+  offers Retry (release with no outcome) and no Decision tab (`hasDecision()`), since no
+  verdict exists. A park from before the table is read from its `<step> failed: …` text.
+- **A logoff or shutdown kill is requeued**, not parked: exit 0xC0000142 or 0x40010004
+  from the agent, or from a verify command (`ShutdownKillError`, so verify's outcome is
+  not recorded `fail` and no fix runs). `current` stays set; the count is the
+  `shutdown-kills` note, reset when a step records an outcome; past `SHUTDOWN_REQUEUES` (2)
+  it parks, so a machine that keeps failing launches doesn't spin.
+- **Pause** is a row in `factory_flags`, so a restart keeps it. Paused, the dispatcher
+  claims nothing and each runner stops at the top of its step loop (claim released,
+  progress kept: `{kind: 'paused'}`), so the step it was in finishes. The merge queue is
+  not paused (a Land is the user's own request) but counts as running until its entry
+  ends. `pauseState()` estimates the finish from each step's median recent run
+  (`typicalStepMs`) less the time since `step-at`; a step with no history leaves it unknown.
+  The dispatcher pushes once more after a run ends while paused, or the bar never says safe.
+- Card ages count from `since` (`live-status.ts`): the `step-at` note while a step runs,
+  the open park, or the wait (its `blocker` row, else the `blocks` edge's creation). A
+  parked merge has no row: its items' last update, since the run state's is the hand-off.
+  The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
