@@ -5,28 +5,35 @@
 // the process in a job object, is told of each process started under it, and opts each one
 // out. Their priority stays normal: the user's own programs are not held back.
 //
-// Used by scripts/verify.mjs and by every vitest run (vitest.shared.ts). Best effort, and a
-// no-op off Windows and on a Node without `node:ffi` (before 26): everything only runs slower.
+// Used by the server for all it starts (src/server/utils/full-speed.ts), by scripts/verify.mjs
+// and by every vitest run (vitest.shared.ts), which may run elsewhere. Best effort, and a no-op
+// off Windows and on a Node without `node:ffi` (before 26): everything only runs slower.
 
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const SELF = fileURLToPath(import.meta.url);
 /** Set for what is started under an opted-out process: that one already looks after it. */
-const MARK = 'CR_FULL_SPEED';
+export const MARK = 'CR_FULL_SPEED';
 
 /** Opts this process, and every process started under it from now on, out of efficiency mode. */
 export async function fullSpeed() {
   if (process.platform !== 'win32' || process.env[MARK]) return;
+  const error = await cover();
+  if (error) console.warn(`full-speed: staying in Windows' efficiency mode (${error})`);
+  else process.env[MARK] = '1';
+}
+
+/** The work itself, with no mark read or set: resolves with what went wrong, or null. */
+export async function cover() {
   // A thread of its own: it waits inside a Windows call.
   const worker = new Worker(SELF, { workerData: { fullSpeed: true }, execArgv: ['--disable-warning=ExperimentalWarning'] });
   worker.unref();
-  const error = await new Promise((resolve) => {
+  return new Promise((resolve) => {
     worker.once('message', resolve);
-    worker.once('error', (e) => resolve(e.message));
+    // Stays for the worker's life: an unhandled 'error' later on would end the server.
+    worker.on('error', (e) => resolve(e.message));
   });
-  if (error) console.warn(`full-speed: staying in Windows' efficiency mode (${error})`);
-  else process.env[MARK] = '1';
 }
 
 /** vitest's globalSetup: runs in its main process, before the workers start. */

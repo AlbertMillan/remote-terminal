@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * What a build reads. Must equal BUILD_INPUTS in src/server/server-restart.ts,
  * which diffs these paths (tests/server-restart.test.ts checks the two match).
  */
-export const BUILD_INPUTS = ['src', 'package.json', 'package-lock.json', 'tsconfig*.json', 'scripts/bundle.mjs', 'scripts/copy-client-assets.mjs'];
+export const BUILD_INPUTS = ['src', 'package.json', 'package-lock.json', 'tsconfig*.json', 'scripts/bundle.mjs', 'scripts/copy-client-assets.mjs', 'scripts/full-speed.mjs'];
 
 function git(root, args, env) {
   return execFileSync('git', args, {

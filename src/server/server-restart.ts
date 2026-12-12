@@ -166,7 +166,7 @@ export interface BuildStatus {
  * commit — changes none of these, and must not ask for a rebuild or restart.
  * scripts/write-build-info.mjs keeps its own copy; a test checks they match.
  */
-export const BUILD_INPUTS = ['src', 'package.json', 'package-lock.json', 'tsconfig*.json', 'scripts/bundle.mjs', 'scripts/copy-client-assets.mjs'];
+export const BUILD_INPUTS = ['src', 'package.json', 'package-lock.json', 'tsconfig*.json', 'scripts/bundle.mjs', 'scripts/copy-client-assets.mjs', 'scripts/full-speed.mjs'];
 
 /** How long a `git diff` answer is reused: the client polls, and git costs ~100ms on Windows. */
 const DIFF_CACHE_MS = 30_000;

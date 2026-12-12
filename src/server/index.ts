@@ -4,6 +4,7 @@ import { createLogger, getLogDirectory } from './utils/logger.js';
 import { getPlatform } from './utils/platform.js';
 import { scrubProcessEnv } from './utils/claude-env.js';
 import { installSkillsAtBoot } from './utils/skill-install.js';
+import { leaveEfficiencyMode } from './utils/full-speed.js';
 import { resumeMergeQueues } from './factory/merge-queue.js';
 import { startFactoryAtBoot } from './factory/factory-boot.js';
 
@@ -38,6 +39,9 @@ async function main() {
       'Started from inside a Claude Code session; dropped its env markers so terminals save their own transcripts'
     );
   }
+
+  // Also before anything is spawned: what starts earlier stays slow.
+  await leaveEfficiencyMode();
 
   try {
     const app = await createApp();

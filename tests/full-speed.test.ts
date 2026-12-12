@@ -1,4 +1,6 @@
+import { tmpdir } from 'node:os';
 import { describe, it, expect } from 'vitest';
+import { leaveEfficiencyMode } from '../src/server/utils/full-speed.js';
 
 /**
  * scripts/full-speed.mjs, vitest's globalSetup: this worker was started under the main
@@ -16,5 +18,20 @@ describe('full speed', () => {
     const state = Buffer.from(new Uint32Array([1, 0, 9]).buffer);
     expect(win.GetProcessInformation(win.GetCurrentProcess(), 4, state, state.length)).not.toBe(0);
     expect([state.readUInt32LE(4), state.readUInt32LE(8)]).toEqual([1, 0]);
+  });
+
+  it.runIf(ffi)('the server takes what it starts along, whatever mark it inherited', async () => {
+    const mark = process.env.CR_FULL_SPEED;
+    process.env.CR_FULL_SPEED = '1';
+    try {
+      expect(await leaveEfficiencyMode()).toBe(true);
+      expect(process.env.CR_FULL_SPEED).toBeUndefined();
+    } finally {
+      if (mark !== undefined) process.env.CR_FULL_SPEED = mark;
+    }
+  });
+
+  it('the server boots without it when it cannot', async () => {
+    expect(await leaveEfficiencyMode(tmpdir())).toBe(false);
   });
 });

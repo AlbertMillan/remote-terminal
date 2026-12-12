@@ -19,8 +19,17 @@ run says so and goes on slower. The server itself still runs on 22.12+.
 `ABOVE_NORMAL` priority has the same effect but competes with the user's own programs, and
 isn't inherited either.
 
-It covers `npm run verify` and every vitest run. It does not cover sessions, factory steps or
-builds the server starts some other way.
+The server does this first thing at boot (`src/server/utils/full-speed.ts`), so it covers
+every session, factory step, build and test under it, in any project and language, with no
+special command. In a terminal of an isolated boot, the same one-core work five processes deep
+took 2.6 s instead of 9.7 s; the server itself answers after 2 s instead of 7 s. `npm run
+verify` and every vitest run also do it themselves, for when they run elsewhere.
+
+- It comes before anything is spawned: a process started earlier stays slow, and so does
+  everything under it.
+- Each Build & restart nests one more job, since the new server descends from the old one; 40
+  deep was tried and is fine.
+- The cost: work in a session draws full power, also on battery. An idle process draws none.
 
 ## Process starts
 

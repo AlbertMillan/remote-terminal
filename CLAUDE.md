@@ -17,9 +17,9 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the
   full suite) unless the user asks**: locally it takes 10+ minutes and times out under load.
   A new test that builds real repos or spawns processes per test goes in that list.
-- Run tests through vitest or `npm run verify`, whose `scripts/full-speed.mjs` takes what they
-  start out of Windows' efficiency mode; without it they run ~10x slower and time out.
-  → `docs/verify-speed.md`
+- `leaveEfficiencyMode()` stays before anything the server spawns at boot: a process started
+  earlier stays on Windows' slow cores with all it starts, so every build and test in that
+  session runs ~10x slower. → `docs/verify-speed.md`
 - No formatter. **Never run prettier**: with no `.prettierrc` it rewrites the tree to double
   quotes. Match the surrounding style by hand.
 - Port **4220** is the user's live server. In a track or factory worktree, **never ask for a
