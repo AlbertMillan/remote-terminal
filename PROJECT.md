@@ -240,3 +240,9 @@ status: active
 
 ## Track: Factory escalation brief
 - [x] P1 Escalation brief — why and how long, verdict and open findings first, changes by area with line counts, Ask an agent; no new agent run → project/factory-escalation-brief.md
+
+## Track: Factory board trims
+- [x] P1 Header and cards — 3/15 chip, token tooltip without UTC, ⋯ menu, needs/triage counts with Next, no buttons or repeated text on cards → project/factory-board-trims.md
+- [x] P2 Drawer Overview — one cost chip, aligned feature list with copy, Live block copy/open/log controls → project/factory-board-trims.md
+- [x] P2 Settings → Factory — wider modal, plain names, help behind ⓘ, unsaved-tab dot, no per-step models project/factory-board-trims.md
+- [x] P2 Phone board — one column with a switcher, key bar hidden, 44 px targets, full-screen drawer → project/factory-board-trims.md
