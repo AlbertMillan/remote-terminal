@@ -88,7 +88,7 @@ function timeoutLine(v: FactoryVerifyProgress): SafeHtml {
   if (v.timeoutLastPassMs !== null && v.timeoutMultiplier !== null) {
     return html`<b>${t}</b> = last pass (${verifyDuration(v.timeoutLastPassMs, true)}) ×${v.timeoutMultiplier}`;
   }
-  return html`<b>${t}</b>, the fixed timeout: this command has no passing run yet.`;
+  return html`<b>${t}</b>, the fixed timeout (Settings → Factory).`;
 }
 
 /**

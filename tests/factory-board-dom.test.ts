@@ -484,6 +484,23 @@ describe('merge verify (project/factory-verify-retries.md)', () => {
     expect(card.textContent).toContain('re-run · sidecar.test.ts · 40s');
   });
 
+  it('a card keeps one status line: the verify while it runs, the merge status once parked', async () => {
+    const landing: FactoryMergeSummary = { ...verifying, id: 'mq-2', kind: 'session-land', detail: 'Resolving conflicts in a.ts' };
+    responses['/api/factory/board'] = { ...board(verifying), merges: [verifying, landing] };
+    await open();
+    for (const selector of ['[data-unit-key="f-merge"]', '[data-merge-card="mq-2"]']) {
+      const card = document.querySelector(selector)!;
+      expect(card.querySelectorAll('.fb-st, .fb-vf-st')).toHaveLength(1);
+      expect(card.textContent).not.toMatch(/Merge queue|Resolving conflicts/);
+      expect(card.querySelectorAll('button:not(.fb-hit):not(.fb-copy)')).toHaveLength(0);
+    }
+    responses['/api/factory/board'] = board({ ...verifying, status: 'parked', verify: { ...verifying.verify!, running: false } });
+    await view.load();
+    const parked = document.querySelector('[data-unit-key="f-merge"]')!;
+    expect(parked.querySelector('.fb-vf-st')).toBeNull();
+    expect(parked.querySelector('.fb-st-text')?.textContent).toBe('Merge parked');
+  });
+
   it('an unknown runner shows elapsed time only, never counts', async () => {
     responses['/api/factory/board'] = board({ ...verifying, verify: { ...verifying.verify!, passed: null, failed: null, expected: null, failures: [], runningFile: null } });
     await open('f-merge');
