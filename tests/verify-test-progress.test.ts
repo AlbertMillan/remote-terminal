@@ -108,6 +108,7 @@ const vitestFail = (file: string): TestCounts => ({
   running: null,
   failures: [{ file, name: 'suite > it' }],
   final: true,
+  complete: true,
 });
 
 describe('the retry decision', () => {
@@ -174,5 +175,60 @@ describe('the verify timeout', () => {
   it('is the fixed setting with no history, or when set to Fixed', () => {
     expect(verifyTimeout(5 * 60_000, 2, null)).toEqual({ timeoutMs: 5 * 60_000, lastPassMs: null, multiplier: null });
     expect(verifyTimeout(30 * 60_000, 0, 580_000)).toEqual({ timeoutMs: 30 * 60_000, lastPassMs: null, multiplier: null });
+  });
+});
+
+describe('a run that stopped early is never re-run in part', () => {
+  const base = { enabled: true, timedOut: false, changed: ['src/lib.rs', 'tests/b.rs', 'tests/d.test.ts'] };
+
+  it('cargo test without --no-fail-fast stops at the first failing binary: tests/b.rs never ran', () => {
+    const counts = parseTestOutput(sample('cargo-test-fail-fast.txt'));
+    expect(counts).toMatchObject({ failed: 1, complete: false });
+    expect(counts.failures).toEqual([{ file: 'tests/a.rs', name: 'flaky_one' }]);
+    const d = retryDecision({ ...base, command: 'cargo test', counts });
+    expect(d).toEqual({ retry: false, reason: expect.stringMatching(/stopped early.*--no-fail-fast/) });
+  });
+
+  it('cargo test --no-fail-fast names every failing binary, so it is', () => {
+    const counts = parseTestOutput(sample('cargo-test-failed.txt'));
+    expect(counts.complete).toBe(true);
+    expect(retryDecision({ ...base, command: 'cargo test --no-fail-fast', counts }).retry).toBe(true);
+    // One more binary failed than ended with a result: it crashed, and named no test.
+    const crashed = parseTestOutput(sample('cargo-test-failed.txt').replace('error: 1 target failed:', 'error: 2 targets failed:'));
+    expect(retryDecision({ ...base, command: 'cargo test --no-fail-fast', counts: crashed }).retry).toBe(false);
+  });
+
+  it('vitest: not after a bail, an unhandled error, or with no summary at all', () => {
+    for (const name of ['vitest-bail.txt', 'vitest-unhandled.txt']) {
+      const counts = parseTestOutput(sample(name));
+      expect(counts.failures).toHaveLength(1);
+      expect(counts.complete, name).toBe(false);
+      expect(retryDecision({ ...base, command: 'npm test', counts })).toEqual({ retry: false, reason: expect.stringContaining('stopped early') });
+    }
+    const died = parseTestOutput(sample('vitest-default-failed.txt').split(/^ Test Files/m)[0]);
+    expect(died.failures).toHaveLength(1);
+    expect(retryDecision({ ...base, command: 'npm test', counts: died }).retry).toBe(false);
+  });
+
+  it('vitest: a run that reported every file is, under either reporter', () => {
+    for (const name of ['vitest-default-failed.txt', 'vitest-agent-failed.txt']) {
+      const counts = parseTestOutput(sample(name));
+      expect(counts.complete, name).toBe(true);
+      expect(retryDecision({ ...base, command: 'npm test', counts }).retry).toBe(true);
+    }
+  });
+
+  it('never a chain: the names reach only its last part', () => {
+    const counts = parseTestOutput(sample('cargo-test-failed.txt'));
+    for (const command of ['cargo test -p a && cargo test -p b', 'cargo test; cargo test', 'cargo test | tee log']) {
+      expect(rerunCommand(command, counts)).toBeNull();
+    }
+  });
+});
+
+describe('the verify timeout never undercuts the setting', () => {
+  it('a quick cached pass leaves the fixed limit, and no limit stays none', () => {
+    expect(verifyTimeout(30 * 60_000, 2, 20_000)).toEqual({ timeoutMs: 30 * 60_000, lastPassMs: null, multiplier: null });
+    expect(verifyTimeout(0, 2, 20_000)).toEqual({ timeoutMs: 0, lastPassMs: null, multiplier: null });
   });
 });

@@ -492,10 +492,15 @@ An entry, at its turn:
    verified checkout) runs just those files once more, after the other commands; a pass
    there is a pass (recorded as flaky), a failure parks. A failure inside the diff, a
    timeout, a failure the output names no test file for, or a command that can't be
-   pointed at single files (`cargo xtask ci`) parks as before. The re-run changes no code,
-   so this never merges anything unverified. Each command's timeout is its last full pass
-   × Settings → Factory's multiplier (`factory_verify_runs`), the fixed setting when it
-   has never passed.
+   pointed at single files (`cargo xtask ci`, a chain with `&&`) parks as before. So does a
+   run that can't be shown to have **reached its end** (`TestCounts.complete`): the re-run
+   covers only the named failures, so after a vitest bail or unhandled error, or a
+   `cargo test` without `--no-fail-fast`, a pass would merge tests that never ran. Each
+   command's timeout is its last full pass × Settings → Factory's multiplier
+   (`factory_verify_runs`), never below the fixed setting, whose 0 means no limit: only
+   passes size it, so a limit a cached pass made too short would fail every Retry. A verify
+   killed by a logoff or shutdown is no failure: the entry goes to `holding` and runs again
+   (by itself, or at the next boot), and parks only after `SHUTDOWN_RERUNS`.
 4. **Merges** under the lock, after checking the hold again and that the base has not
    moved since verification (if it has, back to 2, at most 3 times): `--no-ff` with
    subject `Merge job: <title>` (kept from the old pipeline), `Job-Id: <entry id>` and one

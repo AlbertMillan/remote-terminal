@@ -41,7 +41,7 @@ export interface FactoryLimits {
   /**
    * Size each verify command's timeout from its last passing run before a merge,
    * times this (project/factory-verify-retries.md); `mergeVerifyTimeoutMinutes`
-   * stays the timeout of a command that has never passed. 0 is Fixed: always
+   * is the least it can be, its 0 (no limit) included. 0 is Fixed: always
    * `mergeVerifyTimeoutMinutes`.
    */
   mergeVerifyTimeoutMultiplier: number;

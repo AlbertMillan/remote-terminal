@@ -227,6 +227,15 @@ describe('shutdown kills requeue', () => {
     expect(parks.openParkOf(ALPHA, 'f-ph0006')).toMatchObject({ kind: 'failed-launch', detail: 'killed at logoff (0xC0000142)' });
   });
 
+  it('a resumed run killed at logoff starts no fresh session in its place', async () => {
+    loose('f-ph0025');
+    const f = fake({ fail: (step) => (step === 'implement' ? new RunExitError(3221225794, 30, '') : undefined) });
+    f.deps.lastSessionOf = () => 'sess-work';
+    expect(await runUnit(claimed('f-ph0025'), f.deps, { signal: signal() })).toMatchObject({ kind: 'deferred' });
+    expect(f.steps).toEqual(['implement']);
+    expect(vi.mocked(f.deps.runClaude).mock.calls[0][3]?.resumeSessionId).toBe('sess-work');
+  });
+
   it('requeues a verify command killed at shutdown rather than sending its failure to fix', async () => {
     loose('f-ph0007');
     const f = fake({ verifyCode: (n) => (n === 1 ? 0x40010004 : 0) });
@@ -295,6 +304,76 @@ describe('pause', () => {
     expect(f.steps).toEqual(['implement', 'self-review', 'summary']);
     expect(store.getItem(ALPHA, 'f-ph0009')?.status).toBe('parked');
     await d.stop();
+  });
+
+  it('stops a track between its features, and resume starts at the next one', async () => {
+    for (const id of ['f-ph0021', 'f-ph0022', 'f-ph0023']) {
+      clock += 1000;
+      store.createItem({ projectCwd: ALPHA, featureId: id, trackName: 'Pause me', workflow: 'track' }, clock);
+    }
+    const f = fake();
+    const run = f.deps.runClaude;
+    const built: (string | undefined)[] = [];
+    f.deps.runClaude = (async (cwd: string, prompt: string, globs: string[], o: RunOptions = {}) => {
+      if (o.tag?.stage === 'features') built.push(o.tag.featureId);
+      // Paused while the first feature is being built.
+      if (built.length === 1) pause.setFactoryPaused(true, clock);
+      return run(cwd, prompt, globs, o);
+    }) as EngineDeps['runClaude'];
+    const d = new Dispatcher(f.deps);
+    await d.tick();
+    await d.idle();
+    expect(built).toEqual(['f-ph0021']);
+    const state = runState.getRunState(ALPHA, 'track:Pause me')!;
+    expect(state.progress.featuresDone).toEqual(['f-ph0021']);
+    expect(state.progress.current).toBeNull();
+    expect(store.getItem(ALPHA, 'f-ph0022')).toMatchObject({ status: 'open', claimOwner: null });
+    expect(d.status().pause).toMatchObject({ running: 0, safe: true });
+
+    pause.setFactoryPaused(false);
+    await d.tick();
+    await d.idle();
+    expect(built).toEqual(['f-ph0021', 'f-ph0022', 'f-ph0023']);
+    await d.stop();
+  });
+
+  it('a timed-out run is not continued while paused; the next claim resumes its session', async () => {
+    loose('f-ph0024');
+    const f = fake({
+      fail: (step, n) => {
+        if (step !== 'implement' || n > 1) return undefined;
+        pause.setFactoryPaused(true, clock);
+        return new RunTimedOutError(60_000);
+      },
+    });
+    f.deps.timeoutContinuations = () => 2;
+    f.deps.lastSessionOf = () => (f.steps.length > 0 ? 'sess-cut' : null);
+    expect(await runUnit(claimed('f-ph0024'), f.deps, { signal: signal() })).toEqual({ kind: 'paused' });
+    expect(f.steps).toEqual(['implement']);
+    expect(runState.getRunState(ALPHA, 'f-ph0024')).toMatchObject({ sessionId: 'sess-cut', progress: { current: 'implement' } });
+
+    pause.setFactoryPaused(false);
+    await runUnit(claimed('f-ph0024'), f.deps, { signal: signal() });
+    const second = vi.mocked(f.deps.runClaude).mock.calls[1];
+    expect(second[3]?.resumeSessionId).toBe('sess-cut');
+  });
+
+  it('is not safe while a merge is queued to run, but one held by the checkout does not count', () => {
+    const merge = (id: string, cwd: string, status: string) =>
+      getDatabase()
+        .prepare(
+          `INSERT INTO factory_merges (id, project_key, project_cwd, kind, branch, worktree_path, base_branch, feature_ids, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'item', ?, 'C:\\wt', 'main', '[]', ?, '2026-12-11', '2026-12-11')`
+        )
+        .run(id, cwd.toLowerCase(), cwd, id, status);
+    getDatabase().exec('DELETE FROM factory_merges');
+    merge('mq-a', ALPHA, 'queued');
+    expect(pause.runningMergeCount()).toBe(1);
+    merge('mq-b', ALPHA, 'holding');
+    expect(pause.runningMergeCount()).toBe(0);
+    merge('mq-c', 'C:\\projects\\beta', 'running');
+    expect(pause.runningMergeCount()).toBe(1);
+    getDatabase().exec('DELETE FROM factory_merges');
   });
 
   it("estimates when running steps finish from each step's typical run time", async () => {

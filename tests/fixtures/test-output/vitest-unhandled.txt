@@ -1,0 +1,52 @@
+
+ RUN  v4.1.12 /repo
+
+ ❯ tests/a.test.ts (1 test | 1 failed) 6ms
+   × a fails 5ms
+ ✓ tests/b.test.ts (1 test) 106ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/a.test.ts > a fails
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ tests/a.test.ts:1:63
+      1| import {it,expect} from 'vitest'; it('a fails',()=>{expect(1).toBe(2)}…
+       |                                                               ^
+      2|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯
+Error: boom
+ ❯ Timeout._onTimeout tests/b.test.ts:1:74
+      1| import {it} from 'vitest'; it('b leaks',async()=>{ setTimeout(()=>{thr…
+       |                                                                          ^
+      2|
+ ❯ listOnTimeout node:internal/timers:685:17
+ ❯ processTimers node:internal/timers:618:7
+
+This error originated in "tests/b.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+The latest test that might've caused the error is "b leaks". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 1 passed (2)
+     Errors  1 error
+   Start at  13:06:15
+   Duration  3.95s (transform 151ms, setup 0ms, import 341ms, tests 112ms, environment 5ms)
+

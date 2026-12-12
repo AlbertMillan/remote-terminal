@@ -36,8 +36,8 @@ function mostRelevant(units: FactoryUnitSummary[]): FactoryUnitSummary | undefin
   return [...units].sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 
-/** A short pill label for where a unit is: step, waiting, parked, merging, merged. */
-export function unitPill(unit: FactoryUnitSummary): FactoryPill {
+/** A short pill label for where a unit is: step, waiting, parked, merging, merged; `age` adds how long it has waited on you. */
+export function unitPill(unit: FactoryUnitSummary, withAge = true): FactoryPill {
   const pill = (label: string, tone: FactoryTone): FactoryPill => ({
     unitKey: unit.key,
     label,
@@ -48,7 +48,7 @@ export function unitPill(unit: FactoryUnitSummary): FactoryPill {
   if (unit.held) return pill('held', 'wait');
   if (unit.triage) return pill('triage · waiting on you', 'you');
   if (unit.needsYou) {
-    const age = shortAge(unit.updatedAt);
+    const age = withAge ? shortAge(unit.updatedAt) : '';
     const where = unit.column === 'review' ? 'in review' : unit.column === 'merging' ? 'merge parked' : `parked${unit.step ? ` at ${unit.step}` : ''}`;
     return pill(`${where} · waiting on you${age ? ` · ${age}` : ''}`, 'you');
   }
@@ -99,14 +99,25 @@ export function renderFactoryPill(pill: FactoryPill | null): SafeHtml {
 /**
  * What the workspace shows from a summary for one project, as a string: a pushed
  * summary that leaves it unchanged must not re-render the board (and wipe a title
- * being typed into Add a feature).
+ * being typed into Add a feature). Ages are left out, or the first push of each minute
+ * would; refreshPillAges() moves them instead.
  */
 export function factorySignature(summary: FactorySummary | null, cwd: string): string {
   return unitsOf(summary, cwd)
     .map((u) => {
-      const p = unitPill(u);
+      const p = unitPill(u, false);
       return `${u.key}:${p.label}:${u.features.map((f) => f.state).join('')}`;
     })
     .sort()
     .join('\n');
+}
+
+/** Bring the ages in the drawn pills up to date in place, for a summary whose signature is unchanged. */
+export function refreshPillAges(root: Element, summary: FactorySummary | null, cwd: string): void {
+  const units = new Map(unitsOf(summary, cwd).map((u) => [u.key, u]));
+  // Only a pill that waits on you shows an age; a track's `queued` features share its unit key.
+  for (const el of root.querySelectorAll<HTMLElement>('.pw-factory-status.you[data-unit-key]')) {
+    const unit = units.get(el.dataset.unitKey as string);
+    if (unit) el.textContent = unitPill(unit).label;
+  }
 }

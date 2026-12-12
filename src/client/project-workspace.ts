@@ -7,7 +7,7 @@ import { installTrackDependencies } from './track-picker.js';
 import { BUILD_CHANGED_EVENT } from './server-restart.js';
 import { formatUsageCost, hasSpend, projectUsageTooltip, type ProjectUsage } from './usage-format.js';
 import type { FactorySummary } from '../shared/protocol.js';
-import { factorySignature } from './project-factory-status.js';
+import { factorySignature, refreshPillAges } from './project-factory-status.js';
 import {
   isDoneTrack,
   renderAddRow,
@@ -688,7 +688,8 @@ export class ProjectWorkspace {
   onFactorySummary(summary: FactorySummary): void {
     this.factory = summary;
     const cwd = this.selectedCwd;
-    if (!cwd || factorySignature(summary, cwd) === this.factoryShown) return;
+    if (!cwd) return;
+    if (factorySignature(summary, cwd) === this.factoryShown) return refreshPillAges(document.body, summary, cwd);
     this.refreshDetail(cwd);
   }
 

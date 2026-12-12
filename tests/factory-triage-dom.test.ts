@@ -45,7 +45,7 @@ function item(id: string, f: FactoryFiled | null, filedDetail: string | null = n
     ...over,
     detail: {
       parkReason: null, verdict: null, questions: [], hasSummary: false, worktreePath: null, branch: null, baseBranch: null, lastCommit: null,
-      links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail,
+      links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail, filedContext: [], filedImages: [],
     },
   } as FactoryBoardUnit;
 }
@@ -143,6 +143,38 @@ describe('the Triage column', () => {
     await view.show();
     await flush();
     expect(text(column())).toBe('Triage 0 Nothing to triage.');
+  });
+});
+
+describe('a bug report (project/bug-reporter.md)', () => {
+  const BUG = () => {
+    const u = item('f-bug', filed('', { source: 'bug', severity: null, file: null, line: null }), 'It *jumps*\n- <b>not markup</b>');
+    u.detail.filedContext = [{ label: 'View', value: 'Factory board' }];
+    u.detail.filedImages = ['2026-a', '2026-b'];
+    return u;
+  };
+
+  it('has its own group, whose rows say how many images came with it', async () => {
+    units = [...ITEMS(), BUG()];
+    await openList();
+    const group = [...document.querySelectorAll('.fb-tg')].find((g) => text(g.querySelector('h4')).startsWith('Bug reports'))!;
+    expect(text(group)).toBe('Bug reports 1 BugTitle of f-bug2 images');
+  });
+
+  it('opens over the list with the description as written, its images and its context', async () => {
+    units = [...ITEMS(), BUG()];
+    await view.showInTriage('f-bug');
+    await flush();
+    expect(document.querySelector('.fb-tl')).not.toBeNull();
+    expect(text(drawer().querySelector('.fb-tri-head'))).toContain('Bug reports · alpha');
+    expect(drawer().querySelector('.fb-tri-report')!.textContent).toBe('It *jumps*\n- <b>not markup</b>');
+    const cwd = encodeURIComponent(CWD);
+    expect([...drawer().querySelectorAll<HTMLAnchorElement>('.fb-imgs a')].map((a) => a.getAttribute('href'))).toEqual([
+      `/api/factory/items/f-bug/images/2026-a?cwd=${cwd}`,
+      `/api/factory/items/f-bug/images/2026-b?cwd=${cwd}`,
+    ]);
+    expect(text(drawer().querySelector('.br-ctx dl'))).toBe('ViewFactory board');
+    expect([...drawer().querySelectorAll('.fb-acts button')].map(text)).toEqual(['Accept', 'Backlog', 'Resolve…', 'Dismiss']);
   });
 });
 

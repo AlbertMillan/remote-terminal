@@ -62,9 +62,9 @@ export function overlayUnits(units: FactoryUnitSummary[], now: number): FactoryU
     .sort((a, b) => rank[cardKind(a)] - rank[cardKind(b)] || b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** Units that wait for you now and did not in the last summary seen. */
+/** Units that wait for you now and did not in the last summary seen; not a bug you just reported, which says so itself. */
 export function newlyNeedingYou(previous: Set<string>, units: FactoryUnitSummary[]): FactoryUnitSummary[] {
-  return units.filter((u) => u.needsYou && u.column !== 'done' && !previous.has(u.key));
+  return units.filter((u) => u.needsYou && u.column !== 'done' && !previous.has(u.key) && !(u.triage && u.filed?.source === 'bug'));
 }
 
 /** The line under a card's title: where it is and why. */

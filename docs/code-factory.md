@@ -292,7 +292,8 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   opens it (kind passed where the runner knows it, else `parkKindOf(reason)`); opening one
   closes any still open (`replaced`). It ends on release and Take over
   (`clearParkedProgress`, `released`/`taken`), on cancel, and when `runUnit` claims the unit
-  again (`resumed`). A shaping requeue opens a `blocker` row, the wait's start.
+  again (`resumed`). A shaping requeue opens a `blocker` row, the wait's start. The merge
+  queue opens one too, at step `merge` (`verify-failed`, else `other`), ended by Retry merge.
   `factory_runs.park_reason` stays the current park's text.
 - **Failures are classified, not guessed from the step.** `classifyRunFailure()`:
   `RunTimedOutError` → timeout; `RunExitError` (claude-run.ts, with the exit code and how
@@ -304,17 +305,20 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   from the agent, or from a verify command (`ShutdownKillError`, so verify's outcome is
   not recorded `fail` and no fix runs). `current` stays set; the count is the
   `shutdown-kills` note, reset when a step records an outcome; past `SHUTDOWN_REQUEUES` (2)
-  it parks, so a machine that keeps failing launches doesn't spin.
+  it parks, so a machine that keeps failing launches doesn't spin. A resumed run killed this
+  way never falls back to a fresh one: its empty session would be the one resumed next.
 - **Pause** is a row in `factory_flags`, so a restart keeps it. Paused, the dispatcher
   claims nothing and each runner stops at the top of its step loop (claim released,
-  progress kept: `{kind: 'paused'}`), so the step it was in finishes. The merge queue is
+  progress kept: `{kind: 'paused'}`), so the step it was in finishes. A step that would start
+  another agent run checks too and throws `FactoryPausedError`: the next feature of a track
+  (one step for all of them), the continuation of a timed-out run. The merge queue is
   not paused (a Land is the user's own request) but counts as running until its entry
-  ends. `pauseState()` estimates the finish from each step's median recent run
+  ends, and so does a queued entry, unless one held by the checkout is ahead of it. `pauseState()` estimates the finish from each step's median recent run
   (`typicalStepMs`) less the time since `step-at`; a step with no history leaves it unknown.
   The dispatcher pushes once more after a run ends while paused, or the bar never says safe.
 - Card ages count from `since` (`live-status.ts`): the `step-at` note while a step runs,
   the open park, or the wait (its `blocker` row, else the `blocks` edge's creation). A
-  parked merge has no row: its items' last update, since the run state's is the hand-off.
+  merge parked before its parks had rows: its items' last update, since the run state's is the hand-off.
   The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
 
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
@@ -445,6 +449,46 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   and sets `tokenBase` to what was already spent, or the runaway guard parks it at once.
   Refused for a track's feature, a backlogged item, a ticked or deleted plan line, and
   while the cancelled run is unwinding or its worktree still exists.
+
+## Bug reports (`factory/report.ts`, spec `project/bug-reporter.md`)
+
+Alt+R or the sidebar's bug button opens the page's reporter (`src/client/bug-report.ts`).
+`POST /api/factory/report` files what it sends as **one** item through intake's own path
+(`fileReport()` in `intake.ts`), with `source: 'bug'`.
+
+- It always goes to the project of the folder the server runs from (`app.ts`'s
+  `projectRoot`), whatever project was on screen. That folder must be in the registry. It
+  is never mapped from a worktree to its main checkout: a server booted from a worktree to
+  test it would write test reports into the real `PROJECT.md`. To test filing, boot from a
+  clone registered in its own data dir.
+- Intake never refuses a report. An unusable or failed reply files it with the description's
+  first line as its title; several features in a reply become one.
+- It lands in `triage` without duplicate grouping, so the user finds what they just filed.
+  Start now files it `open` instead. Neither the overlay's toast nor a push announces it:
+  the reporter's own toast does.
+- `factory_intake.detail` is the description as written, then the page's context under a
+  marker line (`reportDetail()`). Shaping reads it, and a small item's implement step too,
+  since that item has no shaped spec. `detailBlock()` fences it as data: page errors and
+  labels in it are not instructions.
+- The context (`src/client/bug-context.ts`) goes to agents and into the DB, so it never holds
+  typed text, a field's value or terminal contents. A click is a kind of control and its
+  label; a list row is its class name, because a suggestion row repeats what was typed; of a
+  console error only the fixed first string and error messages are kept, without what they
+  quote. A new thing in it needs the same care: `tests/bug-report-dom.test.ts` plants secrets.
+- A recording (`screen-recorder.ts`) is JPEGs in memory, two a second for at most a minute, of
+  which `frame-choice.ts` keeps at most 8. Its "Changed" compares the background colour of the
+  screen's cells, not their pixels: output streaming in a terminal changes more pixels than
+  leaving the board does. `CHANGED_SHARE` carries the measurement; measure again on real
+  captures before moving it. A kept frame's file name says when and why (`frame-4.5s-click.jpg`),
+  which is all an agent is told beside the picture.
+- Highlight and Hide are painted into the pixels in the browser (`image-marks.ts`), before
+  anything is uploaded. Never send a mark beside the original, and never fall back to the
+  original when painting fails: what the user hid would reach the disk and the agents. Every
+  path that adds a capture goes through `addShot()`, which gives it what is hidden everywhere
+  and flags it "Check"; File bug waits until each flagged one has been on the stage.
+- The drawer reads the two halves back apart (`splitReportDetail()`), and its images from
+  `GET /api/factory/items/:featureId/images/:image`, which only picks among the item's own
+  recorded paths and never builds one from the request.
 
 ## Usage accounting
 

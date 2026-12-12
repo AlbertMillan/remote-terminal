@@ -34,13 +34,34 @@ export function setFactoryPaused(paused: boolean, now = Date.now()): void {
 }
 
 /**
- * Merge-queue entries running now (verify, the resolver, the merge itself). The queue
- * is not paused (a Land is the user's own request), but a shutdown would kill its
- * verify, so the board says it is safe only once none runs. A row left `running`
- * by a dead server is requeued at boot (merge-queue.ts resumeMergeQueues).
+ * Thrown inside a step, where it could go on to another agent run (the next feature of
+ * a track, the continuation of a timed-out run) while the factory is paused. The runner
+ * gives the claim back with the progress kept, as it does between steps.
+ */
+export class FactoryPausedError extends Error {
+  constructor() {
+    super('the factory is paused');
+    this.name = 'FactoryPausedError';
+  }
+}
+
+/**
+ * Merge-queue entries running now (verify, the resolver, the merge itself), and those
+ * queued to run straight after them. The queue is not paused (a Land is the user's own
+ * request), but a shutdown would kill its verify, so the board says it is safe only once
+ * none is left. A `holding` entry waits on the user's checkout, perhaps for days, and so
+ * do the ones queued behind it (one slot per project): those don't count. A row left
+ * unfinished by a dead server is requeued at boot (merge-queue.ts resumeMergeQueues).
  */
 export function runningMergeCount(): number {
-  const row = getDatabase().prepare("SELECT COUNT(*) AS n FROM factory_merges WHERE status = 'running'").get() as { n: number };
+  const row = getDatabase()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM factory_merges m
+        WHERE m.status = 'running'
+           OR (m.status = 'queued' AND NOT EXISTS (
+                 SELECT 1 FROM factory_merges h WHERE h.project_key = m.project_key AND h.status = 'holding'))`
+    )
+    .get() as { n: number };
   return row.n;
 }
 

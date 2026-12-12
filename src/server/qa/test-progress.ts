@@ -38,6 +38,12 @@ export interface TestCounts {
   failures: TestFailure[];
   /** The runner's own end-of-run summary was read: the counts are its totals. */
   final: boolean;
+  /**
+   * Proof that a failed run got to its end with nothing wrong but the failures named:
+   * every test file or binary reported, and no error outside a test. Without it, a
+   * re-run of the named failures alone could pass code whose other tests never ran.
+   */
+  complete: boolean;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -54,6 +60,10 @@ const VITEST_FAILED_TEST = /^\s{2,}[×✗]\s+(.+?)(?:\s+\d+(?:\.\d+)?m?s)?\s*$/;
 const VITEST_FAIL = /^\s*FAIL\s+(\S.*?)(?:\s+>\s+(.+?))?\s*$/;
 // `      Tests  1 failed | 4 passed | 1 skipped (6)`
 const VITEST_TESTS = /^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$/;
+// ` Test Files  1 failed | 2 passed (3)`; stopped early (bail), the parts don't add up: `1 failed (4)`
+const VITEST_FILES = /^\s*Test Files\s+(.+?)\s+\((\d+)\)\s*$/;
+// `     Errors  1 error`, `Vitest caught 1 unhandled error during the test run.`, `ERROR: Coverage for lines (…`
+const VITEST_ERRORS = /^\s*(?:Errors\s+\d+ errors?\b|Vitest caught \d+ unhandled error|ERROR: Coverage for )/;
 
 // `     Running unittests src\lib.rs (target\debug\deps\cs-dd47….exe)`, `     Running tests\sidecar.rs (…)`
 const CARGO_RUNNING = /^\s*Running\s+(unittests\s+)?(\S+)\s+\(.*\)\s*$/;
@@ -61,17 +71,35 @@ const CARGO_DOC = /^\s*Doc-tests\s+(\S+)/;
 const CARGO_COUNT = /^running \d+ tests?$/;
 // `test tests::adds ... ok`, `test restarts_the_sidecar_after_a_crash ... FAILED`, `test x ... ignored, reason`
 const CARGO_TEST = /^test (.+?) \.\.\. (ok|FAILED|ignored)\b/;
+// A binary that ran to its end with failures; one that crashed prints none.
+const CARGO_RESULT_FAILED = /^test result: FAILED\./;
+// `error: 1 target failed:`, printed only under --no-fail-fast: without it cargo stops at the first failing binary.
+const CARGO_TARGETS_FAILED = /^error: (\d+) targets? failed:/;
+
+/** "1 failed | 4 passed | 1 skipped" adds up to the total beside it. */
+const addsUp = (parts: string, total: string) => (parts.match(/\d+/g) ?? []).reduce((sum, n) => sum + Number(n), 0) === Number(total);
 
 /** Reads a command's output line by line and keeps its test counts. */
 export class TestOutputParser {
-  private state: TestCounts = { runner: null, passed: 0, failed: 0, skipped: 0, running: null, failures: [], final: false };
+  private state: TestCounts = { runner: null, passed: 0, failed: 0, skipped: 0, running: null, failures: [], final: false, complete: false };
+  /** vitest: `RUN` headers seen, whether each summary line added up, and any error outside a test. */
+  private vitestEnd = { runs: 0, files: false, tests: false, errors: false };
+  /** cargo: binaries that ended with failures, and how many cargo says failed. */
+  private cargoEnd = { failedResults: 0, failedTargets: null as number | null };
   /** vitest: the file whose failed tests (`×`) follow. */
   private failingFile: string | null = null;
   /** cargo: the binary running now, as a source path. */
   private target: { file: string; crate: boolean } | null = null;
 
   get counts(): TestCounts {
-    return { ...this.state, failures: [...this.state.failures] };
+    return { ...this.state, failures: [...this.state.failures], complete: this.complete() };
+  }
+
+  private complete(): boolean {
+    const v = this.vitestEnd;
+    // Two runs in one output (a script chaining them) can't be told apart here.
+    if (this.state.runner === 'vitest') return v.runs === 1 && v.files && v.tests && !v.errors;
+    return this.cargoEnd.failedTargets !== null && this.cargoEnd.failedTargets === this.cargoEnd.failedResults;
   }
 
   push(raw: string): void {
@@ -83,6 +111,7 @@ export class TestOutputParser {
   private vitest(line: string): boolean {
     if (VITEST_RUN.test(line)) {
       this.state.runner = 'vitest';
+      this.vitestEnd.runs++;
       return true;
     }
     const file = VITEST_FILE.exec(line);
@@ -101,6 +130,15 @@ export class TestOutputParser {
       return true;
     }
     if (this.state.runner !== 'vitest') return false;
+    if (VITEST_ERRORS.test(line)) {
+      this.vitestEnd.errors = true;
+      return true;
+    }
+    const files = VITEST_FILES.exec(line);
+    if (files) {
+      this.vitestEnd.files = addsUp(files[1], files[2]);
+      return true;
+    }
     const failedTest = VITEST_FAILED_TEST.exec(line);
     if (failedTest && this.failingFile) {
       this.addFailure({ file: this.failingFile, name: failedTest[1] });
@@ -120,6 +158,7 @@ export class TestOutputParser {
       this.state.failed = part('failed');
       this.state.skipped = part('skipped') + part('todo');
       this.state.final = true;
+      this.vitestEnd.tests = addsUp(summary[1], summary[2]);
       // A failure the per-file lines did not name (the agent reporter) is still a failure.
       return true;
     }
@@ -144,6 +183,15 @@ export class TestOutputParser {
     }
     if (CARGO_COUNT.test(line)) {
       this.state.runner = 'cargo';
+      return;
+    }
+    if (CARGO_RESULT_FAILED.test(line)) {
+      this.cargoEnd.failedResults++;
+      return;
+    }
+    const ended = CARGO_TARGETS_FAILED.exec(line);
+    if (ended) {
+      this.cargoEnd.failedTargets = Number(ended[1]);
       return;
     }
     const test = CARGO_TEST.exec(line);
@@ -227,9 +275,12 @@ const quote = (arg: string) => (/^[\w./:@+-]+$/.test(arg) ? arg : `"${arg.replac
  *  - vitest: the files, after `--` for an npm script (npm hands what follows
  *    to the script's last command), or as they are for npx/pnpm/yarn/vitest.
  *  - `cargo test`: the test names, exact, after `--`.
+ * Never for a chain (`a && b`, `a; b`, a pipe): the names reach only its last part,
+ * and the parts after the one that failed have not run at all.
  */
 export function rerunCommand(command: string, counts: TestCounts): string | null {
   const cmd = command.trim();
+  if (/[&|;\n]/.test(cmd)) return null;
   if (counts.runner === 'vitest') {
     const files = failingFiles(counts);
     if (files.length === 0) return null;
@@ -257,8 +308,9 @@ export type RetryDecision = { retry: true; files: string[]; command: string } | 
  * Re-run a failed verify command's failed tests once, or park now
  * (project/factory-verify-retries.md): only when the retry is on, the command
  * failed on tests (not a timeout, a compile error or a crash), every failing
- * test file is outside the merge's changed files, and the command can be
- * pointed at just those tests.
+ * test file is outside the merge's changed files, the command can be pointed at
+ * just those tests, and the run got to its end (`counts.complete`), or a pass of
+ * the re-run would merge tests that never ran.
  */
 export function retryDecision(input: {
   enabled: boolean;
@@ -282,20 +334,28 @@ export function retryDecision(input: {
   }
   const command = rerunCommand(input.command, counts);
   if (command === null) return { retry: false, reason: `"${input.command}" can't be pointed at the failed tests` };
+  if (!counts.complete) {
+    const hint = counts.runner === 'cargo' ? '; cargo test runs them all only with --no-fail-fast' : '';
+    return { retry: false, reason: `the run stopped early or had errors outside its tests, so others may not have run${hint}` };
+  }
   return { retry: true, files: failingFiles(counts), command };
 }
 
 /**
  * The timeout for one verify command: its last passing run (re-runs left out)
- * times the multiplier, rounded up to a whole minute; the fixed setting when
- * the multiplier is 0 (Fixed) or the command has never passed.
+ * times the multiplier, rounded up to a whole minute, but never below the fixed
+ * setting: only passes size it, so a limit a cached pass made too short would stop
+ * the next cold build on every Retry. The fixed setting alone when it means no limit
+ * (0), the multiplier is 0 (Fixed) or the command has never passed.
  */
 export function verifyTimeout(
   fixedMs: number,
   multiplier: number,
   lastPassMs: number | null
 ): { timeoutMs: number; lastPassMs: number | null; multiplier: number | null } {
-  if (multiplier <= 0 || lastPassMs === null || lastPassMs <= 0) return { timeoutMs: fixedMs, lastPassMs: null, multiplier: null };
+  const fixed = { timeoutMs: fixedMs, lastPassMs: null, multiplier: null };
+  if (fixedMs <= 0 || multiplier <= 0 || lastPassMs === null || lastPassMs <= 0) return fixed;
   const timeoutMs = Math.ceil((lastPassMs * multiplier) / 60_000) * 60_000;
+  if (timeoutMs <= fixedMs) return fixed;
   return { timeoutMs, lastPassMs, multiplier };
 }

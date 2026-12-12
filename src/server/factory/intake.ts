@@ -3,12 +3,14 @@ import { join } from 'path';
 import { getConfig } from '../config.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
+import { pathKey } from '../utils/paths.js';
 import { runClaude } from '../agent/claude-run.js';
 import { AttachmentError, attachmentsBlock, resolveAttachments } from './attachments.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { unitJobId } from './deps.js';
 import { getDispatcher } from './dispatcher.js';
-import { insertIntake, type ItemSize } from './intake-store.js';
+import { insertIntake, type IntakeSource, type ItemSize } from './intake-store.js';
+import { readContext, reportDetail } from './report.js';
 import { factoryRunSettings } from './run-settings.js';
 import { effectiveSize, type SizeOverride } from './small-item.js';
 import { groupFiledDuplicates } from './triage.js';
@@ -45,6 +47,7 @@ export class IntakeError extends Error {
 export const MAX_INTAKE_CHARS = 20_000;
 export const MAX_INTAKE_FEATURES = 20;
 const MAX_TITLE = 200;
+const MAX_REPORT_TITLE = 100;
 const MAX_REQUIREMENTS = 30;
 
 export interface IntakeFeature {
@@ -116,7 +119,17 @@ const INTAKE_SHAPE = `{
   ]
 }`;
 
-export function intakePrompt(text: string, attachments: string[] = []): string {
+/**
+ * A bug report is one item, and always work: the rules that split a request, or refuse
+ * one that asks for nothing, would break a report such as "the terminal goes blank".
+ */
+const SPLIT_RULES = `- A feature is one separately shippable change. Several unrelated asks are several features.
+- Bullets or sub-points under an ask are that ask's requirements, NOT features of their own.`;
+const REPORT_RULES = `- The text is a bug report, so it always names work, even when it only says what went wrong.
+- Reply with exactly ONE feature: the change that fixes it. Its title says what to fix.
+- Its requirements are what must be true once it is fixed, only as far as the report says so.`;
+
+export function intakePrompt(text: string, attachments: string[] = [], bugReport = false): string {
   // The images are part of the request ("this button" in a screenshot): intake
   // may need one to tell what the text asks for. Every feature gets them all.
   const images = attachmentsBlock(attachments, 'The request attaches these images. Read one only when the text cannot be sorted without it');
@@ -128,13 +141,11 @@ ${text}
 === END REQUEST ===
 ${images}
 Rules:
-- A feature is one separately shippable change. Several unrelated asks are several features.
-- Bullets or sub-points under an ask are that ask's requirements, NOT features of their own.
+${bugReport ? REPORT_RULES : SPLIT_RULES}
 - Keep the user's meaning; do not invent work the text does not ask for.
 - "mockupFirst" is true only when the text asks to see a mockup or design first.
 - "after" only when the text itself orders the asks ("then", "once X is done").
-- If the text asks for no change at all (a question, chatter, nonsense), reply {"features": []}.
-- "size" is "small" ONLY when every one of these clearly holds: it is one change; the files it
+${bugReport ? '' : '- If the text asks for no change at all (a question, chatter, nonsense), reply {"features": []}.\n'}- "size" is "small" ONLY when every one of these clearly holds: it is one change; the files it
   touches are clear from the text; it needs no new dependency; it needs no mockup; and it touches
   nothing in auth, the access gate, accounts or database migrations. Otherwise, and whenever you
   are unsure, "normal".
@@ -226,6 +237,12 @@ export interface AddInput {
   size?: unknown;
   /** Add work's Hold (`--hold`): filed into triage as held, so nothing runs until it is released. */
   hold?: unknown;
+  /** `bug`: a report from the page (report.ts), filed as one item and never refused for naming no work. */
+  source?: Extract<IntakeSource, 'bug'>;
+  /** File into triage, to be accepted before anything runs. */
+  triage?: boolean;
+  /** What was seen, kept as `factory_intake.detail`. */
+  detail?: string;
 }
 
 /** A size override as sent: undefined (none, or `auto`), else `small` or `normal`. */
@@ -233,6 +250,34 @@ export function checkSizeOverride(size: unknown): SizeOverride {
   if (size === undefined || size === null || size === 'auto') return undefined;
   if (size === 'small' || size === 'normal') return size;
   throw new IntakeError(400, 'size must be small, normal or auto');
+}
+
+/** A bug report's title when intake gave none: its first line, short enough for a card. */
+export function titleFromReport(text: string): string {
+  const line = text.split('\n').map(oneLine).find(Boolean) ?? '';
+  // "→ x.md" at the end of a plan line names a spec (project-doc-format.ts).
+  const title = line.replace(/→/g, '->').replace(/^[-*#>\s]+/, '') || 'Bug report';
+  if (title.length <= MAX_REPORT_TITLE) return title;
+  const cut = title.slice(0, MAX_REPORT_TITLE);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), MAX_REPORT_TITLE / 2)).trimEnd()}…`;
+}
+
+/**
+ * Intake of a bug report: always exactly one feature. A reply that is unusable, names no
+ * work or never came (no login, a timeout) still files it, titled from its first line,
+ * since refusing would lose what the user reported. Several features become one.
+ */
+async function askReport(deps: IntakeDeps, projectCwd: string, text: string, attachments: string[]): Promise<IntakeFeature> {
+  let parsed: IntakeFeature[] | null = null;
+  try {
+    parsed = parseIntakeReply(await deps.ask(projectCwd, intakePrompt(text, attachments, true)));
+  } catch (error) {
+    logger.warn({ error: (error as Error).message }, 'factory intake: the run failed; the report is filed as written');
+  }
+  if (!parsed) return { title: titleFromReport(text), requirements: [], mockupFirst: false, priority: null, after: [], size: 'normal' };
+  const requirements = [...new Set(parsed.flatMap((f) => f.requirements))].slice(0, MAX_REQUIREMENTS);
+  const size = parsed.length === 1 ? parsed[0].size : 'normal';
+  return { ...parsed[0], requirements, after: [], size };
 }
 
 export function checkTrackName(track: unknown): string {
@@ -274,8 +319,10 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     if (!getItem(project.cwd, id)) throw new IntakeError(404, `${id} is not a factory item of this project`);
   }
 
-  const reply = await deps.ask(project.cwd, intakePrompt(input.text, attachments));
-  const parsed = parseIntakeReply(reply);
+  const parsed =
+    input.source === 'bug'
+      ? [await askReport(deps, project.cwd, input.text, attachments)]
+      : parseIntakeReply(await deps.ask(project.cwd, intakePrompt(input.text, attachments)));
   if (!parsed) {
     logger.info({ cwd: project.cwd }, 'factory intake: no work found; nothing filed');
     throw new IntakeError(422, 'Intake found no work it could file in that text; nothing was written.');
@@ -292,7 +339,8 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     track,
     features.map((f) => ({ title: f.title, priority: f.priority }))
   );
-  const triage = from.length > 0;
+  const discovered = from.length > 0;
+  const triage = discovered || input.triage === true;
   // All the rows or none: dispatch never sees an item without its intake row.
   getDatabase().transaction(() => features.forEach((f, i) => {
     createItem({
@@ -309,8 +357,9 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
     insertIntake({
       projectCwd: project.cwd,
       featureId: ids[i],
-      source: triage ? 'discovered' : 'intake',
+      source: input.source ?? (discovered ? 'discovered' : 'intake'),
       requirements: f.requirements,
+      detail: input.detail ?? null,
       mockupFirst: f.mockupFirst,
       size: f.size,
       attachments,
@@ -336,7 +385,9 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
   });
 
   logger.info({ cwd: project.cwd, track, ids, triage, held, attachments: attachments.length }, 'factory intake: filed');
-  if (triage) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
+  // Held work stays out of the groups (triage.ts duplicatePool): merging one would dismiss it.
+  // Nor is a bug report grouped as it is filed: folded under a finding's row, the user would not find it.
+  if (discovered && !held) groupFiledDuplicates(project, features.map((f, i) => ({ featureId: ids[i], title: f.title })));
   if (!triage && !held) void getDispatcher()?.tick();
   return {
     features: features.map((f, i) => ({
@@ -347,5 +398,55 @@ export async function addWork(input: AddInput, deps: IntakeDeps = defaultIntakeD
       size: f.size,
     })),
     order,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Bug reports (project/bug-reporter.md)
+
+export interface ReportInput {
+  /** claude-remote itself, whatever project the reporter was looking at. */
+  project: RegistryProject;
+  description: unknown;
+  context?: unknown;
+  /** Ids from `POST /api/factory/attachments`. */
+  attachments?: unknown;
+  /** Skip triage: filed open, so it starts as soon as an agent is free. */
+  startNow?: unknown;
+}
+
+export interface FiledReport {
+  featureId: string;
+  title: string;
+  /** Its unit on the board, to open it there. */
+  unitKey: string;
+  status: 'triage' | 'open';
+}
+
+export async function fileReport(input: ReportInput, deps: IntakeDeps = defaultIntakeDeps): Promise<FiledReport> {
+  const { description, startNow } = input;
+  if (typeof description !== 'string' || !description.trim()) throw new IntakeError(400, 'Describe the bug in a sentence first.');
+  if (description.length > MAX_INTAKE_CHARS) {
+    throw new IntakeError(400, `The description is too long (${description.length} characters, at most ${MAX_INTAKE_CHARS})`);
+  }
+  if (startNow !== undefined && typeof startNow !== 'boolean') throw new IntakeError(400, 'startNow must be true or false');
+  const triage = startNow !== true;
+  const { features } = await addWork(
+    {
+      project: input.project,
+      text: description,
+      attachments: input.attachments,
+      source: 'bug',
+      triage,
+      detail: reportDetail(description, readContext(input.context)),
+    },
+    deps
+  );
+  const [filed] = features;
+  return {
+    featureId: filed.featureId,
+    title: filed.title,
+    unitKey: `${pathKey(input.project.cwd)}|${filed.featureId}`,
+    status: triage ? 'triage' : 'open',
   };
 }

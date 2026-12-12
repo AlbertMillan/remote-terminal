@@ -43,7 +43,7 @@ import { registerServerRestartRoutes } from './server-restart.js';
 import { registerServerSettingsRoutes } from './server-settings.js';
 import { registerFactorySettingsRoutes } from './factory/review-settings.js';
 import { registerFactoryBoardRoutes } from './factory/board-routes.js';
-import { registerFactoryRoutes } from './factory/factory-routes.js';
+import { defaultFactoryRouteDeps, registerFactoryRoutes } from './factory/factory-routes.js';
 import { registerAttachmentRoutes, sweepAttachments } from './factory/attachments.js';
 import { referencedAttachments } from './factory/intake-store.js';
 import { registerFactorySessionRoutes } from './factory/session-routes.js';
@@ -279,7 +279,7 @@ export async function createApp(): Promise<FastifyInstance> {
   registerFactorySettingsRoutes(app);
   registerFactoryBoardRoutes(app);
   // Add, send, status, answer, triage; /api/agent/factory/* authenticate like the routes below.
-  registerFactoryRoutes(app);
+  registerFactoryRoutes(app, { ...defaultFactoryRouteDeps, reportFolder: projectRoot });
   // Images for Add work, uploaded before the add names them (factory/attachments.ts).
   registerAttachmentRoutes(app);
   // Take over / Return to factory / Done: the board's and sessions' (`cr factory take|return|done`).

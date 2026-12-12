@@ -263,3 +263,17 @@ status: active
 - [x] P2 Stuck by file — park as stuck naming the file after three rounds of findings on it → project/factory-stuck-and-hold.md
 - [x] P2 Reopen cancelled and Add-and-hold — cancelled items back to Triage with history; Hold in Add work → project/factory-stuck-and-hold.md
 - [x] P2 Add work form — current project by default, Depth Auto · Quick · Thorough, Mockup first kept → project/factory-stuck-and-hold.md
+
+## Track: Factory UI cleanup
+- [x] `f-3560yv` P2 Wrong or late text — waiting items not counted as verifying, a re-run's timeout names its source, merged duplicates leave Cancelled at once → project/factory-ui-cleanup.md
+- [x] `f-litm8q` P3 Layout — dot clear of the chip text, step names never break mid-word, long paths wrap instead of scrolling sideways → project/factory-ui-cleanup.md
+- [x] `f-dn0can` P2 Settings opens without waiting for the browser's notification prompt → project/factory-ui-cleanup.md
+
+## Track: Factory board shortcut
+- [x] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
+
+## Track: Bug reporter
+- [x] P1 Report a bug — button and Alt+R, screenshot or attached images, one Triage item under "Bug reports" with its images in the drawer → project/bug-reporter.md
+- [x] P1 Report context — view, session, build, page errors and click trail shown before sending and given to the agents, never typed text → project/bug-reporter.md
+- [x] P2 Record — 60 s at 2 pictures a second, Mark, at most 8 frames chosen by reason, Play and Show all → project/bug-reporter.md
+- [x] P2 Highlight and Hide — hide painted in before upload, on all captures or one, filing waits until each is checked → project/bug-reporter.md

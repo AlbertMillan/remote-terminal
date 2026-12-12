@@ -28,6 +28,7 @@ const queue = await import('../src/server/factory/merge-queue.js');
 const { getMerge } = await import('../src/server/factory/merge-queue-store.js');
 const { lastPass, flakyFiles, recordVerifyRun } = await import('../src/server/factory/verify-runs.js');
 const { verifyProgress } = await import('../src/server/factory/verify-progress.js');
+const { parkHistory } = await import('../src/server/factory/parks.js');
 const factory = await import('../src/server/factory/store.js');
 const { ensureTrackBranch } = await import('../src/server/projects/track-branches.js');
 const { landTrack } = await import('../src/server/projects/track-land-core.js');
@@ -849,6 +850,7 @@ describe('verify retries (project/factory-verify-retries.md)', () => {
     '',
     ' ✓ tests/ok.test.ts (3 tests) 4ms',
     ...(failing ? [` ❯ ${failing} (2 tests | 1 failed) 8ms`, '     × flips under load 6ms', ''] : []),
+    ` Test Files  ${failing ? '1 failed | 1 passed' : '1 passed'} (${failing ? 2 : 1})`,
     `      Tests  ${failing ? '1 failed | 4 passed' : '5 passed'} (${failing ? 5 : 5})`,
   ];
 
@@ -893,6 +895,41 @@ describe('verify retries (project/factory-verify-retries.md)', () => {
     expect(verifyProgress(outcome.id)).toBeNull();
   });
 
+  it('a verify killed at shutdown runs again instead of parking', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'item' });
+    const a = itemWorktree('a', 'src/a.ts', 'a\n');
+    fakeChecks('tests/sidecar.test.ts', true);
+    let runs = 0;
+    let whileWaiting: string | undefined;
+    queue.configureMergeQueue({
+      shutdownRetryMs: 50,
+      runCheck: async (_cwd, command) => {
+        runs++;
+        if (runs === 2) return { name: command, status: 'passed', detail: null, durationMs: 1000 };
+        // A server that dies with the machine leaves this for resumeMergeQueues.
+        setTimeout(() => (whileWaiting = getMerge(ticket.id)?.status), 25);
+        return { name: command, status: 'failed', detail: 'killed', durationMs: 1000, exitCode: 0x40010004 };
+      },
+    });
+    const ticket = queue.enqueueMerge(entry(a, ['f-aaaaaa']));
+    expect((await ticket.done).status).toBe('merged');
+    expect(runs).toBe(2);
+    expect(whileWaiting).toBe('holding');
+    expect(parkHistory(repo, 'f-aaaaaa')).toEqual([]);
+  });
+
+  it('a red verify is a typed park, ended by Retry', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'item' });
+    const a = itemWorktree('a', 'tests/sidecar.test.ts', 'it()\n');
+    fakeChecks('tests/sidecar.test.ts', true);
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status).toBe('parked');
+    expect(parkHistory(repo, 'f-aaaaaa')).toMatchObject([{ kind: 'verify-failed', step: 'merge', endedAt: null, reason: expect.stringContaining('Verification failed') }]);
+    queue.configureMergeQueue({ runCheck: async (_cwd, command) => ({ name: command, status: 'passed', detail: null, durationMs: 1000 }) });
+    expect((await queue.requeueMerge(outcome.id)!.done).status).toBe('merged');
+    expect(parkHistory(repo, 'f-aaaaaa')).toMatchObject([{ kind: 'verify-failed', endedBy: 'released' }]);
+  });
+
   it('a failure inside the diff parks at once, with its failure kept for the drawer', async () => {
     factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
     const a = itemWorktree('a', 'tests/sidecar.test.ts', 'it()\n');
@@ -916,10 +953,13 @@ describe('verify retries (project/factory-verify-retries.md)', () => {
     factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
     const a = itemWorktree('a', 'src/a.ts', 'a\n');
     fakeChecks('tests/sidecar.test.ts', false);
+    recordVerifyRun({ projectCwd: repo, mergeId: 'mq-old', command: 'npm test', rerun: false, status: 'passed', passed: 5, failed: 0, files: [], durationMs: 580_000, startedAt: new Date().toISOString() });
 
     const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
     expect(outcome.status).toBe('parked');
     expect(outcome.detail).toMatch(/failed again on a re-run/);
+    // The re-run keeps the first run's limit, so the drawer names where it came from.
+    expect(verifyProgress(outcome.id)).toMatchObject({ timeoutMs: 20 * 60_000, timeoutLastPassMs: 580_000, timeoutMultiplier: 2 });
     expect(calls).toHaveLength(2);
     expect(verifyProgress(outcome.id)?.steps.map((s) => [s.rerunFiles, s.status])).toEqual([
       [null, 'failed'],

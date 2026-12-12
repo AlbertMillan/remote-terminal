@@ -1,0 +1,31 @@
+
+ RUN  v4.1.12 /repo
+
+ ❯ tests/a.test.ts (2 tests | 1 failed) 10ms
+   × a one 7ms
+   · a two
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/a.test.ts > a one
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ tests/a.test.ts:1:61
+      1| import {it,expect} from 'vitest'; it('a one',()=>{expect(1).toBe(2)});…
+       |                                                             ^
+      2|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (4)
+      Tests  1 failed (2)
+   Start at  13:06:08
+   Duration  1.51s (transform 108ms, setup 0ms, import 139ms, tests 10ms, environment 0ms)
+

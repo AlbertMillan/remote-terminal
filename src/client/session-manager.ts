@@ -7,12 +7,15 @@ import { RollupView } from './rollup-view.js';
 import { FactoryOverlay } from './factory-overlay.js';
 import { FactoryBoardView } from './factory-board.js';
 import { FactoryClaims } from './factory-claims.js';
+import { FactoryShortcut } from './factory-shortcut.js';
 import { PlanUsageChip } from './plan-usage-chip.js';
 import { AccountUsageModal } from './account-usage-modal.js';
 import { ShortcutsModal } from './shortcuts-modal.js';
 import { SessionSocket } from './session-socket.js';
 import { CategoryModal, RenameModal } from './name-modals.js';
 import { bindGlobalShortcuts, closeOnBackdrop } from './global-shortcuts.js';
+import type { Where } from './bug-context.js';
+import { BugReporter } from './bug-report.js';
 import { BUILD_CHANGED_EVENT, BuildIndicator } from './server-restart.js';
 import { SettingsModal } from './settings-modal.js';
 import { CategoryStore } from './category-store.js';
@@ -191,11 +194,27 @@ class SessionManager {
     // Read when clicked: settingsModal is built below.
     openSettings: () => void this.settingsModal.show('factory'),
   });
+  /** Alt+R and the sidebar's bug button. */
+  private bugReporter = new BugReporter({
+    openItem: (unitKey, inTriage) => void (inTriage ? this.factoryBoard.showInTriage(unitKey) : this.factoryBoard.show(unitKey)),
+    where: () => this.whereForReport(),
+  });
   /** Which session holds which factory unit: the header's Return to factory and the sidebar badge. */
   private factoryClaims = new FactoryClaims({
     onChange: () => this.sessionListView.render(),
     currentSessionId: () => this.currentSessionId,
     showError: (message) => showHeaderToast(message),
+  });
+  /** Alt+F and the header's Factory button: the board, and back to the session (factory-shortcut.ts). */
+  private factoryShortcut = new FactoryShortcut({
+    isBoardOpen: () => this.factoryBoard.isVisible(),
+    openBoard: (unitKey) => void this.factoryBoard.resume(unitKey ?? undefined),
+    closeBoard: () => {
+      this.factoryBoard.hide();
+      this.returnFromBoard();
+      this.terminalMgr.focus();
+    },
+    heldUnitKey: () => this.factoryClaims.badgeFor(this.currentSessionId ?? '')?.unit.key ?? null,
   });
   /** Notifications, display, the session limits and Restart; after factoryOverlay and buildIndicator, which it is handed. */
   private settingsModal = new SettingsModal({
@@ -203,6 +222,7 @@ class SessionManager {
     notificationPreferences: () => this.notifications.preferences,
     setNotificationPreferences: (prefs) => this.notifications.setPreferences(prefs),
     notificationPermission: () => this.notifications.permission(),
+    requestNotificationPermission: () => this.notifications.requestPermission(),
     factoryOverlay: this.factoryOverlay,
     syncFactoryOverlay: () => this.syncFactoryOverlay(),
     renderSessionList: () => this.renderSessionList(),
@@ -229,6 +249,7 @@ class SessionManager {
     this.setupPipButton();
     this.factoryOverlay.attach();
     this.factoryBoard.attach();
+    this.bugReporter.attach();
     this.planUsage.openBreakdown = () => void this.accountUsage.open(this.planUsage.latest());
     this.planUsage.onRender = (data, now) => this.accountUsage.update(data, now);
     this.planUsage.logIn = (account) => this.startLogin(account, false, () => void this.planUsage.refreshLogin(account));
@@ -343,6 +364,7 @@ class SessionManager {
     document.getElementById('fork-session-btn')?.addEventListener('click', () => this.forkCurrentSession());
     document.getElementById('keep-session-btn')?.addEventListener('click', () => this.keepCurrentForkSession());
     this.factoryClaims.attach();
+    this.factoryShortcut.attach();
     const accountChip = document.getElementById('session-account-btn') as HTMLButtonElement | null;
     const accountMenu = document.getElementById('session-account-menu');
     if (accountChip && accountMenu) {
@@ -370,6 +392,8 @@ class SessionManager {
       focusSessionFilter: () => this.focusSessionFilter(),
       navigateToSession: (direction) => this.navigateToSession(direction),
       toggleSidebar: () => this.toggleSidebar(),
+      reportBug: () => void this.bugReporter.trigger(),
+      toggleFactoryBoard: (typing) => this.factoryShortcut.toggle(typing),
     });
 
     closeOnBackdrop('new-session-modal', () => this.hideNewSessionModal());
@@ -401,6 +425,22 @@ class SessionManager {
     if (document.getElementById('app')?.classList.contains('sidebar-collapsed')) this.toggleSidebar();
     if (window.matchMedia?.('(max-width: 768px)').matches) openMobileSidebar();
     this.sessionListView.focusFilter();
+  }
+
+  /** A bug report's view and session (bug-context.ts): names and ids only, never what a terminal shows. */
+  private whereForReport(): Where {
+    const session = this.sessions.get(this.currentSessionId ?? '');
+    const cwd = this.projectLogView.selectedCwd();
+    const view = this.factoryBoard.isVisible()
+      ? 'factory board'
+      : this.rollup.isVisible()
+        ? 'all projects'
+        : cwd !== null
+          ? `project ${cwd.split(/[\\/]/).pop()}`
+          : session
+            ? 'session'
+            : 'welcome screen';
+    return { view, session: session ? { id: session.id, name: session.name } : null };
   }
 
   private toggleSidebar(): void {
@@ -455,6 +495,7 @@ class SessionManager {
     // Factory states from before the drop go stale silently -- no further push is
     // coming -- so show nothing until the server re-seeds us after auth.
     this.factoryOverlay.clear();
+    this.factoryShortcut.update(null);
   }
 
   private send(type: string, payload?: any): string {
@@ -542,6 +583,7 @@ class SessionManager {
       case 'factory.summary':
         this.factoryOverlay.update(message.payload);
         this.factoryClaims.update(message.payload);
+        this.factoryShortcut.update(message.payload);
         this.factoryBoard.onSummary();
         this.workspace.onFactorySummary(message.payload);
         break;
@@ -725,6 +767,7 @@ class SessionManager {
       this.terminalMgr.setNavigateSessionCallback((dir) => this.navigateToSession(dir));
       this.terminalMgr.setNewSessionCallback(() => this.showNewSessionModal());
       this.terminalMgr.setFindSessionCallback(() => this.focusSessionFilter());
+      this.terminalMgr.setFactoryBoardCallback(() => this.factoryShortcut.toggle());
 
       // Write scrollback at the session's original dimensions so escape
       // sequences (cursor positioning, line wrapping) render correctly.

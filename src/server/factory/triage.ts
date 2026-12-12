@@ -173,7 +173,7 @@ message as a fenced block, which the factory files for the user to triage:
 
 /** How a filing came about: its source kind and who filed it (intake-store.ts IntakeOrigin). */
 export interface Filing {
-  source: Exclude<IntakeSource, 'intake'>;
+  source: Exclude<IntakeSource, 'intake' | 'bug'>;
   origin: Partial<IntakeOrigin>;
 }
 
@@ -492,7 +492,8 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
     const rows = listIntake(cwd, ids);
     return ids.filter((id) => group !== null && rows.get(id)?.dupGroup === group);
   };
-  const waiting = () => listItems({ projectCwd: cwd, status: ['triage'] }).map((i) => i.featureId);
+  // Not one you put on hold: Merge would dismiss it unasked. Named in `others`, it goes.
+  const waiting = () => listItems({ projectCwd: cwd, status: ['triage'] }).filter((i) => !i.held).map((i) => i.featureId);
   let ids: string[];
   if (others === undefined || others === null) {
     ids = groupOf(waiting()).filter((id) => id !== survivorId);

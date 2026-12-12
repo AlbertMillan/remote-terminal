@@ -23,6 +23,8 @@ export interface QaCheck {
   durationMs?: number;
   /** It was killed at its timeout (runCommand). */
   timedOut?: boolean;
+  /** A failed command's exit code; null when a signal ended it (runCommand). */
+  exitCode?: number | null;
 }
 
 export interface RunCommandOptions {
@@ -117,7 +119,7 @@ export function runCommand(cwd: string, command: string, options: number | RunCo
     onFinished(child, (code) => {
       const output = `${stdout}\n${stderr}`;
       if (code === 0) finish({ name: command, status: 'passed', detail: tail(output, 300) || null });
-      else finish({ name: command, status: 'failed', detail: tail(output) || `exited with ${code ?? 'a signal'}` });
+      else finish({ name: command, status: 'failed', detail: tail(output) || `exited with ${code ?? 'a signal'}`, exitCode: code });
     });
   });
 }

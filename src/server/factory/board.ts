@@ -33,7 +33,8 @@ import { lanesLeft } from './track-work.js';
 import { parseSplitNote, SPLIT_NOTE } from './lanes.js';
 import { factoryLimits, type FactoryLimits } from './limits.js';
 import { unitJobId, unitTokens } from './deps.js';
-import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes } from './filed-info.js';
+import { planEditCount } from './plan-lines.js';
+import { backlogList, cancelledList, filedDetails, filedInfo, resolutionNotes, type FiledBody } from './filed-info.js';
 import { LEASE_RENEW_MS, type FactoryItem } from './types.js';
 import type { DispatchStatus } from './dispatcher.js';
 import type { SeatState } from '../agent/claude-run.js';
@@ -127,6 +128,8 @@ interface PlanTitles {
   /** Those not ticked yet. */
   pending: Map<string, string>;
   readAt: number;
+  /** `planEditCount()` when it was read. */
+  edits: number;
 }
 
 /** Re-read a project's plan at most this often while it stays whole. */
@@ -140,14 +143,16 @@ const titleCache = new Map<string, PlanTitles>();
  * Feature titles of a project's plan (main and every track worktree's copy),
  * read through a cache: the feed is rebuilt on every factory write, and parsing
  * PROJECT.md each time is what the live-job-overlay design rules out. A read
- * happens when the cache is older than TITLES_TTL_MS, or when a wanted id is
- * missing and the last read is older than TITLES_MISS_MS.
+ * happens when the cache is older than TITLES_TTL_MS, when a wanted id is
+ * missing and the last read is older than TITLES_MISS_MS, or when the factory has
+ * edited a plan since (a dismissed line must not stay listed as cancelled).
  */
 export function planTitles(projectCwd: string, wanted: string[], now: number): Map<string, string> {
   const key = pathKey(projectCwd);
   const cached = titleCache.get(key);
   const missing = cached ? wanted.some((id) => !cached.titles.has(id)) : true;
-  const fresh = cached && now - cached.readAt < (missing ? TITLES_MISS_MS : TITLES_TTL_MS);
+  const edits = planEditCount();
+  const fresh = cached && cached.edits === edits && now - cached.readAt < (missing ? TITLES_MISS_MS : TITLES_TTL_MS);
   if (cached && fresh) return cached.titles;
   let titles = new Map<string, string>();
   let pending = new Map<string, string>();
@@ -159,7 +164,7 @@ export function planTitles(projectCwd: string, wanted: string[], now: number): M
     logger.warn({ cwd: projectCwd, error: (error as Error).message }, 'factory board: could not read the plan');
     if (cached) ({ titles, pending } = cached);
   }
-  titleCache.set(key, { titles, pending, readAt: now });
+  titleCache.set(key, { titles, pending, readAt: now, edits });
   return titles;
 }
 
@@ -360,7 +365,7 @@ interface BuildContext {
   /** Per project: triage items' filed info (filed-info.ts), by feature id. */
   filed: Map<string, Map<string, FactoryFiled>>;
   /** Per project: what was seen, as filed, by triage item's feature id; empty for the pushed feed. */
-  filedDetails: Map<string, Map<string, string>>;
+  filedDetails: Map<string, Map<string, FiledBody>>;
   /** Per project: resolved triage items' notes (triage.ts resolve), by feature id. */
   resolutions: Map<string, Map<string, string>>;
 }
@@ -520,7 +525,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const filed = triage && !isTrack ? (ctx.filed.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null;
   if (held) reason = 'held: nothing runs until you release it';
   // Your own work in triage came back there: reopened after a cancel, or out of the backlog.
-  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : 'filed by an agent'}: accept, backlog or dismiss`;
+  else if (!reason && triage) reason = `${filed?.source === 'intake' ? 'back in triage' : filed?.source === 'bug' ? 'bug report' : 'filed by an agent'}: accept, backlog or dismiss`;
 
   // Not run yet, a loose item's size is its intake row's (one read, only while it is live).
   const sizeOf = smallItemView(progress, !isTrack && !progress && column !== 'done' ? getIntake(projectCwd, lead.featureId) : null, isTrack);
@@ -569,6 +574,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     ...liveStatusOf({ projectCwd, unitId, status, state, items, waitsFor }),
   };
   Object.assign(unit, runStateOf(unit, ctx.seats));
+  const body = triage && !isTrack ? ctx.filedDetails.get(pathKey(projectCwd))?.get(lead.featureId) : undefined;
   const detail: FactoryUnitDetail = {
     parkReason: state?.parkReason ?? null,
     verdict: progress?.notes.review ?? null,
@@ -583,7 +589,9 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
     reportsSince: state?.createdAt ?? null,
     reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
-    filedDetail: triage && !isTrack ? (ctx.filedDetails.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
+    filedDetail: body?.text ?? null,
+    filedContext: body?.context ?? [],
+    filedImages: body?.images ?? [],
   };
   return { ...unit, detail };
 }
@@ -646,7 +654,7 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
   const blockers = new Map<string, Map<string, string[]>>();
   const merges = new Map<string, MergeRecord[]>();
   const filed = new Map<string, Map<string, FactoryFiled>>();
-  const details = new Map<string, Map<string, string>>();
+  const details = new Map<string, Map<string, FiledBody>>();
   const resolutions = new Map<string, Map<string, string>>();
   for (const [pk, cwd] of projects) {
     const waiting = live.filter((i) => pathKey(i.projectCwd) === pk && i.status === 'triage').map((i) => i.featureId);
