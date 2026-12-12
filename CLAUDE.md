@@ -17,7 +17,13 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `vitest.shared.ts` run only via `npm run test:integration`. **Never run that (or the
   full suite) unless the user asks**: it takes ~1.5 min of the whole machine, and has failed a
   test while another build ran beside it.
-  A new test that builds real repos or spawns processes per test goes in that list.
+  A test file that starts over 100 processes fails in the fast set: test the logic without git,
+  share one repo between tests that only read it, or add the file to that list; don't raise
+  the limit, or the suite grows back.
+- Tests make repositories with `testRepo()` (`tests/helpers/test-repo.ts`), never their own
+  `git init`: it copies a ready-made one, where each `init`…`commit` starts six processes. They
+  wait by polling with a deadline, never a fixed sleep, which adds its whole length to every run.
+  `npm run verify` ends with the five slowest files. → `docs/verify-speed.md`
 - `leaveEfficiencyMode()` stays before anything the server spawns at boot: a process started
   earlier stays on Windows' slow cores with all it starts, so every build and test in that
   session runs ~10x slower. → `docs/verify-speed.md`

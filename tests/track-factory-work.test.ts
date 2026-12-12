@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 
 // Real repositories: git spawns are slow on Windows, more so under a loaded run.
 vi.setConfig({ testTimeout: 60_000 });
@@ -36,42 +37,36 @@ const DOC = `## Track: Alpha
 `;
 
 let repo: string;
+let track: Awaited<ReturnType<typeof tracks.ensureTrackBranch>>;
 const project = () => ({ cwd: repo });
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 const NO_SESSIONS = { sessions: [], terminateSession: async () => true, removeSessions: async () => undefined };
 
-beforeAll(() => {
+// One branched track for every test: what is tested is a refusal, or a preflight, and neither
+// changes the repository. A branch and worktree per test were most of this file's 289 processes.
+// The one test that does change it (Update goes ahead) leaves a track the others can still use.
+beforeAll(async () => {
   loadConfig();
   initDatabase();
-});
+  repo = mkdtempSync(join(tmpdir(), 'cr-track-fwork-repo-'));
+  testRepo(repo, { 'PROJECT.md': DOC, 'project/alpha.md': '# Alpha\n' });
+  track = await tracks.ensureTrackBranch(project(), 'Alpha');
+}, 60_000);
 afterAll(() => {
   closeDatabase();
+  rmSync(repo, { recursive: true, force: true });
   rmSync(dataDir, { recursive: true, force: true });
 });
 
 beforeEach(() => {
-  getDatabase().exec('DELETE FROM track_branches; DELETE FROM factory_merges; DELETE FROM factory_runs; DELETE FROM factory_items');
-  repo = mkdtempSync(join(tmpdir(), 'cr-track-fwork-repo-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), DOC);
-  mkdirSync(join(repo, 'project'));
-  writeFileSync(join(repo, 'project', 'alpha.md'), '# Alpha\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
-});
-afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  getDatabase().exec('DELETE FROM factory_merges; DELETE FROM factory_runs; DELETE FROM factory_items');
 });
 
-/** The track branched, with Alpha's two features in the factory as one track unit. */
-async function branchedWithUnit() {
-  const t = await tracks.ensureTrackBranch(project(), 'Alpha');
+/** Alpha's two features in the factory as one track unit, on its branch. */
+function branchedWithUnit() {
   store.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
   store.createItem({ projectCwd: repo, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'track' });
-  return t;
+  return track;
 }
 
 const running = () => {
@@ -85,7 +80,7 @@ const queuedMerge = (t: { branch: string; worktreePath: string }) =>
 
 describe('Land waits for the factory', () => {
   it('is refused while an agent runs a unit of the track, naming it, and nothing is closed', async () => {
-    await branchedWithUnit();
+    branchedWithUnit();
     running();
     const terminateSession = vi.fn(async () => true);
     await expect(tracks.landTrack(project(), 'Alpha', { ...NO_SESSIONS, terminateSession })).rejects.toMatchObject({
@@ -97,7 +92,7 @@ describe('Land waits for the factory', () => {
   });
 
   it('is refused while a factory merge of the track is queued, holding or running', async () => {
-    const t = await branchedWithUnit();
+    const t = branchedWithUnit();
     const entry = queuedMerge(t);
     for (const status of ['queued', 'holding', 'running'] as const) {
       mergeStore.updateMerge(entry.id, { status });
@@ -109,14 +104,14 @@ describe('Land waits for the factory', () => {
   });
 
   it("never refuses the queue's own entry, the one whose Land is asking", async () => {
-    const t = await branchedWithUnit();
+    const t = branchedWithUnit();
     const entry = queuedMerge(t);
     mergeStore.updateMerge(entry.id, { status: 'running' });
     await expect(tracks.landPreflight(project(), 'Alpha', { ownMerge: entry.id })).resolves.toMatchObject({ track: { trackName: 'Alpha' } });
   });
 
   it('lets a parked, cancelled, done or session-held unit through, and a parked or merged merge entry', async () => {
-    const t = await branchedWithUnit();
+    const t = branchedWithUnit();
     const entry = queuedMerge(t);
     mergeStore.updateMerge(entry.id, { status: 'parked' });
     store.updateItem(repo, 'f-aaaaaa', { status: 'parked', step: 'review' });
@@ -134,7 +129,7 @@ describe('Land waits for the factory', () => {
   });
 
   it("is not held back by another track's factory work", async () => {
-    await branchedWithUnit();
+    branchedWithUnit();
     store.createItem({ projectCwd: repo, featureId: 'f-cccccc', trackName: 'Beta', workflow: 'track' });
     expect(store.claimItem(repo, 'f-cccccc', { owner: 'run:boot:2', kind: 'run' }).ok).toBe(true);
     await expect(tracks.landPreflight(project(), 'Alpha')).resolves.toBeDefined();
@@ -143,7 +138,7 @@ describe('Land waits for the factory', () => {
 
 describe('Update from main waits for the factory', () => {
   it('is refused while an agent runs a unit of the track, and while its merge is queued', async () => {
-    const t = await branchedWithUnit();
+    const t = branchedWithUnit();
     running();
     await expect(tracks.updateTrackFromMain(project(), 'Alpha')).rejects.toMatchObject({
       status: 409,
@@ -158,7 +153,7 @@ describe('Update from main waits for the factory', () => {
   });
 
   it('goes ahead when the unit is parked, cancelled, done or held by a session', async () => {
-    await branchedWithUnit();
+    branchedWithUnit();
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moved');
     store.updateItem(repo, 'f-aaaaaa', { status: 'parked', step: 'review' });
     store.updateItem(repo, 'f-bbbbbb', { status: 'cancelled' });

@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows.
@@ -111,14 +112,7 @@ beforeEach(() => {
   getDatabase().exec('DELETE FROM track_branches; DELETE FROM factory_merges; DELETE FROM factory_deps; DELETE FROM factory_items');
   repo = mkdtempSync(join(tmpdir(), 'cr-merge-queue-repo-'));
   scratch = mkdtempSync(join(tmpdir(), 'cr-merge-queue-wt-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), DOC);
-  writeFileSync(join(repo, 'shared.ts'), 'one\ntwo\nthree\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
+  testRepo(repo, { 'PROJECT.md': DOC, 'shared.ts': 'one\ntwo\nthree\n' });
 
   verified = [];
   resolved = [];

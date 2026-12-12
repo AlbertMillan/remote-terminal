@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
@@ -85,16 +86,7 @@ afterAll(() => {
 beforeEach(async () => {
   getDatabase().exec('DELETE FROM track_branches');
   repo = mkdtempSync(join(tmpdir(), 'cr-agent-land-repo-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), DOC);
-  mkdirSync(join(repo, 'project'));
-  writeFileSync(join(repo, 'project', 'alpha.md'), '# Alpha\n');
-  writeFileSync(join(repo, 'shared.ts'), 'one\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
+  testRepo(repo, { 'PROJECT.md': DOC, 'project/alpha.md': '# Alpha\n', 'shared.ts': 'one\n' });
 
   events = [];
   notified = [];

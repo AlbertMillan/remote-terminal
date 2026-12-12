@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import * as realFs from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 
 const { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } = realFs;
 
@@ -93,15 +94,7 @@ beforeEach(() => {
   fails.unlink = false;
   fails.readdirOf = null;
   repo = tempDir('cr-teardown-repo-');
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  mkdirSync(join(repo, 'src'));
-  writeFileSync(join(repo, 'src', 'index.ts'), 'export {};\n');
-  writeFileSync(join(repo, '.gitignore'), 'node_modules\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'init');
+  testRepo(repo, { 'src/index.ts': 'export {};\n', '.gitignore': 'node_modules\n' }, 'init');
   target = makeTarget();
 });
 

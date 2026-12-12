@@ -1,4 +1,5 @@
 import { configDefaults } from 'vitest/config';
+import { testCostReport } from './tests/helpers/test-cost-report';
 
 /**
  * The slow suites: real git repositories and worktrees, or real child processes
@@ -32,13 +33,16 @@ export const INTEGRATION_TESTS = [
 
 export const ALL_TESTS = ['tests/**/*.test.ts'];
 
+/** Both configs' plugins: the slowest files, printed after a passing run. */
+export const basePlugins = [testCostReport];
+
 /** Never `mergeConfig` the two configs: it concatenates `include`, running everything. */
 export const baseTest = {
   globals: true,
   environment: 'node' as const,
   exclude: [...configDefaults.exclude],
   globalSetup: ['./scripts/full-speed.mjs'],
-  setupFiles: ['./tests/helpers/cheap-processes.ts'],
+  setupFiles: ['./tests/helpers/cheap-processes.ts', './tests/helpers/process-count.ts'],
   // Node 25+ defines its own global `localStorage`, undefined without
   // --localstorage-file, and it shadows happy-dom's: DOM tests then fail on
   // `localStorage.clear()`. Turning Node's off lets happy-dom install its own.

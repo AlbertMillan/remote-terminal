@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { testRepo } from './helpers/test-repo.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -63,14 +64,7 @@ afterAll(() => {
 beforeEach(() => {
   getDatabase().exec('DELETE FROM track_branches; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items');
   repo = mkdtempSync(join(tmpdir(), 'cr-factory-intake-repo-'));
-  git(repo, 'init', '-q', '-b', 'main');
-  git(repo, 'config', 'user.email', 'test@example.com');
-  git(repo, 'config', 'user.name', 'Test');
-  git(repo, 'config', 'commit.gpgsign', 'false');
-  writeFileSync(join(repo, 'PROJECT.md'), DOC);
-  writeFileSync(join(repo, 'code.ts'), 'one\n');
-  git(repo, 'add', '.');
-  git(repo, 'commit', '-q', '-m', 'plan');
+  testRepo(repo, { 'PROJECT.md': DOC, 'code.ts': 'one\n' });
 });
 
 afterEach(() => {

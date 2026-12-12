@@ -46,3 +46,29 @@ the processes per git call from up to three to one: the real `git.exe` instead o
 - vitest streams and the others print when they end, failures last: the merge queue counts
   tests from the output and keeps only its end.
 - `npm run verify -- <files>` runs only those test files: the merge queue's re-run.
+
+## Keeping it so
+
+Most of the gain above can't be lost by adding tests. Process starts can: the machine manages about
+30 a second, whatever the parallelism. So what is limited is their count, not a time: the count
+is the same on every run, while times here doubled when other work ran.
+
+- **A limit of 100 processes per file in the fast set** (`processLimit` in `vitest.config.ts`,
+  counted by `tests/helpers/process-count.ts`). Measured 2026-12-12: 245 in the whole set, 94 and
+  65 in the two heaviest files, 16 in the next, none in most. It counts the starts a test file or
+  the code it tests asks Node for, not what those processes start, nor node-pty.
+- **The five slowest files**, just above the last line of a passing `npm run verify`
+  (`tests/helpers/test-cost-report.ts`). Not after a failure: the merge queue shows only the last
+  1,200 characters, which must be the failure.
+
+What made a git-heavy file cheaper, measured:
+
+- **Sharing one repository** between tests that don't change it, most of all a track's branch and
+  worktree: `track-factory-work.test.ts` went from 289 processes to 94, and from about 10 s to
+  2.5 s. Tests of a refusal change nothing, so they can share.
+- **Copying a ready-made repository** (`tests/helpers/test-repo.ts`) instead of building one:
+  six starts fewer per test. Smaller: in the integration suites 9,483 starts became 8,337, and
+  the time saved was within the noise of three runs each (72-142 s before, 66-107 s after).
+- **Fewer git calls in the app's own code**: most of what is left there, and it speeds up the app too.
+
+A timeout under load is this cost showing; raising the limit hides it.
