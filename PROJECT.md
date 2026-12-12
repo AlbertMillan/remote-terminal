@@ -268,6 +268,3 @@ status: active
 - [x] `f-3560yv` P2 Wrong or late text — waiting items not counted as verifying, a re-run's timeout names its source, merged duplicates leave Cancelled at once → project/factory-ui-cleanup.md
 - [x] `f-litm8q` P3 Layout — dot clear of the chip text, step names never break mid-word, long paths wrap instead of scrolling sideways → project/factory-ui-cleanup.md
 - [x] `f-dn0can` P2 Settings opens without waiting for the browser's notification prompt → project/factory-ui-cleanup.md
-
-## Track: Factory board shortcut
-- [x] P1 Factory board from a session — Alt+F toggles board and session, header button with the needs-you count, opens on the session's own item → project/factory-board-shortcut.md
