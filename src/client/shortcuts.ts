@@ -39,6 +39,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'General',
     shortcuts: [
+      { keys: ['Alt', 'F'], label: 'Factory board, and back to the session' },
       { keys: ['?'], label: 'Show keyboard shortcuts', welcome: true },
       { keys: ['Esc'], label: 'Close modal / dialog', welcome: true },
     ],
