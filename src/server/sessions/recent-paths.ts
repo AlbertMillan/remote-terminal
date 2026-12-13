@@ -3,7 +3,7 @@ import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { getRecentCwds } from '../db/queries.js';
 import { allProjectsDirs } from '../accounts.js';
-import { isInternalPath } from '../projects/internal-paths.js';
+import { projectRoot } from './project-root.js';
 
 const logger = createLogger('recent-paths');
 
@@ -117,8 +117,9 @@ function normalize(cwd: string): string {
 
 /**
  * Recent distinct working directories where Claude Code sessions ran, newest
- * first, claude-remote's own folders (`isInternalPath`) left out. Merges Claude
- * Code's transcript history with this server's own session DB. Results are cached for CACHE_TTL_MS.
+ * first, as project roots (`projectRoot`: worktrees count as their main checkout, agents'
+ * own folders are left out). Merges Claude Code's
+ * transcript history with this server's own session DB. Results are cached for CACHE_TTL_MS.
  */
 export function getRecentPaths(): RecentPath[] {
   if (cache && cache.expiresAt > Date.now()) {
@@ -139,7 +140,8 @@ export function getRecentPaths(): RecentPath[] {
   }
 
   try {
-    for (const row of getRecentCwds()) {
+    // Far past the result limit: many of these are worktrees of the same few projects.
+    for (const row of getRecentCwds(200)) {
       const ms = new Date(row.lastAccessedAt).getTime();
       consider(row.cwd, Number.isNaN(ms) ? 0 : ms);
     }
@@ -148,8 +150,14 @@ export function getRecentPaths(): RecentPath[] {
   }
 
   // Before the cut, or a busy factory's worktrees crowd the real projects out of it.
-  const paths = [...merged.values()]
-    .filter((p) => !isInternalPath(p.cwd))
+  const roots = new Map<string, RecentPath>();
+  for (const { cwd, lastUsed } of merged.values()) {
+    const root = projectRoot(cwd);
+    if (root === null) continue;
+    const key = normalize(root);
+    if (lastUsed > (roots.get(key)?.lastUsed ?? -Infinity)) roots.set(key, { cwd: root, lastUsed });
+  }
+  const paths = [...roots.values()]
     .sort((a, b) => b.lastUsed - a.lastUsed)
     .slice(0, MAX_RESULTS);
 

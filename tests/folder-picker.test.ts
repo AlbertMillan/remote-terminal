@@ -261,6 +261,27 @@ describe('completeFolder', () => {
     expect((await picker.completeFolder('intake', home)).items.map((i) => i.path)).toEqual([sibling]);
   });
 
+  it('never offers a scratchpad factory folder as a known project', async () => {
+    const intake = join(tmpdir(), 'claude', 's', '1', 'scratchpad', 'data', 'factory', 'intake');
+    discovered = [{ cwd: intake, lastActivity: null }];
+    expect((await picker.completeFolder('intake', home)).items).toEqual([]);
+  });
+
+  it('offers a worktree’s main checkout in its place, and never the worktree itself', async () => {
+    const repo = join(projects, 'market-analyzer');
+    const worktree = join(projects, 'market-analyzer-wt');
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'wt')}\n`);
+    discovered = [{ cwd: worktree, lastActivity: null }];
+
+    const search = await picker.completeFolder('market', home);
+    expect(search.items.map((i) => i.name)).toEqual(['market-analyzer', 'Market-Analyzer-client']);
+    const typed = await picker.completeFolder('~/NodeProjects/market', home);
+    expect(typed.items.map((i) => i.name)).toEqual(['market-analyzer', 'Market-Analyzer-client']);
+    // Typed in full, it still opens.
+    expect((await picker.checkFolder(worktree, home)).kind).toBe('exists');
+  });
+
   it('offers no new folder for a name that exists', async () => {
     const c = await picker.completeFolder('mcps', home);
     expect(c.newFolder).toBeNull();

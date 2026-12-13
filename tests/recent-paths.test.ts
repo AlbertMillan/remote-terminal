@@ -1,6 +1,6 @@
-import { describe, it, expect, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
-import { tmpdir } from 'os';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 
 /** The working-directory suggestions: claude-remote's own folders are never among them. */
@@ -23,6 +23,22 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+// Each test runs past the last one's cache.
+let clock = Date.UTC(2030, 0, 1);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime((clock += 60_000));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A `.git` file, as git writes one for a worktree or a submodule. */
+function linkGit(dir: string, gitdir: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.git'), `gitdir: ${gitdir.replace(/\\/g, '/')}\n`);
+}
+
 describe('getRecentPaths', () => {
   it('leaves out worktrees and factory task folders, without spending the limit on them', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
@@ -39,5 +55,51 @@ describe('getRecentPaths', () => {
     ];
 
     expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
+  });
+
+  it('leaves out scratchpad factory folders, other data folders’ worktrees and removed agent worktrees', () => {
+    const project = join(dataDir, 'my-project');
+    rows = [
+      join(tmpdir(), 'claude', 's', '653527246481', 'scratchpad', 'data', 'factory', 'intake'),
+      join(homedir(), '.claude-remote', 'worktrees', 'tracks', 'gone'),
+      join(dataDir, 'prompts', 'abc'),
+      join(project, '.claude', 'worktrees', 'gone'),
+      project,
+    ].map((cwd) => ({ cwd, lastAccessedAt: new Date(0).toISOString() }));
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
+  });
+
+  it('counts a linked worktree as its main checkout, ranked by the newest use', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+    const repo = join(dataDir, 'repo');
+    const other = join(dataDir, 'other');
+    const nested = join(repo, '.claude', 'worktrees', 'x');
+    const sibling = join(dataDir, 'repo-feature');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    linkGit(nested, join(repo, '.git', 'worktrees', 'x'));
+    linkGit(sibling, join(repo, '.git', 'worktrees', 'repo-feature'));
+    mkdirSync(join(sibling, 'src'));
+    // Used only through its worktrees: it must not disappear.
+    rows = [
+      { cwd: join(sibling, 'src'), lastAccessedAt: at(9) },
+      { cwd: other, lastAccessedAt: at(5) },
+      { cwd: nested, lastAccessedAt: at(3) },
+    ];
+
+    expect(getRecentPaths()).toEqual([
+      { cwd: repo, lastUsed: Date.parse(at(9)) },
+      { cwd: other, lastUsed: Date.parse(at(5)) },
+    ]);
+  });
+
+  it('lists a submodule, and never follows a network gitdir', () => {
+    const submodule = join(dataDir, 'super', 'lib');
+    const remote = join(dataDir, 'remote-worktree');
+    linkGit(submodule, join(dataDir, 'super', '.git', 'modules', 'lib'));
+    linkGit(remote, '//evil-host/share/.git/worktrees/x');
+    rows = [submodule, remote].map((cwd) => ({ cwd, lastAccessedAt: new Date(0).toISOString() }));
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([submodule, remote]);
   });
 });

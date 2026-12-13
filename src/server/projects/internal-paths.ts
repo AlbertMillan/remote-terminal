@@ -1,13 +1,20 @@
+import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { getConfig } from '../config.js';
 import { isInside } from '../utils/paths.js';
-import { worktreeRoot } from '../worktrees/worktree.js';
 
 /**
- * A folder claude-remote runs agents in for itself: a factory or track worktree, or a
- * factory task's folder (triage runs in `<dataDir>/factory/intake`). Claude Code records
- * a transcript for each, so without this they are offered as projects of their own.
+ * A folder agents run in that is never a project of the user's. Claude Code records a
+ * transcript for each, so without this they are offered as projects of their own.
+ *
+ * - claude-remote's factory and track worktrees, factory task folders (triage runs in
+ *   `<dataDir>/factory/intake`) and prompt folders. The default data folder counts too:
+ *   an isolated boot has its own `dataDir` but reads the same transcripts.
+ * - Claude Code's scratchpads (`<tmp>/claude/<project slug>/<session id>/scratchpad`),
+ *   where isolated boots keep their data folders.
  */
 export function isInternalPath(path: string): boolean {
-  return [worktreeRoot(), join(getConfig().persistence.dataDir, 'factory')].some((root) => isInside(root, path));
+  const dataDirs = [getConfig().persistence.dataDir, join(homedir(), '.claude-remote')];
+  const roots = dataDirs.flatMap((dir) => ['worktrees', 'factory', 'prompts'].map((name) => join(dir, name)));
+  return [...roots, join(tmpdir(), 'claude')].some((root) => isInside(root, path));
 }

@@ -1,0 +1,73 @@
+import { readFileSync, statSync } from 'fs';
+import { basename, dirname, join, resolve } from 'path';
+import { isInternalPath } from '../projects/internal-paths.js';
+
+/**
+ * Which folder the working-directory suggestions offer for a path a session ran in.
+ * Git worktrees are read off the disk, without starting git: the dropdown asks on every
+ * keystroke.
+ */
+
+/** UNC and device paths: touching one offers the user's NTLM hash to that host. */
+const NETWORK_PATH = /^[\\/]{2}/;
+/** Where Claude Code puts the worktrees it makes for its agents. */
+const AGENT_WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/]/i;
+
+/**
+ * The main checkout of the linked worktree whose top folder is `dir`, or null when `dir`
+ * is not one. A submodule's `.git` file points into `.git/modules`, so it is not.
+ */
+function mainCheckoutAt(dir: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, '.git'), 'utf8');
+  } catch {
+    return null; // no `.git`, or a folder: an ordinary repository
+  }
+  const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
+  if (!gitdir || NETWORK_PATH.test(gitdir)) return null;
+  const target = resolve(dir, gitdir);
+  const worktrees = dirname(target);
+  const gitFolder = dirname(worktrees);
+  if (basename(worktrees) !== 'worktrees' || basename(gitFolder) !== '.git') return null;
+  return dirname(gitFolder);
+}
+
+/** Whether this very folder is a linked worktree. */
+export function isLinkedWorktree(dir: string): boolean {
+  return mainCheckoutAt(dir) !== null;
+}
+
+/** The main checkout of the linked worktree `path` is in, or null when it is in none. */
+function mainCheckoutOf(path: string): string | null {
+  for (let dir = path; ; dir = dirname(dir)) {
+    try {
+      // The nearest `.git` decides: a repository inside a worktree is its own project.
+      if (statSync(join(dir, '.git')).isFile()) return mainCheckoutAt(dir);
+      return null;
+    } catch {
+      if (dirname(dir) === dir) return null;
+    }
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The project to suggest for `path`: its main checkout when it is in a linked worktree,
+ * else the path itself. Null when there is nothing to suggest: an agent's own folder, or
+ * a worktree whose main checkout is gone.
+ */
+export function projectRoot(path: string): string | null {
+  if (NETWORK_PATH.test(path)) return path;
+  const main = mainCheckoutOf(path);
+  if (main !== null) return isDirectory(join(main, '.git')) && !isInternalPath(main) ? main : null;
+  // A removed agent worktree leaves nothing to tell it by but where it was.
+  return AGENT_WORKTREE.test(path) || isInternalPath(path) ? null : path;
+}

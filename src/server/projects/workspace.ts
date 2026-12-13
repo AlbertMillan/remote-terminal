@@ -1,11 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'fs';
-import { tmpdir } from 'os';
-import { basename, join } from 'path';
+import { basename } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { discoverProjects } from './project-discovery.js';
 import { decodeProjectSlugs } from './slug-decode.js';
-import { worktreeRoot } from '../worktrees/worktree.js';
+import { isInternalPath } from './internal-paths.js';
 import { allProjectsDirs, defaultAccount, projectAccountEntry } from '../accounts.js';
 import { loadRegistry, rollUpProjects, type Registry, type RegistryProject } from './registry.js';
 import { capabilitiesFor, detectVcs, type VcsCapabilities } from './vcs.js';
@@ -106,36 +105,6 @@ export interface WorkspaceProject {
 }
 
 /**
- * Job worktrees are not projects.
- *
- * Pipeline stages run `claude -p` with the worktree as cwd, which makes Claude
- * Code create a transcript directory for it — so without this filter every job
- * would add a bogus project named after its own id to the board.
- */
-function isJobWorktree(path: string): boolean {
-  const root = pathKey(worktreeRoot());
-  const key = pathKey(path);
-  return key === root || key.startsWith(root + SEP);
-}
-
-/**
- * Claude Code's scratchpads are not projects either.
- *
- * Each session gets a scratch folder under `<tmp>/claude/<project slug>/<session
- * id>/scratchpad`; a command run there leaves a transcript directory, so each
- * would otherwise appear on the board under its session id.
- */
-function scratchpadRoot(): string {
-  return join(tmpdir(), 'claude');
-}
-
-function isScratchpad(path: string): boolean {
-  const root = pathKey(scratchpadRoot());
-  const key = pathKey(path);
-  return key === root || key.startsWith(root + SEP);
-}
-
-/**
  * A project's in-progress track copies by track name. Never throws: the board
  * must still render when the database is unavailable.
  */
@@ -147,9 +116,6 @@ function activeCopiesOf(entry: RegistryProject): Map<string, PlanCopy> {
     return new Map();
   }
 }
-
-/** The separator pathKey() normalizes every path to. */
-const SEP = '\\';
 
 /** Dedupe paths case/separator-insensitively, keeping the first spelling seen. */
 function dedupeByKey(paths: string[]): string[] {
@@ -221,7 +187,7 @@ function rollUpBoard(discovered: string[], registry: Registry) {
     ...discovered,
     ...registry.projects.map((p) => p.cwd),
     ...recoverCwdsFromSlugs(),
-  ]).filter((cwd) => !isJobWorktree(cwd) && !isScratchpad(cwd));
+  ]).filter((cwd) => !isInternalPath(cwd));
   return rollUpProjects(cwds, registry);
 }
 
