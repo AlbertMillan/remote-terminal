@@ -291,6 +291,6 @@ status: active
 ## Track: Factory manager
 - [x] P1 Manager session — one per server, pinned, revived at every boot, its own instructions and notes, runs in the data folder → project/factory-manager.md
 - [x] P1 Every project — the manager acts on any project; other sessions stay on their own; no take or start on another account → project/factory-manager.md
-- [ ] P1 Events and waking it — typed events in a table, `factory events`, one line typed in only when it is idle and not typed into → project/factory-manager.md
+- [x] P1 Events and waking it — typed events in a table, `factory events`, one line typed in only when it is idle and not typed into → project/factory-manager.md
 - [ ] P2 Decision log and UI — a reason on every action, decisions table, drawer line, log view, Manager chip, daily spend recorded → project/factory-manager.md
 - [ ] P2 Limits and escalation — interventions per item, `factory escalate`, pushes only for escalations while on, pause, Settings section → project/factory-manager.md

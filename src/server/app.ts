@@ -56,6 +56,7 @@ import { registerSessionFileRoutes } from './sessions/session-files.js';
 import { configureSessionEnv, loopbackUrl } from './sessions/session-env.js';
 import { installManager, liveManagerDeps } from './manager/wire.js';
 import { registerManagerRoutes } from './manager/routes.js';
+import { registerManagerAgentRoutes } from './manager/agent-routes.js';
 import { loadSnapshot as loadPlanUsage } from './usage/plan-limits.js';
 import { scheduleIngest, startUsageLedger, stopUsageLedger } from './usage/ledger.js';
 
@@ -285,6 +286,7 @@ export async function createApp(): Promise<FastifyInstance> {
   registerFactorySettingsRoutes(app);
   // Settings → Factory → Manager: its settings and on/off, the user's only (manager/routes.ts).
   registerManagerRoutes(app, { lifecycle: () => liveManagerDeps(managerInstructions) });
+  registerManagerAgentRoutes(app);
   registerFactoryBoardRoutes(app);
   // Add, send, status, answer, triage; /api/agent/factory/* authenticate like the routes below.
   registerFactoryRoutes(app, { ...defaultFactoryRouteDeps, reportFolder: projectRoot });

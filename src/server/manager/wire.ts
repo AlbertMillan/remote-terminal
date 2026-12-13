@@ -6,7 +6,10 @@ import { factoryEvents } from '../factory/events.js';
 import type { FactoryManagerInfo } from '../../shared/protocol.js';
 import { managerRow, reviveManagerAtBoot, type ManagerLifecycleDeps } from './lifecycle.js';
 import { managerSettings } from './settings.js';
-import { setManagerInfoProvider } from './state.js';
+import { setManagerInfoProvider, setManagerPoke } from './state.js';
+import { lastManagerEventId, listManagerEvents, onManagerEvent } from './events.js';
+import { managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
+import { ManagerWaker } from './wake.js';
 
 /**
  * The manager wired to the live session manager and the browsers (app.ts). Kept out of
@@ -26,7 +29,11 @@ export function liveManagerDeps(instructionsSource: string): ManagerLifecycleDep
         broadcastSessionRow(id);
       }
     },
-    type: injectCommand,
+    type(session, line) {
+      // A fresh launch's first prompt lists every event waiting: none needs a wake-up.
+      waker.coveredUpTo(lastManagerEventId());
+      injectCommand(session, line);
+    },
     announce(id, added) {
       if (!added) {
         broadcastSessionRow(id);
@@ -39,13 +46,29 @@ export function liveManagerDeps(instructionsSource: string): ManagerLifecycleDep
   };
 }
 
+/** The manager's id while it is on, running and not paused: the only time it is woken. */
+function awakeManager(): string | null {
+  const row = managerRow();
+  const settings = managerSettings();
+  return row && settings.enabled && !settings.paused && sessionManager.isRunning(row.id) ? row.id : null;
+}
+
+const waker = new ManagerWaker({
+  awakeManager,
+  unhandled: () => listManagerEvents(),
+  write: (id, data) => sessionManager.writeToSession(id, data),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+  clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+});
+
 /** What the sidebar and the factory header show of it. Null when there is no manager at all. */
 export function currentManagerInfo(): FactoryManagerInfo | null {
   const row = managerRow();
   const settings = managerSettings();
   if (!row && !settings.enabled) return null;
   const running = !!row && sessionManager.isRunning(row.id);
-  const state = !running || !settings.enabled ? 'off' : settings.paused ? 'paused' : 'watching';
+  const state = !running || !settings.enabled ? 'off' : settings.paused ? 'paused' : managerActivity().state === 'busy' ? 'acting' : 'watching';
   return { sessionId: row?.id ?? null, state, escalations: 0, workingOn: 0 };
 }
 
@@ -55,8 +78,17 @@ export function currentManagerInfo(): FactoryManagerInfo | null {
  */
 export async function installManager(instructionsSource: string): Promise<void> {
   setManagerInfoProvider(currentManagerInfo);
+  setManagerPoke(() => waker.poke());
+  onManagerEvent(() => waker.poke());
+  onManagerActivity(() => {
+    waker.poke();
+    factoryEvents.emitChange();
+  });
   sessionManager.onAnyLiveChange((id) => {
-    if (managerRow()?.id === id) factoryEvents.emitChange();
+    if (managerRow()?.id !== id) return;
+    // Parked or exited: its Claude says nothing more until its next SessionStart.
+    if (!sessionManager.isRunning(id)) setManagerActivity('unknown');
+    factoryEvents.emitChange();
   });
   await reviveManagerAtBoot(liveManagerDeps(instructionsSource));
 }

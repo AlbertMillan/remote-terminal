@@ -68,6 +68,27 @@ notes are there. Then run \`node "$CLAUDE_REMOTE_CLI" factory events\` to see wh
 
 const hookPath = (path: string) => path.replace(/\\/g, '/');
 
+/**
+ * The activity hook: tells the server the manager's Claude went idle or busy, with the
+ * session's own URL and token (session-env.ts). Always exits 0, and fast: a hook that
+ * failed or hung would show in its terminal, or hold up its turn.
+ */
+export const ACTIVITY_SCRIPT = `const state = process.argv[2];
+const url = process.env.CLAUDE_REMOTE_URL;
+const token = process.env.CLAUDE_REMOTE_TOKEN;
+process.stdin.resume();
+process.stdin.on('error', () => {});
+const done = () => process.exit(0);
+if (!url || !token || (state !== 'idle' && state !== 'busy')) done();
+else
+  fetch(url.replace(/\\/+$/, '') + '/api/agent/manager/activity', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ state }),
+    signal: AbortSignal.timeout(3000),
+  }).then(done, done);
+`;
+
 /** The hook files, rewritten at every launch; their folder. */
 export function writeManagerHooks(dir: string = managerDir()): string {
   const hooks = join(dir, 'hooks');
@@ -78,11 +99,20 @@ export function writeManagerHooks(dir: string = managerDir()): string {
   writeFileSync(script, HOOK_SCRIPT, 'utf-8');
   writeFileSync(instructions, MANAGER_COMPACTION, 'utf-8');
   writeFileSync(goal, MANAGER_AFTER_COMPACT, 'utf-8');
+  const activity = join(hooks, 'activity.mjs');
+  writeFileSync(activity, ACTIVITY_SCRIPT, 'utf-8');
   const print = (file: string) => `node "${hookPath(script)}" "${hookPath(file)}"`;
+  // Idle and busy for the wake-up (activity.ts): never `compact`, which runs mid-turn.
+  const say = (state: 'idle' | 'busy') => ({ type: 'command', command: `node "${hookPath(activity)}" ${state}`, timeout: 10 });
   const settings = {
     hooks: {
       PreCompact: [{ hooks: [{ type: 'command', command: print(instructions) }] }],
-      SessionStart: [{ matcher: 'compact', hooks: [{ type: 'command', command: print(goal) }] }],
+      SessionStart: [
+        { matcher: 'compact', hooks: [{ type: 'command', command: print(goal) }] },
+        ...['startup', 'resume', 'clear'].map((matcher) => ({ matcher, hooks: [say('idle')] })),
+      ],
+      UserPromptSubmit: [{ hooks: [say('busy')] }],
+      Stop: [{ hooks: [say('idle')] }],
     },
   };
   writeFileSync(join(hooks, 'settings.json'), JSON.stringify(settings, null, 2), 'utf-8');

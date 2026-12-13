@@ -47,6 +47,7 @@ import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgres
 import { getItem, updateItem } from './store.js';
 import { isLaneBranch } from './lanes.js';
 import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
+import { recordManagerEvent } from '../manager/events.js';
 import { unitIdOf } from './run-state.js';
 import { TRACK_REVIEW_TEMPLATE } from './templates.js';
 import {
@@ -549,8 +550,14 @@ async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0):
       record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
     clearVerifyProgress(record.id);
+    const mergedUnit = unitOfEntry(record);
     if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
     else setItems(record, 'done');
+    // Factory work merged (a Land of a track with no factory items is none): an event for
+    // the factory manager, which notes it (manager/events.ts).
+    if (mergedUnit) {
+      recordManagerEvent({ projectCwd: record.projectCwd, unitId: mergedUnit, featureIds: record.featureIds, kind: 'merged', detail: `${record.kind === 'item' ? 'merged' : 'landed'} ${record.branch}${done.mergeSha ? ` at ${done.mergeSha.slice(0, 8)}` : ''}` });
+    }
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
     return { id: record.id, status: 'merged', mergeSha: done.mergeSha, detail: done.detail, conflict: null, error: null, land: done.land };
   } catch (error) {

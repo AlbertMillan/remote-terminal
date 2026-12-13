@@ -839,6 +839,26 @@ function runMigrations(database: Database.Database): void {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_manager ON sessions(role) WHERE role = 'manager';
     `,
   });
+  migrations.push({
+    // What happened in the factory that the manager should look at (manager/events.ts):
+    // written whether it is on or not, so they queue while it is off. `handled_at` is set
+    // only by the manager (`factory events --handled`). Never deleted.
+    name: '053_manager_events',
+    sql: `
+      CREATE TABLE IF NOT EXISTS manager_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT,
+        feature_ids TEXT NOT NULL DEFAULT '[]',
+        kind TEXT NOT NULL,
+        detail TEXT,
+        created_at TEXT NOT NULL,
+        handled_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_manager_events_open ON manager_events(handled_at, id);
+    `,
+  });
   // --- end factory manager ----------------------------------------------------------
 
   const appliedMigrations = database

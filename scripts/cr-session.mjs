@@ -108,6 +108,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]  (a target: that unit in detail)
   node "$CLAUDE_REMOTE_CLI" factory status --all  (the factory manager only: every project with open work)
+  node "$CLAUDE_REMOTE_CLI" factory events [--handled <id>...]  (what happened in the factory; only the manager marks them handled)
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
@@ -206,7 +207,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -443,6 +444,28 @@ function stopRequest(argv, headers) {
   return post(`/api/agent/factory/${sub}`, body);
 }
 
+/**
+ * `factory events [--handled <id>...]` (project/factory-manager.md): the unhandled events,
+ * each with what it needs now; `--handled` marks them (several, or comma-separated; all or
+ * none). Only the factory manager marks them.
+ */
+function eventsRequest(argv, headers) {
+  const [, ...rest] = argv;
+  if (rest.length === 0) return { path: '/api/agent/factory/events', request: { method: 'GET', headers }, newRoute: true };
+  const m = /^--handled(?:=(.*))?$/.exec(rest[0]);
+  if (!m) throw new UsageError(`factory events takes only --handled <id>...`);
+  const values = [...(m[1] !== undefined ? [m[1]] : []), ...rest.slice(1)];
+  const ids = values.flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+  if (ids.length === 0) throw new UsageError('--handled needs one or more event ids');
+  const bad = ids.find((id) => !/^[1-9]\d*$/.test(id));
+  if (bad) throw new UsageError(`not an event id: ${bad}`);
+  return {
+    path: '/api/agent/factory/events/handled',
+    request: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids.map(Number) }) },
+    newRoute: true,
+  };
+}
+
 // `auto` is the server's default. `default` is the old name for `manual`, still
 // sent by a skill copy installed before the rename; the server maps it.
 const MODES = ['auto', 'manual', 'acceptEdits', 'plan'];
@@ -561,7 +584,9 @@ export async function main({
   let newRoute = false;
   if (command === 'factory') {
     try {
-      ({ path, request, newRoute = false } = CLAIM_SUBS.includes(argv[1])
+      ({ path, request, newRoute = false } = argv[1] === 'events'
+        ? eventsRequest(argv.slice(1), headers)
+        : CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])
           ? triageRequest(argv.slice(1), headers)

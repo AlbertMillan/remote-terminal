@@ -472,3 +472,24 @@ describe('the factory manager: --project and status --all (project/factory-manag
     }
   });
 });
+
+describe('factory events (project/factory-manager.md)', () => {
+  it('lists with a GET; --handled marks ids, repeated or comma-separated', async () => {
+    const list = await run(['factory', 'events']);
+    expect(list.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events');
+    expect(list.fetchImpl.mock.calls[0][1].method).toBe('GET');
+    const mark = await run(['factory', 'events', '--handled', '3', '4,5']);
+    expect(mark.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events/handled');
+    expect(bodyOf(mark.fetchImpl)).toEqual({ ids: [3, 4, 5] });
+    const scoped = await run(['factory', 'events', '--project', 'beta']);
+    expect(scoped.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events?project=beta');
+  });
+
+  it('refuses no ids, a bad id or another flag before any request', async () => {
+    for (const argv of [['factory', 'events', '--handled'], ['factory', 'events', '--handled', 'x1'], ['factory', 'events', '--all']]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});

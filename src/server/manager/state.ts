@@ -19,3 +19,18 @@ export function managerInfo(): FactoryManagerInfo | null {
     return null;
   }
 }
+
+let poke: (() => void) | null = null;
+
+/** The wake-up's check (wake.ts), installed at boot; settings and power changes call it. */
+export function setManagerPoke(fn: (() => void) | null): void {
+  poke = fn;
+}
+
+export function pokeManager(): void {
+  try {
+    poke?.();
+  } catch {
+    /* the wake-up logs its own failures */
+  }
+}

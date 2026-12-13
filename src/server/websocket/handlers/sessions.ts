@@ -25,6 +25,7 @@ import { AccountRefusedError, cleanupAccount, isAccount } from '../../accounts.j
 import { injectCommand } from '../../sessions/session-open.js';
 import { MANAGER_ROLE } from '../../manager/launch.js';
 import { managerSettings } from '../../manager/settings.js';
+import { noteKeystroke } from '../../manager/activity.js';
 import { resolveCwdInput, type CreateFolderOptions } from '../../sessions/folder-picker.js';
 import type { ActiveSession } from '../../sessions/types.js';
 import {
@@ -365,6 +366,8 @@ export function handleTerminalData(connection: ClientConnection, message: Client
     return;
   }
 
+  // The manager's wake-up never types within 30 s of the user (manager/wake.ts).
+  noteKeystroke(payload.sessionId, payload.data);
   sessionManager.writeToSession(payload.sessionId, payload.data);
 }
 

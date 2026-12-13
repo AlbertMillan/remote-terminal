@@ -2,6 +2,7 @@ import { RunExitError, RunTimedOutError } from '../agent/claude-run.js';
 import { getDatabase } from '../db/schema.js';
 import { pathKey } from '../utils/paths.js';
 import { REPORT_GATE_REASON } from './build-report.js';
+import { recordManagerEvent, unitFeatureIds } from '../manager/events.js';
 import type { FactoryParkInfo, FactoryParkKind } from '../../shared/protocol.js';
 
 /**
@@ -110,7 +111,7 @@ export function openPark(
 ): ParkRow {
   const at = new Date(now).toISOString();
   const db = getDatabase();
-  return db.transaction(() => {
+  const row = db.transaction(() => {
     closePark(projectCwd, unitId, 'replaced', now);
     const info = db
       .prepare(
@@ -120,6 +121,12 @@ export function openPark(
       .run(pathKey(projectCwd), projectCwd, unitId, park.step, park.kind, park.reason, park.detail ?? null, park.runId ?? null, at);
     return toRow(db.prepare('SELECT * FROM factory_parks WHERE id = ?').get(Number(info.lastInsertRowid)) as Row);
   })();
+  // Every stop is an event for the factory manager (manager/events.ts); it never throws.
+  recordManagerEvent(
+    { projectCwd, unitId, featureIds: unitFeatureIds(projectCwd, unitId), kind: 'parked', detail: `${park.kind} at ${park.step ?? 'setup'}: ${park.reason}` },
+    now
+  );
+  return row;
 }
 
 /** End the unit's open park, if any, recording who ended it when a person did. True when one was open. */

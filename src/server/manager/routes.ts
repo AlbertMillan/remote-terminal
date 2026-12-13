@@ -6,7 +6,7 @@ import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailsca
 import { factoryEvents } from '../factory/events.js';
 import { managerRow, setManagerAccount, startManager, stopManager, type ManagerLifecycleDeps } from './lifecycle.js';
 import { checkManagerPatch, INTERVENTIONS_RANGE, managerSettings, saveManagerSettings, type ManagerSettings } from './settings.js';
-import { managerInfo } from './state.js';
+import { managerInfo, pokeManager } from './state.js';
 import type { FactoryManagerInfo } from '../../shared/protocol.js';
 
 const logger = createLogger('manager');
@@ -82,6 +82,7 @@ export function registerManagerRoutes(app: FastifyInstance, deps: ManagerRouteDe
       return failed(reply, error);
     }
     factoryEvents.emitChange();
+    pokeManager();
     return view(lifecycle);
   });
 
@@ -98,6 +99,7 @@ export function registerManagerRoutes(app: FastifyInstance, deps: ManagerRouteDe
       return failed(reply, error);
     }
     factoryEvents.emitChange();
+    pokeManager();
     return view(lifecycle);
   });
 }

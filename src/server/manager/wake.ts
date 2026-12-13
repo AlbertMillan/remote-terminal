@@ -1,0 +1,93 @@
+import { createLogger } from '../utils/logger.js';
+import { managerActivity, lastKeystroke, setManagerActivity } from './activity.js';
+import type { ManagerEvent } from './events.js';
+
+const logger = createLogger('manager-wake');
+
+/**
+ * The wake-up (project/factory-manager.md, feature 3): one line typed into the manager's
+ * terminal when events are waiting, batched, and only when
+ *   - it is on, running and not paused;
+ *   - its Claude is idle (activity.ts), and has been for IDLE_SETTLE_MS, so the line never
+ *     lands between a `SessionStart` and the prompt that follows it;
+ *   - nobody typed into it for KEYSTROKE_QUIET_MS, so it never types over the user;
+ *   - there is an event it was not already woken for. One it read and left (waiting on
+ *     something) never wakes it again, or it would loop.
+ * A wait for the user's typing re-checks when the quiet period ends; a busy manager is
+ * re-checked when it goes idle (the activity listener pokes).
+ */
+
+export const KEYSTROKE_QUIET_MS = 30_000;
+export const IDLE_SETTLE_MS = 2_000;
+/** Between the text and its Enter: one write is a paste to Claude's input, not a submit. */
+export const ENTER_DELAY_MS = 200;
+
+export interface WakeDeps {
+  /** The manager's session id when it is on, running and not paused; else null. */
+  awakeManager(): string | null;
+  unhandled(): ManagerEvent[];
+  write(sessionId: string, data: string): void;
+  now(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(timer: unknown): void;
+}
+
+/** The line typed in: a count and the command that lists them. */
+export function wakeLine(count: number): string {
+  return `${count} factory event${count === 1 ? '' : 's'}: node "$CLAUDE_REMOTE_CLI" factory events`;
+}
+
+export class ManagerWaker {
+  /** The newest event it was woken for (or told of in its first prompt). */
+  private wokenUpTo = 0;
+  private timer: unknown = null;
+
+  constructor(private readonly deps: WakeDeps) {}
+
+  /** Events up to `id` need no wake: a fresh launch's first prompt lists them already. */
+  coveredUpTo(id: number): void {
+    this.wokenUpTo = Math.max(this.wokenUpTo, id);
+  }
+
+  /** Something changed (an event, its activity, its settings): check now. */
+  poke(): void {
+    if (this.timer !== null) {
+      this.deps.clearTimer(this.timer);
+      this.timer = null;
+    }
+    try {
+      this.attempt();
+    } catch (error) {
+      logger.warn({ error: error instanceof Error ? error.message : String(error) }, 'manager wake-up: check failed');
+    }
+  }
+
+  private later(ms: number): void {
+    this.timer = this.deps.setTimer(() => {
+      this.timer = null;
+      this.poke();
+    }, ms);
+  }
+
+  private attempt(): void {
+    const id = this.deps.awakeManager();
+    if (!id) return;
+    const events = this.deps.unhandled();
+    if (!events.some((e) => e.id > this.wokenUpTo)) return;
+    const activity = managerActivity();
+    if (activity.state !== 'idle') return;
+    const now = this.deps.now();
+    const typed = lastKeystroke(id);
+    const wait = Math.max(activity.since + IDLE_SETTLE_MS - now, typed === null ? 0 : typed + KEYSTROKE_QUIET_MS - now);
+    if (wait > 0) {
+      this.later(wait);
+      return;
+    }
+    this.wokenUpTo = Math.max(...events.map((e) => e.id));
+    // Busy from here: the hook's UserPromptSubmit says so too, a moment later.
+    setManagerActivity('busy', now);
+    this.deps.write(id, wakeLine(events.length));
+    this.deps.setTimer(() => this.deps.write(id, '\r'), ENTER_DELAY_MS);
+    logger.info({ id, events: events.length }, 'manager wake-up: typed the events line');
+  }
+}
