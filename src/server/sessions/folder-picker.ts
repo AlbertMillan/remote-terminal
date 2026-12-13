@@ -12,6 +12,7 @@ import { emptyFrontmatter, renderProjectDoc } from '../projects/project-doc-form
 import { loadRegistry } from '../projects/registry.js';
 import { discoverProjects } from '../projects/project-discovery.js';
 import { getRecentPaths } from './recent-paths.js';
+import { isLinkedWorktree, projectRoot } from './project-root.js';
 
 const logger = createLogger('folder-picker');
 const execFileAsync = promisify(execFile);
@@ -263,7 +264,7 @@ async function completePath(q: string, recent: Set<string>, home: string): Promi
   // Ranked and cut by name first: a folder's git/PROJECT.md flags cost two stats each, and
   // a big folder (Downloads) must not pay them for entries the dropdown never shows.
   const ranked: Ranked[] = (await listChildFolders(parent.path, home))
-    .filter((n) => n.toLowerCase().startsWith(prefix))
+    .filter((n) => n.toLowerCase().startsWith(prefix) && !isLinkedWorktree(join(parent.path, n)))
     .map((name) => ({ name, recent: recent.has(pathKey(join(parent.path, name))) }))
     .sort(byRecentThenName)
     .slice(0, MAX_FOLDER_ITEMS);
@@ -288,7 +289,9 @@ function registryCwds(): string[] {
 /** Every folder a session has run in or the workspace knows, newest use first. */
 function knownProjects(): { path: string; lastUsed: number }[] {
   const seen = new Map<string, { path: string; lastUsed: number }>();
-  const add = (path: string, lastUsed: number) => {
+  const add = (cwd: string, lastUsed: number) => {
+    const path = projectRoot(cwd);
+    if (path === null) return;
     const key = pathKey(path);
     const had = seen.get(key);
     if (!had || lastUsed > had.lastUsed) seen.set(key, { path, lastUsed });
@@ -306,7 +309,8 @@ function knownProjects(): { path: string; lastUsed: number }[] {
 /** The folders directly inside the default folder: projects no session has run in yet. */
 async function defaultFolderChildren(home: string): Promise<string[]> {
   const parent = defaultCwd(home);
-  return (await listChildFolders(parent, home)).map((n) => join(parent, n));
+  // A worktree kept beside its repository is not another project.
+  return (await listChildFolders(parent, home)).map((n) => join(parent, n)).filter((p) => projectRoot(p) === p);
 }
 
 /**

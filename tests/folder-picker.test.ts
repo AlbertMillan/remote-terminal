@@ -246,6 +246,42 @@ describe('completeFolder', () => {
     expect((await picker.completeFolder('hidden', home)).items).toEqual([]);
   });
 
+  it('never offers a worktree or a factory task folder as a known project', async () => {
+    const internal = [
+      join(dataDir, 'worktrees', 'factory-f-abc123'),
+      join(dataDir, 'worktrees', 'tracks', 'abc123'),
+      join(dataDir, 'factory', 'intake'),
+    ];
+    // A sibling that only starts with the same letters is an ordinary project.
+    const sibling = join(dataDir, 'factory-intake-notes');
+    for (const dir of [...internal, sibling]) mkdirSync(dir, { recursive: true });
+    discovered = [...internal, sibling].map((cwd) => ({ cwd, lastActivity: null }));
+
+    expect((await picker.completeFolder('abc123', home)).items).toEqual([]);
+    expect((await picker.completeFolder('intake', home)).items.map((i) => i.path)).toEqual([sibling]);
+  });
+
+  it('never offers a scratchpad factory folder as a known project', async () => {
+    const intake = join(tmpdir(), 'claude', 's', '1', 'scratchpad', 'data', 'factory', 'intake');
+    discovered = [{ cwd: intake, lastActivity: null }];
+    expect((await picker.completeFolder('intake', home)).items).toEqual([]);
+  });
+
+  it('offers a worktree’s main checkout in its place, and never the worktree itself', async () => {
+    const repo = join(projects, 'market-analyzer');
+    const worktree = join(projects, 'market-analyzer-wt');
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'wt')}\n`);
+    discovered = [{ cwd: worktree, lastActivity: null }];
+
+    const search = await picker.completeFolder('market', home);
+    expect(search.items.map((i) => i.name)).toEqual(['market-analyzer', 'Market-Analyzer-client']);
+    const typed = await picker.completeFolder('~/NodeProjects/market', home);
+    expect(typed.items.map((i) => i.name)).toEqual(['market-analyzer', 'Market-Analyzer-client']);
+    // Typed in full, it still opens.
+    expect((await picker.checkFolder(worktree, home)).kind).toBe('exists');
+  });
+
   it('offers no new folder for a name that exists', async () => {
     const c = await picker.completeFolder('mcps', home);
     expect(c.newFolder).toBeNull();
