@@ -27,6 +27,7 @@ const events = await import('../src/server/manager/events.js');
 const activity = await import('../src/server/manager/activity.js');
 const { ManagerWaker, wakeLine, KEYSTROKE_QUIET_MS, IDLE_SETTLE_MS, ENTER_DELAY_MS } = await import('../src/server/manager/wake.js');
 const { registerManagerAgentRoutes } = await import('../src/server/manager/agent-routes.js');
+const { recordMergedEvent } = await import('../src/server/factory/merge-queue.js');
 const { writeManagerHooks, ACTIVITY_SCRIPT } = await import('../src/server/manager/launch.js');
 const { isInside } = await import('../src/server/utils/paths.js');
 type SessionMetadata = import('../src/server/sessions/types.js').SessionMetadata;
@@ -102,6 +103,18 @@ describe('sources', () => {
     store.createItem({ projectCwd: alpha, featureId: 'f-hold01', trackName: 'Inbox', workflow: 'item', held: true });
     store.createItem({ projectCwd: alpha, featureId: 'f-open01', trackName: 'Inbox', workflow: 'item' });
     expect(events.listManagerEvents().map((e) => [e.kind, e.unitId])).toEqual([['triage', 'f-tri001']]);
+  });
+
+  it('factory work merged writes one merged event; a Land, or work the store has no unit for, none', () => {
+    store.createItem({ projectCwd: alpha, featureId: 'f-mrg001', trackName: 'Inbox', workflow: 'item' });
+    const record = (kind: 'item' | 'track' | 'session-land', featureIds: string[]) =>
+      ({ id: 'm1', projectCwd: alpha, kind, branch: 'factory/f-mrg001', worktreePath: 'C:\\wt', baseBranch: 'main', featureIds, status: 'merged', detail: null, mergeSha: null, conflict: null, createdAt: '', updatedAt: '' }) as import('../src/server/factory/merge-queue-store.js').MergeRecord;
+    recordMergedEvent(record('item', ['f-mrg001']), 'abcdef1234567');
+    recordMergedEvent(record('session-land', ['f-mrg001']), 'abcdef1234567');
+    recordMergedEvent(record('track', ['f-nofact']), null);
+    expect(events.listManagerEvents().map((e) => [e.kind, e.unitId, e.featureIds, e.detail])).toEqual([
+      ['merged', 'f-mrg001', ['f-mrg001'], 'merged factory/f-mrg001 at abcdef12'],
+    ]);
   });
 
   it('events queue whatever the manager is doing: nothing reads a setting to write one', () => {
@@ -313,12 +326,33 @@ describe('the wake-up', () => {
     expect(written).toEqual([wakeLine(2)]);
   });
 
-  it('events a fresh launch was told of need no wake', () => {
+  it('events queued while it was off wake it exactly once after a (re)launch, once idle, never while busy', () => {
     const w = waker();
+    awake = 'mgr';
     parkedItem(alpha, 'f-aaaaa1');
-    w.coveredUpTo(events.lastManagerEventId());
     activity.setManagerActivity('idle', now - IDLE_SETTLE_MS);
     w.poke();
-    expect(written).toEqual([]);
+    expect(written).toEqual([wakeLine(1)]);
+    // Turned off; two more queue; turned on again (its Claude relaunched, busy at first).
+    awake = null;
+    activity.setManagerActivity('unknown', now);
+    parkedItem(alpha, 'f-aaaaa2');
+    parkedItem(beta, 'f-bbbbb1');
+    awake = 'mgr';
+    w.relaunched();
+    activity.setManagerActivity('busy', now);
+    w.poke();
+    advance(60_000);
+    expect(written).toEqual([wakeLine(1), '\r']);
+    activity.setManagerActivity('idle', now);
+    w.poke();
+    advance(IDLE_SETTLE_MS);
+    // One line for all three still unhandled, then no more for them.
+    expect(written.slice(2)).toEqual([wakeLine(3)]);
+    advance(ENTER_DELAY_MS);
+    activity.setManagerActivity('idle', now);
+    w.poke();
+    advance(60_000);
+    expect(written.slice(2)).toEqual([wakeLine(3), '\r']);
   });
 });

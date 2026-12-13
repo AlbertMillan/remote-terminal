@@ -7,7 +7,7 @@ import type { FactoryManagerInfo } from '../../shared/protocol.js';
 import { managerRow, reviveManagerAtBoot, type ManagerLifecycleDeps } from './lifecycle.js';
 import { managerSettings } from './settings.js';
 import { setManagerInfoProvider, setManagerPoke } from './state.js';
-import { lastManagerEventId, listManagerEvents, onManagerEvent } from './events.js';
+import { listManagerEvents, onManagerEvent } from './events.js';
 import { managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
 import { ManagerWaker } from './wake.js';
 
@@ -30,8 +30,8 @@ export function liveManagerDeps(instructionsSource: string): ManagerLifecycleDep
       }
     },
     type(session, line) {
-      // A fresh launch's first prompt lists every event waiting: none needs a wake-up.
-      waker.coveredUpTo(lastManagerEventId());
+      // A fresh launch (no PTY revive to see): what is waiting wakes it once it goes idle.
+      waker.relaunched();
       injectCommand(session, line);
     },
     announce(id, added) {
@@ -88,6 +88,8 @@ export async function installManager(instructionsSource: string): Promise<void> 
     if (managerRow()?.id !== id) return;
     // Parked or exited: its Claude says nothing more until its next SessionStart.
     if (!sessionManager.isRunning(id)) setManagerActivity('unknown');
+    // (Re)launched: what queued meanwhile wakes it once, when it first goes idle.
+    else if (managerActivity().state === 'unknown') waker.relaunched();
     factoryEvents.emitChange();
   });
   await reviveManagerAtBoot(liveManagerDeps(instructionsSource));

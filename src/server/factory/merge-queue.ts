@@ -553,11 +553,7 @@ async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0):
     const mergedUnit = unitOfEntry(record);
     if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
     else setItems(record, 'done');
-    // Factory work merged (a Land of a track with no factory items is none): an event for
-    // the factory manager, which notes it (manager/events.ts).
-    if (mergedUnit) {
-      recordManagerEvent({ projectCwd: record.projectCwd, unitId: mergedUnit, featureIds: record.featureIds, kind: 'merged', detail: `${record.kind === 'item' ? 'merged' : 'landed'} ${record.branch}${done.mergeSha ? ` at ${done.mergeSha.slice(0, 8)}` : ''}` });
-    }
+    recordMergedEvent(record, done.mergeSha, mergedUnit);
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
     return { id: record.id, status: 'merged', mergeSha: done.mergeSha, detail: done.detail, conflict: null, error: null, land: done.land };
   } catch (error) {
@@ -598,6 +594,23 @@ async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0):
 function unitOfEntry(record: MergeRecord): string | null {
   const item = record.featureIds.map((id) => safe(() => getItem(record.projectCwd, id), null)).find((i) => i !== null);
   return item ? unitIdOf(item) : null;
+}
+
+/**
+ * Factory work merged: an event for the factory manager, which notes it (manager/events.ts).
+ * A Land (`session-land`, the user's or a session's) is none, nor an entry the factory
+ * store holds no unit for. `unitId` is read before the items change (a lane's join the
+ * track review's unit). Never throws.
+ */
+export function recordMergedEvent(record: MergeRecord, mergeSha: string | null, unitId: string | null = unitOfEntry(record)): void {
+  if (record.kind === 'session-land' || !unitId) return;
+  recordManagerEvent({
+    projectCwd: record.projectCwd,
+    unitId,
+    featureIds: record.featureIds,
+    kind: 'merged',
+    detail: `merged ${record.branch}${mergeSha ? ` at ${mergeSha.slice(0, 8)}` : ''}`,
+  });
 }
 
 /** The factory store's items for the entry's features, where the store has them. */

@@ -12,7 +12,8 @@ const logger = createLogger('manager-wake');
  *     lands between a `SessionStart` and the prompt that follows it;
  *   - nobody typed into it for KEYSTROKE_QUIET_MS, so it never types over the user;
  *   - there is an event it was not already woken for. One it read and left (waiting on
- *     something) never wakes it again, or it would loop.
+ *     something) never wakes it again, or it would loop; after a (re)launch every unhandled
+ *     event counts as new once, so work queued while it was off is never left waiting.
  * A wait for the user's typing re-checks when the quiet period ends; a busy manager is
  * re-checked when it goes idle (the activity listener pokes).
  */
@@ -38,15 +39,19 @@ export function wakeLine(count: number): string {
 }
 
 export class ManagerWaker {
-  /** The newest event it was woken for (or told of in its first prompt). */
+  /** The newest event it was woken for. */
   private wokenUpTo = 0;
   private timer: unknown = null;
 
   constructor(private readonly deps: WakeDeps) {}
 
-  /** Events up to `id` need no wake: a fresh launch's first prompt lists them already. */
-  coveredUpTo(id: number): void {
-    this.wokenUpTo = Math.max(this.wokenUpTo, id);
+  /**
+   * Its Claude was (re)launched: the events waiting, queued while it was off or the server
+   * was down, wake it once when it first goes idle. One line for all of them, then only new
+   * events again.
+   */
+  relaunched(): void {
+    this.wokenUpTo = 0;
   }
 
   /** Something changed (an event, its activity, its settings): check now. */
