@@ -39,6 +39,7 @@ import { ensureLocalClaudeSettings } from '../projects/local-claude-settings.js'
 import { PROMPT_GRACE_MS, promptDelivery, type PromptDelivery } from './prompt-delivery.js';
 import { baseTakeoverDeps, claimTrackForSession, type TrackClaim } from '../factory/takeover.js';
 import { AgentSessionError, authenticate, projectForCwd } from './agent-common.js';
+import { callerProject, isManager, refuseForManager, refuseOtherAccount } from '../manager/caller.js';
 import {
   defaultLandDeps,
   defaultUpdateDeps,
@@ -202,6 +203,8 @@ export interface StartBody {
   account?: unknown;
   /** `read` for a read-only peer beside the track's builder; `write` (the default) is the builder. */
   access?: unknown;
+  /** The project, by name or path: the factory manager's only; any other session's own or 403. */
+  project?: unknown;
 }
 
 export interface StartResult {
@@ -446,7 +449,15 @@ export async function startAgentSession(
     );
   }
 
-  const project = deps.projectForCwd(caller.cwd);
+  // The factory manager runs in no project: it names one (`--project`), only on its own
+  // account. Any other session starts in its own, and naming another is 403 (manager/caller.ts).
+  let project: RegistryProject | null;
+  if (isManager(caller) || (body.project !== undefined && body.project !== null && body.project !== '')) {
+    project = callerProject(caller, { project: body.project }, deps);
+    refuseOtherAccount(caller, project, 'start');
+  } else {
+    project = deps.projectForCwd(caller.cwd);
+  }
   if (!project) throw new AgentSessionError(400, `${caller.cwd} is not in a workspace project`);
   // Before the branch, worktree and install: a start on the wrong login creates nothing.
   // The message names who is logged in and who is expected.
@@ -728,6 +739,7 @@ export function registerAgentSessionRoutes(
     async (request, reply) => {
       try {
         const callerId = authenticate(request, deps);
+        refuseForManager(deps.getSession(callerId), 'Land');
         const accepted = await requestLand(landDeps, callerId, (request.body ?? {}) as TrackBody);
         acceptedLands.set(request, accepted);
         const closing = accepted.closesCaller ? 'this session will close' : "the track's sessions will close";

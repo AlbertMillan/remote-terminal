@@ -60,6 +60,11 @@
  * call, all or none), `dismiss` deletes the PROJECT.md line, `merge` keeps the
  * survivor and dismisses its duplicates. A started session is refused all five.
  *
+ * The factory manager (project/factory-manager.md) runs in no project: it names the
+ * one each `factory` command or `start` acts on with `--project <name|path>`, and
+ * `factory status --all` lists every project's open work with its account. Any other
+ * session naming a project not its own is refused, as a `cwd` naming one always was.
+ *
  * `land` with no track lands the track whose worktree this session is in, and
  * closes this session to do it. `update` merges the base branch into that
  * track the way the board's Update from main does, keeping its plan, and
@@ -102,6 +107,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]  (a target: that unit in detail)
+  node "$CLAUDE_REMOTE_CLI" factory status --all  (the factory manager only: every project with open work)
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
@@ -113,7 +119,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
-  node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
+  node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
+  The factory manager only: --project <name|path> on any factory command and on start names the project it acts on.`;
 
 const REVIEWS = ['track', 'feature'];
 /** Subcommands that act on one factory unit by name (claimRequest). */
@@ -148,6 +155,10 @@ export function parseFactoryArgs(argv) {
     }
     if (rest[i] === '--json') {
       flags.json = true;
+      continue;
+    }
+    if (rest[i] === '--all') {
+      flags.all = true;
       continue;
     }
     const m = /^--(track|from|review|model|lane|after|title|severity|file|line|priority|unit|stage)(?:=(.*))?$/.exec(rest[i]);
@@ -192,7 +203,7 @@ async function factoryRequest(argv, stdin, headers) {
   const allowed = {
     add: ['track', 'from', 'mockup', 'small', 'full', 'hold'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
-    status: [],
+    status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
   if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
@@ -207,6 +218,11 @@ async function factoryRequest(argv, stdin, headers) {
     body: JSON.stringify(body),
   });
   if (sub === 'status') {
+    // The factory manager's view of every project (project/factory-manager.md).
+    if (flags.all) {
+      if (target !== undefined) throw new UsageError('factory status --all takes no target: name its project with --project instead');
+      return { path: '/api/agent/factory/status/all', request: { method: 'GET', headers }, newRoute: true };
+    }
     // No target: the list, exactly the request it always was. A target: that one unit in detail.
     if (target === undefined) return { path: '/api/agent/factory/status', request: { method: 'GET', headers } };
     return { path: `/api/agent/factory/status/unit?target=${encodeURIComponent(target)}`, request: { method: 'GET', headers }, newRoute: true };
@@ -434,6 +450,41 @@ const ACCEPTED_MODES = [...MODES, 'default'];
 
 class UsageError extends Error {}
 
+/**
+ * `--project <name|path>` out of a `factory` or `start` command line, anywhere after the
+ * command. Only the factory manager may name another project; for any other session the
+ * server refuses one that is not its own (403).
+ */
+export function takeProjectFlag(argv) {
+  if (argv[0] !== 'factory' && argv[0] !== 'start') return { argv };
+  const out = [];
+  let project;
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--project(?:=(.*))?$/.exec(argv[i]);
+    if (!m) {
+      out.push(argv[i]);
+      continue;
+    }
+    const value = m[1] !== undefined ? m[1] : argv[++i];
+    if (value === undefined || !value.trim()) throw new UsageError('--project needs a project name or path');
+    if (project !== undefined) throw new UsageError('--project goes once');
+    project = value;
+  }
+  return project === undefined ? { argv: out } : { argv: out, project };
+}
+
+/** The request with `project` added: in the query of a GET, in the JSON body of a POST. */
+export function withProject(path, request, project) {
+  if ((request.method ?? 'GET') === 'GET') {
+    return { path: `${path}${path.includes('?') ? '&' : '?'}project=${encodeURIComponent(project)}`, request };
+  }
+  const body = request.body ? JSON.parse(request.body) : {};
+  return {
+    path,
+    request: { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, project }) },
+  };
+}
+
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
   const flags = {};
@@ -484,7 +535,11 @@ export async function main({
   };
 
   let parsed;
+  let project;
   try {
+    // `--project` (the factory manager's: it runs in no project) is taken out first, for
+    // every factory command and start, and sent with the request (withProject).
+    ({ argv, project } = takeProjectFlag(argv));
     // `factory` has a subcommand of its own; its flags are parsed with it.
     parsed = argv[0] === 'factory' ? { command: 'factory', flags: {} } : parseArgs(argv);
   } catch (error) {
@@ -564,6 +619,8 @@ export async function main({
   } else {
     return fail(command ? `unknown command: ${command}\n${USAGE}` : USAGE, 2);
   }
+
+  if (project !== undefined) ({ path, request } = withProject(path, request, project));
 
   let res;
   try {

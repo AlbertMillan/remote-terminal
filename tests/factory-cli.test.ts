@@ -425,3 +425,50 @@ describe('factory release|approve|changes|retry|answer (project/factory-agent-co
     expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
   });
 });
+
+describe('the factory manager: --project and status --all (project/factory-manager.md)', () => {
+  const urlOf = (f: ReturnType<typeof okFetch>) => f.mock.calls[0][0] as string;
+
+  it('sends --project in the body of every POST, and in the query of a GET', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa', '--project', 'beta', '--note', 'x']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa', note: 'x', project: 'beta' });
+    const take = await run(['factory', 'take', '--project=C:\\p\\beta', 'f-aaaaaa']);
+    expect(bodyOf(take.fetchImpl)).toEqual({ target: 'f-aaaaaa', project: 'C:\\p\\beta' });
+    const triage = await run(['factory', 'accept', 'f-aaaaaa', '--project', 'beta']);
+    expect(bodyOf(triage.fetchImpl)).toEqual({ action: 'accept', project: 'beta' });
+    const add = await run(['factory', 'add', '--project', 'beta']);
+    expect(bodyOf(add.fetchImpl)).toEqual({ text: WORK, project: 'beta' });
+    const status = await run(['factory', 'status', '--project', 'beta']);
+    expect(urlOf(status.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status?project=beta');
+    const unit = await run(['factory', 'status', 'f-aaaaaa', '--project', 'my project']);
+    expect(urlOf(unit.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status/unit?target=f-aaaaaa&project=my%20project');
+  });
+
+  it('start takes --project too', async () => {
+    const res = await run(['start', '--track', 'Search', '--project', 'beta'], { stdin: Readable.from(['go']) });
+    expect(bodyOf(res.fetchImpl)).toEqual({ track: 'Search', prompt: 'go', project: 'beta' });
+  });
+
+  it('without --project, every request is exactly as before', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa' });
+    const status = await run(['factory', 'status']);
+    expect(urlOf(status.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status');
+  });
+
+  it('status --all asks for every project; it takes no target', async () => {
+    const all = await run(['factory', 'status', '--all']);
+    expect(urlOf(all.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status/all');
+    const bad = await run(['factory', 'status', '--all', 'f-aaaaaa']);
+    expect(bad.code).toBe(2);
+    expect(bad.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty or repeated --project, and --project on land, before any request', async () => {
+    for (const argv of [['factory', 'status', '--project'], ['factory', 'status', '--project', ' '], ['factory', 'status', '--project', 'a', '--project', 'b'], ['land', '--project', 'a']]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
