@@ -6,6 +6,7 @@ import { UNSAFE_IN_QUOTES } from '../utils/shell-quote.js';
 import { pathKey } from '../utils/paths.js';
 import { mcpConfigPathFor, peerNotesDirFor, peerSettingsPathFor } from './prompt-file.js';
 import { claudeJsonPath, defaultAccount } from '../accounts.js';
+import { MANAGER_ROLE, managerLaunchFlags } from '../manager/launch.js';
 
 /**
  * How a started session's `claude` is launched, every time it is launched: at start, on
@@ -22,6 +23,8 @@ export interface LaunchProfile {
   permissionMode: string | null;
   mcpServers: string[] | null;
   access?: string | null;
+  /** `manager`: the factory manager, which adds its hooks and context cap (manager/launch.ts). */
+  role?: string | null;
 }
 
 const logger = createLogger('launch-profile');
@@ -263,7 +266,8 @@ export function launchFlags(
 ): LaunchFlags {
   const mode = permissionModeFlag(profile.permissionMode);
   const peer = profile.access === 'read' ? readOnlyFlags(sessionId, cwd) : null;
-  const access = peer?.flags ?? '';
+  // The manager's hooks and context cap ride with the access flags: start, revive and Resume alike.
+  const access = (peer?.flags ?? '') + (profile.role === MANAGER_ROLE ? managerLaunchFlags() : '');
   const notesDir = peer?.notesDir ?? null;
   if (!profile.mcpServers) return { flags: `${mode}${access}`, mcpServers: null, ...(peer ? { notesDir } : {}) };
   let scoped = '';

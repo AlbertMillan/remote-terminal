@@ -90,6 +90,8 @@ export interface Config {
     runs?: Record<string, unknown>;
     /** Settings → Factory → Seats (factory/seats.ts). */
     seats?: Record<string, unknown>;
+    /** Settings → Factory → Manager (manager/settings.ts); the manager can never change it. */
+    manager?: Record<string, unknown>;
   };
 }
 
@@ -324,7 +326,7 @@ function patchConfigFile(edit: (onDisk: Record<string, unknown>) => Record<strin
  * caller's to check (factory/review-settings.ts, factory/limits.ts, factory/seats.ts).
  * A key given as `undefined` is removed (the seats migration drops the old keys).
  */
-export function setFactoryConfig(section: 'review' | 'limits' | 'lanes' | 'runs' | 'seats', patch: Record<string, unknown>): void {
+export function setFactoryConfig(section: 'review' | 'limits' | 'lanes' | 'runs' | 'seats' | 'manager', patch: Record<string, unknown>): void {
   const merge = (factory: unknown) => {
     const f = isPlainObject(factory) ? factory : {};
     const current = isPlainObject(f[section]) ? f[section] : {};

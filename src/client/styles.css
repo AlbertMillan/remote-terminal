@@ -5798,3 +5798,65 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
   .fb-undo button { min-height: 44px; }
 }
 /* --- end factory triage list --- */
+
+/* --- Factory manager (project/factory-manager.md) ------------------------------------- */
+/* The pinned row above every category, its state word and its escalation badge. */
+.manager-section { border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; margin-bottom: 6px; }
+.session-manager-row .manager-glyph { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; background: none; border: 0; box-shadow: none; color: #73daca; flex-shrink: 0; }
+.session-manager-row[data-manager-state="off"] .manager-glyph { color: var(--text-muted); }
+.session-manager-row[data-manager-state="paused"] .manager-glyph { color: var(--warning); }
+.manager-state { font: 10px var(--font-mono); margin-left: auto; white-space: nowrap; flex-shrink: 0; color: var(--text-muted); }
+.manager-state-watching { color: var(--text-secondary); }
+.manager-state-acting { color: #73daca; }
+.manager-state-paused { color: var(--warning); }
+.manager-escalations { font: 600 10px var(--font-mono); color: var(--bg-primary); background: var(--warning); border-radius: 8px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; flex-shrink: 0; }
+.setting-manager-power-row { justify-content: space-between; gap: 10px; }
+.setting-manager-status { color: var(--text-secondary); font-size: 13px; }
+.setting-manager-buttons { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.setting-manager-always { color: var(--text-secondary); font-size: 12px; margin: 6px 2px 0; }
+#setting-manager .setting-label { font-size: 13px; color: var(--text-primary); min-width: 110px; }
+/* The Manager chip, the decision log and the drawer's manager lines (factory-manager-log.ts). */
+.fb-manager-chip { all: unset; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font: 600 11.5px var(--font-ui); padding: 3px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); background: var(--bg-elevated); white-space: nowrap; }
+.fb-manager-chip:hover, .fb-manager-chip:focus-visible { border-color: var(--accent); }
+.fb-manager-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.fb-manager-chip[data-state="watching"] .fb-manager-dot { background: var(--text-secondary); }
+.fb-manager-chip[data-state="acting"] .fb-manager-dot { background: #73daca; box-shadow: 0 0 6px rgba(115, 218, 202, 0.6); }
+.fb-manager-chip[data-state="paused"] .fb-manager-dot { background: var(--warning); }
+.fb-manager-asks { font: 600 10px var(--font-mono); color: var(--bg-primary); background: var(--warning); border-radius: 8px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; }
+.fb-manager-on { white-space: nowrap; }
+.fb-manager-lines { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 4px; }
+.fb-manager-line { font-size: 12.5px; color: var(--text-secondary); line-height: 1.4; }
+.fb-manager-line b { color: var(--text-primary); font-weight: 600; }
+.fb-manager-line.asked b { color: var(--warning); }
+.fb-manager-when { font: 11px var(--font-mono); color: var(--text-muted); }
+.fb-manager-note { margin-left: 2px; color: var(--text-secondary); font-style: italic; }
+.fb-log { margin: 8px 22px 16px; overflow: auto; }
+.fb-log-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 4px 0 10px; }
+.fb-log-head h3 { margin: 0; font-size: 15px; color: var(--text-primary); }
+.fb-log-filters { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
+.fb-log-filters button { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 6px; font: 12.5px var(--font-ui); color: var(--text-secondary); }
+.fb-log-filters button[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--text-primary); }
+.fb-log-spend { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
+.fb-log-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border-subtle); }
+.fb-log-row { display: grid; grid-template-columns: 64px 90px minmax(0, 1fr); gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--border-subtle); align-items: baseline; }
+.fb-log-time, .fb-log-id { font: 11.5px var(--font-mono); color: var(--text-muted); }
+.fb-log-what { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
+.fb-log-what b { color: var(--text-primary); font-weight: 600; }
+.fb-log-row.asked .fb-log-what b { color: var(--warning); }
+.fb-log-note { color: var(--text-muted); font-size: 12px; }
+@media (max-width: 600px) {
+  .fb-log { margin: 8px 10px 16px; }
+  .fb-log-row { grid-template-columns: 1fr; gap: 2px; }
+  .fb-log-time, .fb-log-id { display: inline; }
+}
+/* The manager's open question in a drawer (factory-manager-log.ts renderManagerAsk). */
+.fb-ask { margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(224, 175, 104, 0.45); border-radius: 10px; background: rgba(224, 175, 104, 0.07); }
+.fb-ask-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--warning); }
+.fb-ask-ic { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--warning); display: inline-flex; align-items: center; justify-content: center; font: 600 10px var(--font-mono); }
+.fb-ask-q { margin: 6px 0 4px; font-size: 13.5px; color: var(--text-primary); overflow-wrap: anywhere; }
+.fb-ask-s { margin: 0 0 8px; font-size: 12.5px; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere; }
+.fb-ask-input { width: 100%; box-sizing: border-box; resize: vertical; }
+.fb-manager-pause { margin-left: auto; }
+.setting-manager-spend { color: var(--text-secondary); font-size: 13px; }
+.fb-ask-hint { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.fb-log-answer { display: block; color: var(--success); font-size: 12px; }

@@ -11,6 +11,10 @@ import { getSession as getSessionFromDb } from '../db/queries.js';
 import type { SessionMetadata } from '../sessions/types.js';
 import { broadcastSessionAdded, broadcastSessionRow, detachViewers, sessionToInfo } from '../websocket/connections.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
+import { actionReason, callerProject, refuseOtherAccount } from '../manager/caller.js';
+import { recordDecision } from '../manager/decisions.js';
+import { refuseOverCap, unitOfFeature } from '../manager/limits.js';
+import { BOARD_ACTOR } from './parks.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { findWorkspaceProject } from '../projects/workspace.js';
 import { trackBranchContaining } from '../projects/track-store.js';
@@ -142,12 +146,12 @@ interface AgentCaller {
   project: RegistryProject;
 }
 
-function agentCaller(deps: SessionRouteDeps, request: Parameters<typeof authenticate>[0]): AgentCaller {
+/** The caller and its project; the factory manager names the project it acts on (manager/caller.ts). */
+function agentCaller(deps: SessionRouteDeps, request: Parameters<typeof authenticate>[0], from: { cwd?: unknown; project?: unknown } = {}): AgentCaller {
   const id = authenticate(request, deps);
   const session = deps.getSession(id);
   if (!session) throw new AgentSessionError(401, 'The calling session is gone');
-  const project = deps.projectForCwd(session.cwd);
-  if (!project) throw new AgentSessionError(404, 'This session is not in a project with a plan');
+  const project = callerProject(session, from, deps);
   return { id, session, project };
 }
 
@@ -186,7 +190,10 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
     try {
       checkFeature(request.params.featureId);
       const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-      return await takeOver({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover());
+      const unit = unitOfFeature(cwd, request.params.featureId);
+      const taken = await takeOver({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover());
+      recordDecision({ projectCwd: cwd, ...unit, action: 'take', by: BOARD_ACTOR });
+      return taken;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -225,7 +232,10 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
     try {
       checkFeature(request.params.featureId);
       const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-      return await deps.cancel(cwd, request.params.featureId);
+      const unit = unitOfFeature(cwd, request.params.featureId);
+      const cancelled = await deps.cancel(cwd, request.params.featureId);
+      recordDecision({ projectCwd: cwd, ...unit, action: 'cancel', by: BOARD_ACTOR });
+      return cancelled;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -235,14 +245,19 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
 
   app.post<{ Body?: unknown }>('/api/agent/factory/cancel', async (request, reply) => {
     try {
-      const caller = agentCaller(deps, request);
+      const caller = agentCaller(deps, request, bodyOf(request.body));
+      const reason = actionReason(caller.session, bodyOf(request.body));
       // As for take: a started session (a builder, a read-only peer) must not cancel work, and
       // with it a loose item's worktree, on its own; its parent or the board does.
       if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot cancel factory work; ask the session that started it');
       const raw = bodyOf(request.body).target;
       if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name the feature id or track to cancel');
       const featureId = resolveTarget(caller.project, raw.trim());
-      return await deps.cancel(caller.project.cwd, featureId);
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
+      const unit = unitOfFeature(caller.project.cwd, featureId);
+      const cancelled = await deps.cancel(caller.project.cwd, featureId);
+      recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'cancel', reason, by: caller.id });
+      return cancelled;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -250,13 +265,20 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
 
   app.post<{ Body?: unknown }>('/api/agent/factory/take', async (request, reply) => {
     try {
-      const caller = agentCaller(deps, request);
-      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions, so it cannot take over factory work');
       const body = bodyOf(request.body);
+      const caller = agentCaller(deps, request, body);
+      const reason = actionReason(caller.session, body);
+      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions, so it cannot take over factory work');
+      // Its new session would run under the manager's account, in a project of another.
+      refuseOtherAccount(caller.session, caller.project, 'take');
       const raw = body.target ?? deps.trackOfFolder(caller.session.cwd);
       if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name a feature id or a track: this session is not in a track worktree');
       const featureId = resolveTarget(caller.project, raw.trim());
-      return await takeOver({ projectCwd: caller.project.cwd, featureId, ownerId: caller.session.ownerId ?? undefined }, deps.takeover());
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
+      const unit = unitOfFeature(caller.project.cwd, featureId);
+      const taken = await takeOver({ projectCwd: caller.project.cwd, featureId, ownerId: caller.session.ownerId ?? undefined }, deps.takeover());
+      recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'take', reason, by: caller.id });
+      return taken;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -265,13 +287,18 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
   for (const end of ['return', 'done'] as const) {
     app.post<{ Body?: unknown }>(`/api/agent/factory/${end}`, async (request, reply) => {
       try {
-        const caller = agentCaller(deps, request);
+        const caller = agentCaller(deps, request, bodyOf(request.body));
+        const reason = actionReason(caller.session, bodyOf(request.body));
         const { featureId, holder } = heldBy(deps, caller, bodyOf(request.body).target);
-        return await releaseSessionClaim(
+        refuseOverCap(caller.session, caller.project.cwd, featureId);
+        const unit = unitOfFeature(caller.project.cwd, featureId);
+        const released = await releaseSessionClaim(
           { projectCwd: caller.project.cwd, featureId, sessionId: holder, callerId: caller.id },
           end === 'return' ? 'returned' : 'done',
           deps.takeover()
         );
+        recordDecision({ projectCwd: caller.project.cwd, ...unit, action: end, reason, by: caller.id });
+        return released;
       } catch (error) {
         return sendError(reply, error);
       }

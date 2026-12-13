@@ -31,6 +31,8 @@
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
  *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
+ *   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]
+ *   node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]
  *
  * `factory` drives the code factory (project/code-factory.md) for this
  * session's project: `add` files loose work into the Inbox (`--from` files it
@@ -59,6 +61,11 @@
  * factory (its line kept and ticked, the note required; several ids in one
  * call, all or none), `dismiss` deletes the PROJECT.md line, `merge` keeps the
  * survivor and dismisses its duplicates. A started session is refused all five.
+ *
+ * The factory manager (project/factory-manager.md) runs in no project: it names the
+ * one each `factory` command or `start` acts on with `--project <name|path>`, and
+ * `factory status --all` lists every project's open work with its account. Any other
+ * session naming a project not its own is refused, as a `cwd` naming one always was.
  *
  * `land` with no track lands the track whose worktree this session is in, and
  * closes this session to do it. `update` merges the base branch into that
@@ -102,6 +109,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]  (a target: that unit in detail)
+  node "$CLAUDE_REMOTE_CLI" factory status --all  (the factory manager only: every project with open work)
+  node "$CLAUDE_REMOTE_CLI" factory events [--handled <id>...]  (what happened in the factory; only the manager marks them handled)
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
@@ -113,7 +122,11 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
-  node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
+  node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
+  node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]  (the factory manager only: one question to the user)
+  node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]  (the factory manager's spend per day; default the last 7 days)
+  The factory manager only: --project <name|path> on any factory command and on start names the project it acts on;
+  --reason "<why>" goes with every action it takes (any session may give one).`;
 
 const REVIEWS = ['track', 'feature'];
 /** Subcommands that act on one factory unit by name (claimRequest). */
@@ -148,6 +161,10 @@ export function parseFactoryArgs(argv) {
     }
     if (rest[i] === '--json') {
       flags.json = true;
+      continue;
+    }
+    if (rest[i] === '--all') {
+      flags.all = true;
       continue;
     }
     const m = /^--(track|from|review|model|lane|after|title|severity|file|line|priority|unit|stage)(?:=(.*))?$/.exec(rest[i]);
@@ -192,10 +209,10 @@ async function factoryRequest(argv, stdin, headers) {
   const allowed = {
     add: ['track', 'from', 'mockup', 'small', 'full', 'hold'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
-    status: [],
+    status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, spend, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -207,6 +224,11 @@ async function factoryRequest(argv, stdin, headers) {
     body: JSON.stringify(body),
   });
   if (sub === 'status') {
+    // The factory manager's view of every project (project/factory-manager.md).
+    if (flags.all) {
+      if (target !== undefined) throw new UsageError('factory status --all takes no target: name its project with --project instead');
+      return { path: '/api/agent/factory/status/all', request: { method: 'GET', headers }, newRoute: true };
+    }
     // No target: the list, exactly the request it always was. A target: that one unit in detail.
     if (target === undefined) return { path: '/api/agent/factory/status', request: { method: 'GET', headers } };
     return { path: `/api/agent/factory/status/unit?target=${encodeURIComponent(target)}`, request: { method: 'GET', headers }, newRoute: true };
@@ -427,12 +449,127 @@ function stopRequest(argv, headers) {
   return post(`/api/agent/factory/${sub}`, body);
 }
 
+/**
+ * `factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]` (project/factory-manager.md): the
+ * factory manager's spend per local day, read only, for any session. The server defaults to
+ * the last 7 days and checks the days.
+ */
+function spendRequest(argv, headers) {
+  const [, ...rest] = argv;
+  const query = new URLSearchParams();
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--(from|to)(?:=(.*))?$/.exec(rest[i]);
+    if (!m) throw new UsageError(`factory spend takes only --from and --to, not ${rest[i]}`);
+    const value = m[2] !== undefined ? m[2] : rest[++i];
+    if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new UsageError(`--${m[1]} needs a day, YYYY-MM-DD`);
+    if (query.has(m[1])) throw new UsageError(`--${m[1]} goes once`);
+    query.set(m[1], value);
+  }
+  const q = query.toString();
+  return { path: `/api/agent/factory/spend${q ? `?${q}` : ''}`, request: { method: 'GET', headers }, newRoute: true };
+}
+
+/**
+ * `factory escalate <id> "<question>" [--suggest "<answer>"]` (project/factory-manager.md): the
+ * factory manager's one question to the user on a unit, with its suggested answer. Never
+ * capped; the server refuses it for any other session.
+ */
+function escalateRequest(argv, headers) {
+  const [, ...rest] = argv;
+  const positionals = [];
+  let suggest;
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--suggest(?:=(.*))?$/.exec(rest[i]);
+    if (!m) {
+      if (rest[i].startsWith('--')) throw new UsageError(`factory escalate does not take ${rest[i]}`);
+      positionals.push(rest[i]);
+      continue;
+    }
+    if (suggest !== undefined) throw new UsageError('--suggest goes once');
+    suggest = m[1] !== undefined ? m[1] : rest[++i];
+    if (suggest === undefined || !suggest.trim()) throw new UsageError('--suggest needs your suggested answer');
+  }
+  const [target, question, ...extra] = positionals;
+  if (!target || !target.trim()) throw new UsageError('factory escalate needs the feature id or track: factory escalate <feature-id> "<question>"');
+  if (question === undefined || !question.trim()) throw new UsageError('factory escalate needs one quoted question');
+  if (extra.length > 0) throw new UsageError('factory escalate takes the id and one quoted question');
+  return {
+    path: '/api/agent/factory/escalate',
+    request: {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, question, ...(suggest !== undefined ? { suggest } : {}) }),
+    },
+    newRoute: true,
+  };
+}
+
+/**
+ * `factory events [--handled <id>...]` (project/factory-manager.md): the unhandled events,
+ * each with what it needs now; `--handled` marks them (several, or comma-separated; all or
+ * none). Only the factory manager marks them.
+ */
+function eventsRequest(argv, headers) {
+  const [, ...rest] = argv;
+  if (rest.length === 0) return { path: '/api/agent/factory/events', request: { method: 'GET', headers }, newRoute: true };
+  const m = /^--handled(?:=(.*))?$/.exec(rest[0]);
+  if (!m) throw new UsageError(`factory events takes only --handled <id>...`);
+  const values = [...(m[1] !== undefined ? [m[1]] : []), ...rest.slice(1)];
+  const ids = values.flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean);
+  if (ids.length === 0) throw new UsageError('--handled needs one or more event ids');
+  const bad = ids.find((id) => !/^[1-9]\d*$/.test(id));
+  if (bad) throw new UsageError(`not an event id: ${bad}`);
+  return {
+    path: '/api/agent/factory/events/handled',
+    request: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids.map(Number) }) },
+    newRoute: true,
+  };
+}
+
 // `auto` is the server's default. `default` is the old name for `manual`, still
 // sent by a skill copy installed before the rename; the server maps it.
 const MODES = ['auto', 'manual', 'acceptEdits', 'plan'];
 const ACCEPTED_MODES = [...MODES, 'default'];
 
 class UsageError extends Error {}
+
+/**
+ * `--project <name|path>` and `--reason "<why>"` out of a `factory` or `start` command line,
+ * anywhere after the command. Only the factory manager may name another project (any other
+ * session is refused one not its own, 403); the manager must give a reason for every action
+ * (400 without), any other session may.
+ */
+export function takeManagerFlags(argv) {
+  if (argv[0] !== 'factory' && argv[0] !== 'start') return { argv };
+  const out = [];
+  const found = {};
+  for (let i = 0; i < argv.length; i++) {
+    const m = /^--(project|reason)(?:=(.*))?$/.exec(argv[i]);
+    if (!m) {
+      out.push(argv[i]);
+      continue;
+    }
+    const value = m[2] !== undefined ? m[2] : argv[++i];
+    if (value === undefined || !value.trim()) throw new UsageError(m[1] === 'project' ? '--project needs a project name or path' : '--reason needs the why');
+    if (found[m[1]] !== undefined) throw new UsageError(`--${m[1]} goes once`);
+    found[m[1]] = value;
+  }
+  return { argv: out, ...found };
+}
+
+/** The request with `project` added: in the query of a GET, in the JSON body of a POST. */
+export function withProject(path, request, project) {
+  if ((request.method ?? 'GET') === 'GET') {
+    return { path: `${path}${path.includes('?') ? '&' : '?'}project=${encodeURIComponent(project)}`, request };
+  }
+  return { path, request: withBody(request, { project }) };
+}
+
+/** A POST's JSON body with `fields` added. */
+function withBody(request, fields) {
+  const body = request.body ? JSON.parse(request.body) : {};
+  return { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...fields }) };
+}
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -484,7 +621,12 @@ export async function main({
   };
 
   let parsed;
+  let project;
+  let reason;
   try {
+    // `--project` (the factory manager's: it runs in no project) is taken out first, for
+    // every factory command and start, and sent with the request (withProject).
+    ({ argv, project, reason } = takeManagerFlags(argv));
     // `factory` has a subcommand of its own; its flags are parsed with it.
     parsed = argv[0] === 'factory' ? { command: 'factory', flags: {} } : parseArgs(argv);
   } catch (error) {
@@ -506,7 +648,13 @@ export async function main({
   let newRoute = false;
   if (command === 'factory') {
     try {
-      ({ path, request, newRoute = false } = CLAIM_SUBS.includes(argv[1])
+      ({ path, request, newRoute = false } = argv[1] === 'events'
+        ? eventsRequest(argv.slice(1), headers)
+        : argv[1] === 'escalate'
+        ? escalateRequest(argv.slice(1), headers)
+        : argv[1] === 'spend'
+        ? spendRequest(argv.slice(1), headers)
+        : CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])
           ? triageRequest(argv.slice(1), headers)
@@ -564,6 +712,13 @@ export async function main({
   } else {
     return fail(command ? `unknown command: ${command}\n${USAGE}` : USAGE, 2);
   }
+
+  if (reason !== undefined) {
+    // A read needs no reason: refused rather than dropped, so a typo never goes unseen.
+    if ((request.method ?? 'GET') === 'GET') return fail(`--reason goes with an action, not a read\n${USAGE}`, 2);
+    request = withBody(request, { reason });
+  }
+  if (project !== undefined) ({ path, request } = withProject(path, request, project));
 
   let res;
   try {

@@ -1,6 +1,7 @@
 import { getDatabase } from '../db/schema.js';
 import { pathKey } from '../utils/paths.js';
 import { factoryEvents } from './events.js';
+import { recordManagerEvent } from '../manager/events.js';
 import {
   CLOSED_STATUSES,
   DEFAULT_PRIORITY,
@@ -295,6 +296,11 @@ export function createItem(input: CreateItemInput, now = Date.now()): FactoryIte
       at
     );
   factoryEvents.emitChange();
+  // Work filed into triage waits for a decision: an event for the factory manager. Held work
+  // (Add work's Hold) waits for the user's release, so it is none.
+  if (input.status === 'triage' && !input.held) {
+    recordManagerEvent({ projectCwd: input.projectCwd, unitId: input.featureId, featureIds: [input.featureId], kind: 'triage', detail: `filed into triage on ${input.trackName}` }, now);
+  }
   return getItem(input.projectCwd, input.featureId) as FactoryItem;
 }
 

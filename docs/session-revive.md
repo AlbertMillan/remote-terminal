@@ -95,6 +95,14 @@ reboot). Spec: `project/revive-after-build-restart.md`.
 - Sessions are parked all at once (`Promise.allSettled`): each waits for its own shell's
   exit, so parking one at a time would hold the restart for each slow shell.
 
+## The factory manager comes back at every boot
+
+The manager session (`docs/factory-manager.md`) is the one exception to "only Build & restart
+revives": `installManager()` revives it at every boot while it is on, after
+`configureSessionEnv()` and the Build & restart revive, in place like any revive. A refusal
+leaves its row stale with its Play button. Turning it off saves `enabled: false` before it
+parks, so a boot in between never brings it back.
+
 ## Stopping a session on demand
 
 The sidebar's Stop button (filled square, in the slot Play takes once stopped) makes a row

@@ -829,6 +829,70 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory agent commands -------------------------------------------------
 
+  // --- Factory manager (project/factory-manager.md, docs/factory-manager.md) -----
+  migrations.push({
+    // `role` is 'manager' for the factory manager's session, NULL for every other.
+    // At most one manager row: the server revives it at every boot and pins it.
+    name: '052_session_role',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN role TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_manager ON sessions(role) WHERE role = 'manager';
+    `,
+  });
+  migrations.push({
+    // What happened in the factory that the manager should look at (manager/events.ts):
+    // written whether it is on or not, so they queue while it is off. `handled_at` is set
+    // only by the manager (`factory events --handled`). Never deleted.
+    name: '053_manager_events',
+    sql: `
+      CREATE TABLE IF NOT EXISTS manager_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT,
+        feature_ids TEXT NOT NULL DEFAULT '[]',
+        kind TEXT NOT NULL,
+        detail TEXT,
+        created_at TEXT NOT NULL,
+        handled_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_manager_events_open ON manager_events(handled_at, id);
+    `,
+  });
+  migrations.push({
+    // Every action on factory work and who took it (manager/decisions.ts): the manager's
+    // with its reason, the user's from the board, other sessions'. `kind` is `decided`, or
+    // `asked` for an escalation to the user. Never deleted.
+    name: '054_factory_decisions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT,
+        feature_ids TEXT NOT NULL DEFAULT '[]',
+        action TEXT NOT NULL,
+        reason TEXT,
+        note TEXT,
+        kind TEXT NOT NULL DEFAULT 'decided',
+        actor TEXT NOT NULL,
+        session_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_decisions_unit ON factory_decisions(project_key, unit_id, id);
+      CREATE INDEX IF NOT EXISTS idx_factory_decisions_actor ON factory_decisions(actor, id);
+    `,
+  });
+  // An escalation (an `asked` decision) stays open until the user acts on its unit.
+  migrations.push({
+    name: '055_decision_answers',
+    sql: `
+      ALTER TABLE factory_decisions ADD COLUMN answered_at TEXT;
+      ALTER TABLE factory_decisions ADD COLUMN answer TEXT;
+    `,
+  });
+  // --- end factory manager ----------------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

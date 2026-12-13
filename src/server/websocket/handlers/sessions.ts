@@ -23,6 +23,9 @@ import type { ErrorPayload, SessionAccountChangedPayload } from '../../../shared
 import { homedir } from 'os';
 import { AccountRefusedError, cleanupAccount, isAccount } from '../../accounts.js';
 import { injectCommand } from '../../sessions/session-open.js';
+import { MANAGER_ROLE } from '../../manager/launch.js';
+import { managerSettings } from '../../manager/settings.js';
+import { noteKeystroke } from '../../manager/activity.js';
 import { resolveCwdInput, type CreateFolderOptions } from '../../sessions/folder-picker.js';
 import type { ActiveSession } from '../../sessions/types.js';
 import {
@@ -54,6 +57,18 @@ import {
 const MAX_SESSION_NAME_LENGTH = 100;
 const MAX_CWD_LENGTH = 500;
 const VALID_SHELL_PATTERN = /^[a-zA-Z0-9/_.-]+$/;
+
+/**
+ * The factory manager's row is pinned (project/factory-manager.md): never renamed or moved
+ * into a category, and deleted only once it is off. Null for every other session.
+ */
+export function managerRowRefusal(sessionId: string, action: 'rename' | 'move' | 'delete'): string | null {
+  const row = getSessionFromDb(sessionId);
+  if (row?.role !== MANAGER_ROLE) return null;
+  if (action === 'rename') return 'The factory manager keeps its name';
+  if (action === 'move') return 'The factory manager stays pinned above the categories';
+  return managerSettings().enabled ? 'Turn the manager off in Settings → Factory → Manager before deleting it' : null;
+}
 
 export function handleSessionList(connection: ClientConnection, message: ClientMessage): void {
   const sessions = sessionManager.getSessionList().map(sessionToInfo);
@@ -297,6 +312,13 @@ export async function handleSessionDelete(connection: ClientConnection, message:
     return;
   }
 
+  // The manager's row is deleted only once it is off (Settings → Factory → Manager).
+  const refusal = managerRowRefusal(payload.sessionId, 'delete');
+  if (refusal) {
+    connection.ws.send(createMessage('session.error', { message: refusal }, message.id));
+    return;
+  }
+
   const success = await sessionManager.deleteSession(payload.sessionId);
 
   if (success) {
@@ -312,6 +334,11 @@ export function handleSessionRename(connection: ClientConnection, message: Clien
 
   if (!payload?.sessionId || !payload?.name) {
     connection.ws.send(createMessage('session.error', { message: 'Session ID and name required' }, message.id));
+    return;
+  }
+  const refusal = managerRowRefusal(payload.sessionId, 'rename');
+  if (refusal) {
+    connection.ws.send(createMessage('session.error', { message: refusal }, message.id));
     return;
   }
 
@@ -339,6 +366,8 @@ export function handleTerminalData(connection: ClientConnection, message: Client
     return;
   }
 
+  // The manager's wake-up never types within 30 s of the user (manager/wake.ts).
+  noteKeystroke(payload.sessionId, payload.data);
   sessionManager.writeToSession(payload.sessionId, payload.data);
 }
 
@@ -601,6 +630,13 @@ export function handleSessionMove(connection: ClientConnection, message: ClientM
 
   if (!payload?.sessionId) {
     connection.ws.send(createMessage('error', { message: 'Session ID required' }, message.id));
+    return;
+  }
+
+  // Pinned above every category: never moved into one.
+  const refusal = managerRowRefusal(payload.sessionId, 'move');
+  if (refusal) {
+    connection.ws.send(createMessage('error', { message: refusal }, message.id));
     return;
   }
 

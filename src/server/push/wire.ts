@@ -8,6 +8,7 @@ import type { LandNotificationPayload } from '../websocket/protocol.js';
 import {
   initPush,
   factoryWaitMessage,
+  escalationMessage,
   landMessage,
   listDevices,
   pushEnabled,
@@ -29,6 +30,12 @@ export interface PushDeps {
   /** A device live on the WebSocket in the foreground already shows the event. */
   isForeground: (deviceId: string) => boolean;
   session: (id: string) => { id: string; name: string; claudeName?: string | null } | undefined;
+  /**
+   * The factory manager (project/factory-manager.md, feature 5). `handling`: on, running and
+   * not paused, when it handles what stops and the factory's own waits push nothing; its
+   * escalations push instead. `isManager`: its own `completed` would push after every event.
+   */
+  manager?: { handling(): boolean; isManager(sessionId: string): boolean };
 }
 
 let deps: PushDeps | null = null;
@@ -57,6 +64,19 @@ export function newlyWaiting(
   return { keys, waiting };
 }
 
+/**
+ * The factory's own waits to push: none while the manager handles what stops (it pushes its
+ * escalations instead), all of them when it is off or paused, as before it existed.
+ */
+export function waitsToPush(waiting: FactoryUnitSummary[], manager: PushDeps['manager']): FactoryUnitSummary[] {
+  return manager?.handling() ? [] : waiting;
+}
+
+/** A session's push, but never the manager's own `completed`: it would fire after every event it handles. */
+export function sessionPushAllowed(type: 'needs-input' | 'completed', sessionId: string, manager: PushDeps['manager']): boolean {
+  return !(type === 'completed' && manager?.isManager(sessionId));
+}
+
 function send(message: Parameters<typeof pushToDevices>[0]): void {
   const current = deps;
   if (!current || !pushEnabled()) return;
@@ -70,6 +90,7 @@ export function startPush(pushDeps: PushDeps): void {
   initPush();
 
   notificationService.onNotification((n) => {
+    if (!sessionPushAllowed(n.type, n.sessionId, deps?.manager)) return;
     const session = deps?.session(n.sessionId);
     if (session) send(sessionMessage(session, n.type));
   });
@@ -92,12 +113,33 @@ export function startPush(pushDeps: PushDeps): void {
       try {
         const { keys, waiting } = newlyWaiting(waitingKeys, buildFactorySummary().units);
         waitingKeys = keys;
-        for (const unit of waiting) send(factoryWaitMessage(unit));
+        // Still recorded as seen: turning the manager off does not announce old waits.
+        for (const unit of waitsToPush(waiting, deps?.manager)) send(factoryWaitMessage(unit));
       } catch (error) {
         logger.warn({ error: (error as Error).message }, 'push: factory check failed');
       }
     });
   });
+}
+
+/** The manager asks you about a unit: pushed whatever the factory's waits do. */
+export function pushEscalation(escalation: { projectCwd: string; unitId: string | null; featureIds: string[]; reason: string | null; note: string | null }): void {
+  try {
+    if (!pushEnabled()) return;
+    const unit = buildFactorySummary().units.find((u) => u.projectCwd === escalation.projectCwd && u.unitId === escalation.unitId);
+    send(
+      escalationMessage({
+        key: unit?.key ?? `${escalation.projectCwd}|${escalation.unitId}`,
+        projectCwd: escalation.projectCwd,
+        projectName: unit?.projectName ?? escalation.projectCwd,
+        title: unit?.title ?? escalation.featureIds[0] ?? escalation.unitId ?? 'factory work',
+        question: escalation.reason ?? '',
+        suggestion: escalation.note,
+      })
+    );
+  } catch (error) {
+    logger.warn({ error: (error as Error).message }, 'push: escalation failed');
+  }
 }
 
 export function pushLandResult(payload: LandNotificationPayload): void {

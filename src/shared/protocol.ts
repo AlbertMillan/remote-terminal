@@ -53,6 +53,8 @@ export interface SessionInfo {
   revivable: boolean;
   /** Why the header's account chip can't move it (`moveBlockedReason()`), or null. */
   accountMoveBlocked: string | null;
+  /** `manager` for the factory manager (pinned above every category), null otherwise. */
+  role: string | null;
 }
 
 export interface CategoryInfo {
@@ -155,6 +157,8 @@ export interface FactoryUnitSummary {
   filed: FactoryFiled | null;
   /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
   resolution: string | null;
+  /** The factory manager's open question on it (`factory escalate`), until you act on it; null otherwise. */
+  managerAsks: FactoryManagerAsk | null;
 
   // --- Factory seats (project/factory-seats.md) ---------------------------------
   /** Where it is with its seat; null once done. See FactoryRunState. */
@@ -162,6 +166,15 @@ export interface FactoryUnitSummary {
   /** 1-based place in line for a seat (agents waiting first, then unclaimed ready units in dispatch order); null when not queued. */
   queuePos: number | null;
   // --- end Factory seats ---------------------------------------------------------
+}
+
+/** An escalation (project/factory-manager.md, feature 5): one question and its suggested answer. */
+export interface FactoryManagerAsk {
+  /** The decision's id; answering closes it. */
+  id: number;
+  question: string;
+  suggestion: string | null;
+  at: string;
 }
 
 // --- Review follow-ups (project/review-follow-ups.md) ------------------------
@@ -816,6 +829,34 @@ export interface FactoryRunMetrics {
 }
 
 // --- end factory park history: the Runs tab's failed row --------------------------------
+
+// --- Factory manager (project/factory-manager.md, server src/server/manager/) -----------
+
+/**
+ * `watching`: on, idle, waiting for events. `acting`: on and working (its last hook said
+ * busy). `paused`: on, but its factory actions are refused and nothing wakes it. `off`: no
+ * manager, or parked.
+ */
+export type FactoryManagerState = 'watching' | 'acting' | 'paused' | 'off';
+
+/** The manager as the sidebar and the factory header show it. */
+export interface FactoryManagerInfo {
+  /** Its session, when one exists (running or parked). */
+  sessionId: string | null;
+  state: FactoryManagerState;
+  /** Its escalations the user has not answered yet. */
+  escalations: number;
+  /** Items it acted on that have not stopped again or finished yet ("manager on N"). */
+  workingOn: number;
+}
+
+// eslint-disable-next-line no-redeclare -- declaration merging: adds this block's field to the interface above
+export interface FactorySummary {
+  /** The factory manager; null when this server has none set up. */
+  manager: FactoryManagerInfo | null;
+}
+
+// --- end factory manager ----------------------------------------------------------------
 
 // --- Payloads -----------------------------------------------------------------
 

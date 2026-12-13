@@ -38,8 +38,8 @@ export function clearStatementCache(): void {
 
 export function insertSession(session: SessionMetadata): void {
   executeStatement('insertSession', `
-    INSERT INTO sessions (id, name, shell, cwd, created_at, last_accessed_at, owner_id, status, cols, rows, tmux_session, category_id, sort_order, claude_session_id, is_fork, fork_jsonl_path, spawned_by, permission_mode, mcp_servers, account, access)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (id, name, shell, cwd, created_at, last_accessed_at, owner_id, status, cols, rows, tmux_session, category_id, sort_order, claude_session_id, is_fork, fork_jsonl_path, spawned_by, permission_mode, mcp_servers, account, access, role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, (stmt) => stmt.run(
     session.id,
     session.name,
@@ -62,6 +62,7 @@ export function insertSession(session: SessionMetadata): void {
     session.mcpServers ? JSON.stringify(session.mcpServers) : null,
     session.account,
     session.access ?? null,
+    session.role ?? null,
   ));
 }
 
@@ -158,7 +159,7 @@ export function getSession(id: string): SessionMetadata | null {
            owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
            sort_order as sortOrder, claude_session_id as claudeSessionId,
            is_fork as isFork, fork_jsonl_path as forkJsonlPath,
-           spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access,
+           spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account
     FROM sessions WHERE id = ?
   `, (stmt) => {
@@ -243,7 +244,7 @@ const SESSION_SELECT = `
          owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
          sort_order as sortOrder, claude_session_id as claudeSessionId,
          is_fork as isFork, fork_jsonl_path as forkJsonlPath,
-         spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access,
+         spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account
   FROM sessions
 `;
@@ -279,6 +280,13 @@ export function getAllSessions(ownerId?: string): SessionMetadata[] {
     );
     return (stmt.all() as RawRow[]).map(toSessionMetadata);
   }
+}
+
+/** The factory manager's row (sessions.role = 'manager'; at most one, by a unique index), or null. */
+export function getManagerSession(): SessionMetadata | null {
+  const stmt = getStatement('getManagerSession', SESSION_SELECT + "WHERE role = 'manager' LIMIT 1");
+  const row = stmt.get() as RawRow | undefined;
+  return row ? toSessionMetadata(row) : null;
 }
 
 export function getActiveSessions(): SessionMetadata[] {

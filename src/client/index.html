@@ -582,6 +582,48 @@
 
         <!-- Saved in the server's config, not this browser; see src/client/factory-setting.ts. -->
         <div class="settings-panel" role="tabpanel" id="settings-panel-factory" aria-labelledby="settings-tab-factory" hidden>
+          <div class="settings-section" id="setting-manager">
+            <div class="settings-section-title">Manager<button type="button" class="setting-help-btn" aria-expanded="false" aria-label="Help: Manager" title="Help">i</button></div>
+            <div class="settings-panel-note">One Claude session runs the factory for you, across every project: when an item stops it reads why, acts, and records why. It asks you only what it can't settle. It is a normal terminal, pinned at the top of the sidebar: you can talk to it.</div>
+            <div class="setting-item setting-manager-power-row">
+              <span id="setting-manager-status" class="setting-manager-status">Reading…</span>
+              <span class="setting-manager-buttons">
+                <button type="button" id="setting-manager-pause" class="btn-secondary hidden" disabled title="Events keep queueing; it takes no factory action and is not woken. You can still talk to it.">Pause</button>
+                <button type="button" id="setting-manager-power" class="btn-secondary" disabled>Start the manager</button>
+              </span>
+            </div>
+            <div class="setting-item">
+              <span class="setting-label">Account</span>
+              <div class="setting-radios" id="setting-manager-accounts"></div>
+            </div>
+            <div class="setting-item">
+              <label for="setting-manager-interventions">
+                Interventions per item, then it asks you
+                <div class="setting-description">Its actions on one item before it must escalate instead. Anything you do on the item starts the count again.</div>
+              </label>
+              <input type="number" id="setting-manager-interventions" step="1" disabled>
+            </div>
+            <div class="setting-item">
+              <span class="setting-label">Mockups</span>
+              <div class="setting-radios">
+                <label><input type="radio" name="manager-mockups" value="ask" disabled> It asks you, with its opinion</label>
+                <label><input type="radio" name="manager-mockups" value="approve" disabled> It approves</label>
+              </div>
+            </div>
+            <div class="setting-item">
+              <span class="setting-label">Shaping questions</span>
+              <div class="setting-radios">
+                <label><input type="radio" name="manager-questions" value="ask" disabled> It asks you, with its suggestion</label>
+                <label><input type="radio" name="manager-questions" value="answer" disabled> It answers</label>
+              </div>
+            </div>
+            <div class="setting-item">
+              <span class="setting-label">Today's spend<div class="setting-description">The agent runs that followed its actions, until each item next stopped. Recorded only: there is no cap.</div></span>
+              <span id="setting-manager-spend" class="setting-manager-spend">–</span>
+            </div>
+            <div class="setting-manager-always">Always yours: Land, Delete track, these settings, removing a project.</div>
+            <div class="settings-panel-note">Turning it off parks its terminal; turning it on brings the same conversation back. It runs in its own folder under the data folder, never in a project, under the account chosen here.</div>
+          </div>
           <div class="settings-section">
             <div class="settings-section-title">Review</div>
             <div class="setting-item">

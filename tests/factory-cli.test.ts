@@ -425,3 +425,126 @@ describe('factory release|approve|changes|retry|answer (project/factory-agent-co
     expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
   });
 });
+
+describe('the factory manager: --project and status --all (project/factory-manager.md)', () => {
+  const urlOf = (f: ReturnType<typeof okFetch>) => f.mock.calls[0][0] as string;
+
+  it('sends --project in the body of every POST, and in the query of a GET', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa', '--project', 'beta', '--note', 'x']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa', note: 'x', project: 'beta' });
+    const take = await run(['factory', 'take', '--project=C:\\p\\beta', 'f-aaaaaa']);
+    expect(bodyOf(take.fetchImpl)).toEqual({ target: 'f-aaaaaa', project: 'C:\\p\\beta' });
+    const triage = await run(['factory', 'accept', 'f-aaaaaa', '--project', 'beta']);
+    expect(bodyOf(triage.fetchImpl)).toEqual({ action: 'accept', project: 'beta' });
+    const add = await run(['factory', 'add', '--project', 'beta']);
+    expect(bodyOf(add.fetchImpl)).toEqual({ text: WORK, project: 'beta' });
+    const status = await run(['factory', 'status', '--project', 'beta']);
+    expect(urlOf(status.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status?project=beta');
+    const unit = await run(['factory', 'status', 'f-aaaaaa', '--project', 'my project']);
+    expect(urlOf(unit.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status/unit?target=f-aaaaaa&project=my%20project');
+  });
+
+  it('start takes --project too', async () => {
+    const res = await run(['start', '--track', 'Search', '--project', 'beta'], { stdin: Readable.from(['go']) });
+    expect(bodyOf(res.fetchImpl)).toEqual({ track: 'Search', prompt: 'go', project: 'beta' });
+  });
+
+  it('without --project, every request is exactly as before', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa' });
+    const status = await run(['factory', 'status']);
+    expect(urlOf(status.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status');
+  });
+
+  it('status --all asks for every project; it takes no target', async () => {
+    const all = await run(['factory', 'status', '--all']);
+    expect(urlOf(all.fetchImpl)).toBe('http://127.0.0.1:4399/api/agent/factory/status/all');
+    const bad = await run(['factory', 'status', '--all', 'f-aaaaaa']);
+    expect(bad.code).toBe(2);
+    expect(bad.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty or repeated --project, and --project on land, before any request', async () => {
+    for (const argv of [['factory', 'status', '--project'], ['factory', 'status', '--project', ' '], ['factory', 'status', '--project', 'a', '--project', 'b'], ['land', '--project', 'a']]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('factory events (project/factory-manager.md)', () => {
+  it('lists with a GET; --handled marks ids, repeated or comma-separated', async () => {
+    const list = await run(['factory', 'events']);
+    expect(list.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events');
+    expect(list.fetchImpl.mock.calls[0][1].method).toBe('GET');
+    const mark = await run(['factory', 'events', '--handled', '3', '4,5']);
+    expect(mark.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events/handled');
+    expect(bodyOf(mark.fetchImpl)).toEqual({ ids: [3, 4, 5] });
+    const scoped = await run(['factory', 'events', '--project', 'beta']);
+    expect(scoped.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/events?project=beta');
+  });
+
+  it('refuses no ids, a bad id or another flag before any request', async () => {
+    for (const argv of [['factory', 'events', '--handled'], ['factory', 'events', '--handled', 'x1'], ['factory', 'events', '--all']]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('--reason (project/factory-manager.md)', () => {
+  it('goes in the body of every action, with --project', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa', '--reason', 'same file three rounds', '--project', 'beta']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa', reason: 'same file three rounds', project: 'beta' });
+    const cancel = await run(['factory', 'cancel', 'f-aaaaaa', '--reason=filed twice']);
+    expect(bodyOf(cancel.fetchImpl)).toEqual({ target: 'f-aaaaaa', reason: 'filed twice' });
+    const start = await run(['start', '--track', 'Search', '--reason', 'fix the conflict'], { stdin: Readable.from(['go']) });
+    expect(bodyOf(start.fetchImpl)).toEqual({ track: 'Search', prompt: 'go', reason: 'fix the conflict' });
+  });
+
+  it('is refused on a read, empty, or twice, before any request', async () => {
+    for (const argv of [['factory', 'status', '--reason', 'x'], ['factory', 'events', '--reason', 'x'], ['factory', 'release', 'f-aaaaaa', '--reason', ''], ['factory', 'release', 'f-aaaaaa', '--reason', 'a', '--reason', 'b']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('factory escalate (project/factory-manager.md)', () => {
+  it('posts the target, the question and the suggestion', async () => {
+    const res = await run(['factory', 'escalate', 'f-aaaaaa', 'Fix the test or the parser?', '--suggest', 'The parser', '--project', 'beta']);
+    expect(res.code).toBe(0);
+    expect(String(res.fetchImpl.mock.calls[0][0])).toMatch(/\/api\/agent\/factory\/escalate$/);
+    expect(bodyOf(res.fetchImpl)).toEqual({ target: 'f-aaaaaa', question: 'Fix the test or the parser?', suggest: 'The parser', project: 'beta' });
+  });
+
+  it('needs the id and one question; takes no other flag', async () => {
+    for (const argv of [['factory', 'escalate'], ['factory', 'escalate', 'f-aaaaaa'], ['factory', 'escalate', 'f-aaaaaa', 'q', 'extra'], ['factory', 'escalate', 'f-aaaaaa', 'q', '--note', 'x'], ['factory', 'escalate', 'f-aaaaaa', 'q', '--suggest']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('factory spend (project/factory-manager.md)', () => {
+  const urlOf = (f: { mock: { calls: unknown[][] } }) => String(f.mock.calls[0][0]);
+  it('reads the last 7 days, or the days given', async () => {
+    const all = await run(['factory', 'spend']);
+    expect(all.code).toBe(0);
+    expect(urlOf(all.fetchImpl)).toMatch(/\/api\/agent\/factory\/spend$/);
+    const range = await run(['factory', 'spend', '--from', '2026-12-01', '--to=2026-12-07']);
+    expect(urlOf(range.fetchImpl)).toMatch(/\/api\/agent\/factory\/spend\?from=2026-12-01&to=2026-12-07$/);
+  });
+
+  it('takes only --from and --to, each a day, once', async () => {
+    for (const argv of [['factory', 'spend', '--from'], ['factory', 'spend', '--from', 'last week'], ['factory', 'spend', '--all'], ['factory', 'spend', '--to', '2026-12-01', '--to', '2026-12-02']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});

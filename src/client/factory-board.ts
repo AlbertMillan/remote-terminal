@@ -9,6 +9,7 @@ import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, 
 import { renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
+import { ManagerLog, renderManagerAsk, renderManagerChip, renderManagerOn, type LogFilter } from './factory-manager-log.js';
 import { isFailurePark, renderCardStatus, renderFailureLine, renderPauseBar, renderPauseSwitch } from './factory-status.js';
 import { liveVerify, renderVerifyCard, renderVerifyDrawer } from './factory-verify.js';
 import {
@@ -240,6 +241,8 @@ export class FactoryBoardView {
   private busy = false;
   private notice: Notice | null = null;
   private report: FactoryReport | null = null;
+  /** The manager's decision log, in place of the columns while open (factory-manager-log.ts). */
+  private managerLog = new ManagerLog(() => this.render());
   /** The last report loaded, kept after it is dismissed: the header's "Since …" button reopens it. */
   private lastReport: FactoryReport | null = null;
   /** The header's ⋯ menu (Settings, Backlog, Refresh) is open. */
@@ -483,6 +486,7 @@ export class FactoryBoardView {
     if (this.metricsAsked.has(unit.key)) return;
     this.metricsAsked.add(unit.key);
     void this.loadMetrics(unit);
+    void this.managerLog.loadUnit(unit.key, unit.projectCwd, unit.unitId);
   }
 
   /**
@@ -717,6 +721,37 @@ export class FactoryBoardView {
         return this.render();
       case 'show-report':
         this.report = this.lastReport;
+        return this.render();
+      case 'manager-log':
+        if (this.managerLog.open) this.managerLog.hide();
+        else this.managerLog.show();
+        return this.render();
+      case 'log-back':
+        this.managerLog.hide();
+        return this.render();
+      case 'manager-pause': {
+        const paused = el.dataset.paused === 'true';
+        return this.act(paused ? 'Paused the manager' : 'Resumed the manager', () => this.post('/api/factory/manager/pause', { paused }));
+      }
+      case 'ask-answer':
+      case 'ask-suggestion': {
+        const id = Number(el.dataset.askId);
+        const ask = unit?.managerAsks;
+        if (!ask || ask.id !== id) return;
+        this.captureDrafts();
+        const answer = kind === 'ask-suggestion' ? (ask.suggestion ?? '') : (this.drafts.get(`ask:${id}`) ?? '').trim();
+        if (!answer) {
+          this.notice = { text: 'Write your answer first', error: true };
+          return this.render();
+        }
+        return this.act('Answered: the manager picks it up from here', async () => {
+          const res = await this.post('/api/factory/manager/answer', { id, answer });
+          this.drafts.delete(`ask:${id}`);
+          return res;
+        });
+      }
+      case 'log-filter':
+        this.managerLog.setFilter((el.dataset.filter as LogFilter) ?? 'all');
         return this.render();
       case 'more':
         this.menuOpen = !this.menuOpen;
@@ -1187,7 +1222,7 @@ export class FactoryBoardView {
     if (!el) return;
     const d = this.data;
     if (!d) return setHtml(el, html``);
-    setHtml(el, html`${renderAgentsChip(d)}${renderTokensToday(d)}${renderPauseSwitch(d.dispatch, this.busy)}`);
+    setHtml(el, html`${renderAgentsChip(d)}${renderTokensToday(d)}${renderPauseSwitch(d.dispatch, this.busy)}${renderManagerChip(d.manager)}`);
   }
 
   /** "Since yesterday · 4", shown once a report has loaded, and the ⋯ menu (Settings, Backlog, Cancelled, Refresh). */
@@ -1226,7 +1261,7 @@ export class FactoryBoardView {
     const phone = this.shownPhoneColumn(d);
     const count = (c: PhoneColumn) => phoneCount(d, c);
     return html`<div class="fb-needs" role="status">
-        <span class="fb-needs-you${you > 0 ? ' on' : ''}"><b>${you}</b> need${you === 1 ? 's' : ''} you</span><span class="fb-needs-sep" aria-hidden="true"></span><span><b>${triage}</b> to triage</span>
+        <span class="fb-needs-you${you > 0 ? ' on' : ''}"><b>${you}</b> need${you === 1 ? 's' : ''} you</span>${renderManagerOn(d.manager)}<span class="fb-needs-sep" aria-hidden="true"></span><span><b>${triage}</b> to triage</span>
         <span class="fb-grow"></span>
         <button type="button" class="btn-secondary fb-next" data-fb="next" title="Open the next item that needs you" ${you === 0 ? 'disabled' : ''}>Next</button>
       </div>
@@ -1251,7 +1286,7 @@ export class FactoryBoardView {
       ${renderPauseBar(d.dispatch)}
       ${this.report ? this.renderReport(this.report) : ''}
       ${this.notice && !this.drawer ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : ''}
-      ${this.triageList ? renderTriageList(d.units, this.triageFilter, this.drawer?.kind === 'unit' ? this.drawer.key : null) : this.renderColumns(d, looseMerges)}`;
+      ${this.managerLog.open ? this.managerLog.render(d.manager) : this.triageList ? renderTriageList(d.units, this.triageFilter, this.drawer?.kind === 'unit' ? this.drawer.key : null) : this.renderColumns(d, looseMerges)}`;
   }
 
   private renderColumns(d: FactoryBoard, looseMerges: FactoryMergeSummary[]): SafeHtml {
@@ -1423,7 +1458,9 @@ export class FactoryBoardView {
       </div>
       ${u.stalled && html`<div class="fb-verdict">Stalled: ${u.stalled}</div>`}
       ${u.small && u.smallFullChecks && html`<div class="fb-verdict">Got the self-review and summary back: ${u.smallFullChecks}</div>`}
-      ${u.resolution && html`<div class="fb-verdict fb-resolved">Resolved: ${u.resolution}</div>`}`;
+      ${u.resolution && html`<div class="fb-verdict fb-resolved">Resolved: ${u.resolution}</div>`}
+      ${this.renderAsk(u)}
+      ${this.managerLog.drawerLines(u.key)}`;
 
     if (view === 'summary') {
       const text = this.summaries.get(u.key);
@@ -1486,9 +1523,13 @@ export class FactoryBoardView {
   }
 
   /** A triage item (factory-triage.ts), or its Resolve form. */
+  private renderAsk(u: FactoryBoardUnit): SafeHtml {
+    return renderManagerAsk(u.managerAsks, u.managerAsks ? (this.drafts.get(`ask:${u.managerAsks.id}`) ?? '') : '', this.busy);
+  }
+
   private renderTriage(u: FactoryBoardUnit, view: UnitView): SafeHtml {
     const units = this.data?.units ?? [];
-    const head = renderTriageHead(u, units, this.triageFilter, copyButton);
+    const head = html`${renderTriageHead(u, units, this.triageFilter, copyButton)}${this.renderAsk(u)}`;
     if (view !== 'resolve') {
       // A reopened item ran before: its findings and runs sit under the decision.
       this.ensureMetrics(u);

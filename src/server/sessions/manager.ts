@@ -131,7 +131,8 @@ class SessionManager {
     this.idleCheckInterval = setInterval(() => {
       const now = Date.now();
       for (const [id, session] of this.activeSessions) {
-        if (session.connectedClients.size === 0) {
+        // The factory manager watches with nobody attached: that is its job (src/server/manager/).
+        if (session.connectedClients.size === 0 && getSessionMetadata(id)?.role !== 'manager') {
           const idleTime = now - session.lastAccessedAt.getTime();
           if (idleTime > timeoutMs) {
             logger.info({ id, name: session.name, idleMinutes: Math.round(idleTime / 60000) },
@@ -247,6 +248,7 @@ class SessionManager {
       mcpServers: options.mcpServers ?? null,
       access: options.access ?? null,
       account,
+      role: options.role ?? null,
     };
 
     try {
