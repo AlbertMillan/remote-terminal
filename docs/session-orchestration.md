@@ -461,6 +461,12 @@ npm run install-skill
 which were installed, refreshed (the installed copy differed) or already up to date. It is
 plain Node, so it runs the same on Windows, Linux and macOS.
 
+It copies the folder whole, so a skill can keep a part only some uses need in a file of
+its own. `claude-remote-sessions` keeps its code factory commands in `factory.md`: every
+session that uses the skill loads all of `SKILL.md`, and most never touch the factory.
+`SKILL.md` keeps what the factory is, when to open `factory.md`, and the rules that must
+hold unread (only when the user asks; a started session never decides for factory work).
+
 It costs only its one-line description per turn until it is used — the reason this is a
 CLI plus a skill rather than an MCP server, whose tool definitions would be in every turn
 of every session.

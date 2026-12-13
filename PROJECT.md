@@ -286,4 +286,4 @@ status: active
 ## Track: Factory agent commands
 - [x] P1 Fuller factory status — typed stop reason, file, age and the actions that would work per stopped item; `status <id>` adds checks, open report criteria, cost and past stops → project/factory-status-detail.md
 - [x] P1 Act on stopped items from the CLI — release with a note, approve, changes, retry, answer; refused for started sessions; notes reach the next agent; who and why kept per stop → project/factory-agent-commands.md
-- [ ] P2 Sessions skill split — factory commands move to factory.md, so parents that only start children load less → project/factory-agent-commands.md
+- [x] P2 Sessions skill split — factory commands move to factory.md, so parents that only start children load less → project/factory-agent-commands.md
