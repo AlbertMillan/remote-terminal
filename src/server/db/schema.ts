@@ -816,6 +816,19 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory stuck and hold -------------------------------------------------
 
+  // --- Factory agent commands (project/factory-agent-commands.md) ----------------
+  migrations.push({
+    // Who ended a park and why: `actor` is a session id or 'board', `note` what they
+    // wrote (a release note, the changes asked for, an answer). Written by release,
+    // approve, changes, retry and answer; rows from before have neither (unknown).
+    name: '051_factory_park_actor',
+    sql: `
+      ALTER TABLE factory_parks ADD COLUMN actor TEXT;
+      ALTER TABLE factory_parks ADD COLUMN note TEXT;
+    `,
+  });
+  // --- end factory agent commands -------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

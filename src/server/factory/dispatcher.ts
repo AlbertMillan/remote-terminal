@@ -12,7 +12,7 @@ import { factorySeatSettings } from './seats.js';
 import { onSeatFreed, seatState, type SeatState } from '../agent/claude-run.js';
 import { isTrackReviewWorkflow, isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
-import { closePark, type ParkEnd } from './parks.js';
+import { closePark, type ParkEnd, type ParkEndedBy } from './parks.js';
 import { factoryEvents } from './events.js';
 import { factoryPausedSince, runningMergeCount, typicalStepMs } from './pause.js';
 import { STEP_AT_NOTE } from './live-status.js';
@@ -405,7 +405,7 @@ export class FactoryEngineError extends Error {}
 export function releaseParked(
   projectCwd: string,
   featureId: string,
-  opts: { outcome?: string } = {},
+  opts: { outcome?: string; by?: ParkEndedBy } = {},
   deps: Pick<EngineDeps, 'tokensUsed' | 'now'> = defaultEngineDeps()
 ): void {
   const item = getItem(projectCwd, featureId);
@@ -424,13 +424,13 @@ export function releaseParked(
  */
 export function clearParkedProgress(
   item: FactoryItem,
-  opts: { outcome?: string; endedBy?: ParkEnd },
+  opts: { outcome?: string; endedBy?: ParkEnd; by?: ParkEndedBy },
   deps: Pick<EngineDeps, 'tokensUsed' | 'now'>
 ): void {
   const { projectCwd } = item;
   const unitId = unitIdOf(item);
-  // The park history keeps it: ended now, by a release or a Take over (parks.ts).
-  closePark(projectCwd, unitId, opts.endedBy ?? 'released', deps.now());
+  // The park history keeps it: ended now, by a release or a Take over, and by whom (parks.ts).
+  closePark(projectCwd, unitId, opts.endedBy ?? 'released', deps.now(), opts.by);
   const state = getRunState(projectCwd, unitId);
   const template = templateFor(item.workflow);
   if (!state || !template) return;

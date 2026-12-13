@@ -143,8 +143,18 @@ export async function runUnit(
     ...deps,
     runClaude: async (folder, prompt, globs, options = {}) => {
       seat.requested = true;
+      // A handback still waiting reaches this run: the steps that call runClaude themselves
+      // (review, shaping, mockup) never go through agent(), which otherwise takes it first.
+      // Kept until a run that was told it ends: a failed resume's fresh retry is told too.
+      const told = handback;
       try {
-        return await runClaude(folder, prompt, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+        const result = await runClaude(folder, told ? `${told.trim()}\n\n${prompt}` : prompt, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+        if (told && handback === told) {
+          handback = null;
+          delete progress.notes[HANDBACK_NOTE];
+          save();
+        }
+        return result;
       } finally {
         if (!ac.signal.aborted) chained = true;
       }

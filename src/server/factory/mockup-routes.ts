@@ -4,18 +4,11 @@ import { extname, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { VIEW_HOST } from '../sessions/session-files.js';
-import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
 import { projectHash } from './deps.js';
-import {
-  MOCKUP_REVISIONS_MAX,
-  MOCKUP_WALKTHROUGH,
-  mockupDirOf,
-  mockupFilePath,
-  mockupUrl,
-  readMockupState,
-  writeMockupState,
-} from './mockup-files.js';
-import { getRunState, saveRunState, unitIdFor } from './run-state.js';
+import { MOCKUP_REVISIONS_MAX, MOCKUP_WALKTHROUGH, mockupDirOf, mockupFilePath, mockupUrl, readMockupState } from './mockup-files.js';
+import { BOARD_ACTOR } from './parks.js';
+import { getRunState, unitIdFor } from './run-state.js';
+import { commentOnMockup, MAX_COMMENT, UnitCommandError } from './unit-commands.js';
 import { getItem } from './store.js';
 import { isTrackWorkflow } from './templates.js';
 
@@ -53,8 +46,6 @@ const TYPES: Record<string, string> = {
   '.md': 'text/plain; charset=utf-8',
 };
 
-/** A comment past this is refused rather than cut mid-thought. */
-const MAX_COMMENT = 8_000;
 
 const isText = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const FEATURE = /^f-[a-z0-9]+$/;
@@ -176,30 +167,14 @@ export function registerMockupRoutes(app: FastifyInstance, deps: MockupRouteDeps
       if (!isText(cwd) || !FEATURE.test(featureId)) return reply.status(400).send({ error: 'cwd and a feature id required' });
       if (typeof text !== 'string' || !text.trim()) return reply.status(400).send({ error: 'Say what to change' });
       if (text.length > MAX_COMMENT) return reply.status(400).send({ error: `The comment is too long (at most ${MAX_COMMENT} characters)` });
-      const item = getItem(cwd, featureId);
-      if (!item) return reply.status(404).send({ error: `${featureId} is not a factory item` });
-      const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
-      const state = getRunState(cwd, unitId);
-      // Every refusal before any write: a refused comment must not be left behind for the step.
-      if (item.status !== 'parked' || state?.progress.parked !== 'mockup') {
-        return reply.status(409).send({ error: `${featureId} is not waiting on a mockup` });
-      }
-      const mockup = readMockupState(state.progress);
-      if (mockup.revisions >= MOCKUP_REVISIONS_MAX) {
-        return reply
-          .status(409)
-          .send({ error: `The mockup was revised ${MOCKUP_REVISIONS_MAX} times already; approve it, or cancel the item and file it again` });
-      }
-      writeMockupState(state.progress, { ...mockup, comment: text.trim() });
-      saveRunState(cwd, unitId, { progress: state.progress });
+      // Every refusal before any write (shared with `cr factory changes`, unit-commands.ts): a
+      // refused comment must not be left behind for the step.
       try {
-        releaseParked(cwd, featureId);
+        return { ok: true, ...commentOnMockup(cwd, featureId, text, BOARD_ACTOR) };
       } catch (error) {
-        if (error instanceof FactoryEngineError) return reply.status(409).send({ error: error.message });
+        if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
         throw error;
       }
-      void getDispatcher()?.tick();
-      return { ok: true, revision: mockup.revisions + 1, maxRevisions: MOCKUP_REVISIONS_MAX };
     }
   );
 }

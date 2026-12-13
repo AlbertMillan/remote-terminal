@@ -469,14 +469,34 @@ async function review(ctx: StepContext): Promise<StepResult> {
   return { outcome: 'approved', discovered: approvedFollowups(verdict, result.sessionId ?? null) };
 }
 
+/**
+ * `progress.notes` key: the changes a person asked for at a review (unit-commands.ts
+ * `releaseUnit`), read once by review-fix beside the reviewer's stored findings. The
+ * `review` note alone was read only when no reviewer result was stored, so after an
+ * escalation at the loop cap the person's note never reached the fix.
+ */
+export const ASKED_CHANGES_NOTE = 'asked-changes';
+
 async function reviewFix(ctx: StepContext): Promise<StepResult> {
+  const title = `fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`;
+  // Changes a person asked for (the board's Send back, `cr factory changes`): theirs first,
+  // then whatever the reviewer's last result found. Read from the stored result alone, the
+  // note was lost whenever the reviewer had stored a `changes` verdict (an escalation at the cap).
+  const asked = ctx.progress.notes[ASKED_CHANGES_NOTE];
+  if (asked) {
+    const stored = checkFindings(ctx, 'review', undefined);
+    await runFix(
+      ctx,
+      [`You were asked for these changes before this can merge:\n${asked}`, ...(stored ? [`The reviewer's last review also found:\n${stored}`] : [])],
+      title
+    );
+    delete ctx.progress.notes[ASKED_CHANGES_NOTE];
+    ctx.saveProgress();
+    return { outcome: DONE };
+  }
   // The reviewer's stored findings (its step is `review` in both templates), else its note.
   const findings = checkFindings(ctx, 'review', ctx.progress.notes[REVIEW_NOTE]) ?? '(the reviewer gave no detail)';
-  await runFix(
-    ctx,
-    [`The reviewer asked for changes before this can merge:\n${findings}`],
-    `fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`
-  );
+  await runFix(ctx, [`The reviewer asked for changes before this can merge:\n${findings}`], title);
   return { outcome: DONE };
 }
 

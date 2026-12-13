@@ -353,6 +353,44 @@ is listed as parked too, its `reason` being the entry's detail.
   another project is 403. A route the server doesn't have yet (the CLI changes when this
   lands, the server at Build & restart) makes the CLI say the server needs a restart.
 
+## Acting on stopped units from a session (`unit-commands.ts`, spec `project/factory-agent-commands.md`)
+
+`cr factory release <id> [--note]`, `approve <id>`, `changes <id> --note`, `retry <id>` and
+`answer <id> "<text>"` (`POST /api/agent/factory/{release,approve,changes,retry}`, and the
+existing `…/items/:id/answer`) do what the board's buttons do. `<id>` is a feature id or a
+track name, as for `cancel`.
+
+- **One implementation.** The board's release, mockup comment and merge retry routes call
+  `releaseUnit()`, `commentOnMockup()` and `retryMerge()` in `unit-commands.ts`, with the
+  checks they always had; the agent routes call the same ones after `unitActions()`
+  accepted the command. A command the unit doesn't take is 409 naming the ones it does
+  (`actionRefusal()`: "f-ab12cd waits on a mockup: approve it, or send changes"). Every
+  refusal is thrown before any write: a refused `changes` leaves no note behind for the step.
+- **Started sessions never act** (`spawnedBy`, read-only peers included): 403 "ask the
+  session that started it" on all five, the answer route too (it had no guard). As for
+  cancel, take and triage, the parent or the board decides. The skill tells a session to
+  use them only when the user asks.
+- **A unit a session holds is never released**: `unitActions()` is empty for it, so every
+  command is 409 naming the holder, and no run starts under the session working in it.
+- **A release note reaches the next agent run, once.** It is appended to the `handback`
+  note (`factory return`'s, which stays when one is waiting) and the runner prefixes it to
+  the next prompt: through `agent()` for the work steps, and through the runner's wrapped
+  `deps.runClaude` for the steps that call claude themselves (shaping, mockup, review),
+  which never read it before. It is dropped once a run that was told it ends. Only a release
+  that starts another round writes it: a report-gate release goes straight to the merge,
+  so its note is only recorded on the park.
+- **Changes reach review-fix beside the reviewer's findings.** `changes` (and the board's
+  Send back) also writes the `asked-changes` note; review-fix sends it first and the
+  reviewer's last stored findings after. Before, review-fix preferred the stored result,
+  so a note sent after an escalation at the loop cap (a stored `changes` verdict) never
+  reached the fix.
+- **Who ended a park.** `factory_parks` gained `actor` (a session id, or `board`) and
+  `note` (migration 051), written by release, approve, changes, retry and answer when they
+  close it. Rows from before, and ends by the factory itself, have neither: `status <id>`
+  shows them as `unknown`, never `board`.
+- The board's Release (another round, and to merge) has an optional note field; left
+  empty, the request is the one it always sent.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a

@@ -35,6 +35,19 @@ export interface ParkRow {
   startedAt: string;
   endedAt: string | null;
   endedBy: ParkEnd | null;
+  /** Who ended it: a session id or BOARD_ACTOR; null when nobody recorded it (rows from before 051, ends by the factory itself). */
+  actor: string | null;
+  /** What they wrote when they ended it: a release note, the changes asked for, an answer. */
+  note: string | null;
+}
+
+/** The actor of a park the board ended. A session's actor is its id. */
+export const BOARD_ACTOR = 'board';
+
+/** Who ended a park and what they wrote, recorded on its row (project/factory-agent-commands.md). */
+export interface ParkEndedBy {
+  actor: string;
+  note?: string | null;
 }
 
 interface Row {
@@ -49,6 +62,8 @@ interface Row {
   started_at: string;
   ended_at: string | null;
   ended_by: string | null;
+  actor: string | null;
+  note: string | null;
 }
 
 const toRow = (r: Row): ParkRow => ({
@@ -63,6 +78,8 @@ const toRow = (r: Row): ParkRow => ({
   startedAt: r.started_at,
   endedAt: r.ended_at,
   endedBy: r.ended_by as ParkEnd | null,
+  actor: r.actor ?? null,
+  note: r.note ?? null,
 });
 
 /**
@@ -105,11 +122,11 @@ export function openPark(
   })();
 }
 
-/** End the unit's open park, if any. True when one was open. */
-export function closePark(projectCwd: string, unitId: string, how: ParkEnd, now = Date.now()): boolean {
+/** End the unit's open park, if any, recording who ended it when a person did. True when one was open. */
+export function closePark(projectCwd: string, unitId: string, how: ParkEnd, now = Date.now(), by?: ParkEndedBy): boolean {
   const res = getDatabase()
-    .prepare('UPDATE factory_parks SET ended_at = ?, ended_by = ? WHERE project_key = ? AND unit_id = ? AND ended_at IS NULL')
-    .run(new Date(now).toISOString(), how, pathKey(projectCwd), unitId);
+    .prepare('UPDATE factory_parks SET ended_at = ?, ended_by = ?, actor = ?, note = ? WHERE project_key = ? AND unit_id = ? AND ended_at IS NULL')
+    .run(new Date(now).toISOString(), how, by?.actor ?? null, by?.note ?? null, pathKey(projectCwd), unitId);
   return res.changes > 0;
 }
 

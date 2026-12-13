@@ -23,7 +23,9 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
-import { unitActions, unitStop, type UnitAction } from './unit-actions.js';
+import { actionRefusal, unitActions, unitStop, type UnitAction } from './unit-actions.js';
+import { MAX_NOTE, runUnitCommand, UnitCommandError } from './unit-commands.js';
+import { BOARD_ACTOR } from './parks.js';
 import { ClaimError, resolveTarget, unitOf } from './takeover.js';
 import { parkHistory } from './parks.js';
 import { listCheckResults } from './check-results.js';
@@ -233,6 +235,10 @@ export interface StatusPastPark {
   end: string | null;
   /** How it ended (released, resumed, cancelled, taken, replaced); null while open. */
   endedBy: string | null;
+  /** Who ended it: a session id, `board`, or `unknown` when nothing recorded it (parks ended before this was kept, or by the factory itself); null while open. */
+  by: string | null;
+  /** What they wrote: a release note, the changes asked for, an answer. */
+  note: string | null;
 }
 
 export interface FactoryUnitStatusDetail {
@@ -321,7 +327,16 @@ export function factoryStatusDetail(project: RegistryProject, featureId: string)
     checks,
     openCriteria,
     cost: unitCost(unitJobId(cwd, unit.unitId)),
-    pastParks: parkHistory(cwd, unit.unitId).map((p) => ({ kind: p.kind, step: p.step, start: p.startedAt, end: p.endedAt, endedBy: p.endedBy })),
+    pastParks: parkHistory(cwd, unit.unitId).map((p) => ({
+      kind: p.kind,
+      step: p.step,
+      start: p.startedAt,
+      end: p.endedAt,
+      endedBy: p.endedBy,
+      // Never read a missing actor as the board: rows from before it was recorded have none.
+      by: p.endedAt === null ? null : (p.actor ?? 'unknown'),
+      note: p.note,
+    })),
     worktreePath: state?.worktreePath ?? null,
     branch: state?.branch ?? null,
     lastCommit: state?.lastCommit ?? null,
@@ -337,7 +352,12 @@ export const MAX_ANSWER = 4000;
  * Answer the question a loose item's shaping parked on: the item goes back in
  * the queue and its shaping resumes the session that asked, with the answer.
  */
-export function answerItem(project: RegistryProject, featureId: string, answer: unknown): { featureId: string; queued: true } {
+export function answerItem(
+  project: RegistryProject,
+  featureId: string,
+  answer: unknown,
+  by: string = BOARD_ACTOR
+): { featureId: string; queued: true } {
   if (typeof answer !== 'string' || !answer.trim()) throw new FactoryRouteError(400, 'answer is required');
   if (answer.length > MAX_ANSWER) throw new FactoryRouteError(400, `answer is too long (at most ${MAX_ANSWER} characters)`);
   const item = getItem(project.cwd, featureId);
@@ -347,7 +367,7 @@ export function answerItem(project: RegistryProject, featureId: string, answer: 
     throw new FactoryRouteError(409, `${featureId} is not waiting on a question`);
   }
   updateIntake(project.cwd, featureId, { answer: answer.trim() });
-  releaseParked(project.cwd, featureId);
+  releaseParked(project.cwd, featureId, { by: { actor: by, note: answer.trim() } });
   void getDispatcher()?.tick();
   return { featureId, queued: true };
 }
@@ -427,7 +447,7 @@ export const defaultFactoryRouteDeps: FactoryRouteDeps = {
   },
 };
 
-const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError, ClaimError];
+const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError, ClaimError, UnitCommandError];
 
 function isKnownError(error: unknown): error is StatusError {
   if (error instanceof FactoryEngineError) return false;
@@ -456,6 +476,16 @@ interface Caller {
   id: string;
   session: SessionMetadata;
   project: RegistryProject;
+}
+
+/**
+ * A started session (`spawnedBy`: a builder, a read-only peer) never acts on a stopped
+ * unit: as for cancel, take and triage, its parent or the board decides.
+ */
+function refuseStarted(caller: Caller, action: string): void {
+  if (caller.session.spawnedBy) {
+    throw new AgentSessionError(403, `A started session cannot ${action === 'changes' ? 'send changes to' : action} factory work; ask the session that started it`);
+  }
 }
 
 /** The calling session and its project; a `cwd` naming any other project is refused. */
@@ -695,14 +725,52 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
+  // `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel.
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      return answerItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.answer);
+      const caller = agentCaller(deps, request, body.cwd);
+      refuseStarted(caller, 'answer');
+      if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
+      const featureId = resolveTarget(caller.project, request.params.featureId.trim());
+      const stop = unitStop(caller.project.cwd, featureId);
+      if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+      if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
+      return answerItem(caller.project, featureId, body.answer, caller.id);
     } catch (error) {
       return sendError(reply, error);
     }
   });
+
+  // `cr factory release|approve|changes|retry <id>` (project/factory-agent-commands.md): what the
+  // board's buttons do, through the same functions (unit-commands.ts), refused unless the
+  // unit's status lists the action.
+  for (const action of ['release', 'approve', 'changes', 'retry'] as const) {
+    app.post<{ Body?: unknown }>(`/api/agent/factory/${action}`, async (request, reply) => {
+      try {
+        const body = bodyOf(request.body);
+        const caller = agentCaller(deps, request, body.cwd);
+        refuseStarted(caller, action);
+        const raw = body.target;
+        if (typeof raw !== 'string' || !raw.trim()) throw new FactoryRouteError(400, `Name the feature id or track to ${action === 'changes' ? 'send changes to' : action}`);
+        const note = body.note;
+        if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
+          throw new FactoryRouteError(400, `note must be text of at most ${MAX_NOTE} characters`);
+        }
+        if (action === 'changes' && (typeof note !== 'string' || !note.trim())) throw new FactoryRouteError(400, 'Say what to change (note)');
+        if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
+        const featureId = resolveTarget(caller.project, raw.trim());
+        const result = runUnitCommand(caller.project.cwd, featureId, action, {
+          ...(typeof note === 'string' && note.trim() ? { note } : {}),
+          by: caller.id,
+        });
+        logger.info({ cwd: caller.project.cwd, session: caller.id, action, unit: result.unitId }, 'factory: a session acted on a stopped unit');
+        return result;
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    });
+  }
 
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {

@@ -24,6 +24,10 @@
  *   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "…"]
+ *   node "$CLAUDE_REMOTE_CLI" factory approve|retry <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "…"
+ *   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<text>"
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
  *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
@@ -102,6 +106,11 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "<for the next agent run>"]
+  node "$CLAUDE_REMOTE_CLI" factory approve <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "<what to change>"
+  node "$CLAUDE_REMOTE_CLI" factory retry <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
@@ -111,6 +120,8 @@ const REVIEWS = ['track', 'feature'];
 const CLAIM_SUBS = ['take', 'return', 'done', 'cancel'];
 /** Subcommands that settle triage items, or put a cancelled one back there (triageRequest). */
 const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge', 'reopen'];
+/** Subcommands that act on a stopped unit as the board's buttons do (stopRequest). */
+const STOP_SUBS = ['release', 'approve', 'changes', 'retry', 'answer'];
 
 /**
  * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
@@ -184,7 +195,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: [],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -372,6 +383,50 @@ function claimRequest(argv, headers) {
   };
 }
 
+/**
+ * `factory release|approve|changes|retry|answer <feature-id>|<track>`: act on a stopped
+ * unit (project/factory-agent-commands.md). `release` takes an optional `--note`,
+ * `changes` a required one, `answer` its text as the second positional; `approve` and
+ * `retry` nothing more. Checked here before any request; the server checks again and
+ * refuses a command the unit does not take now, naming the one that does.
+ */
+function stopRequest(argv, headers) {
+  const [sub, ...rest] = argv;
+  const positionals = [];
+  let note;
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--note(?:=(.*))?$/.exec(rest[i]);
+    if (m) {
+      if (sub !== 'release' && sub !== 'changes') throw new UsageError(`factory ${sub} does not take --note`);
+      const value = m[1] !== undefined ? m[1] : rest[++i];
+      if (value === undefined) throw new UsageError('--note needs a value');
+      note = value;
+    } else if (rest[i].startsWith('--')) {
+      throw new UsageError(`factory ${sub} does not take ${rest[i].split('=')[0]}`);
+    } else {
+      positionals.push(rest[i]);
+    }
+  }
+  const [target, text, ...extra] = positionals;
+  if (target === undefined || !target.trim()) throw new UsageError(`factory ${sub} needs a feature id or track name`);
+  const post = (path, body) => ({
+    path,
+    request: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    newRoute: true,
+  });
+  if (sub === 'answer') {
+    if (extra.length > 0) throw new UsageError('factory answer takes the id and one quoted answer');
+    if (text === undefined || !text.trim()) throw new UsageError('factory answer needs the answer: factory answer <feature-id> "<text>"');
+    return post(`/api/agent/factory/items/${encodeURIComponent(target)}/answer`, { answer: text });
+  }
+  if (text !== undefined) throw new UsageError(`factory ${sub} takes one feature id or track name`);
+  if (sub === 'changes' && (note === undefined || !note.trim())) throw new UsageError('factory changes needs --note "<what to change>"');
+  if (note !== undefined && !note.trim()) throw new UsageError('--note needs a value');
+  const body = { target };
+  if (note !== undefined) body.note = note;
+  return post(`/api/agent/factory/${sub}`, body);
+}
+
 // `auto` is the server's default. `default` is the old name for `manual`, still
 // sent by a skill copy installed before the rename; the server maps it.
 const MODES = ['auto', 'manual', 'acceptEdits', 'plan'];
@@ -455,7 +510,9 @@ export async function main({
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])
           ? triageRequest(argv.slice(1), headers)
-          : await factoryRequest(argv.slice(1), stdin, headers));
+          : STOP_SUBS.includes(argv[1])
+            ? stopRequest(argv.slice(1), headers)
+            : await factoryRequest(argv.slice(1), stdin, headers));
     } catch (error) {
       if (error instanceof UsageError) return fail(`${error.message}\n${USAGE}`, 2);
       throw error;

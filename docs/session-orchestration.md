@@ -69,6 +69,11 @@ caller outside any workspace project · 404 a track not in the plan · 413 promp
 `track` · 403 a named track neither the caller's nor a started session's · 409 any Land refusal
 (uncommitted code, a conflicting merge, the project busy) or a Land of the
 track already under way.
+`factory release|approve|changes|retry|answer` (acting on a stopped unit,
+`docs/code-factory.md`): 403 for any started session, read-only peers included, checked
+first · 400 no target, `changes` without a note, a note on `approve`/`retry` · 404 an
+unknown target · 409 the unit doesn't take that command now (the message names the ones it
+does), or a session holds it. `factory status [<id>]` is open to every session, started ones too.
 
 ## Start, step by step
 

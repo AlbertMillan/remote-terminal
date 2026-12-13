@@ -46,7 +46,7 @@ import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
 import { isLaneBranch } from './lanes.js';
-import { closePark, isShutdownCode, openPark, ShutdownKillError } from './parks.js';
+import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
 import { unitIdOf } from './run-state.js';
 import { TRACK_REVIEW_TEMPLATE } from './templates.js';
 import {
@@ -345,14 +345,14 @@ async function abortLeftMerge(worktreePath: string): Promise<void> {
  * Run a parked entry again (after the user settled what parked it), under the
  * same row. Null when there is no such entry or it is not parked.
  */
-export function requeueMerge(id: string): MergeTicket | null {
+export function requeueMerge(id: string, by?: ParkEndedBy): MergeTicket | null {
   const record = getMerge(id);
   if (!record || record.status !== 'parked') return null;
   tickets.delete(id);
   clearVerifyProgress(id);
   updateMerge(id, { status: 'queued', detail: null, conflict: null });
   const unitId = unitOfEntry(record);
-  if (unitId) safe(() => closePark(record.projectCwd, unitId, 'released'), false);
+  if (unitId) safe(() => closePark(record.projectCwd, unitId, 'released', Date.now(), by), false);
   return schedule({ ...record, status: 'queued', detail: null, conflict: null });
 }
 
