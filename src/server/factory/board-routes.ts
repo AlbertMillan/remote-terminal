@@ -6,21 +6,16 @@ import { createLogger, logDir } from '../utils/logger.js';
 import { readLogTail, TAIL_BYTES, unitLogLines } from './unit-log.js';
 import { git } from '../utils/git.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
-import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
-import { requeueMerge } from './merge-queue.js';
-import { getMerge } from './merge-queue-store.js';
-import { tearDownWhenMerged } from './factory-boot.js';
-import { getRunState, parseUnitId, saveRunState, unitIdFor } from './run-state.js';
-import { isTrackWorkflow } from './templates.js';
-import { getItem } from './store.js';
-import { readMockupState } from './mockup-files.js';
+import { getDispatcher } from './dispatcher.js';
+import { getRunState, parseUnitId } from './run-state.js';
 import { registerMockupRoutes } from './mockup-routes.js';
+import { MAX_NOTE, releaseUnit, retryMerge, UnitCommandError, type ReleaseOutcome } from './unit-commands.js';
 import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
 import { listBuildReports } from './build-report.js';
 import { setFactoryPaused } from './pause.js';
-import { isFailureKind, parkHistory } from './parks.js';
+import { BOARD_ACTOR, isFailureKind, parkHistory } from './parks.js';
 import { AREAS_ERROR, diffAreas } from './diff-areas.js';
 import type { FactoryUnitMetrics } from '../../shared/protocol.js';
 
@@ -40,8 +35,6 @@ const logger = createLogger('factory-board-routes');
 const OUTCOMES = new Set(['approved', 'changes']);
 /** A diff past this is cut: the drawer is a glance, the worktree has the rest. */
 const MAX_DIFF = 200_000;
-/** A user's note for the fix step, past this, is refused rather than cut mid-thought. */
-const MAX_NOTE = 8_000;
 
 const isText = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 
@@ -178,45 +171,18 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
       }
       if (note !== undefined && !isText(note, MAX_NOTE)) return reply.status(400).send({ error: 'note must be text' });
       if (outcome === 'changes' && note === undefined) return reply.status(400).send({ error: 'Say what to change' });
-      const item = getItem(cwd, featureId);
-      if (!item) return reply.status(404).send({ error: `${featureId} is not a factory item` });
-      // Every refusal before any write: a refused "changes" must not leave its note behind.
-      if (item.status !== 'parked') return reply.status(409).send({ error: `${featureId} is not parked` });
-      const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
-      const state = getRunState(cwd, unitId);
-      // Parked by the merge queue: its items reopened would sit handed off, never claimed again.
-      if (state?.handedOffAt) {
-        return reply.status(409).send({ error: 'This unit is in the merge queue; retry its merge instead' });
-      }
-      // releaseParked records the outcome against whichever step parked it: an "approved" on a
-      // runaway park at implement would skip the step. Outcomes belong to a parked review, and
-      // "approved" to a mockup too (a comment, not "changes", revises one: mockup-routes.ts).
-      const parkedAt = state?.progress.parked;
-      const allowed = parkedAt === 'review' || (parkedAt === 'mockup' && outcome === 'approved');
-      if (outcome !== undefined && !allowed) {
-        const waiting = parkedAt === 'mockup' ? 'Approve the mockup, or comment on it' : `${featureId} is not waiting on a review`;
-        return reply.status(409).send({ error: `${waiting}; release it without an outcome` });
-      }
-      // A mockup approved after a run that wrote no page would hand implement nothing to follow.
-      if (parkedAt === 'mockup' && outcome === 'approved' && state && !readMockupState(state.progress).ready) {
-        return reply.status(409).send({ error: 'There is no mockup to approve yet; release it to build one' });
-      }
-
-      if (outcome === 'changes' && typeof note === 'string') {
-        // review-fix reads the findings from the `review` note; yours replace the reviewer's.
-        if (state) {
-          state.progress.notes.review = `You asked for changes:\n${note}`;
-          saveRunState(cwd, unitId, { progress: state.progress });
-        }
-      }
+      // The checks and writes are shared with `cr factory release|approve|changes|retry` (unit-commands.ts),
+      // every refusal before any write; the board's note on Release reaches the next agent run.
       try {
-        releaseParked(cwd, featureId, outcome ? { outcome } : {});
+        releaseUnit(cwd, featureId, {
+          ...(outcome ? { outcome: outcome as ReleaseOutcome } : {}),
+          ...(typeof note === 'string' ? { note } : {}),
+          by: BOARD_ACTOR,
+        });
       } catch (error) {
-        if (error instanceof FactoryEngineError) return reply.status(409).send({ error: error.message });
+        if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
         throw error;
       }
-      // Fill the seat now rather than at the next tick.
-      void getDispatcher()?.tick();
       return { ok: true };
     }
   );
@@ -236,12 +202,11 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
   app.post<{ Params: { id: string } }>('/api/factory/merges/:id/retry', async (request, reply) => {
     const { id } = request.params;
     if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
-    const ticket = requeueMerge(id);
-    if (!ticket) return reply.status(409).send({ error: 'That merge entry is not parked' });
-    // Merged at last: an item's or a lane's worktree goes, as after a first-time merge.
-    const record = getMerge(id);
-    if (record) tearDownWhenMerged(record, ticket);
-    // Its outcome arrives through the feed (`done` never rejects); nobody waits on it here.
-    return { ok: true, position: ticket.position };
+    try {
+      return { ok: true, position: retryMerge(id, BOARD_ACTOR).position };
+    } catch (error) {
+      if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
+      throw error;
+    }
   });
 }

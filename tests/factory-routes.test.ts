@@ -89,7 +89,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   getDatabase().exec(
-    'DELETE FROM factory_merges; DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items'
+    'DELETE FROM factory_merges; DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_parks; DELETE FROM factory_check_results; DELETE FROM factory_build_reports; DELETE FROM factory_session_claims'
   );
   project = mkdtempSync(join(tmpdir(), 'cr-factory-routes-proj-'));
   other = mkdtempSync(join(tmpdir(), 'cr-factory-routes-other-'));
@@ -417,7 +417,18 @@ describe('/api/factory/status, answer and triage', () => {
       ['f-cccccc', 'Test it', ['f-bbbbbb']],
     ]);
     expect(s.parked).toEqual([
-      { unitId: 'f-bbbbbb', featureIds: ['f-bbbbbb'], step: 'shape', reason: 'shape: question: Which?', question: { question: 'Which?', options: ['a', 'b'], default: 'a' } },
+      {
+        unitId: 'f-bbbbbb',
+        featureIds: ['f-bbbbbb'],
+        step: 'shape',
+        reason: 'shape: question: Which?',
+        question: { question: 'Which?', options: ['a', 'b'], default: 'a' },
+        // Added by project/factory-status-detail.md; parked before any park row, so no kind or age.
+        kind: null,
+        file: null,
+        since: null,
+        actions: ['answer'],
+      },
     ]);
     expect(s.merges).toMatchObject([{ kind: 'item', branch: 'factory/x', status: 'queued' }]);
     expect(s.closed).toEqual({ done: 1, cancelled: 0 });

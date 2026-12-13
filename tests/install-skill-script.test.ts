@@ -11,6 +11,7 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 const SCRIPT = join(__dirname, '..', 'scripts', 'install-skill.mjs');
 const SOURCE = join(__dirname, '..', 'skills', 'claude-remote-sessions', 'SKILL.md');
+const FACTORY = join(__dirname, '..', 'skills', 'claude-remote-sessions', 'factory.md');
 
 let dest: string;
 
@@ -31,6 +32,19 @@ describe('install-skill', () => {
     appendFileSync(installed, '\nlocal drift\n');
     expect(install()).toMatch(/claude-remote-sessions: updated/);
     expect(readFileSync(installed, 'utf-8')).toBe(readFileSync(SOURCE, 'utf-8'));
+  });
+
+  it("copies the skill's other files too: factory.md, which SKILL.md tells agents to open", () => {
+    dest = makeTmpDataDir('skill-dest-factory');
+    const factory = join(dest, 'claude-remote-sessions', 'factory.md');
+    install();
+    expect(readFileSync(factory, 'utf-8')).toBe(readFileSync(FACTORY, 'utf-8'));
+    expect(readFileSync(SOURCE, 'utf-8')).toContain('read `factory.md` in this skill\'s folder');
+
+    // A drifted factory.md alone is refreshed as well.
+    appendFileSync(factory, '\nlocal drift\n');
+    expect(install()).toMatch(/claude-remote-sessions: updated/);
+    expect(readFileSync(factory, 'utf-8')).toBe(readFileSync(FACTORY, 'utf-8'));
   });
 
   it("with no --dest, installs into every account in claude-remote's config", () => {

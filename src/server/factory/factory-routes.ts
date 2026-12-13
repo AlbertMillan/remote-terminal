@@ -16,13 +16,22 @@ import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus }
 import { AttachmentError, readItemImage } from './attachments.js';
 import { addWork, defaultIntakeDeps, fileReport, IntakeError, type IntakeDeps } from './intake.js';
 import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
-import { listMerges, type MergeStatus } from './merge-queue-store.js';
-import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
+import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
+import { parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
-import { CLOSED_STATUSES, type ItemStatus } from './types.js';
+import { CLOSED_STATUSES, type FactoryItem, type ItemStatus } from './types.js';
+import { actionRefusal, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
+import { MAX_NOTE, runUnitCommand, UnitCommandError } from './unit-commands.js';
+import { BOARD_ACTOR, parkHistory } from './parks.js';
+import { ClaimError, resolveTarget } from './takeover.js';
+import { listCheckResults } from './check-results.js';
+import { listBuildReports, openCriteria as openCriteriaOf } from './build-report.js';
+import { unitJobId } from './deps.js';
+import { runMetricsForJob } from '../usage/run-metrics.js';
+import type { FactoryBuildReport, FactoryParkKind } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-routes');
 
@@ -73,9 +82,18 @@ export interface ParkedUnit {
   unitId: string;
   featureIds: string[];
   step: string | null;
+  /** The park's reason; for a merge-queue park, its entry's detail. */
   reason: string | null;
   /** Shaping's question, when that is what it waits on. */
   question: ShapeQuestion | null;
+  /** The typed park, from its park row; null for a park from before the park history. */
+  kind: FactoryParkKind | null;
+  /** A `stuck` park's file, when it names one. */
+  file: string | null;
+  /** When it parked, ISO; null when no park row says. */
+  since: string | null;
+  /** The commands that would be accepted now (unit-actions.ts); empty when none would. */
+  actions: UnitAction[];
 }
 
 export interface StatusMerge {
@@ -98,19 +116,21 @@ export interface FactoryStatus {
   dispatch: DispatchStatus | null;
 }
 
-export function factoryStatus(project: RegistryProject): FactoryStatus {
-  const cwd = project.cwd;
-  const all = listItems({ projectCwd: cwd });
-  const open = all.filter((i) => !CLOSED_STATUSES.includes(i.status));
-  const byId = new Map(all.map((i) => [i.featureId, i]));
-  let titles = new Map<string, string>();
+/** Feature titles from the plan; empty (ids stand in) when it can't be read. */
+function planTitles(project: RegistryProject): Map<string, string> {
   try {
-    titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+    return new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
   } catch (error) {
-    logger.warn({ cwd, error: (error as Error).message }, 'factory status: plan not read');
+    logger.warn({ cwd: project.cwd, error: (error as Error).message }, 'factory status: plan not read');
+    return new Map();
   }
-  const deps = listDependencies(cwd);
-  const items: StatusItem[] = open.map((i) => ({
+}
+
+/** The list's rows for `rows`; `all` (every item of the project) says which blockers still hold. */
+function statusItems(project: RegistryProject, all: FactoryItem[], rows: FactoryItem[], titles: Map<string, string>): StatusItem[] {
+  const byId = new Map(all.map((i) => [i.featureId, i]));
+  const deps = listDependencies(project.cwd);
+  return rows.map((i) => ({
     featureId: i.featureId,
     title: titles.get(i.featureId) ?? i.featureId,
     track: i.trackName,
@@ -130,6 +150,21 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
       }),
     discoveredFrom: deps.filter((d) => d.fromFeature === i.featureId && d.type === 'discovered-from').map((d) => d.toFeature),
   }));
+}
+
+/** Merge entries `factory status` lists: not merged, failed or dropped yet. */
+const UNFINISHED_MERGE: MergeStatus[] = ['queued', 'holding', 'running', 'parked'];
+
+function statusMerge(m: MergeRecord): StatusMerge {
+  return { id: m.id, kind: m.kind, branch: m.branch, status: m.status, detail: m.detail, featureIds: m.featureIds };
+}
+
+export function factoryStatus(project: RegistryProject): FactoryStatus {
+  const cwd = project.cwd;
+  const all = listItems({ projectCwd: cwd });
+  const open = all.filter((i) => !CLOSED_STATUSES.includes(i.status));
+  const titles = planTitles(project);
+  const items = statusItems(project, all, open, titles);
 
   const parkedUnits = new Map<string, ParkedUnit>();
   for (const i of open.filter((x) => x.status === 'parked')) {
@@ -139,26 +174,14 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
       unit.featureIds.push(i.featureId);
       continue;
     }
-    parkedUnits.set(unitId, {
-      unitId,
-      featureIds: [i.featureId],
-      step: i.step,
-      reason: getRunState(cwd, unitId)?.parkReason ?? null,
-      question: getIntake(cwd, i.featureId)?.question ?? null,
-    });
+    parkedUnits.set(unitId, parkedUnitOf(cwd, i.featureId, unitId, i.step));
   }
 
-  const merges = listMerges(cwd, ['queued', 'holding', 'running', 'parked']).map((m) => ({
-    id: m.id,
-    kind: m.kind,
-    branch: m.branch,
-    status: m.status,
-    detail: m.detail,
-    featureIds: m.featureIds,
-  }));
+  const merges = listMerges(cwd, UNFINISHED_MERGE).map(statusMerge);
 
   const backlogged = listBacklogged(cwd).map((b) => b.featureId);
   const inBacklog = new Set(backlogged);
+  const byId = new Map(all.map((i) => [i.featureId, i]));
   return {
     items,
     parked: [...parkedUnits.values()],
@@ -172,6 +195,168 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
   };
 }
 
+/** One parked unit as the list shows it: its reason, kind, file, age and the actions it takes. */
+function parkedUnitOf(cwd: string, featureId: string, unitId: string, step: string | null, read?: UnitStop | null): ParkedUnit {
+  const stop = read === undefined ? unitStop(cwd, featureId) : read;
+  const park = stop?.park ?? null;
+  // Handed off, the run state's reason is cleared: the merge entry says why it parked.
+  const reason = stop?.handedOff ? (stop.merge?.detail ?? null) : (stop?.state?.parkReason ?? null);
+  return {
+    unitId,
+    featureIds: [featureId],
+    step,
+    reason,
+    // unitStop read the lead item's intake already; a track has no shaping question.
+    question: stop?.question ?? null,
+    kind: park?.kind ?? null,
+    file: park?.kind === 'stuck' ? park.detail : null,
+    since: park?.startedAt ?? null,
+    actions: stop ? unitActions(stop) : [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// One unit in detail (`factory status <feature-id>|<track>`)
+
+export interface StatusCheck {
+  step: string;
+  featureId: string | null;
+  /** Fix passes finished when it ran. */
+  round: number;
+  verdict: string;
+  stuck: boolean;
+  at: string;
+  findings: { severity: string; title: string; file: string | null; line: number | null }[];
+}
+
+export interface StatusCost {
+  runs: number | null;
+  /** Input, output and cache tokens of its runs, from the ledger; null when it could not be read. */
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
+  /** Estimate at list price; null when the ledger can't price it or could not be read, never a made-up 0. */
+  costUsd: number | null;
+  /** Why costUsd is null or partial. */
+  note: string | null;
+}
+
+export interface StatusPastPark {
+  kind: FactoryParkKind;
+  step: string | null;
+  start: string;
+  end: string | null;
+  /** How it ended (released, resumed, cancelled, taken, replaced); null while open. */
+  endedBy: string | null;
+  /** Who ended it: a session id, `board`, or `unknown` when nothing recorded it (parks ended before this was kept, or by the factory itself); null while open. */
+  by: string | null;
+  /** What they wrote: a release note, the changes asked for, an answer. */
+  note: string | null;
+}
+
+export interface FactoryUnitStatusDetail {
+  unitId: string;
+  track: string;
+  featureIds: string[];
+  /** The unit's live items as the list shows them. */
+  items: StatusItem[];
+  /** As the list shows it, the reason in full; null when it is not parked. */
+  parked: ParkedUnit | null;
+  /** Its merge entry, while it is handed to the merge queue. */
+  merge: StatusMerge | null;
+  /** Every check of this run state, oldest first. */
+  checks: StatusCheck[];
+  /** Criteria the newest build report of each feature leaves open (this run state). */
+  openCriteria: { featureId: string | null; id: string; text: string }[];
+  cost: StatusCost;
+  /** Every park of the unit, oldest first. */
+  pastParks: StatusPastPark[];
+  worktreePath: string | null;
+  branch: string | null;
+  lastCommit: string | null;
+}
+
+const UNREADABLE = 'The usage ledger could not be read';
+
+/** Cost from the ledger, read as the drawer reads it; it says why rather than print $0. */
+function unitCost(jobId: string): StatusCost {
+  const metrics = runMetricsForJob(jobId);
+  if (!metrics) return { runs: null, tokens: null, costUsd: null, note: UNREADABLE };
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let calls = 0;
+  for (const r of metrics.runs) {
+    calls += r.calls;
+    tokens.input += r.tokens.input;
+    tokens.output += r.tokens.output;
+    tokens.cacheRead += r.tokens.cacheRead;
+    tokens.cacheWrite += r.tokens.cacheWrite;
+  }
+  const runs = metrics.totals.runs;
+  if (runs === 0) return { runs, tokens, costUsd: null, note: 'no agent run yet' };
+  if (calls === 0) return { runs, tokens, costUsd: null, note: 'no model call of its runs is in the ledger yet' };
+  const priced = metrics.runs.some((r) => r.calls > 0 && !r.unpriced) || metrics.totals.costUsd > 0;
+  if (!priced) return { runs, tokens, costUsd: null, note: 'the ledger has no price for the models it used' };
+  return {
+    runs,
+    tokens,
+    costUsd: Math.round(metrics.totals.costUsd * 10_000) / 10_000,
+    note: metrics.totals.unpriced ? 'leaves out calls on a model with no known price' : null,
+  };
+}
+
+/** One unit in detail, read through the functions the board's drawer uses; no agent run. */
+export function factoryStatusDetail(project: RegistryProject, featureId: string): FactoryUnitStatusDetail {
+  const cwd = project.cwd;
+  const stop = unitStop(cwd, featureId);
+  if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+  const { unit, state } = stop;
+  const since = state?.createdAt;
+  // Only this unit's entries, built by the functions the list uses, so the two never disagree.
+  const ids = unit.items.length > 0 ? unit.items.map((i) => i.featureId) : [featureId];
+  const open = unit.items.filter((i) => !CLOSED_STATUSES.includes(i.status));
+  const items = open.length > 0 ? statusItems(project, listItems({ projectCwd: cwd }), open, planTitles(project)) : [];
+  const parkedItems = open.filter((i) => i.status === 'parked');
+  const listed = parkedItems.length > 0 ? parkedUnitOf(cwd, parkedItems[0].featureId, unit.unitId, parkedItems[0].step, stop) : null;
+  if (listed) listed.featureIds = parkedItems.map((i) => i.featureId);
+  const merge = stop.merge && UNFINISHED_MERGE.includes(stop.merge.status) ? statusMerge(stop.merge) : null;
+
+  const checks = listCheckResults(cwd, unit.unitId, since).map((c) => ({
+    step: c.step,
+    featureId: c.featureId,
+    round: c.round,
+    verdict: c.verdict,
+    stuck: c.stuck,
+    at: c.createdAt,
+    findings: c.findings.map((f) => ({ severity: f.severity, title: f.title, file: f.file, line: f.line })),
+  }));
+  const newest = new Map<string | null, FactoryBuildReport>();
+  for (const r of listBuildReports(cwd, unit.unitId, since)) newest.set(r.featureId, r);
+  const openCriteria = [...newest.values()].flatMap((r) => openCriteriaOf(r).map((c) => ({ featureId: r.featureId, id: c.id, text: c.text })));
+
+  return {
+    unitId: unit.unitId,
+    track: unit.lead.trackName,
+    featureIds: ids,
+    items,
+    parked: listed,
+    merge,
+    checks,
+    openCriteria,
+    cost: unitCost(unitJobId(cwd, unit.unitId)),
+    pastParks: parkHistory(cwd, unit.unitId).map((p) => ({
+      kind: p.kind,
+      step: p.step,
+      start: p.startedAt,
+      end: p.endedAt,
+      endedBy: p.endedBy,
+      // Never read a missing actor as the board: rows from before it was recorded have none.
+      by: p.endedAt === null ? null : (p.actor ?? 'unknown'),
+      note: p.note,
+    })),
+    worktreePath: state?.worktreePath ?? null,
+    branch: state?.branch ?? null,
+    lastCommit: state?.lastCommit ?? null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Answering shaping
 
@@ -181,7 +366,12 @@ export const MAX_ANSWER = 4000;
  * Answer the question a loose item's shaping parked on: the item goes back in
  * the queue and its shaping resumes the session that asked, with the answer.
  */
-export function answerItem(project: RegistryProject, featureId: string, answer: unknown): { featureId: string; queued: true } {
+export function answerItem(
+  project: RegistryProject,
+  featureId: string,
+  answer: unknown,
+  by: string = BOARD_ACTOR
+): { featureId: string; queued: true } {
   if (typeof answer !== 'string' || !answer.trim()) throw new FactoryRouteError(400, 'answer is required');
   if (answer.length > MAX_ANSWER) throw new FactoryRouteError(400, `answer is too long (at most ${MAX_ANSWER} characters)`);
   const item = getItem(project.cwd, featureId);
@@ -191,7 +381,7 @@ export function answerItem(project: RegistryProject, featureId: string, answer: 
     throw new FactoryRouteError(409, `${featureId} is not waiting on a question`);
   }
   updateIntake(project.cwd, featureId, { answer: answer.trim() });
-  releaseParked(project.cwd, featureId);
+  releaseParked(project.cwd, featureId, { by: { actor: by, note: answer.trim() } });
   void getDispatcher()?.tick();
   return { featureId, queued: true };
 }
@@ -271,7 +461,7 @@ export const defaultFactoryRouteDeps: FactoryRouteDeps = {
   },
 };
 
-const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError];
+const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError, ClaimError, UnitCommandError];
 
 function isKnownError(error: unknown): error is StatusError {
   if (error instanceof FactoryEngineError) return false;
@@ -300,6 +490,16 @@ interface Caller {
   id: string;
   session: SessionMetadata;
   project: RegistryProject;
+}
+
+/**
+ * A started session (`spawnedBy`: a builder, a read-only peer) never acts on a stopped
+ * unit: as for cancel, take and triage, its parent or the board decides.
+ */
+function refuseStarted(caller: Caller, action: string): void {
+  if (caller.session.spawnedBy) {
+    throw new AgentSessionError(403, `A started session cannot ${action === 'changes' ? 'send changes to' : action} factory work; ask the session that started it`);
+  }
 }
 
 /** The calling session and its project; a `cwd` naming any other project is refused. */
@@ -527,14 +727,80 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
+  // One unit in detail (project/factory-status-detail.md): open to every session of the project, as the list is.
+  // The target travels in the query, never the path: Fastify 404s a path segment over 100
+  // characters as a missing route, which the CLI reads as an old server. A path of its own
+  // (not `?target=` on the list's route) so an old server answers 404, not the whole list.
+  app.get<{ Querystring: { cwd?: string; target?: string } }>('/api/agent/factory/status/unit', async (request, reply) => {
     try {
-      const body = bodyOf(request.body);
-      return answerItem(agentCaller(deps, request, body.cwd).project, request.params.featureId, body.answer);
+      const { project } = agentCaller(deps, request, request.query.cwd);
+      const target = typeof request.query.target === 'string' ? request.query.target.trim() : '';
+      if (!target) throw new FactoryRouteError(400, 'Name a feature id or a track');
+      return factoryStatusDetail(project, resolveTarget(project, target));
     } catch (error) {
       return sendError(reply, error);
     }
   });
+
+  /** `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel. */
+  const answerFromSession = (request: Parameters<typeof authenticate>[0], body: Body, rawTarget: unknown) => {
+    const caller = agentCaller(deps, request, body.cwd);
+    refuseStarted(caller, 'answer');
+    if (typeof rawTarget !== 'string' || !rawTarget.trim()) throw new FactoryRouteError(400, 'Name the feature id or track to answer');
+    if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
+    const featureId = resolveTarget(caller.project, rawTarget.trim());
+    const stop = unitStop(caller.project.cwd, featureId);
+    if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+    if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
+    return answerItem(caller.project, featureId, body.answer, caller.id);
+  };
+  // The target in the body, as release and the rest take it (a long track name in a path is a 404).
+  app.post<{ Body?: unknown }>('/api/agent/factory/answer', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      return answerFromSession(request, body, body.target);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+  // The route from before, kept for what already calls it; the same checks.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
+    try {
+      return answerFromSession(request, bodyOf(request.body), request.params.featureId);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // `cr factory release|approve|changes|retry <id>` (project/factory-agent-commands.md): what the
+  // board's buttons do, through the same functions (unit-commands.ts), refused unless the
+  // unit's status lists the action.
+  for (const action of ['release', 'approve', 'changes', 'retry'] as const) {
+    app.post<{ Body?: unknown }>(`/api/agent/factory/${action}`, async (request, reply) => {
+      try {
+        const body = bodyOf(request.body);
+        const caller = agentCaller(deps, request, body.cwd);
+        refuseStarted(caller, action);
+        const raw = body.target;
+        if (typeof raw !== 'string' || !raw.trim()) throw new FactoryRouteError(400, `Name the feature id or track to ${action === 'changes' ? 'send changes to' : action}`);
+        const note = body.note;
+        if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
+          throw new FactoryRouteError(400, `note must be text of at most ${MAX_NOTE} characters`);
+        }
+        if (action === 'changes' && (typeof note !== 'string' || !note.trim())) throw new FactoryRouteError(400, 'Say what to change (note)');
+        if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
+        const featureId = resolveTarget(caller.project, raw.trim());
+        const result = runUnitCommand(caller.project.cwd, featureId, action, {
+          ...(typeof note === 'string' && note.trim() ? { note } : {}),
+          by: caller.id,
+        });
+        logger.info({ cwd: caller.project.cwd, session: caller.id, action, unit: result.unitId }, 'factory: a session acted on a stopped unit');
+        return result;
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    });
+  }
 
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {

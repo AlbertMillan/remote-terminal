@@ -21,9 +21,13 @@
  *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json <<'EOF'
  *   [{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 12}]
  *   EOF
- *   node "$CLAUDE_REMOTE_CLI" factory status
+ *   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "…"]
+ *   node "$CLAUDE_REMOTE_CLI" factory approve|retry <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "…"
+ *   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<text>"
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
  *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
@@ -38,7 +42,10 @@
  * parallel when groups of its features have no link (project/factory-track-lanes.md):
  * each `--lane` declares one lane (its features in order, one agent) and
  * `--after <waiting>=<waited-on>` a wait across lanes, so the automatic split
- * does not run; `--one-agent` keeps the track whole; `status` prints its state.
+ * does not run; `--one-agent` keeps the track whole; `status` prints its state
+ * (each parked unit's kind, file, age and the commands it takes now), and
+ * `status <feature-id>|<track>` one unit in detail: checks, open build-report
+ * criteria, cost and past parks (project/factory-status-detail.md).
  * `take` stops the factory's agent on a unit and opens a new session in its
  * worktree that continues its conversation (not from a started session);
  * `return` gives the unit this session (or one it started) holds back to the
@@ -94,11 +101,16 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
-  node "$CLAUDE_REMOTE_CLI" factory status
+  node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]  (a target: that unit in detail)
   node "$CLAUDE_REMOTE_CLI" factory take [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "<for the next agent run>"]
+  node "$CLAUDE_REMOTE_CLI" factory approve <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "<what to change>"
+  node "$CLAUDE_REMOTE_CLI" factory retry <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]`;
@@ -108,6 +120,8 @@ const REVIEWS = ['track', 'feature'];
 const CLAIM_SUBS = ['take', 'return', 'done', 'cancel'];
 /** Subcommands that settle triage items, or put a cancelled one back there (triageRequest). */
 const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge', 'reopen'];
+/** Subcommands that act on a stopped unit as the board's buttons do (stopRequest). */
+const STOP_SUBS = ['release', 'approve', 'changes', 'retry', 'answer'];
 
 /**
  * `factory <sub> [flags]`. `--from`, `--model`, `--lane` and `--after` repeat;
@@ -118,6 +132,7 @@ const TRIAGE_SUBS = ['resolve', 'accept', 'backlog', 'dismiss', 'merge', 'reopen
 export function parseFactoryArgs(argv) {
   const [sub, ...rest] = argv;
   const flags = {};
+  const positionals = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--mockup') {
       flags.mockup = true;
@@ -136,6 +151,11 @@ export function parseFactoryArgs(argv) {
       continue;
     }
     const m = /^--(track|from|review|model|lane|after|title|severity|file|line|priority|unit|stage)(?:=(.*))?$/.exec(rest[i]);
+    // A positional argument (status's target); a subcommand that takes none refuses it.
+    if (!m && !rest[i].startsWith('-')) {
+      positionals.push(rest[i]);
+      continue;
+    }
     if (!m) throw new UsageError(`unknown argument: ${rest[i]}`);
     const value = m[2] !== undefined ? m[2] : rest[++i];
     if (value === undefined) throw new UsageError(`--${m[1]} needs a value`);
@@ -157,19 +177,25 @@ export function parseFactoryArgs(argv) {
       flags[m[1]] = value;
     }
   }
-  return { sub, flags };
+  return positionals.length > 0 ? { sub, flags, positionals } : { sub, flags };
 }
 
 /** The request for a `factory` subcommand, or a usage error. */
 async function factoryRequest(argv, stdin, headers) {
-  const { sub, flags } = parseFactoryArgs(argv);
+  const { sub, flags, positionals = [] } = parseFactoryArgs(argv);
+  // Only status takes one, its optional target; for the rest a positional is unknown, as it always was.
+  if (positionals.length > (sub === 'status' ? 1 : 0)) {
+    throw new UsageError(sub === 'status' ? 'factory status takes one feature id or track name' : `unknown argument: ${positionals[sub === 'status' ? 1 : 0]}`);
+  }
+  const target = positionals[0];
+  if (target !== undefined && !target.trim()) throw new UsageError('factory status needs a feature id or track name there');
   const allowed = {
     add: ['track', 'from', 'mockup', 'small', 'full', 'hold'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
     status: [],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -180,7 +206,11 @@ async function factoryRequest(argv, stdin, headers) {
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (sub === 'status') return { path: '/api/agent/factory/status', request: { method: 'GET', headers } };
+  if (sub === 'status') {
+    // No target: the list, exactly the request it always was. A target: that one unit in detail.
+    if (target === undefined) return { path: '/api/agent/factory/status', request: { method: 'GET', headers } };
+    return { path: `/api/agent/factory/status/unit?target=${encodeURIComponent(target)}`, request: { method: 'GET', headers }, newRoute: true };
+  }
   if (sub === 'send') {
     if (flags.review !== undefined && !REVIEWS.includes(flags.review)) {
       throw new UsageError(`--review must be one of: ${REVIEWS.join(', ')}`);
@@ -353,6 +383,50 @@ function claimRequest(argv, headers) {
   };
 }
 
+/**
+ * `factory release|approve|changes|retry|answer <feature-id>|<track>`: act on a stopped
+ * unit (project/factory-agent-commands.md). `release` takes an optional `--note`,
+ * `changes` a required one, `answer` its text as the second positional; `approve` and
+ * `retry` nothing more. Checked here before any request; the server checks again and
+ * refuses a command the unit does not take now, naming the one that does.
+ */
+function stopRequest(argv, headers) {
+  const [sub, ...rest] = argv;
+  const positionals = [];
+  let note;
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--note(?:=(.*))?$/.exec(rest[i]);
+    if (m) {
+      if (sub !== 'release' && sub !== 'changes') throw new UsageError(`factory ${sub} does not take --note`);
+      const value = m[1] !== undefined ? m[1] : rest[++i];
+      if (value === undefined) throw new UsageError('--note needs a value');
+      note = value;
+    } else if (rest[i].startsWith('--')) {
+      throw new UsageError(`factory ${sub} does not take ${rest[i].split('=')[0]}`);
+    } else {
+      positionals.push(rest[i]);
+    }
+  }
+  const [target, text, ...extra] = positionals;
+  if (target === undefined || !target.trim()) throw new UsageError(`factory ${sub} needs a feature id or track name`);
+  const post = (path, body) => ({
+    path,
+    request: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    newRoute: true,
+  });
+  if (sub === 'answer') {
+    if (extra.length > 0) throw new UsageError('factory answer takes the id and one quoted answer');
+    if (text === undefined || !text.trim()) throw new UsageError('factory answer needs the answer: factory answer <feature-id> "<text>"');
+    return post(`/api/agent/factory/answer`, { target, answer: text });
+  }
+  if (text !== undefined) throw new UsageError(`factory ${sub} takes one feature id or track name`);
+  if (sub === 'changes' && (note === undefined || !note.trim())) throw new UsageError('factory changes needs --note "<what to change>"');
+  if (note !== undefined && !note.trim()) throw new UsageError('--note needs a value');
+  const body = { target };
+  if (note !== undefined) body.note = note;
+  return post(`/api/agent/factory/${sub}`, body);
+}
+
 // `auto` is the server's default. `default` is the old name for `manual`, still
 // sent by a skill copy installed before the rename; the server maps it.
 const MODES = ['auto', 'manual', 'acceptEdits', 'plan'];
@@ -428,13 +502,17 @@ export async function main({
 
   let request;
   let path = '/api/agent/sessions';
+  // A route this CLI knows and an older server may not (it changes when this lands; the server at Build & restart).
+  let newRoute = false;
   if (command === 'factory') {
     try {
-      ({ path, request } = CLAIM_SUBS.includes(argv[1])
+      ({ path, request, newRoute = false } = CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])
           ? triageRequest(argv.slice(1), headers)
-          : await factoryRequest(argv.slice(1), stdin, headers));
+          : STOP_SUBS.includes(argv[1])
+            ? stopRequest(argv.slice(1), headers)
+            : await factoryRequest(argv.slice(1), stdin, headers));
     } catch (error) {
       if (error instanceof UsageError) return fail(`${error.message}\n${USAGE}`, 2);
       throw error;
@@ -499,10 +577,18 @@ export async function main({
   const text = await res.text();
   if (!res.ok) {
     let message = text;
+    let routeMissing = false;
     try {
-      message = JSON.parse(text).error ?? text;
+      const body = JSON.parse(text);
+      message = body.error ?? text;
+      // Fastify's own 404 for a route it does not have ({message: "Route GET:/… not found"}),
+      // never one of ours, which say what was not found under `error`.
+      routeMissing = res.status === 404 && typeof body.message === 'string' && body.message.startsWith('Route ');
     } catch {
       /* not JSON */
+    }
+    if (routeMissing && newRoute) {
+      return fail('the claude-remote server is older than this command: it needs a Build & restart before it answers it');
     }
     return fail(`${res.status}: ${message}`);
   }

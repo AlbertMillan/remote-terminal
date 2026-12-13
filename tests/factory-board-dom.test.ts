@@ -364,6 +364,17 @@ describe('drawers', () => {
     expect(lastPost()).toEqual({ url: '/api/factory/items/f-cap/release', method: 'POST', body: { cwd: CWD } });
   });
 
+  it('sends the optional note with Release, and clears it after', async () => {
+    await open('f-cap');
+    const note = drawer().querySelector<HTMLTextAreaElement>('textarea.fb-release-note')!;
+    expect(note).not.toBeNull();
+    note.value = '  Keep the retry count at 3.  ';
+    await click('[data-fb="release"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/items/f-cap/release', method: 'POST', body: { cwd: CWD, note: 'Keep the retry count at 3.' } });
+    await open('f-cap');
+    expect(drawer().querySelector<HTMLTextAreaElement>('textarea.fb-release-note')?.value ?? '').toBe('');
+  });
+
   it('cancels a parked unit after a confirm step, and Keep it backs out', async () => {
     await open('f-cap');
     await click('[data-fb="view"][data-view="cancel"]', drawer());

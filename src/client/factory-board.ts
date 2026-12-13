@@ -818,11 +818,22 @@ export class FactoryBoardView {
           }
         );
       }
-      case 'release':
+      case 'release': {
         if (!unit || !featureId) return;
-        return this.act(reportGated(unit) ? 'Released to merge' : 'Released for another round', () =>
-          this.post(`/api/factory/items/${featureId}/release`, { cwd: unit.projectCwd })
+        // The optional note (renderReleaseNote): the next agent run reads it; a release to
+        // merge only records it. Empty, the request is the one Release always sent.
+        this.captureDrafts();
+        const note = (this.drafts.get(`release:${unit.key}`) ?? '').trim();
+        return this.act(
+          reportGated(unit) ? 'Released to merge' : 'Released for another round',
+          () => this.post(`/api/factory/items/${featureId}/release`, note ? { cwd: unit.projectCwd, note } : { cwd: unit.projectCwd }),
+          () => {
+            // The render re-reads drafts from the page, so the field goes too, not only its draft.
+            this.drafts.delete(`release:${unit.key}`);
+            for (const el of document.querySelectorAll<HTMLTextAreaElement>('#factory-board-view textarea.fb-release-note')) el.value = '';
+          }
         );
+      }
       case 'retry': {
         // A failure park (failed launch, timeout, killed): the parked step runs again.
         if (!unit || !featureId) return;
@@ -1514,6 +1525,7 @@ export class FactoryBoardView {
     } else if (u.status === 'parked' && !hasDecision(u) && !isFailurePark(u)) {
       parts.push(html`<div class="fb-verdict"><b>Parked</b> at ${u.step ?? 'setup'}</div>
         ${u.detail.parkReason && html`<pre class="fb-pre">${u.detail.parkReason}</pre>`}
+        ${this.renderReleaseNote(u, 'Optional: a note for the next run that works on the code (never a review or check)')}
         <div class="fb-acts">
           <button type="button" class="btn-primary" data-fb="release" ${this.busy ? 'disabled' : ''}>Release for another round</button>
           ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}
@@ -1546,9 +1558,15 @@ export class FactoryBoardView {
     return joinHtml(parts);
   }
 
+  /** The optional note sent with Release (project/factory-agent-commands.md); kept as a draft across renders. */
+  private renderReleaseNote(u: FactoryBoardUnit, placeholder: string): SafeHtml {
+    return html`<textarea class="fb-textarea fb-release-note" rows="2" maxlength="8000" data-draft="release:${u.key}" aria-label="Note with the release" placeholder="${placeholder}">${this.drafts.get(`release:${u.key}`) ?? ''}</textarea>`;
+  }
+
   /** Decision, when the report gate parked the merge: which criteria block, and Release to merge anyway. */
   private renderGateDecision(u: FactoryBoardUnit): SafeHtml {
     return html`${renderReportGate(u.detail.reportGate, this.metrics.get(u.key), u.detail.parkReason, this.metricsError.get(u.key))}
+      ${this.renderReleaseNote(u, 'Optional: why it can merge anyway (kept in its park history)')}
       <div class="fb-acts">
         <button type="button" class="btn-primary" data-fb="release" ${this.busy ? 'disabled' : ''}>Release to merge</button>
         ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}

@@ -153,6 +153,35 @@ describe('factory status and usage', () => {
     expect(JSON.parse(res.stdout)).toEqual({ items: [] });
   });
 
+  it('GETs one unit in detail with a target, encoded; no target sends the same request as before', async () => {
+    const res = await run(['factory', 'status', 'Split view/2']);
+    const [url, init] = res.fetchImpl.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:4399/api/agent/factory/status/unit?target=Split%20view%2F2');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    const plain = await run(['factory', 'status']);
+    expect(plain.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/status');
+    expect(plain.fetchImpl.mock.calls[0][1]).toEqual({ method: 'GET', headers: { Authorization: 'Bearer t0ken' } });
+  });
+
+  it('says the server needs a Build & restart when it lacks the detail route, and passes on its own 404s', async () => {
+    const missing = vi.fn(async () => new Response(JSON.stringify({ message: 'Route GET:/api/agent/factory/status/unit?target=f-x not found', error: 'Not Found', statusCode: 404 }), { status: 404 }));
+    const old = await run(['factory', 'status', 'f-x'], { fetchImpl: missing as never });
+    expect(old.code).toBe(1);
+    expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
+    const unknown = vi.fn(async () => new Response(JSON.stringify({ error: 'f-x is not a factory item of this project' }), { status: 404 }));
+    const ours = await run(['factory', 'status', 'f-x'], { fetchImpl: unknown as never });
+    expect(JSON.parse(ours.stderr).error).toBe('404: f-x is not a factory item of this project');
+  });
+
+  it('refuses a second status target, and a positional where a command takes none', async () => {
+    for (const argv of [['factory', 'status', 'f-a', 'f-b'], ['factory', 'send', 'Alpha'], ['factory', 'status', '']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses an unknown or missing subcommand and status flags', async () => {
     for (const argv of [['factory'], ['factory', 'run'], ['factory', 'status', '--track', 'X']]) {
       const res = await run(argv);
@@ -340,5 +369,59 @@ describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.m
     const res = await run(['factory', 'resolve', 'f-aaaaaa', 'f-bbbbbb', '--note', 'fixed'], { fetchImpl: fetchImpl as never });
     expect(res.code).toBe(1);
     expect(res.stderr).toContain('not waiting in triage');
+  });
+});
+
+describe('factory release|approve|changes|retry|answer (project/factory-agent-commands.md)', () => {
+  const url = (res: Awaited<ReturnType<typeof run>>) => res.fetchImpl.mock.calls[0][0];
+
+  it('posts each command with its target, and a note where it takes one', async () => {
+    const cases: [string[], string, Record<string, unknown>][] = [
+      [['factory', 'release', 'f-aaaaaa'], '/api/agent/factory/release', { target: 'f-aaaaaa' }],
+      [['factory', 'release', 'Split view', '--note', 'Use the stream parser.'], '/api/agent/factory/release', { target: 'Split view', note: 'Use the stream parser.' }],
+      [['factory', 'release', 'f-aaaaaa', '--note=inline'], '/api/agent/factory/release', { target: 'f-aaaaaa', note: 'inline' }],
+      [['factory', 'approve', 'f-aaaaaa'], '/api/agent/factory/approve', { target: 'f-aaaaaa' }],
+      [['factory', 'changes', 'f-aaaaaa', '--note', 'Name it --dry-run.'], '/api/agent/factory/changes', { target: 'f-aaaaaa', note: 'Name it --dry-run.' }],
+      [['factory', 'retry', 'Split view'], '/api/agent/factory/retry', { target: 'Split view' }],
+      [['factory', 'answer', 'f-aaaaaa', 'b, and keep a'], '/api/agent/factory/answer', { target: 'f-aaaaaa', answer: 'b, and keep a' }],
+    ];
+    for (const [argv, path, body] of cases) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(0);
+      expect(url(res)).toBe(`http://127.0.0.1:4399${path}`);
+      expect(res.fetchImpl.mock.calls[0][1].method).toBe('POST');
+      expect(bodyOf(res.fetchImpl)).toEqual(body);
+    }
+  });
+
+  it('refuses before any request: no target, a missing or empty note for changes, a note where none fits, extra words', async () => {
+    for (const argv of [
+      ['factory', 'release'],
+      ['factory', 'release', 'f-a', 'f-b'],
+      ['factory', 'release', 'f-a', '--note'],
+      ['factory', 'release', 'f-a', '--note', '  '],
+      ['factory', 'approve', 'f-a', '--note', 'x'],
+      ['factory', 'retry', 'f-a', '--note', 'x'],
+      ['factory', 'retry', 'f-a', '--track', 'X'],
+      ['factory', 'changes', 'f-a'],
+      ['factory', 'changes', 'f-a', '--note', ''],
+      ['factory', 'answer', 'f-a'],
+      ['factory', 'answer', 'f-a', 'one', 'two'],
+      ['factory', 'answer', '', 'x'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
+  it("passes the server's refusal on, and says when the server is too old for the command", async () => {
+    const refused = vi.fn(async () => new Response(JSON.stringify({ error: 'f-a waits on a review: approve it, or send changes' }), { status: 409 }));
+    const res = await run(['factory', 'release', 'f-a'], { fetchImpl: refused as never });
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stderr).error).toBe('409: f-a waits on a review: approve it, or send changes');
+    const missing = vi.fn(async () => new Response(JSON.stringify({ message: 'Route POST:/api/agent/factory/release not found', error: 'Not Found', statusCode: 404 }), { status: 404 }));
+    const old = await run(['factory', 'release', 'f-a'], { fetchImpl: missing as never });
+    expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
   });
 });

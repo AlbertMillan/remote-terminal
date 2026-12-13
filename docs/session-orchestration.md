@@ -69,6 +69,11 @@ caller outside any workspace project · 404 a track not in the plan · 413 promp
 `track` · 403 a named track neither the caller's nor a started session's · 409 any Land refusal
 (uncommitted code, a conflicting merge, the project busy) or a Land of the
 track already under way.
+`factory release|approve|changes|retry|answer` (acting on a stopped unit,
+`docs/code-factory.md`): 403 for any started session, read-only peers included, checked
+first · 400 no target, `changes` without a note, a note on `approve`/`retry` · 404 an
+unknown target · 409 the unit doesn't take that command now (the message names the ones it
+does), or a session holds it. `factory status [<id>]` is open to every session, started ones too.
 
 ## Start, step by step
 
@@ -455,6 +460,12 @@ npm run install-skill
 `scripts/install-skill.mjs` copies every `skills/<name>/` that has a `SKILL.md`, and says
 which were installed, refreshed (the installed copy differed) or already up to date. It is
 plain Node, so it runs the same on Windows, Linux and macOS.
+
+It copies the folder whole, so a skill can keep a part only some uses need in a file of
+its own. `claude-remote-sessions` keeps its code factory commands in `factory.md`: every
+session that uses the skill loads all of `SKILL.md`, and most never touch the factory.
+`SKILL.md` keeps what the factory is, when to open `factory.md`, and the rules that must
+hold unread (only when the user asks; a started session never decides for factory work).
 
 It costs only its one-line description per turn until it is used — the reason this is a
 CLI plus a skill rather than an MCP server, whose tool definitions would be in every turn

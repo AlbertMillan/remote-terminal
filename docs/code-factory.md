@@ -321,6 +321,88 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   merge parked before its parks had rows: its items' last update, since the run state's is the hand-off.
   The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
 
+## Status for agents (`factory-routes.ts`, `unit-actions.ts`, spec `project/factory-status-detail.md`)
+
+`cr factory status` (`GET /api/agent/factory/status`) is what a session sees of the factory.
+Agents pay for every line, so the list only gained, per parked unit: `kind` (the open park
+row's, `null` for a park from before the park history; never re-read from the reason text),
+`file` (a `stuck` park's), `since` (the park row's start, else `null`) and `actions`.
+Fields are only ever added: sessions already running parse the old shape. A merge-queue park
+is listed as parked too, its `reason` being the entry's detail.
+
+- **`actions` is one rule** (`unitActions()` in `unit-actions.ts`), and the agent commands
+  check it before acting, so the list never names an action the server then refuses. It
+  reads the open park row and the run state: a failure kind takes `retry`; a review
+  `approve` and `changes` (a `stuck` review `release` too); a mockup `approve`, and
+  `changes` while revisions are left, or `release` when no page was written; a shaping
+  question `answer`; a unit the merge queue parked `retry`; stuck, loop caps, runaways,
+  report gates, a dirty worktree and anything else parked `release`. Nothing for a unit a
+  session holds, one running, or one still merging.
+- The board's routes accept a little more than the rule lists (a release with no outcome
+  on any parked unit, an approval of any park at `review`), as they always did. They share
+  `takesOutcome()` with it.
+- `cr factory status <feature-id>|<track>` (`GET /api/agent/factory/status/unit?target=…`, the
+  target resolved as for `cancel`: a track name means its first live unit, with lanes the
+  first lane's) adds the full reason, the checks of this run state with their findings,
+  the criteria each feature's newest build report leaves open, cost, every past park, and
+  the worktree, branch and last commit. It reads only what the drawer reads
+  (`runMetricsForJob`, `listCheckResults`, `listBuildReports`, `parkHistory`). Cost is
+  `costUsd: null` with a `note` when the ledger can't be read, has no run or call for it
+  yet, or can't price its model: never `$0`.
+- Reading is open to every session of the project, started ones included; a `cwd` naming
+  another project is 403. A route the server doesn't have yet (the CLI changes when this
+  lands, the server at Build & restart) makes the CLI say the server needs a restart.
+
+## Acting on stopped units from a session (`unit-commands.ts`, spec `project/factory-agent-commands.md`)
+
+`cr factory release <id> [--note]`, `approve <id>`, `changes <id> --note`, `retry <id>` and
+`answer <id> "<text>"` (`POST /api/agent/factory/{release,approve,changes,retry,answer}`;
+the older `…/items/:id/answer` still answers, with the same checks) do what the board's
+buttons do. `<id>` is a feature id or a track name, as for `cancel`.
+
+- **The target never goes in the URL path** (the body, or `?target=` for status): Fastify
+  404s a path segment over 100 characters as a missing route, which the CLI reads as a
+  server needing a Build & restart. Status detail has a path of its own rather than
+  `?target=` on the list's route, so an old server answers 404 instead of the whole list.
+
+- **One implementation.** The board's release, mockup comment and merge retry routes call
+  `releaseUnit()`, `commentOnMockup()` and `retryMerge()` in `unit-commands.ts`, with the
+  checks they always had; the agent routes call the same ones after `unitActions()`
+  accepted the command. A command the unit doesn't take is 409 naming the ones it does
+  (`actionRefusal()`: "f-ab12cd waits on a mockup: approve it, or send changes"). Every
+  refusal is thrown before any write: a refused `changes` leaves no note behind for the step.
+- **Started sessions never act** (`spawnedBy`, read-only peers included): 403 "ask the
+  session that started it" on all five, the answer route too (it had no guard). As for
+  cancel, take and triage, the parent or the board decides. The skill tells a session to
+  use them only when the user asks.
+- **A unit a session holds is never released**: `unitActions()` is empty for it, so every
+  command is 409 naming the holder, and no run starts under the session working in it.
+- **A release note reaches the next builder run, once.** It waits in its own
+  `release-note` progress note (`RELEASE_NOTE`, appended to one still waiting) and the
+  runner prefixes it to the next run of a step that works on the code: the work steps, fix
+  and review-fix (through `agent()`), shaping and the mockup (which call claude themselves,
+  through the runner's wrapped `deps.runClaude`). Never a check: released on a stuck review,
+  the review re-runs first and must not be briefed by it. When the walk reaches the merge
+  step (the review approved) or ends with no builder run, the runner drops it, so it can't
+  reach an unrelated later step; the park row keeps it. A report-gate release writes none.
+- **The `handback` note is not that.** `factory return`/`done` leave it for whichever run
+  comes next, checks included (`done`'s tells the self-review the building is finished), and
+  it reaches the steps that call claude themselves too. A waiting handback reads before a
+  release note.
+- **Changes reach review-fix beside the reviewer's findings.** `changes` (and the board's
+  Send back) also writes the `asked-changes` note; review-fix sends it first and the
+  reviewer's last stored findings after. Before, review-fix preferred the stored result,
+  so a note sent after an escalation at the loop cap (a stored `changes` verdict) never
+  reached the fix. Once used, review-fix also clears the `review` note if it still holds
+  the "You asked for changes" copy (the board shows that note as the verdict); a `review`
+  note the reviewer wrote stays.
+- **Who ended a park.** `factory_parks` gained `actor` (a session id, or `board`) and
+  `note` (migration 051), written by release, approve, changes, retry and answer when they
+  close it. Rows from before, and ends by the factory itself, have neither: `status <id>`
+  shows them as `unknown`, never `board`.
+- The board's Release (another round, and to merge) has an optional note field; left
+  empty, the request is the one it always sent.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a

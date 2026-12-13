@@ -20,8 +20,8 @@ import {
   baseTakeoverDeps,
   ClaimError,
   releaseSessionClaim,
+  resolveTarget,
   takeOver,
-  trackUnit,
   unitOf,
   type TakeoverDeps,
 } from './takeover.js';
@@ -149,14 +149,6 @@ function agentCaller(deps: SessionRouteDeps, request: Parameters<typeof authenti
   const project = deps.projectForCwd(session.cwd);
   if (!project) throw new AgentSessionError(404, 'This session is not in a project with a plan');
   return { id, session, project };
-}
-
-/** A feature id, or a track name whose factory unit it means. */
-function resolveTarget(project: RegistryProject, target: string): string {
-  if (FEATURE.test(target)) return target;
-  const unit = trackUnit(project.cwd, target);
-  if (!unit) throw new ClaimError(404, `"${target}" is neither a feature id nor a track with factory work`);
-  return unit.lead.featureId;
 }
 
 /**

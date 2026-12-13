@@ -131,6 +131,20 @@ export function trackUnit(projectCwd: string, trackName: string): UnitOf | null 
   return first ? unitOf(projectCwd, first.featureId) : null;
 }
 
+const FEATURE_ID = /^f-[a-z0-9]+$/;
+
+/**
+ * A session's `<feature-id>|<track>` (`cr factory cancel|take|status|release …`): a
+ * feature id as it is, a track name as its unit's first live item (with lanes, the
+ * first lane's). 404 for a track with no live factory work.
+ */
+export function resolveTarget(project: { cwd: string }, target: string): string {
+  if (FEATURE_ID.test(target)) return target;
+  const unit = trackUnit(project.cwd, target);
+  if (!unit) throw new ClaimError(404, `"${target}" is neither a feature id nor a track with factory work`);
+  return unit.lead.featureId;
+}
+
 /** Who holds the unit: a session's id, or null. */
 export function unitSessionHolder(unit: UnitOf): string | null {
   for (const i of unit.items) {
