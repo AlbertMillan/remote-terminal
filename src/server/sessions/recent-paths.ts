@@ -3,6 +3,7 @@ import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { getRecentCwds } from '../db/queries.js';
 import { allProjectsDirs } from '../accounts.js';
+import { isInternalPath } from '../projects/internal-paths.js';
 
 const logger = createLogger('recent-paths');
 
@@ -116,8 +117,8 @@ function normalize(cwd: string): string {
 
 /**
  * Recent distinct working directories where Claude Code sessions ran, newest
- * first. Merges Claude Code's transcript history with this server's own
- * session DB. Results are cached for CACHE_TTL_MS.
+ * first, claude-remote's own folders (`isInternalPath`) left out. Merges Claude
+ * Code's transcript history with this server's own session DB. Results are cached for CACHE_TTL_MS.
  */
 export function getRecentPaths(): RecentPath[] {
   if (cache && cache.expiresAt > Date.now()) {
@@ -146,7 +147,9 @@ export function getRecentPaths(): RecentPath[] {
     logger.debug({ error }, 'Failed to read recent cwds from DB');
   }
 
+  // Before the cut, or a busy factory's worktrees crowd the real projects out of it.
   const paths = [...merged.values()]
+    .filter((p) => !isInternalPath(p.cwd))
     .sort((a, b) => b.lastUsed - a.lastUsed)
     .slice(0, MAX_RESULTS);
 

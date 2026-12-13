@@ -11,6 +11,7 @@ import { createLogger } from '../utils/logger.js';
 import { emptyFrontmatter, renderProjectDoc } from '../projects/project-doc-format.js';
 import { loadRegistry } from '../projects/registry.js';
 import { discoverProjects } from '../projects/project-discovery.js';
+import { isInternalPath } from '../projects/internal-paths.js';
 import { getRecentPaths } from './recent-paths.js';
 
 const logger = createLogger('folder-picker');
@@ -300,7 +301,9 @@ function knownProjects(): { path: string; lastUsed: number }[] {
   }
   for (const cwd of registryCwds()) add(cwd, 0);
   for (const p of getRecentPaths()) add(p.cwd, p.lastUsed);
-  return [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  return [...seen.values()]
+    .filter((p) => !isInternalPath(p.path))
+    .sort((a, b) => b.lastUsed - a.lastUsed);
 }
 
 /** The folders directly inside the default folder: projects no session has run in yet. */

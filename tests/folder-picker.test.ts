@@ -246,6 +246,21 @@ describe('completeFolder', () => {
     expect((await picker.completeFolder('hidden', home)).items).toEqual([]);
   });
 
+  it('never offers a worktree or a factory task folder as a known project', async () => {
+    const internal = [
+      join(dataDir, 'worktrees', 'factory-f-abc123'),
+      join(dataDir, 'worktrees', 'tracks', 'abc123'),
+      join(dataDir, 'factory', 'intake'),
+    ];
+    // A sibling that only starts with the same letters is an ordinary project.
+    const sibling = join(dataDir, 'factory-intake-notes');
+    for (const dir of [...internal, sibling]) mkdirSync(dir, { recursive: true });
+    discovered = [...internal, sibling].map((cwd) => ({ cwd, lastActivity: null }));
+
+    expect((await picker.completeFolder('abc123', home)).items).toEqual([]);
+    expect((await picker.completeFolder('intake', home)).items.map((i) => i.path)).toEqual([sibling]);
+  });
+
   it('offers no new folder for a name that exists', async () => {
     const c = await picker.completeFolder('mcps', home);
     expect(c.newFolder).toBeNull();
