@@ -175,6 +175,7 @@ status: active
 - [ ] `f-ktmyfy` Hide factory task and worktree paths from the project dropdown
 - [ ] `f-9a3u4i` Project board can list factory/intake as a project
 - [ ] `f-lv14hf` New Session dropdown can offer Claude Code scratchpad folders
+- [ ] `f-9w4o9e` Put header status items on the same row as the Factory title and buttons
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
