@@ -54,6 +54,8 @@ import { registerPushRoutes, startPush } from './push/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
 import { configureSessionEnv, loopbackUrl } from './sessions/session-env.js';
+import { installManager, liveManagerDeps } from './manager/wire.js';
+import { registerManagerRoutes } from './manager/routes.js';
 import { loadSnapshot as loadPlanUsage } from './usage/plan-limits.js';
 import { scheduleIngest, startUsageLedger, stopUsageLedger } from './usage/ledger.js';
 
@@ -205,6 +207,10 @@ export async function createApp(): Promise<FastifyInstance> {
   // browser's reload finds them live (project/revive-after-build-restart.md). After
   // configureSessionEnv, or every revived PTY lacks the server URL and its CLI.
   reviveSessionsFromRestart(config.persistence.dataDir, reviveById);
+  // The factory manager comes back at every boot, not only after Build & restart, and after
+  // configureSessionEnv for the same reason (project/factory-manager.md).
+  const managerInstructions = join(projectRoot, 'src', 'server', 'manager', 'manager-instructions.md');
+  await installManager(managerInstructions);
 
   logger.debug({ staticPath }, 'Serving static files from');
 
@@ -277,6 +283,8 @@ export async function createApp(): Promise<FastifyInstance> {
   });
   registerServerSettingsRoutes(app);
   registerFactorySettingsRoutes(app);
+  // Settings → Factory → Manager: its settings and on/off, the user's only (manager/routes.ts).
+  registerManagerRoutes(app, { lifecycle: () => liveManagerDeps(managerInstructions) });
   registerFactoryBoardRoutes(app);
   // Add, send, status, answer, triage; /api/agent/factory/* authenticate like the routes below.
   registerFactoryRoutes(app, { ...defaultFactoryRouteDeps, reportFolder: projectRoot });

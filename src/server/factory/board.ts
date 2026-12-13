@@ -45,6 +45,7 @@ import { stepModel } from './run-settings.js';
 import { getIntake } from './intake-store.js';
 import { SMALL_ITEM_MODEL, smallItemView } from './small-item.js';
 import { liveStatusOf } from './live-status.js';
+import { managerInfo } from '../manager/state.js';
 
 const logger = createLogger('factory-board');
 
@@ -729,6 +730,7 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
       },
       now
     ),
+    manager: managerInfo(),
   };
 }
 

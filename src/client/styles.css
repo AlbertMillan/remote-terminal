@@ -5798,3 +5798,20 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
   .fb-undo button { min-height: 44px; }
 }
 /* --- end factory triage list --- */
+
+/* --- Factory manager (project/factory-manager.md) ------------------------------------- */
+/* The pinned row above every category, its state word and its escalation badge. */
+.manager-section { border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; margin-bottom: 6px; }
+.session-manager-row .manager-glyph { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; background: none; border: 0; box-shadow: none; color: #73daca; flex-shrink: 0; }
+.session-manager-row[data-manager-state="off"] .manager-glyph { color: var(--text-muted); }
+.session-manager-row[data-manager-state="paused"] .manager-glyph { color: var(--warning); }
+.manager-state { font: 10px var(--font-mono); margin-left: auto; white-space: nowrap; flex-shrink: 0; color: var(--text-muted); }
+.manager-state-watching { color: var(--text-secondary); }
+.manager-state-acting { color: #73daca; }
+.manager-state-paused { color: var(--warning); }
+.manager-escalations { font: 600 10px var(--font-mono); color: var(--bg-primary); background: var(--warning); border-radius: 8px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; flex-shrink: 0; }
+.setting-manager-power-row { justify-content: space-between; gap: 10px; }
+.setting-manager-status { color: var(--text-secondary); font-size: 13px; }
+.setting-manager-buttons { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.setting-manager-always { color: var(--text-secondary); font-size: 12px; margin: 6px 2px 0; }
+#setting-manager .setting-label { font-size: 13px; color: var(--text-primary); min-width: 110px; }

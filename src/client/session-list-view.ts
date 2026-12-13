@@ -1,5 +1,6 @@
 import { html, joinHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
 import type { SessionInfo, CategoryInfo } from './session-types.js';
+import type { FactoryManagerInfo, FactoryManagerState } from '../shared/protocol.js';
 import { SessionDrag } from './session-list-drag.js';
 import { copyText } from './clipboard.js';
 import {
@@ -42,7 +43,16 @@ export interface SessionListViewHost {
   reorderSessions(updates: { id: string; sortOrder: number }[]): void;
   /** The factory unit the session holds (factory-claims.ts), for the row's claim badge. */
   claimOf?(sessionId: string): { label: string; unit: { title: string } } | null;
+  /** The factory manager's state and open escalations, from the last `factory.summary`. */
+  managerInfo?(): FactoryManagerInfo | null;
 }
+
+const MANAGER_STATE_TITLE: Record<FactoryManagerState, string> = {
+  watching: 'Watching the factory: it acts when an item stops',
+  acting: 'Working on a factory event',
+  paused: 'Paused: events queue, it takes no factory action and nothing wakes it',
+  off: 'Off: turn it on in Settings → Factory → Manager',
+};
 
 // Per browser, so a phone and a desktop can each keep their own view
 // (project/sidebar-redesign.md). Started sessions are folded by default, so the stored set
@@ -194,6 +204,18 @@ const ICON = {
     '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
   ),
 };
+
+/** The manager's glyph: a small delta, in place of the state dot. */
+function managerIcon(): HTMLElement {
+  const span = document.createElement('span');
+  span.className = 'session-glyph manager-glyph';
+  span.setAttribute('aria-hidden', 'true');
+  setHtml(
+    span,
+    html`${raw('<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 4 21 19H3Z"/><path d="M8.5 15h7"/></svg>')}`
+  );
+  return span;
+}
 
 interface RowOptions {
   /** Nested under a parent (or a track): indented, never dragged. */
@@ -360,11 +382,15 @@ export class SessionListView {
       return;
     }
 
+    // The factory manager is pinned above everything, outside the categories and the drawer.
+    const manager = [...this.host.sessions.values()].find((s) => s.role === 'manager');
+    if (manager) this.renderManager(listEl, manager);
+
     const waiting = needsYou(this.host.sessions, this.host.sessionNotifications);
     if (waiting.length > 0) this.renderAttention(listEl, waiting);
 
     const sortedSessions = Array.from(this.host.sessions.values())
-      .filter((s) => !nested.has(s.id))
+      .filter((s) => !nested.has(s.id) && s !== manager)
       .sort((a, b) => a.sortOrder - b.sortOrder);
 
     // A row goes to the drawer only when nothing in its group is live: a stopped parent
@@ -389,6 +415,41 @@ export class SessionListView {
     }
 
     if (stopped.length > 0) this.renderStopped(listEl, stopped);
+  }
+
+  /**
+   * The factory manager (project/factory-manager.md): its own icon, its state word (watching,
+   * acting, paused, off) and a badge counting its open escalations. Never dragged, renamed or
+   * moved; deleted only once it is off, so no delete button while it is on.
+   */
+  private renderManager(container: HTMLElement, session: SessionInfo): void {
+    const section = document.createElement('div');
+    section.className = 'category-section manager-section';
+    const ul = document.createElement('ul');
+    ul.className = 'category-sessions';
+    const li = this.renderSessionItem(ul, session, { flat: true });
+    li.classList.add('session-manager-row');
+    const info = this.host.managerInfo?.() ?? null;
+    const state: FactoryManagerState = info?.state ?? (session.attachable && session.status !== 'terminated' ? 'watching' : 'off');
+    const escalations = info?.escalations ?? 0;
+    li.dataset.managerState = state;
+    li.querySelector('.session-glyph')?.replaceWith(managerIcon());
+    const name = li.querySelector('.session-name');
+    const word = document.createElement('span');
+    word.className = `manager-state manager-state-${state}`;
+    word.textContent = state;
+    word.title = MANAGER_STATE_TITLE[state];
+    name?.after(word);
+    if (escalations > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'manager-escalations';
+      badge.textContent = String(escalations);
+      badge.title = `${escalations} question${escalations === 1 ? '' : 's'} for you, waiting on the board`;
+      word.after(badge);
+    }
+    if (state !== 'off') li.querySelector('.session-delete-btn')?.remove();
+    section.appendChild(ul);
+    container.appendChild(section);
   }
 
   /** "Needs you": every waiting session, children included, with the parent as context. */

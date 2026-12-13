@@ -44,6 +44,8 @@ data class SessionInfo(
     val accountWarning: String?,
     val revivable: Boolean,
     val accountMoveBlocked: String? = null,
+    /** `manager` for the factory manager (pinned above every category), null otherwise. */
+    val role: String? = null,
 )
 
 @Serializable
@@ -444,6 +446,17 @@ data class FactorySummaryPayload(
     val seats: FactorySeats? = null,
     val limits: List<FactoryLimitInfo> = emptyList(),
     // --- end Factory seats ---
+    /** The factory manager (project/factory-manager.md); null when the server has none. */
+    val manager: FactoryManagerInfo? = null,
+)
+
+/** The factory manager: its session, state (watching, acting, paused, off), open escalations, items it works on. */
+@Serializable
+data class FactoryManagerInfo(
+    val sessionId: String? = null,
+    val state: String,
+    val escalations: Int = 0,
+    val workingOn: Int = 0,
 )
 
 // --- Factory seats (project/factory-seats.md) ---

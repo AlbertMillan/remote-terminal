@@ -201,6 +201,7 @@ export function storedSessionFields(row: {
   spawnedBy?: string | null;
   permissionMode?: string | null;
   access?: string | null;
+  role?: string | null;
 } | null): {
   categoryId: string | null;
   sortOrder: number;
@@ -209,6 +210,7 @@ export function storedSessionFields(row: {
   spawnedBy: string | null;
   permissionMode: string | null;
   access: string | null;
+  role: string | null;
 } {
   return {
     categoryId: row?.categoryId ?? null,
@@ -218,10 +220,11 @@ export function storedSessionFields(row: {
     spawnedBy: row?.spawnedBy ?? null,
     permissionMode: row?.permissionMode ?? null,
     access: row?.access ?? null,
+    role: row?.role ?? null,
   };
 }
 
-export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string }): SessionInfo {
+export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string; role?: string | null }): SessionInfo {
   return {
     id: session.id,
     name: session.name,
@@ -247,6 +250,7 @@ export function sessionToInfo(session: { id: string; name: string; shell: string
     // so only exited and stale rows cost a filesystem check.
     revivable: reviveRefusal(session, (session.attachable ?? true) && session.status !== 'terminated') === null,
     accountMoveBlocked: moveBlockedReason(session),
+    role: session.role ?? null,
   };
 }
 

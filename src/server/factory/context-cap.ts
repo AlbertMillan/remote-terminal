@@ -57,7 +57,7 @@ summarise the conversation, keep these VERBATIM, never paraphrased:
 Drop tool output that the files on disk now hold (whole file reads, passing test logs).`;
 
 /** A hook command that prints `file` and always exits 0 (see the header). */
-const HOOK_SCRIPT = `import { readFileSync } from 'node:fs';
+export const HOOK_SCRIPT = `import { readFileSync } from 'node:fs';
 try {
   process.stdout.write(readFileSync(process.argv[2], 'utf8'));
 } catch {

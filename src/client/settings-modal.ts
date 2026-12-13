@@ -2,6 +2,7 @@ import type { FactoryOverlay, OverlayPlacement } from './factory-overlay.js';
 import { ServerRestartControl } from './server-restart.js';
 import { SessionLimitSetting } from './session-limit-setting.js';
 import { FactorySetting } from './factory-setting.js';
+import { ManagerSetting } from './manager-setting.js';
 import type { NotificationPreferencesPayload } from './session-types.js';
 import { KEEP_STOPPED_IN_PLACE_KEY, readFlag, writeFlag } from './session-list-view.js';
 
@@ -44,6 +45,8 @@ export class SettingsModal {
   private serverRestart = new ServerRestartControl(() => this.unsavedTabs().map((tab) => TAB_LABELS[tab]));
   private sessionLimit = new SessionLimitSetting();
   private factory = new FactorySetting();
+  /** Settings → Factory → Manager (manager-setting.ts): saved with the rest of the Factory tab. */
+  private manager = new ManagerSetting();
   /** Bumped on every open and close: a save applies its local part only if it still matches. */
   private openId = 0;
   private saving = false;
@@ -123,7 +126,7 @@ export class SettingsModal {
       this.remember('sessions');
       this.refreshDirty();
     });
-    void this.factory.refresh().then(() => {
+    void Promise.all([this.factory.refresh(), this.manager.refresh()]).then(() => {
       if (openId !== this.openId) return;
       this.remember('factory');
       this.refreshDirty();
@@ -296,7 +299,7 @@ export class SettingsModal {
     this.saving = true;
     this.updateSaveEnabled();
     const saved = await this.sessionLimit.save();
-    const factorySaved = saved && (await this.factory.save());
+    const factorySaved = saved && (await this.factory.save()) && (await this.manager.save());
     this.saving = false;
     this.updateSaveEnabled();
     // Closed (or closed and reopened) while the server answered: Cancel means the

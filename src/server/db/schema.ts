@@ -829,6 +829,18 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory agent commands -------------------------------------------------
 
+  // --- Factory manager (project/factory-manager.md, docs/factory-manager.md) -----
+  migrations.push({
+    // `role` is 'manager' for the factory manager's session, NULL for every other.
+    // At most one manager row: the server revives it at every boot and pins it.
+    name: '052_session_role',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN role TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_one_manager ON sessions(role) WHERE role = 'manager';
+    `,
+  });
+  // --- end factory manager ----------------------------------------------------------
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

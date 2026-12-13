@@ -289,7 +289,7 @@ status: active
 - [x] P2 Sessions skill split — factory commands move to factory.md, so parents that only start children load less → project/factory-agent-commands.md
 
 ## Track: Factory manager
-- [ ] P1 Manager session — one per server, pinned, revived at every boot, its own instructions and notes, runs in the data folder → project/factory-manager.md
+- [x] P1 Manager session — one per server, pinned, revived at every boot, its own instructions and notes, runs in the data folder → project/factory-manager.md
 - [ ] P1 Every project — the manager acts on any project; other sessions stay on their own; no take or start on another account → project/factory-manager.md
 - [ ] P1 Events and waking it — typed events in a table, `factory events`, one line typed in only when it is idle and not typed into → project/factory-manager.md
 - [ ] P2 Decision log and UI — a reason on every action, decisions table, drawer line, log view, Manager chip, daily spend recorded → project/factory-manager.md

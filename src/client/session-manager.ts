@@ -30,7 +30,7 @@ import { AccountMenu } from './account-menu.js';
 import { SessionListView, openMobileSidebar } from './session-list-view.js';
 import { MobileNav } from './mobile-nav.js';
 import { ViewerResync } from './viewer-resync.js';
-import { CATCH_UP_RESET } from '../shared/protocol.js';
+import { CATCH_UP_RESET, type FactoryManagerInfo } from '../shared/protocol.js';
 import type {
   SessionInfo,
   SessionMovedPayload,
@@ -61,6 +61,8 @@ class SessionManager {
     render: () => this.renderSessionList(),
   });
   private currentSessionId: string | null = null;
+  /** The factory manager from the last `factory.summary`: the sidebar's pinned row reads it. */
+  private managerInfo: FactoryManagerInfo | null = null;
   private previousSessionId: string | null = null; // For reconnection (issue #7)
   private attachingSessionId: string | null = null; // Prevents duplicate attach requests
   /** Another viewer resized the session on screen: re-attach on our next use (viewer-resync.ts). */
@@ -107,6 +109,7 @@ class SessionManager {
     showCategoryModal: (mode, category) => this.categoryModal.show(mode, category),
     reorderSessions: (updates) => this.send('session.reorder', { sessions: updates }),
     claimOf: (sessionId) => this.factoryClaims.badgeFor(sessionId),
+    managerInfo: () => this.managerInfo,
   });
 
   /** The mobile on-screen navigation bar. */
@@ -586,6 +589,7 @@ class SessionManager {
         this.factoryShortcut.update(message.payload);
         this.factoryBoard.onSummary();
         this.workspace.onFactorySummary(message.payload);
+        this.onManagerInfo(message.payload.manager ?? null);
         break;
       case 'projects.changed':
         this.workspace.onProjectsChanged();
@@ -975,6 +979,13 @@ class SessionManager {
 
     const targetId = sessionIds[nextIndex];
     if (targetId) this.attachToSession(targetId);
+  }
+
+  /** The manager's state or escalations changed: only then is the sidebar redrawn. */
+  private onManagerInfo(info: FactoryManagerInfo | null): void {
+    const changed = JSON.stringify(info) !== JSON.stringify(this.managerInfo);
+    this.managerInfo = info;
+    if (changed) this.renderSessionList();
   }
 
   private renderSessionList(): void {

@@ -442,6 +442,7 @@ export function reviveSession(
       permissionMode: metadata.permissionMode ?? null,
       mcpServers: metadata.mcpServers ?? null,
       access: metadata.access ?? null,
+      role: metadata.role ?? null,
     });
   }
 

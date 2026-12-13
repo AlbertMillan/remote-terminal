@@ -1,0 +1,126 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { SessionListView, type SessionListViewHost } from '../src/client/session-list-view.js';
+import type { SessionInfo, CategoryInfo } from '../src/client/session-types.js';
+import type { FactoryManagerInfo } from '../src/shared/protocol.js';
+import { managerStatusText, type ManagerView } from '../src/client/manager-setting.js';
+
+/**
+ * The factory manager's pinned sidebar row (project/factory-manager.md, feature 1): above
+ * every category and the "Needs you" strip, its own icon, its state word and escalation
+ * badge, never dragged, no delete while it is on. Every other row renders as before.
+ */
+
+function info(id: string, overrides: Partial<SessionInfo> = {}): SessionInfo {
+  return {
+    id,
+    name: id,
+    shell: 'pwsh',
+    cwd: 'C:\\p',
+    createdAt: '2026-12-13T10:00:00.000Z',
+    lastAccessedAt: '2026-12-13T10:00:00.000Z',
+    status: 'active',
+    cols: 80,
+    rows: 24,
+    attachable: true,
+    categoryId: null,
+    sortOrder: 0,
+    isFork: false,
+    claudeSessionId: null,
+    spawnedBy: null,
+    permissionMode: null,
+    ...overrides,
+  };
+}
+
+let sessions: Map<string, SessionInfo>;
+let manager: FactoryManagerInfo | null;
+let host: SessionListViewHost;
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = '<input id="session-filter"><ul id="session-list"></ul><div id="session-toast" hidden></div>';
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+  sessions = new Map();
+  manager = null;
+  const categories = new Map<string, CategoryInfo>([['cat', { id: 'cat', name: 'Work', sortOrder: 0, collapsed: false }]]);
+  host = {
+    sessions,
+    categories,
+    sessionNotifications: new Map(),
+    getCurrentSessionId: () => null,
+    attachToSession: vi.fn(),
+    reviveSession: vi.fn(),
+    deleteSession: vi.fn(),
+    moveSession: vi.fn(),
+    toggleCategory: vi.fn(),
+    deleteCategory: vi.fn(),
+    showCategoryModal: vi.fn(),
+    reorderSessions: vi.fn(),
+    managerInfo: () => manager,
+  };
+  sessions.set('work', info('work', { categoryId: 'cat', sortOrder: 0 }));
+  sessions.set('loose', info('loose', { sortOrder: 1 }));
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+function render(): void {
+  new SessionListView(host).render();
+}
+
+const ids = () => [...document.querySelectorAll<HTMLElement>('.session-item')].map((li) => li.dataset.sessionId);
+
+describe('the pinned manager row', () => {
+  it('without a manager, the sidebar is as before', () => {
+    render();
+    expect(document.querySelector('.manager-section')).toBeNull();
+    expect(ids()).toEqual(['work', 'loose']);
+  });
+
+  it('sits first, once, outside the categories, with its icon, state word and escalations', () => {
+    sessions.set('m', info('m', { name: 'Manager', role: 'manager', sortOrder: -5, categoryId: 'cat' }));
+    manager = { sessionId: 'm', state: 'acting', escalations: 2, workingOn: 1 };
+    render();
+    expect(ids()).toEqual(['m', 'work', 'loose']);
+    const row = document.querySelector('.manager-section .session-item') as HTMLElement;
+    expect(row.dataset.sessionId).toBe('m');
+    expect(row.querySelector('.manager-glyph')).not.toBeNull();
+    expect(row.querySelector('.manager-state')?.textContent).toBe('acting');
+    expect(row.querySelector('.manager-escalations')?.textContent).toBe('2');
+    expect(row.querySelector('.session-drag-handle')).toBeNull();
+    expect(row.getAttribute('draggable')).not.toBe('true');
+    expect(row.querySelector('.session-delete-btn')).toBeNull();
+    expect(document.querySelector('.category-section[data-category-id="cat"] [data-session-id="m"]')).toBeNull();
+  });
+
+  it('off: says so, no badge, and offers delete', () => {
+    sessions.set('m', info('m', { name: 'Manager', role: 'manager', attachable: false, status: 'idle' }));
+    manager = { sessionId: 'm', state: 'off', escalations: 0, workingOn: 0 };
+    render();
+    const row = document.querySelector('.manager-section .session-item') as HTMLElement;
+    expect(row.querySelector('.manager-state')?.textContent).toBe('off');
+    expect(row.querySelector('.manager-escalations')).toBeNull();
+    expect(row.querySelector('.session-delete-btn')).not.toBeNull();
+    // Parked, it stays pinned: never in the Stopped drawer.
+    expect(document.querySelector('.stopped-section [data-session-id="m"]')).toBeNull();
+  });
+});
+
+describe('Settings → Manager status line', () => {
+  const view = (over: Partial<ManagerView> = {}): ManagerView => ({
+    settings: { enabled: true, account: 'personal', interventionsPerItem: 2, mockups: 'ask', questions: 'ask', paused: false },
+    session: { id: 'm', running: true, account: 'personal' },
+    info: null,
+    accounts: ['personal', 'work'],
+    interventionsRange: { min: 1, max: 10 },
+    ...over,
+  });
+
+  it('names its state and account', () => {
+    expect(managerStatusText(view({ session: null, settings: { ...view().settings, enabled: false } }))).toBe('No manager yet.');
+    expect(managerStatusText(view())).toBe('On, under the personal account.');
+    expect(managerStatusText(view({ settings: { ...view().settings, enabled: false } }))).toMatch(/^Off/);
+    expect(managerStatusText(view({ settings: { ...view().settings, paused: true } }))).toMatch(/^Paused/);
+  });
+});

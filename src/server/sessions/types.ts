@@ -52,6 +52,8 @@ export interface SessionCreateOptions {
    * preflight have passed, so a refused launch leaves no folder behind.
    */
   createCwd?: { git: boolean; projectDoc: boolean };
+  /** `manager` for the factory manager's session (src/server/manager/); unset for every other. */
+  role?: string | null;
 }
 
 export interface SessionMetadata {
@@ -80,6 +82,8 @@ export interface SessionMetadata {
   access?: string | null;
   /** The Claude login it runs under (accounts.ts); every revive, Resume and Fork reuses it. */
   account: string;
+  /** `manager` for the factory manager (src/server/manager/, docs/factory-manager.md); null otherwise. */
+  role?: string | null;
 }
 
 export interface CategoryMetadata {
