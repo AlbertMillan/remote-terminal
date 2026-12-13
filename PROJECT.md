@@ -287,3 +287,10 @@ status: active
 - [x] P1 Fuller factory status — typed stop reason, file, age and the actions that would work per stopped item; `status <id>` adds checks, open report criteria, cost and past stops → project/factory-status-detail.md
 - [x] P1 Act on stopped items from the CLI — release with a note, approve, changes, retry, answer; refused for started sessions; notes reach the next agent; who and why kept per stop → project/factory-agent-commands.md
 - [x] P2 Sessions skill split — factory commands move to factory.md, so parents that only start children load less → project/factory-agent-commands.md
+
+## Track: Factory manager
+- [x] P1 Manager session — one per server, pinned, revived at every boot, its own instructions and notes, runs in the data folder → project/factory-manager.md
+- [x] P1 Every project — the manager acts on any project; other sessions stay on their own; no take or start on another account → project/factory-manager.md
+- [x] P1 Events and waking it — typed events in a table, `factory events`, one line typed in only when it is idle and not typed into → project/factory-manager.md
+- [x] P2 Decision log and UI — a reason on every action, decisions table, drawer line, log view, Manager chip, daily spend recorded → project/factory-manager.md
+- [x] P2 Limits and escalation — interventions per item, `factory escalate`, pushes only for escalations while on, pause, Settings section → project/factory-manager.md
