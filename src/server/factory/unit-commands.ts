@@ -10,6 +10,8 @@ import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
 import { isTrackWorkflow } from './templates.js';
 import { actionRefusal, takesOutcome, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
+import { recordDecision } from '../manager/decisions.js';
+import { unitFeatureIds } from '../manager/events.js';
 
 /**
  * What a person does about a stopped unit, for both doors (project/factory-agent-commands.md):
@@ -62,7 +64,16 @@ function handbackLine(stop: UnitStop, note: string): string {
 export function releaseUnit(
   projectCwd: string,
   featureId: string,
-  opts: { outcome?: ReleaseOutcome; note?: string; by: ParkEndedBy['actor']; stop?: UnitStop }
+  opts: {
+    outcome?: ReleaseOutcome;
+    note?: string;
+    by: ParkEndedBy['actor'];
+    stop?: UnitStop;
+    /** What the decision log calls it, when not what the outcome says (`retry` releases too). */
+    action?: string;
+    /** The manager's reason (manager/decisions.ts). */
+    reason?: string | null;
+  }
 ): void {
   const { outcome, note } = opts;
   const item = getItem(projectCwd, featureId);
@@ -112,6 +123,15 @@ export function releaseUnit(
     if (error instanceof FactoryEngineError) throw new UnitCommandError(409, error.message);
     throw error;
   }
+  recordDecision({
+    projectCwd,
+    unitId,
+    featureIds: unitFeatureIds(projectCwd, unitId),
+    action: opts.action ?? (outcome === 'approved' ? 'approve' : outcome === 'changes' ? 'changes' : 'release'),
+    reason: opts.reason,
+    note: text,
+    by: opts.by,
+  });
   // Fill the seat now rather than at the next tick.
   void getDispatcher()?.tick();
 }
@@ -124,7 +144,8 @@ export function commentOnMockup(
   projectCwd: string,
   featureId: string,
   text: string,
-  by: ParkEndedBy['actor']
+  by: ParkEndedBy['actor'],
+  reason?: string | null
 ): { revision: number; maxRevisions: number } {
   const item = getItem(projectCwd, featureId);
   if (!item) throw new UnitCommandError(404, `${featureId} is not a factory item`);
@@ -145,14 +166,27 @@ export function commentOnMockup(
     if (error instanceof FactoryEngineError) throw new UnitCommandError(409, error.message);
     throw error;
   }
+  recordDecision({ projectCwd, unitId, featureIds: unitFeatureIds(projectCwd, unitId), action: 'changes', reason, note: text, by });
   void getDispatcher()?.tick();
   return { revision: mockup.revisions + 1, maxRevisions: MOCKUP_REVISIONS_MAX };
 }
 
 /** Run a parked merge entry again (merge-queue.ts requeueMerge); its worktree goes once it merges. */
-export function retryMerge(id: string, by: ParkEndedBy['actor']): { position: number } {
+export function retryMerge(id: string, by: ParkEndedBy['actor'], reason?: string | null): { position: number } {
   const ticket = requeueMerge(id, { actor: by });
   if (!ticket) throw new UnitCommandError(409, 'That merge entry is not parked');
+  const entry = getMerge(id);
+  if (entry) {
+    const item = entry.featureIds.map((f) => getItem(entry.projectCwd, f)).find((i) => !!i);
+    recordDecision({
+      projectCwd: entry.projectCwd,
+      unitId: item ? unitIdFor(item, isTrackWorkflow(item.workflow)) : null,
+      featureIds: entry.featureIds,
+      action: 'retry',
+      reason,
+      by,
+    });
+  }
   // Merged at last: an item's or a lane's worktree goes, as after a first-time merge.
   const record = getMerge(id);
   if (record) tearDownWhenMerged(record, ticket);
@@ -180,7 +214,7 @@ export function runUnitCommand(
   projectCwd: string,
   featureId: string,
   action: Exclude<UnitAction, 'answer'>,
-  opts: { note?: string; by: ParkEndedBy['actor'] }
+  opts: { note?: string; by: ParkEndedBy['actor']; reason?: string | null }
 ): UnitCommandResult {
   const stop = unitStop(projectCwd, featureId);
   if (!stop) throw new UnitCommandError(404, `${featureId} is not a factory item of this project`);
@@ -193,21 +227,21 @@ export function runUnitCommand(
   };
   switch (action) {
     case 'release':
-      releaseUnit(projectCwd, featureId, { note: opts.note, by: opts.by, stop });
+      releaseUnit(projectCwd, featureId, { note: opts.note, by: opts.by, stop, reason: opts.reason });
       return done;
     case 'approve':
-      releaseUnit(projectCwd, featureId, { outcome: 'approved', by: opts.by, stop });
+      releaseUnit(projectCwd, featureId, { outcome: 'approved', by: opts.by, stop, reason: opts.reason });
       return done;
     case 'changes':
-      if (stop.step === 'mockup') return { ...done, revision: commentOnMockup(projectCwd, featureId, opts.note ?? '', opts.by).revision };
-      releaseUnit(projectCwd, featureId, { outcome: 'changes', note: opts.note, by: opts.by, stop });
+      if (stop.step === 'mockup') return { ...done, revision: commentOnMockup(projectCwd, featureId, opts.note ?? '', opts.by, opts.reason).revision };
+      releaseUnit(projectCwd, featureId, { outcome: 'changes', note: opts.note, by: opts.by, stop, reason: opts.reason });
       return done;
     case 'retry':
       if (stop.handedOff) {
         if (!stop.merge) throw new UnitCommandError(409, actionRefusal(stop, featureId));
-        return { ...done, position: retryMerge(stop.merge.id, opts.by).position };
+        return { ...done, position: retryMerge(stop.merge.id, opts.by, opts.reason).position };
       }
-      releaseUnit(projectCwd, featureId, { by: opts.by, stop });
+      releaseUnit(projectCwd, featureId, { by: opts.by, stop, action: 'retry', reason: opts.reason });
       return done;
   }
 }

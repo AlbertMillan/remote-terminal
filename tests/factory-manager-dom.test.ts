@@ -124,3 +124,55 @@ describe('Settings → Manager status line', () => {
     expect(managerStatusText(view({ settings: { ...view().settings, paused: true } }))).toMatch(/^Paused/);
   });
 });
+
+describe('the board: chip, "manager on N", decision log and drawer lines', async () => {
+  const { renderManagerChip, renderManagerOn, ManagerLog } = await import('../src/client/factory-manager-log.js');
+  const { setHtml } = await import('../src/client/html-utils.js');
+  const box = () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    return el;
+  };
+
+  it('the chip names the state and its questions; nothing without a manager', () => {
+    const el = box();
+    setHtml(el, renderManagerChip({ sessionId: 'm', state: 'acting', escalations: 2, workingOn: 1 }));
+    expect(el.textContent?.replace(/\s+/g, ' ').trim()).toBe('Manager · acting2');
+    expect(el.querySelector('[data-fb="manager-log"]')).not.toBeNull();
+    setHtml(el, renderManagerChip(null));
+    expect(el.textContent).toBe('');
+    setHtml(el, renderManagerOn({ sessionId: 'm', state: 'watching', escalations: 0, workingOn: 3 }));
+    expect(el.textContent).toBe('manager on 3');
+    setHtml(el, renderManagerOn({ sessionId: 'm', state: 'off', escalations: 0, workingOn: 3 }));
+    expect(el.textContent).toBe('');
+  });
+
+  it('the log lists its decisions with time, id, verb and reason, filtered; the drawer shows its lines', async () => {
+    const rows = [
+      { id: 2, at: new Date().toISOString(), projectCwd: 'C:\\p', project: 'p', unitId: 'f-a', featureIds: ['f-a'], action: 'escalate', past: 'asked you', reason: '2 of 2 used', note: 'I would go with 12', kind: 'asked', actor: 'manager' },
+      { id: 1, at: new Date().toISOString(), projectCwd: 'C:\\p', project: 'p', unitId: 'f-a', featureIds: ['f-a'], action: 'release', past: 'released', reason: 'The test resets the list', note: null, kind: 'decided', actor: 'manager' },
+    ];
+    const fetchMock = vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.startsWith('/api/factory/manager') ? { spendToday: { day: 'x', runs: 2, tokens: 1500000, costUsd: 1.25, note: null } } : { decisions: url.includes('kind=asked') ? rows.slice(0, 1) : rows }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    let renders = 0;
+    const log = new ManagerLog(() => void renders++);
+    log.show();
+    await vi.waitFor(() => expect(renders).toBeGreaterThan(0));
+    const el = box();
+    setHtml(el, log.render());
+    const items = [...el.querySelectorAll('.fb-log-row')];
+    expect(items).toHaveLength(2);
+    expect(items[0].querySelector('.fb-log-id')?.textContent).toBe('f-a');
+    expect(items[0].querySelector('b')?.textContent).toBe('Asked you');
+    expect(items[1].textContent).toContain('The test resets the list');
+    expect(el.querySelector('.fb-log-spend')?.textContent).toBe('Today: 2 runs after its actions · 1.5M tokens · $1.25');
+    log.setFilter('asked');
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('kind=asked'))).toBe(true));
+    await log.loadUnit('k', 'C:\\p', 'f-a');
+    setHtml(el, log.drawerLines('k'));
+    expect(el.querySelectorAll('.fb-manager-line')).toHaveLength(2);
+    expect(el.textContent).toContain('Manager: released — The test resets the list');
+  });
+});

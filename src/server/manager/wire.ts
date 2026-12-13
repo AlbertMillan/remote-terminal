@@ -10,6 +10,7 @@ import { setManagerInfoProvider, setManagerPoke } from './state.js';
 import { listManagerEvents, onManagerEvent } from './events.js';
 import { managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
 import { ManagerWaker } from './wake.js';
+import { managerWorkingOn } from './spend.js';
 
 /**
  * The manager wired to the live session manager and the browsers (app.ts). Kept out of
@@ -69,7 +70,7 @@ export function currentManagerInfo(): FactoryManagerInfo | null {
   if (!row && !settings.enabled) return null;
   const running = !!row && sessionManager.isRunning(row.id);
   const state = !running || !settings.enabled ? 'off' : settings.paused ? 'paused' : managerActivity().state === 'busy' ? 'acting' : 'watching';
-  return { sessionId: row?.id ?? null, state, escalations: 0, workingOn: 0 };
+  return { sessionId: row?.id ?? null, state, escalations: 0, workingOn: managerWorkingOn() };
 }
 
 /**

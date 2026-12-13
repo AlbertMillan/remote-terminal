@@ -493,3 +493,22 @@ describe('factory events (project/factory-manager.md)', () => {
     }
   });
 });
+
+describe('--reason (project/factory-manager.md)', () => {
+  it('goes in the body of every action, with --project', async () => {
+    const release = await run(['factory', 'release', 'f-aaaaaa', '--reason', 'same file three rounds', '--project', 'beta']);
+    expect(bodyOf(release.fetchImpl)).toEqual({ target: 'f-aaaaaa', reason: 'same file three rounds', project: 'beta' });
+    const cancel = await run(['factory', 'cancel', 'f-aaaaaa', '--reason=filed twice']);
+    expect(bodyOf(cancel.fetchImpl)).toEqual({ target: 'f-aaaaaa', reason: 'filed twice' });
+    const start = await run(['start', '--track', 'Search', '--reason', 'fix the conflict'], { stdin: Readable.from(['go']) });
+    expect(bodyOf(start.fetchImpl)).toEqual({ track: 'Search', prompt: 'go', reason: 'fix the conflict' });
+  });
+
+  it('is refused on a read, empty, or twice, before any request', async () => {
+    for (const argv of [['factory', 'status', '--reason', 'x'], ['factory', 'events', '--reason', 'x'], ['factory', 'release', 'f-aaaaaa', '--reason', ''], ['factory', 'release', 'f-aaaaaa', '--reason', 'a', '--reason', 'b']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});

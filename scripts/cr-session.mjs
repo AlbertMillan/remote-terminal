@@ -121,7 +121,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
-  The factory manager only: --project <name|path> on any factory command and on start names the project it acts on.`;
+  The factory manager only: --project <name|path> on any factory command and on start names the project it acts on;
+  --reason "<why>" goes with every action it takes (any session may give one).`;
 
 const REVIEWS = ['track', 'feature'];
 /** Subcommands that act on one factory unit by name (claimRequest). */
@@ -474,26 +475,27 @@ const ACCEPTED_MODES = [...MODES, 'default'];
 class UsageError extends Error {}
 
 /**
- * `--project <name|path>` out of a `factory` or `start` command line, anywhere after the
- * command. Only the factory manager may name another project; for any other session the
- * server refuses one that is not its own (403).
+ * `--project <name|path>` and `--reason "<why>"` out of a `factory` or `start` command line,
+ * anywhere after the command. Only the factory manager may name another project (any other
+ * session is refused one not its own, 403); the manager must give a reason for every action
+ * (400 without), any other session may.
  */
-export function takeProjectFlag(argv) {
+export function takeManagerFlags(argv) {
   if (argv[0] !== 'factory' && argv[0] !== 'start') return { argv };
   const out = [];
-  let project;
+  const found = {};
   for (let i = 0; i < argv.length; i++) {
-    const m = /^--project(?:=(.*))?$/.exec(argv[i]);
+    const m = /^--(project|reason)(?:=(.*))?$/.exec(argv[i]);
     if (!m) {
       out.push(argv[i]);
       continue;
     }
-    const value = m[1] !== undefined ? m[1] : argv[++i];
-    if (value === undefined || !value.trim()) throw new UsageError('--project needs a project name or path');
-    if (project !== undefined) throw new UsageError('--project goes once');
-    project = value;
+    const value = m[2] !== undefined ? m[2] : argv[++i];
+    if (value === undefined || !value.trim()) throw new UsageError(m[1] === 'project' ? '--project needs a project name or path' : '--reason needs the why');
+    if (found[m[1]] !== undefined) throw new UsageError(`--${m[1]} goes once`);
+    found[m[1]] = value;
   }
-  return project === undefined ? { argv: out } : { argv: out, project };
+  return { argv: out, ...found };
 }
 
 /** The request with `project` added: in the query of a GET, in the JSON body of a POST. */
@@ -501,11 +503,13 @@ export function withProject(path, request, project) {
   if ((request.method ?? 'GET') === 'GET') {
     return { path: `${path}${path.includes('?') ? '&' : '?'}project=${encodeURIComponent(project)}`, request };
   }
+  return { path, request: withBody(request, { project }) };
+}
+
+/** A POST's JSON body with `fields` added. */
+function withBody(request, fields) {
   const body = request.body ? JSON.parse(request.body) : {};
-  return {
-    path,
-    request: { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, project }) },
-  };
+  return { ...request, headers: { ...request.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...fields }) };
 }
 
 export function parseArgs(argv) {
@@ -559,10 +563,11 @@ export async function main({
 
   let parsed;
   let project;
+  let reason;
   try {
     // `--project` (the factory manager's: it runs in no project) is taken out first, for
     // every factory command and start, and sent with the request (withProject).
-    ({ argv, project } = takeProjectFlag(argv));
+    ({ argv, project, reason } = takeManagerFlags(argv));
     // `factory` has a subcommand of its own; its flags are parsed with it.
     parsed = argv[0] === 'factory' ? { command: 'factory', flags: {} } : parseArgs(argv);
   } catch (error) {
@@ -645,6 +650,11 @@ export async function main({
     return fail(command ? `unknown command: ${command}\n${USAGE}` : USAGE, 2);
   }
 
+  if (reason !== undefined) {
+    // A read needs no reason: refused rather than dropped, so a typo never goes unseen.
+    if ((request.method ?? 'GET') === 'GET') return fail(`--reason goes with an action, not a read\n${USAGE}`, 2);
+    request = withBody(request, { reason });
+  }
   if (project !== undefined) ({ path, request } = withProject(path, request, project));
 
   let res;

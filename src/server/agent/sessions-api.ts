@@ -39,7 +39,7 @@ import { ensureLocalClaudeSettings } from '../projects/local-claude-settings.js'
 import { PROMPT_GRACE_MS, promptDelivery, type PromptDelivery } from './prompt-delivery.js';
 import { baseTakeoverDeps, claimTrackForSession, type TrackClaim } from '../factory/takeover.js';
 import { AgentSessionError, authenticate, projectForCwd } from './agent-common.js';
-import { callerProject, isManager, refuseForManager, refuseOtherAccount } from '../manager/caller.js';
+import { actionReason, callerProject, isManager, refuseForManager, refuseOtherAccount } from '../manager/caller.js';
 import {
   defaultLandDeps,
   defaultUpdateDeps,
@@ -205,6 +205,8 @@ export interface StartBody {
   access?: unknown;
   /** The project, by name or path: the factory manager's only; any other session's own or 403. */
   project?: unknown;
+  /** Why: required of the factory manager (manager/caller.ts actionReason). */
+  reason?: unknown;
 }
 
 export interface StartResult {
@@ -452,6 +454,7 @@ export async function startAgentSession(
   // The factory manager runs in no project: it names one (`--project`), only on its own
   // account. Any other session starts in its own, and naming another is 403 (manager/caller.ts).
   let project: RegistryProject | null;
+  actionReason(caller, body);
   if (isManager(caller) || (body.project !== undefined && body.project !== null && body.project !== '')) {
     project = callerProject(caller, { project: body.project }, deps);
     refuseOtherAccount(caller, project, 'start');

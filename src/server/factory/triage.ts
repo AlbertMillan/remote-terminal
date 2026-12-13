@@ -27,6 +27,7 @@ import { addDependency, createItem, getItem, listDependencies, listItems, update
 import { deleteRunState, getRunState, unitKey } from './run-state.js';
 import { ITEM_TEMPLATE, isTrackWorkflow } from './templates.js';
 import type { FactoryItem } from './types.js';
+import { recordDecision } from '../manager/decisions.js';
 
 const logger = createLogger('factory-triage');
 
@@ -367,7 +368,28 @@ export interface TriageResult {
  * its duplicate group ("Not a duplicate") and leaves it waiting; `resolve` closes it (and
  * `others`) as already done outside the factory, with a `note` (resolveItems).
  */
+/**
+ * Settle a triage item, and log it (manager/decisions.ts): `by` the board's actor or a
+ * session id, `reason` the manager's. `separate` only regroups, so it is no decision.
+ */
 export async function triageItem(
+  project: RegistryProject,
+  featureId: string,
+  action: unknown,
+  others?: unknown,
+  note?: unknown,
+  by?: string,
+  reason?: string | null
+): Promise<TriageResult> {
+  const result = await settleTriage(project, featureId, action, others, note);
+  if (result.action !== 'separate') {
+    const ids = [featureId, ...(Array.isArray(others) ? others.filter((x): x is string => typeof x === 'string') : [])];
+    recordDecision({ projectCwd: project.cwd, unitId: featureId, featureIds: [...new Set(ids)], action: result.action, reason, note: typeof note === 'string' ? note : null, by });
+  }
+  return result;
+}
+
+async function settleTriage(
   project: RegistryProject,
   featureId: string,
   action: unknown,

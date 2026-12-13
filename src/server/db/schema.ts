@@ -859,6 +859,30 @@ function runMigrations(database: Database.Database): void {
       CREATE INDEX IF NOT EXISTS idx_manager_events_open ON manager_events(handled_at, id);
     `,
   });
+  migrations.push({
+    // Every action on factory work and who took it (manager/decisions.ts): the manager's
+    // with its reason, the user's from the board, other sessions'. `kind` is `decided`, or
+    // `asked` for an escalation to the user. Never deleted.
+    name: '054_factory_decisions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS factory_decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        project_key TEXT NOT NULL,
+        project_cwd TEXT NOT NULL,
+        unit_id TEXT,
+        feature_ids TEXT NOT NULL DEFAULT '[]',
+        action TEXT NOT NULL,
+        reason TEXT,
+        note TEXT,
+        kind TEXT NOT NULL DEFAULT 'decided',
+        actor TEXT NOT NULL,
+        session_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_factory_decisions_unit ON factory_decisions(project_key, unit_id, id);
+      CREATE INDEX IF NOT EXISTS idx_factory_decisions_actor ON factory_decisions(actor, id);
+    `,
+  });
   // --- end factory manager ----------------------------------------------------------
 
   const appliedMigrations = database

@@ -118,3 +118,22 @@ export function refuseOtherAccount(session: SessionMetadata, project: RegistryPr
 export function refuseForManager(session: SessionMetadata | null | undefined, what: string): void {
   if (isManager(session)) throw new AgentSessionError(403, `${what} is always the user's: escalate it to them instead`);
 }
+
+export const MAX_REASON = 1000;
+
+/**
+ * The manager gives a reason for every action (`--reason`, 400 without), logged with it
+ * (manager/decisions.ts). Any other session's calls are unchanged: a reason it sends is
+ * kept, none is needed.
+ */
+export function actionReason(session: SessionMetadata, body: { reason?: unknown }): string | null {
+  const raw = body.reason;
+  if (raw !== undefined && raw !== null && (typeof raw !== 'string' || raw.length > MAX_REASON)) {
+    throw new AgentSessionError(400, `reason must be text of at most ${MAX_REASON} characters`);
+  }
+  const reason = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  if (isManager(session) && !reason) {
+    throw new AgentSessionError(400, 'The manager gives a reason for every action: --reason "<why>"');
+  }
+  return reason;
+}

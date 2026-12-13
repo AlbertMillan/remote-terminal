@@ -32,8 +32,11 @@ import { listBuildReports, openCriteria as openCriteriaOf } from './build-report
 import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import type { FactoryBuildReport, FactoryParkKind } from '../../shared/protocol.js';
-import { OWN_PROJECT_ONLY, callerProject, isManager, knownProjects, projectName, type ProjectLookup } from '../manager/caller.js';
+import { OWN_PROJECT_ONLY, actionReason, callerProject, isManager, knownProjects, projectName, type ProjectLookup } from '../manager/caller.js';
 import { projectAccount } from '../accounts.js';
+import { recordDecision } from '../manager/decisions.js';
+import { managerSpendOn } from '../manager/spend.js';
+import { unitFeatureIds } from '../manager/events.js';
 
 const logger = createLogger('factory-routes');
 
@@ -396,7 +399,8 @@ export function answerItem(
   project: RegistryProject,
   featureId: string,
   answer: unknown,
-  by: string = BOARD_ACTOR
+  by: string = BOARD_ACTOR,
+  reason?: string | null
 ): { featureId: string; queued: true } {
   if (typeof answer !== 'string' || !answer.trim()) throw new FactoryRouteError(400, 'answer is required');
   if (answer.length > MAX_ANSWER) throw new FactoryRouteError(400, `answer is too long (at most ${MAX_ANSWER} characters)`);
@@ -408,6 +412,8 @@ export function answerItem(
   }
   updateIntake(project.cwd, featureId, { answer: answer.trim() });
   releaseParked(project.cwd, featureId, { by: { actor: by, note: answer.trim() } });
+  const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
+  recordDecision({ projectCwd: project.cwd, unitId, featureIds: unitFeatureIds(project.cwd, unitId), action: 'answer', reason, note: answer, by });
   void getDispatcher()?.tick();
   return { featureId, queued: true };
 }
@@ -544,6 +550,12 @@ function agentCaller(deps: FactoryRouteDeps, request: Parameters<typeof authenti
   return { id, session, project };
 }
 
+/** A caller that acts (not a read): the manager's reason required, every caller's kept for the log. */
+function actingCaller(deps: FactoryRouteDeps, request: Parameters<typeof authenticate>[0], body: Body): Caller & { reason: string | null } {
+  const caller = agentCaller(deps, request, body);
+  return { ...caller, reason: actionReason(caller.session, body) };
+}
+
 export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDeps = defaultFactoryRouteDeps): void {
   // --- The board --------------------------------------------------------------
 
@@ -649,7 +661,9 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/backlog/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await backlogAction(boardProject(deps, body.cwd), request.params.featureId, body.action);
+      const project = boardProject(deps, body.cwd);
+      const result = await backlogAction(project, request.params.featureId, body.action);
+      recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, by: BOARD_ACTOR });
       if (result.action === 'send') void getDispatcher()?.tick();
       return result;
     } catch (error) {
@@ -660,7 +674,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   // A cancelled item back into triage, its history kept.
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/reopen', async (request, reply) => {
     try {
-      return reopenItem(boardProject(deps, bodyOf(request.body).cwd), request.params.featureId, unitRunning);
+      const project = boardProject(deps, bodyOf(request.body).cwd);
+      const result = reopenItem(project, request.params.featureId, unitRunning);
+      recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', by: BOARD_ACTOR });
+      return result;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -681,7 +698,9 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/backlog/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const result = await backlogAction(agentCaller(deps, request, body).project, request.params.featureId, body.action);
+      const caller = actingCaller(deps, request, body);
+      const result = await backlogAction(caller.project, request.params.featureId, body.action);
+      recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, reason: caller.reason, by: caller.id });
       if (result.action === 'send') void getDispatcher()?.tick();
       return result;
     } catch (error) {
@@ -691,10 +710,12 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
 
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/reopen', async (request, reply) => {
     try {
-      const caller = agentCaller(deps, request, bodyOf(request.body));
+      const caller = actingCaller(deps, request, bodyOf(request.body));
       // As settling triage: a started session never brings work back that was cancelled.
       if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot reopen work; ask the session that started it');
-      return reopenItem(caller.project, request.params.featureId, unitRunning);
+      const result = reopenItem(caller.project, request.params.featureId, unitRunning);
+      recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', reason: caller.reason, by: caller.id });
+      return result;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -703,8 +724,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const { project, id } = agentCaller(deps, request, body);
-      return await fileFollowups(project, body, id);
+      const { project, id, reason } = actingCaller(deps, request, body);
+      const filed = await fileFollowups(project, body, id);
+      recordDecision({ projectCwd: project.cwd, featureIds: filed.map((f) => f.featureId), action: 'followup', reason, by: id });
+      return filed;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -713,7 +736,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Body?: unknown }>('/api/agent/factory/add', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const { project, id } = agentCaller(deps, request, body);
+      const { project, id, reason } = actingCaller(deps, request, body);
       let from: string[] | undefined;
       if (body.discoveredFrom !== undefined) {
         const raw = body.discoveredFrom;
@@ -723,10 +746,12 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         }
         from = [...new Set(list as string[])];
       }
-      return await addWork(
+      const added = await addWork(
         { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, hold: body.hold, sourceSessionId: id },
         deps.intake
       );
+      recordDecision({ projectCwd: project.cwd, featureIds: added.features.map((f) => f.featureId), action: 'add', reason, by: id });
+      return added;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -735,11 +760,13 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Body?: unknown }>('/api/agent/factory/send', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const { project, session } = agentCaller(deps, request, body);
+      const { project, session, reason } = actingCaller(deps, request, body);
       // No track named: the one whose worktree this session is in.
       const track = body.track ?? deps.trackOfFolder(session.cwd);
       if (track === null) throw new FactoryRouteError(400, 'Name the track: this session is not in a track worktree');
-      return await sendTrack({ project, track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
+      const sent = await sendTrack({ project, track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
+      recordDecision({ projectCwd: project.cwd, unitId: typeof track === 'string' ? `track:${track}` : null, action: 'send', reason, note: typeof track === 'string' ? track : null, by: session.id });
+      return sent;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -747,7 +774,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
 
   app.get<{ Querystring: { cwd?: string; project?: string } }>('/api/agent/factory/status', async (request, reply) => {
     try {
-      return factoryStatus(agentCaller(deps, request, request.query).project);
+      const caller = agentCaller(deps, request, request.query);
+      const status = factoryStatus(caller.project);
+      // The manager's own runs' spend today (manager/spend.ts), shown, never capped.
+      return isManager(caller.session) ? { ...status, spendToday: managerSpendOn() } : status;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -776,7 +806,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const session = deps.getSession(id);
       if (!session) throw new AgentSessionError(401, 'The calling session is gone');
       if (!isManager(session)) throw new AgentSessionError(403, `${OWN_PROJECT_ONLY}: factory status shows it`);
-      return { projects: allProjectsStatus(deps.knownProjects ?? knownProjects) };
+      return { projects: allProjectsStatus(deps.knownProjects ?? knownProjects), spendToday: managerSpendOn() };
     } catch (error) {
       return sendError(reply, error);
     }
@@ -784,7 +814,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
 
   /** `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel. */
   const answerFromSession = (request: Parameters<typeof authenticate>[0], body: Body, rawTarget: unknown) => {
-    const caller = agentCaller(deps, request, body);
+    const caller = actingCaller(deps, request, body);
     refuseStarted(caller, 'answer');
     if (typeof rawTarget !== 'string' || !rawTarget.trim()) throw new FactoryRouteError(400, 'Name the feature id or track to answer');
     if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
@@ -792,7 +822,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     const stop = unitStop(caller.project.cwd, featureId);
     if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
     if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
-    return answerItem(caller.project, featureId, body.answer, caller.id);
+    return answerItem(caller.project, featureId, body.answer, caller.id, caller.reason);
   };
   // The target in the body, as release and the rest take it (a long track name in a path is a 404).
   app.post<{ Body?: unknown }>('/api/agent/factory/answer', async (request, reply) => {
@@ -819,7 +849,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     app.post<{ Body?: unknown }>(`/api/agent/factory/${action}`, async (request, reply) => {
       try {
         const body = bodyOf(request.body);
-        const caller = agentCaller(deps, request, body);
+        const caller = actingCaller(deps, request, body);
         refuseStarted(caller, action);
         const raw = body.target;
         if (typeof raw !== 'string' || !raw.trim()) throw new FactoryRouteError(400, `Name the feature id or track to ${action === 'changes' ? 'send changes to' : action}`);
@@ -833,6 +863,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         const result = runUnitCommand(caller.project.cwd, featureId, action, {
           ...(typeof note === 'string' && note.trim() ? { note } : {}),
           by: caller.id,
+          reason: caller.reason,
         });
         logger.info({ cwd: caller.project.cwd, session: caller.id, action, unit: result.unitId }, 'factory: a session acted on a stopped unit');
         return result;
@@ -845,10 +876,10 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const caller = agentCaller(deps, request, body);
+      const caller = actingCaller(deps, request, body);
       // Agents must not close another agent's work (as `factory cancel`).
       if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
-      const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note);
+      const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;
     } catch (error) {

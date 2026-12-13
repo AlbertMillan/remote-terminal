@@ -159,7 +159,7 @@ describe('callerProject', () => {
 describe('the factory agent routes', () => {
   it('the manager releases parked work on another project', async () => {
     parked(beta);
-    const res = await post('/api/agent/factory/release', { target: 'f-loose1', project: 'beta' }, 'tok-mgr');
+    const res = await post('/api/agent/factory/release', { target: 'f-loose1', project: 'beta', reason: 'why' }, 'tok-mgr');
     expect(res.statusCode).toBe(200);
     expect(store.getItem(beta, 'f-loose1')?.status).toBe('open');
   });
@@ -201,27 +201,27 @@ describe('take, start and Land', () => {
   it('take on another account\'s project is 403 naming the account; on its own it reaches the takeover', async () => {
     parked(beta);
     parked(alpha);
-    const refused = await post('/api/agent/factory/take', { target: 'f-loose1', project: 'beta' }, 'tok-mgr');
+    const refused = await post('/api/agent/factory/take', { target: 'f-loose1', project: 'beta', reason: 'why' }, 'tok-mgr');
     expect(refused.statusCode).toBe(403);
     expect(refused.json().error).toMatch(/beta runs under the work account/);
-    const own = await post('/api/agent/factory/take', { target: 'f-loose1', project: 'alpha' }, 'tok-mgr');
+    const own = await post('/api/agent/factory/take', { target: 'f-loose1', project: 'alpha', reason: 'why' }, 'tok-mgr');
     expect(own.statusCode).toBe(500);
   });
 
   it('cancel on another account\'s project is allowed', async () => {
     parked(beta);
-    expect((await post('/api/agent/factory/cancel', { target: 'f-loose1', project: 'beta' }, 'tok-mgr')).statusCode).toBe(200);
+    expect((await post('/api/agent/factory/cancel', { target: 'f-loose1', project: 'beta', reason: 'why' }, 'tok-mgr')).statusCode).toBe(200);
     expect(takes).toEqual([`cancel ${beta} f-loose1`]);
   });
 
   it("start on another account's project is 403; another session naming a project not its own is 403", async () => {
-    const refused = await post('/api/agent/sessions', { track: 'Inbox', prompt: 'go', project: 'beta' }, 'tok-mgr');
+    const refused = await post('/api/agent/sessions', { track: 'Inbox', prompt: 'go', project: 'beta', reason: 'why' }, 'tok-mgr');
     expect(refused.statusCode).toBe(403);
     expect(refused.json().error).toMatch(/start a session there/);
     const other = await post('/api/agent/sessions', { track: 'Inbox', prompt: 'go', project: 'beta' }, 'tok-main');
     expect(other.statusCode).toBe(403);
     expect(other.json().error).toBe(OWN_PROJECT_ONLY);
-    expect((await post('/api/agent/sessions', { track: 'Inbox', prompt: 'go' }, 'tok-mgr')).statusCode).toBe(400);
+    expect((await post('/api/agent/sessions', { track: 'Inbox', prompt: 'go', reason: 'why' }, 'tok-mgr')).statusCode).toBe(400);
   });
 
   it('Land is always the user\'s: refused for the manager before anything runs', async () => {
