@@ -471,6 +471,19 @@ It costs only its one-line description per turn until it is used — the reason 
 CLI plus a skill rather than an MCP server, whose tool definitions would be in every turn
 of every session.
 
+## The factory manager
+
+One session (`sessions.role = 'manager'`, `docs/factory-manager.md`) is a top-level session
+with wider factory reach and narrower powers:
+
+- Its factory commands and `start` name a project (`--project`); any other session that names
+  a project not its own still gets 403. It never takes or starts on another account's project.
+- It gives a `--reason` for every action and is capped per item; it can't Land (403), and has
+  no route to settings, Delete track or removing a project.
+- It starts sessions like any top-level session (`spawned_by` = its id), so the parent/child
+  rules hold for what it starts: those sessions can't start sessions, cancel or take.
+- Its `completed` notification never pushes.
+
 ## Known limits
 
 - With TLS on, `CLAUDE_REMOTE_URL` is `https://localhost:<port>`, and a Tailscale

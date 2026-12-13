@@ -203,3 +203,20 @@ describe('an escalation on the board', async () => {
     expect(line).toMatchObject({ tone: 'you', text: expect.stringMatching(/^manager asks you/), sub: ask.question });
   });
 });
+
+describe('an answered escalation in the log', async () => {
+  const { ManagerLog } = await import('../src/client/factory-manager-log.js');
+  const { setHtml } = await import('../src/client/html-utils.js');
+  it('shows what the user answered', async () => {
+    const row = { id: 3, at: new Date().toISOString(), projectCwd: 'C:\\p', project: 'p', unitId: 'f-a', featureIds: ['f-a'], action: 'escalate', past: 'asked you', reason: 'Fix the test or the view?', note: null, kind: 'asked', actor: 'manager', answeredAt: new Date().toISOString(), answer: 'The view' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith('/api/factory/manager') ? {} : { decisions: [row] }), { status: 200 })));
+    const log = new ManagerLog(() => {});
+    await log.load();
+    const el = document.createElement('div');
+    setHtml(el, log.render());
+    expect(el.querySelector('.fb-log-answer')?.textContent).toBe('You answered: The view');
+    await log.loadUnit('k', 'C:\\p', 'f-a');
+    setHtml(el, log.drawerLines('k'));
+    expect(el.querySelector('.fb-log-answer')?.textContent).toBe('You answered: The view');
+  });
+});

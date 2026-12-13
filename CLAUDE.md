@@ -47,7 +47,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `project/code-factory.md`: `store.ts`, `intake.ts`/`send.ts`/`triage.ts` in,
   `dispatcher.ts` + `runner.ts` + `steps.ts` (`mockup-step.ts`, `review-step.ts`) run,
   `merge-queue.ts` out, `takeover.ts`/`session-claims.ts` for sessions holding units,
-  `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `worktrees/` · `qa/` ·
+  `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `manager/` (the factory manager
+  session: lifecycle, events, wake, decisions, limits) · `worktrees/` · `qa/` ·
   `agent/claude-run.ts` (every headless `claude -p`) · `agent/sessions-api.ts` (agent
   routes; CLI `scripts/cr-session.mjs`, skill `skills/claude-remote-sessions/`).
 - Client: `terminal.ts` · `session-manager.ts` (+ its `*-view.ts`/`*-modal.ts`) ·
@@ -134,6 +135,12 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   never on an isolated boot, which would install an unlanded skill.
 
 ## Code factory → `docs/code-factory.md` (spec: `project/code-factory.md`)
+
+- An agent route that acts on factory work calls `actionReason()` and, on a unit,
+  `refuseOverCap()` before acting, and records `recordDecision()` after, or the factory
+  manager acts there unlogged, uncapped and while paused. → `docs/factory-manager.md`
+- The manager never gets a route to Land, Delete track, settings or removing a project
+  (`refuseForManager()`): those are always the user's.
 
 - **Cancel** (`cancel.ts`): refusals → mark `cancelled` → abort and **await** the run →
   drop a parked merge → tear down a loose item's worktree. Marking first keeps the run from

@@ -676,6 +676,20 @@ on its branch; a loose item's work goes with its worktree and branch, which is w
 board asks first. Delete track cancels every live unit of the track
 through the same function, checking every unit's `cancelRefusal()` before cancelling any.
 
+## The factory manager (`src/server/manager/`, spec `project/factory-manager.md`)
+
+One session per server acts on what stops, across every project: `docs/factory-manager.md`.
+What it changes here:
+
+- Every agent route that acts calls `actionReason()` first (the manager's `--reason`, 400
+  without; 409 while it is paused) and, for an action on a unit, `refuseOverCap()` (409
+  "escalate instead" past its interventions). Add both to a new acting route, or the manager
+  acts there unlogged and uncapped.
+- Every action writes one row to `factory_decisions` (`recordDecision()`), the board's as the
+  user's. A user decision on a unit closes the manager's open escalation on it.
+- `openPark()`, triage intake and the merge queue write `manager_events`; never diff the board
+  for them.
+
 ## Old job history (`projects/job-history.ts`)
 
 The retired job pipeline wrote `jobs` and `job_stages`; nothing writes them now and they

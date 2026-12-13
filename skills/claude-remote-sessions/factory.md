@@ -196,3 +196,14 @@ node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
   backlogged item, or one whose PROJECT.md line is ticked or gone.
 - The others are refused (409) for an item not waiting in triage. Sessions you started are
   refused all of these (403).
+
+**The factory manager only** (a session pinned as "Manager"; its playbook is in its own
+`CLAUDE.md`, not here). Another session gets 403 for these, except `--reason` (kept in the
+log) and `--project` naming its own project:
+
+- `--project <name|path>` on every factory command and on `start`: the project it acts on.
+- `--reason "<why>"` on every action (400 without; any session may give one).
+- `factory status --all`; `factory events [--handled <id>...]`;
+  `factory escalate <id> "<question>" [--suggest "<answer>"]`: one question to the user.
+- Refusals it acts on: 409 "escalate instead" (its interventions on that item are used up),
+  409 "the manager is paused" (do nothing to the factory until resumed).

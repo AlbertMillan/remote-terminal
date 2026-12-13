@@ -22,6 +22,14 @@ export interface DecisionRow {
   note: string | null;
   kind: 'decided' | 'asked';
   actor: 'manager' | 'user' | 'session';
+  /** An escalation's close: what the user said or did (older servers send neither). */
+  answeredAt?: string | null;
+  answer?: string | null;
+}
+
+/** "You answered: …" under an escalation the user has acted on. */
+function answerLine(r: DecisionRow): SafeHtml {
+  return r.kind === 'asked' && r.answeredAt ? html`<span class="fb-log-answer">You answered: ${r.answer ?? '(no text)'}</span>` : html``;
 }
 
 export type LogFilter = 'all' | 'decided' | 'asked';
@@ -92,7 +100,7 @@ export function renderManagerAsk(ask: FactoryManagerAsk | null | undefined, draf
       <button type="button" class="btn-primary fb-sm" data-fb="ask-answer" data-ask-id="${ask.id}" ${busy ? 'disabled' : ''}>Answer</button>
       ${ask.suggestion && html`<button type="button" class="btn-secondary fb-sm" data-fb="ask-suggestion" data-ask-id="${ask.id}" ${busy ? 'disabled' : ''}>Go with its suggestion</button>`}
     </div>
-    <p class="fb-path">Releasing, approving or cancelling it yourself answers it too.</p>
+    <p class="fb-ask-hint">Releasing, approving or cancelling it yourself answers it too.</p>
   </div>`;
 }
 
@@ -152,7 +160,7 @@ export class ManagerLog {
     const rows = this.byUnit.get(key) ?? [];
     if (rows.length === 0) return html``;
     return html`<div class="fb-manager-lines">${rows.map(
-      (r) => html`<div class="fb-manager-line${r.kind === 'asked' ? ' asked' : ''}"><span class="fb-manager-when">${time(r.at)}</span> <b>Manager: ${r.past}</b>${r.reason && html` — ${r.reason}`}${r.note && r.kind === 'asked' && html`<div class="fb-manager-note">Its suggestion: ${r.note}</div>`}</div>`
+      (r) => html`<div class="fb-manager-line${r.kind === 'asked' ? ' asked' : ''}"><span class="fb-manager-when">${time(r.at)}</span> <b>Manager: ${r.past}</b>${r.reason && html` — ${r.reason}`}${r.note && r.kind === 'asked' && html`<div class="fb-manager-note">Its suggestion: ${r.note}</div>`}${answerLine(r)}</div>`
     )}</div>`;
   }
 
@@ -179,7 +187,7 @@ export class ManagerLog {
                 (r) => html`<li class="fb-log-row${r.kind === 'asked' ? ' asked' : ''}">
                   <span class="fb-log-time">${time(r.at)}</span>
                   <span class="fb-log-id" title="${r.project}">${r.featureIds[0] ?? r.unitId ?? r.project}</span>
-                  <span class="fb-log-what"><b>${cap(r.past)}</b>${r.reason && html`<span>${r.reason}</span>`}${r.note && html`<span class="fb-log-note">${r.kind === 'asked' ? 'Its suggestion: ' : 'Note: '}${r.note}</span>`}</span>
+                  <span class="fb-log-what"><b>${cap(r.past)}</b>${r.reason && html`<span>${r.reason}</span>`}${r.note && html`<span class="fb-log-note">${r.kind === 'asked' ? 'Its suggestion: ' : 'Note: '}${r.note}</span>`}${answerLine(r)}</span>
                 </li>`
               )}</ol>`}
     </div>`;

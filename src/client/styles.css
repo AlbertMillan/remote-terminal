@@ -5858,3 +5858,5 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .fb-ask-input { width: 100%; box-sizing: border-box; resize: vertical; }
 .fb-manager-pause { margin-left: auto; }
 .setting-manager-spend { color: var(--text-secondary); font-size: 13px; }
+.fb-ask-hint { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.fb-log-answer { display: block; color: var(--success); font-size: 12px; }
