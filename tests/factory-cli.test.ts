@@ -153,6 +153,35 @@ describe('factory status and usage', () => {
     expect(JSON.parse(res.stdout)).toEqual({ items: [] });
   });
 
+  it('GETs one unit in detail with a target, encoded; no target sends the same request as before', async () => {
+    const res = await run(['factory', 'status', 'Split view/2']);
+    const [url, init] = res.fetchImpl.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:4399/api/agent/factory/status/Split%20view%2F2');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+    const plain = await run(['factory', 'status']);
+    expect(plain.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/status');
+    expect(plain.fetchImpl.mock.calls[0][1]).toEqual({ method: 'GET', headers: { Authorization: 'Bearer t0ken' } });
+  });
+
+  it('says the server needs a Build & restart when it lacks the detail route, and passes on its own 404s', async () => {
+    const missing = vi.fn(async () => new Response(JSON.stringify({ message: 'Route GET:/api/agent/factory/status/f-x not found', error: 'Not Found', statusCode: 404 }), { status: 404 }));
+    const old = await run(['factory', 'status', 'f-x'], { fetchImpl: missing as never });
+    expect(old.code).toBe(1);
+    expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
+    const unknown = vi.fn(async () => new Response(JSON.stringify({ error: 'f-x is not a factory item of this project' }), { status: 404 }));
+    const ours = await run(['factory', 'status', 'f-x'], { fetchImpl: unknown as never });
+    expect(JSON.parse(ours.stderr).error).toBe('404: f-x is not a factory item of this project');
+  });
+
+  it('refuses a second status target, and a positional where a command takes none', async () => {
+    for (const argv of [['factory', 'status', 'f-a', 'f-b'], ['factory', 'send', 'Alpha'], ['factory', 'status', '']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses an unknown or missing subcommand and status flags', async () => {
     for (const argv of [['factory'], ['factory', 'run'], ['factory', 'status', '--track', 'X']]) {
       const res = await run(argv);

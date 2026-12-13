@@ -449,10 +449,16 @@ EOF
 
 ```bash
 node "$CLAUDE_REMOTE_CLI" factory status
+node "$CLAUDE_REMOTE_CLI" factory status f-ab12cd       # or a track name: one unit in detail
 ```
 
 Prints the open items (step, what each waits for), parked units with their
-reason or shaping question, and pending merges. The user answers questions and
+reason or shaping question, `kind` (why it stopped: `stuck`, `loop-cap`,
+`review-escalated`, `report-gate`, `timeout`, …), `file` for a stuck one,
+`since` and `actions` (the commands that would be accepted now), and pending
+merges. With a target it shows that unit's checks per round with their
+findings, the build-report criteria still open, cost so far (`costUsd: null`
+with a `note` when it can't be priced) and its past parks. The user answers questions and
 settles triage on the board (or asks you to: see below); don't answer a shaping question for them.
 
 **Take factory work into a terminal**, only when the user asks:

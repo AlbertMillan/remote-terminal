@@ -23,6 +23,14 @@ import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type ItemStatus } from './types.js';
+import { unitActions, unitStop, type UnitAction } from './unit-actions.js';
+import { ClaimError, resolveTarget, unitOf } from './takeover.js';
+import { parkHistory } from './parks.js';
+import { listCheckResults } from './check-results.js';
+import { listBuildReports, openCriteria as openCriteriaOf } from './build-report.js';
+import { unitJobId } from './deps.js';
+import { runMetricsForJob } from '../usage/run-metrics.js';
+import type { FactoryBuildReport, FactoryParkKind } from '../../shared/protocol.js';
 
 const logger = createLogger('factory-routes');
 
@@ -73,9 +81,18 @@ export interface ParkedUnit {
   unitId: string;
   featureIds: string[];
   step: string | null;
+  /** The park's reason; for a merge-queue park, its entry's detail. */
   reason: string | null;
   /** Shaping's question, when that is what it waits on. */
   question: ShapeQuestion | null;
+  /** The typed park, from its park row; null for a park from before the park history. */
+  kind: FactoryParkKind | null;
+  /** A `stuck` park's file, when it names one. */
+  file: string | null;
+  /** When it parked, ISO; null when no park row says. */
+  since: string | null;
+  /** The commands that would be accepted now (unit-actions.ts); empty when none would. */
+  actions: UnitAction[];
 }
 
 export interface StatusMerge {
@@ -139,13 +156,7 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
       unit.featureIds.push(i.featureId);
       continue;
     }
-    parkedUnits.set(unitId, {
-      unitId,
-      featureIds: [i.featureId],
-      step: i.step,
-      reason: getRunState(cwd, unitId)?.parkReason ?? null,
-      question: getIntake(cwd, i.featureId)?.question ?? null,
-    });
+    parkedUnits.set(unitId, parkedUnitOf(cwd, i.featureId, unitId, i.step));
   }
 
   const merges = listMerges(cwd, ['queued', 'holding', 'running', 'parked']).map((m) => ({
@@ -169,6 +180,151 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
     },
     backlog: backlogged.map((id) => ({ featureId: id, title: titles.get(id) ?? id, track: byId.get(id)?.trackName ?? '' })),
     dispatch: getDispatcher()?.status() ?? null,
+  };
+}
+
+/** One parked unit as the list shows it: its reason, kind, file, age and the actions it takes. */
+function parkedUnitOf(cwd: string, featureId: string, unitId: string, step: string | null): ParkedUnit {
+  const stop = unitStop(cwd, featureId);
+  const park = stop?.park ?? null;
+  // Handed off, the run state's reason is cleared: the merge entry says why it parked.
+  const reason = stop?.handedOff ? (stop.merge?.detail ?? null) : (stop?.state?.parkReason ?? null);
+  return {
+    unitId,
+    featureIds: [featureId],
+    step,
+    reason,
+    question: getIntake(cwd, featureId)?.question ?? null,
+    kind: park?.kind ?? null,
+    file: park?.kind === 'stuck' ? park.detail : null,
+    since: park?.startedAt ?? null,
+    actions: stop ? unitActions(stop) : [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// One unit in detail (`factory status <feature-id>|<track>`)
+
+export interface StatusCheck {
+  step: string;
+  featureId: string | null;
+  /** Fix passes finished when it ran. */
+  round: number;
+  verdict: string;
+  stuck: boolean;
+  at: string;
+  findings: { severity: string; title: string; file: string | null; line: number | null }[];
+}
+
+export interface StatusCost {
+  runs: number | null;
+  /** Input, output and cache tokens of its runs, from the ledger; null when it could not be read. */
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
+  /** Estimate at list price; null when the ledger can't price it or could not be read, never a made-up 0. */
+  costUsd: number | null;
+  /** Why costUsd is null or partial. */
+  note: string | null;
+}
+
+export interface StatusPastPark {
+  kind: FactoryParkKind;
+  step: string | null;
+  start: string;
+  end: string | null;
+  /** How it ended (released, resumed, cancelled, taken, replaced); null while open. */
+  endedBy: string | null;
+}
+
+export interface FactoryUnitStatusDetail {
+  unitId: string;
+  track: string;
+  featureIds: string[];
+  /** The unit's live items as the list shows them. */
+  items: StatusItem[];
+  /** As the list shows it, the reason in full; null when it is not parked. */
+  parked: ParkedUnit | null;
+  /** Its merge entry, while it is handed to the merge queue. */
+  merge: StatusMerge | null;
+  /** Every check of this run state, oldest first. */
+  checks: StatusCheck[];
+  /** Criteria the newest build report of each feature leaves open (this run state). */
+  openCriteria: { featureId: string | null; id: string; text: string }[];
+  cost: StatusCost;
+  /** Every park of the unit, oldest first. */
+  pastParks: StatusPastPark[];
+  worktreePath: string | null;
+  branch: string | null;
+  lastCommit: string | null;
+}
+
+const UNREADABLE = 'The usage ledger could not be read';
+
+/** Cost from the ledger, read as the drawer reads it; it says why rather than print $0. */
+function unitCost(jobId: string): StatusCost {
+  const metrics = runMetricsForJob(jobId);
+  if (!metrics) return { runs: null, tokens: null, costUsd: null, note: UNREADABLE };
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let calls = 0;
+  for (const r of metrics.runs) {
+    calls += r.calls;
+    tokens.input += r.tokens.input;
+    tokens.output += r.tokens.output;
+    tokens.cacheRead += r.tokens.cacheRead;
+    tokens.cacheWrite += r.tokens.cacheWrite;
+  }
+  const runs = metrics.totals.runs;
+  if (runs === 0) return { runs, tokens, costUsd: null, note: 'no agent run yet' };
+  if (calls === 0) return { runs, tokens, costUsd: null, note: 'no model call of its runs is in the ledger yet' };
+  const priced = metrics.runs.some((r) => r.calls > 0 && !r.unpriced) || metrics.totals.costUsd > 0;
+  if (!priced) return { runs, tokens, costUsd: null, note: 'the ledger has no price for the models it used' };
+  return {
+    runs,
+    tokens,
+    costUsd: Math.round(metrics.totals.costUsd * 10_000) / 10_000,
+    note: metrics.totals.unpriced ? 'leaves out calls on a model with no known price' : null,
+  };
+}
+
+/** One unit in detail, read through the functions the board's drawer uses; no agent run. */
+export function factoryStatusDetail(project: RegistryProject, featureId: string): FactoryUnitStatusDetail {
+  const cwd = project.cwd;
+  const unit = unitOf(cwd, featureId);
+  if (!unit) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+  const state = getRunState(cwd, unit.unitId);
+  const since = state?.createdAt;
+  // The list's view of the same items and park, so the two never disagree.
+  const status = factoryStatus(project);
+  const ids = unit.items.length > 0 ? unit.items.map((i) => i.featureId) : [featureId];
+  const listed = status.parked.find((p) => p.unitId === unit.unitId) ?? null;
+  const merge = state?.handedOffAt ? (status.merges.find((m) => m.featureIds.some((id) => ids.includes(id))) ?? null) : null;
+
+  const checks = listCheckResults(cwd, unit.unitId, since).map((c) => ({
+    step: c.step,
+    featureId: c.featureId,
+    round: c.round,
+    verdict: c.verdict,
+    stuck: c.stuck,
+    at: c.createdAt,
+    findings: c.findings.map((f) => ({ severity: f.severity, title: f.title, file: f.file, line: f.line })),
+  }));
+  const newest = new Map<string | null, FactoryBuildReport>();
+  for (const r of listBuildReports(cwd, unit.unitId, since)) newest.set(r.featureId, r);
+  const openCriteria = [...newest.values()].flatMap((r) => openCriteriaOf(r).map((c) => ({ featureId: r.featureId, id: c.id, text: c.text })));
+
+  return {
+    unitId: unit.unitId,
+    track: unit.lead.trackName,
+    featureIds: ids,
+    items: status.items.filter((i) => ids.includes(i.featureId)),
+    parked: listed,
+    merge,
+    checks,
+    openCriteria,
+    cost: unitCost(unitJobId(cwd, unit.unitId)),
+    pastParks: parkHistory(cwd, unit.unitId).map((p) => ({ kind: p.kind, step: p.step, start: p.startedAt, end: p.endedAt, endedBy: p.endedBy })),
+    worktreePath: state?.worktreePath ?? null,
+    branch: state?.branch ?? null,
+    lastCommit: state?.lastCommit ?? null,
   };
 }
 
@@ -271,7 +427,7 @@ export const defaultFactoryRouteDeps: FactoryRouteDeps = {
   },
 };
 
-const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError];
+const KNOWN = [FactoryRouteError, AttachmentError, IntakeError, SendError, TriageError, AgentSessionError, ClaimError];
 
 function isKnownError(error: unknown): error is StatusError {
   if (error instanceof FactoryEngineError) return false;
@@ -522,6 +678,18 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   app.get<{ Querystring: { cwd?: string } }>('/api/agent/factory/status', async (request, reply) => {
     try {
       return factoryStatus(agentCaller(deps, request, request.query.cwd).project);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  // One unit in detail (project/factory-status-detail.md): open to every session of the project, as the list is.
+  app.get<{ Params: { target: string }; Querystring: { cwd?: string } }>('/api/agent/factory/status/:target', async (request, reply) => {
+    try {
+      const { project } = agentCaller(deps, request, request.query.cwd);
+      const target = request.params.target.trim();
+      if (!target) throw new FactoryRouteError(400, 'Name a feature id or a track');
+      return factoryStatusDetail(project, resolveTarget(project, target));
     } catch (error) {
       return sendError(reply, error);
     }

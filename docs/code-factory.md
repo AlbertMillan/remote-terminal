@@ -321,6 +321,38 @@ every row (nulled on release), so 254 h of parks had to be rebuilt from the log.
   merge parked before its parks had rows: its items' last update, since the run state's is the hand-off.
   The brief's "waiting 8h", Ask an agent's and Next's order count from the park too.
 
+## Status for agents (`factory-routes.ts`, `unit-actions.ts`, spec `project/factory-status-detail.md`)
+
+`cr factory status` (`GET /api/agent/factory/status`) is what a session sees of the factory.
+Agents pay for every line, so the list only gained, per parked unit: `kind` (the open park
+row's, `null` for a park from before the park history; never re-read from the reason text),
+`file` (a `stuck` park's), `since` (the park row's start, else `null`) and `actions`.
+Fields are only ever added: sessions already running parse the old shape. A merge-queue park
+is listed as parked too, its `reason` being the entry's detail.
+
+- **`actions` is one rule** (`unitActions()` in `unit-actions.ts`), and the agent commands
+  check it before acting, so the list never names an action the server then refuses. It
+  reads the open park row and the run state: a failure kind takes `retry`; a review
+  `approve` and `changes` (a `stuck` review `release` too); a mockup `approve`, and
+  `changes` while revisions are left, or `release` when no page was written; a shaping
+  question `answer`; a unit the merge queue parked `retry`; stuck, loop caps, runaways,
+  report gates, a dirty worktree and anything else parked `release`. Nothing for a unit a
+  session holds, one running, or one still merging.
+- The board's routes accept a little more than the rule lists (a release with no outcome
+  on any parked unit, an approval of any park at `review`), as they always did. They share
+  `takesOutcome()` with it.
+- `cr factory status <feature-id>|<track>` (`GET /api/agent/factory/status/:target`, the
+  target resolved as for `cancel`: a track name means its first live unit, with lanes the
+  first lane's) adds the full reason, the checks of this run state with their findings,
+  the criteria each feature's newest build report leaves open, cost, every past park, and
+  the worktree, branch and last commit. It reads only what the drawer reads
+  (`runMetricsForJob`, `listCheckResults`, `listBuildReports`, `parkHistory`). Cost is
+  `costUsd: null` with a `note` when the ledger can't be read, has no run or call for it
+  yet, or can't price its model: never `$0`.
+- Reading is open to every session of the project, started ones included; a `cwd` naming
+  another project is 403. A route the server doesn't have yet (the CLI changes when this
+  lands, the server at Build & restart) makes the CLI say the server needs a restart.
+
 ## Track lanes (`factory/lanes.ts`, spec `project/factory-track-lanes.md`)
 
 - **Split on send, no approval.** `send.ts` groups the open features: linked ones (a
