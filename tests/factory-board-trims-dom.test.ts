@@ -201,6 +201,27 @@ describe('header', () => {
     expect(document.querySelector('.project-log-actions > [data-fb="refresh"]')).toBeNull();
   });
 
+  it('puts the status items on one row with the title and buttons, except on a phone', () => {
+    // happy-dom lays nothing out, so this holds the markup and the rules that make the row.
+    const titles = $('#factory-board-status').parentElement!;
+    expect(titles.className).toBe('project-log-titles');
+    expect(titles.querySelector('h2')!.textContent).toBe('Factory');
+    expect(titles.nextElementSibling!.className).toBe('project-log-actions');
+
+    const desktop = CSS.replace(/@media[^{]*\{[\s\S]*?\n\}/g, '');
+    expect(desktop).toMatch(/\.factory-board-view \.project-log-header \{ align-items: center; \}/);
+    expect(desktop).toMatch(/\.factory-board-view \.project-log-titles \{ display: flex; align-items: center;/);
+    // The chips shrink and wrap among themselves rather than pushing the row apart.
+    const status = desktop.match(/\n\.fb-status \{([^}]*)\}/)![1];
+    expect(status).toContain('min-width: 0');
+    expect(status).not.toContain('margin-top');
+    expect(desktop).toMatch(/\.factory-board-view \.project-log-actions \{ align-items: center; flex-shrink: 0; \}/);
+
+    const phone = [...CSS.matchAll(/@media \(max-width: 640px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+    expect(phone).toMatch(/\.factory-board-view \.project-log-titles \{ display: contents; \}/);
+    expect(phone).toMatch(/\.factory-board-view \.fb-status \{ flex-basis: 100%; order: 3; \}/);
+  });
+
   it('keeps Settings, Backlog and Refresh in ⋯, closing it on a pick, a click outside or Escape', async () => {
     await view.show();
     await flush();
