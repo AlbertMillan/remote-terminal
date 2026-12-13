@@ -36,6 +36,7 @@ import { OWN_PROJECT_ONLY, actionReason, callerProject, isManager, knownProjects
 import { projectAccount } from '../accounts.js';
 import { recordDecision } from '../manager/decisions.js';
 import { managerSpendOn } from '../manager/spend.js';
+import { refuseOverCap } from '../manager/limits.js';
 import { unitFeatureIds } from '../manager/events.js';
 
 const logger = createLogger('factory-routes');
@@ -699,6 +700,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     try {
       const body = bodyOf(request.body);
       const caller = actingCaller(deps, request, body);
+      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
       const result = await backlogAction(caller.project, request.params.featureId, body.action);
       recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, reason: caller.reason, by: caller.id });
       if (result.action === 'send') void getDispatcher()?.tick();
@@ -713,6 +715,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const caller = actingCaller(deps, request, bodyOf(request.body));
       // As settling triage: a started session never brings work back that was cancelled.
       if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot reopen work; ask the session that started it');
+      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
       const result = reopenItem(caller.project, request.params.featureId, unitRunning);
       recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', reason: caller.reason, by: caller.id });
       return result;
@@ -819,6 +822,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     if (typeof rawTarget !== 'string' || !rawTarget.trim()) throw new FactoryRouteError(400, 'Name the feature id or track to answer');
     if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
     const featureId = resolveTarget(caller.project, rawTarget.trim());
+    refuseOverCap(caller.session, caller.project.cwd, featureId);
     const stop = unitStop(caller.project.cwd, featureId);
     if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
     if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
@@ -860,6 +864,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         if (action === 'changes' && (typeof note !== 'string' || !note.trim())) throw new FactoryRouteError(400, 'Say what to change (note)');
         if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
         const featureId = resolveTarget(caller.project, raw.trim());
+        refuseOverCap(caller.session, caller.project.cwd, featureId);
         const result = runUnitCommand(caller.project.cwd, featureId, action, {
           ...(typeof note === 'string' && note.trim() ? { note } : {}),
           by: caller.id,
@@ -879,6 +884,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       const caller = actingCaller(deps, request, body);
       // Agents must not close another agent's work (as `factory cancel`).
       if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
+      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
       const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason);
       if (result.action === 'accept') void getDispatcher()?.tick();
       return result;

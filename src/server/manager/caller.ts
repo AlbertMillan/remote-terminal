@@ -2,6 +2,7 @@ import { basename, isAbsolute } from 'path';
 import { pathKey } from '../utils/paths.js';
 import { projectAccount } from '../accounts.js';
 import { AgentSessionError } from '../agent/agent-common.js';
+import { managerSettings } from './settings.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { findWorkspaceProject, listBoardCwds } from '../projects/workspace.js';
 import type { SessionMetadata } from '../sessions/types.js';
@@ -123,10 +124,14 @@ export const MAX_REASON = 1000;
 
 /**
  * The manager gives a reason for every action (`--reason`, 400 without), logged with it
- * (manager/decisions.ts). Any other session's calls are unchanged: a reason it sends is
- * kept, none is needed.
+ * (manager/decisions.ts), and takes none while paused (409; feature 5). Any other session's
+ * calls are unchanged: a reason it sends is kept, none is needed. Every agent route that acts
+ * calls this first, so a paused or reasonless manager changes nothing.
  */
 export function actionReason(session: SessionMetadata, body: { reason?: unknown }): string | null {
+  if (isManager(session) && managerSettings().paused) {
+    throw new AgentSessionError(409, 'The manager is paused: events queue, and it takes no factory action until the user resumes it');
+  }
   const raw = body.reason;
   if (raw !== undefined && raw !== null && (typeof raw !== 'string' || raw.length > MAX_REASON)) {
     throw new AgentSessionError(400, `reason must be text of at most ${MAX_REASON} characters`);

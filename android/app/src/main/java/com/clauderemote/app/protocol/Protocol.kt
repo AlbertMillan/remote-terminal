@@ -106,6 +106,8 @@ data class FactoryUnitSummary(
     val filed: FactoryFiled? = null,
     /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
     val resolution: String? = null,
+    /** The factory manager's open question on it (`factory escalate`); null otherwise. */
+    val managerAsks: FactoryManagerAsk? = null,
 
     // --- Factory seats (project/factory-seats.md) ---
     /** working, queued, between or yourCall; null once done. */
@@ -191,6 +193,10 @@ data class FactoryReporter(
 /** Why a factory track runs as it does: `reason` is split, declared, linked, one-agent, never or by-hand; `lanes` 0 when whole. */
 @Serializable
 data class FactoryTrackSplit(val reason: String, val lanes: Int)
+
+/** An escalation from the factory manager: one question and its suggested answer. */
+@Serializable
+data class FactoryManagerAsk(val id: Long, val question: String, val suggestion: String? = null, val at: String)
 
 /** A terminal session's hold on a factory unit; `live` false means paused, still claimed. */
 @Serializable

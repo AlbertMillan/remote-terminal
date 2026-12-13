@@ -54,7 +54,7 @@ import { registerPushRoutes, startPush } from './push/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
 import { configureSessionEnv, loopbackUrl } from './sessions/session-env.js';
-import { installManager, liveManagerDeps } from './manager/wire.js';
+import { installManager, isManagerSessionId, liveManagerDeps, managerHandling } from './manager/wire.js';
 import { registerManagerRoutes } from './manager/routes.js';
 import { registerManagerAgentRoutes } from './manager/agent-routes.js';
 import { loadSnapshot as loadPlanUsage } from './usage/plan-limits.js';
@@ -129,6 +129,7 @@ export async function createApp(): Promise<FastifyInstance> {
   startPush({
     isForeground: isDeviceForeground,
     session: (id) => sessionManager.getSessionList().find((s) => s.id === id),
+    manager: { handling: managerHandling, isManager: isManagerSessionId },
   });
 
   // Determine TLS configuration

@@ -8,8 +8,9 @@ import { managerRow, reviveManagerAtBoot, type ManagerLifecycleDeps } from './li
 import { managerSettings } from './settings.js';
 import { setManagerInfoProvider, setManagerPoke } from './state.js';
 import { listManagerEvents, onManagerEvent } from './events.js';
+import { onDecision, openEscalations } from './decisions.js';
 import { managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
-import { ManagerWaker } from './wake.js';
+import { ManagerWaker, awakeId } from './wake.js';
 import { managerWorkingOn } from './spend.js';
 
 /**
@@ -47,11 +48,9 @@ export function liveManagerDeps(instructionsSource: string): ManagerLifecycleDep
   };
 }
 
-/** The manager's id while it is on, running and not paused: the only time it is woken. */
+/** The manager's id while it is on, running and not paused (wake.ts awakeId). */
 function awakeManager(): string | null {
-  const row = managerRow();
-  const settings = managerSettings();
-  return row && settings.enabled && !settings.paused && sessionManager.isRunning(row.id) ? row.id : null;
+  return awakeId(managerRow(), managerSettings(), (id) => sessionManager.isRunning(id));
 }
 
 const waker = new ManagerWaker({
@@ -70,8 +69,21 @@ export function currentManagerInfo(): FactoryManagerInfo | null {
   if (!row && !settings.enabled) return null;
   const running = !!row && sessionManager.isRunning(row.id);
   const state = !running || !settings.enabled ? 'off' : settings.paused ? 'paused' : managerActivity().state === 'busy' ? 'acting' : 'watching';
-  return { sessionId: row?.id ?? null, state, escalations: 0, workingOn: managerWorkingOn() };
+  return { sessionId: row?.id ?? null, state, escalations: openEscalationUnits(), workingOn: managerWorkingOn() };
 }
+
+/** Units with an open escalation: the sidebar's and the chip's badge. */
+function openEscalationUnits(): number {
+  try {
+    return new Set(openEscalations().map((d) => `${d.projectCwd}|${d.unitId}`)).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** For push/wire.ts: the manager handles what stops (on, running, not paused). */
+export const managerHandling = (): boolean => awakeManager() !== null;
+export const isManagerSessionId = (id: string): boolean => managerRow()?.id === id;
 
 /**
  * At boot, after configureSessionEnv() and the Build & restart revive: the feed learns of the
@@ -81,6 +93,8 @@ export async function installManager(instructionsSource: string): Promise<void> 
   setManagerInfoProvider(currentManagerInfo);
   setManagerPoke(() => waker.poke());
   onManagerEvent(() => waker.poke());
+  // Escalations and the user's answers change the board's needs-you and the badge.
+  onDecision(() => factoryEvents.emitChange());
   onManagerActivity(() => {
     waker.poke();
     factoryEvents.emitChange();

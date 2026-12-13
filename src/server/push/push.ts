@@ -135,6 +135,21 @@ export function factoryWaitMessage(unit: { key: string; projectCwd: string; proj
   };
 }
 
+/** The factory manager asks you about a unit (project/factory-manager.md): the app opens its unit screen. */
+export function escalationMessage(e: { key: string; projectCwd: string; projectName: string; title: string; question: string; suggestion: string | null }): PushMessage {
+  return {
+    collapseKey: `factory-${e.key}`,
+    data: {
+      kind: 'factory',
+      event: 'escalated',
+      projectCwd: e.projectCwd,
+      unitKey: e.key,
+      title: `Manager asks: ${e.title}`,
+      body: `${e.projectName}: ${e.question}${e.suggestion ? ` (it suggests: ${e.suggestion})` : ''}`.slice(0, 300),
+    },
+  };
+}
+
 export function landMessage(land: { projectCwd: string; track: string; ok: boolean; detail: string }): PushMessage {
   return {
     collapseKey: `land-${land.track}`,

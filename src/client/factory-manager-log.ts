@@ -1,6 +1,6 @@
 import { requestJson } from './api.js';
 import { html, type SafeHtml } from './html-utils.js';
-import type { FactoryManagerInfo } from '../shared/protocol.js';
+import type { FactoryManagerAsk, FactoryManagerInfo } from '../shared/protocol.js';
 
 /**
  * The factory manager on the board (project/factory-manager.md, feature 4): the Manager chip
@@ -77,6 +77,25 @@ function costText(s: Spend): string {
   return `Today: ${s.runs} run${s.runs === 1 ? '' : 's'} after its actions · ${tokens} tokens · ${cost}${s.note ? ` (${s.note})` : ''}`;
 }
 
+/**
+ * The manager's open question in an item's drawer, above everything else: the question, its
+ * suggestion, and an answer box. Any other action of yours on the item answers it too.
+ */
+export function renderManagerAsk(ask: FactoryManagerAsk | null | undefined, draft: string, busy: boolean): SafeHtml {
+  if (!ask) return html``;
+  return html`<div class="fb-ask" role="group" aria-label="The manager asks you">
+    <div class="fb-ask-head"><span class="fb-ask-ic" aria-hidden="true">?</span><b>Manager asks you</b><span class="fb-manager-when">${time(ask.at)}</span></div>
+    <p class="fb-ask-q">${ask.question}</p>
+    ${ask.suggestion && html`<p class="fb-ask-s">It suggests: ${ask.suggestion}</p>`}
+    <textarea class="fb-input fb-ask-input" rows="2" maxlength="2000" data-draft="ask:${ask.id}" placeholder="Your answer, back to the manager">${draft}</textarea>
+    <div class="fb-acts">
+      <button type="button" class="btn-primary fb-sm" data-fb="ask-answer" data-ask-id="${ask.id}" ${busy ? 'disabled' : ''}>Answer</button>
+      ${ask.suggestion && html`<button type="button" class="btn-secondary fb-sm" data-fb="ask-suggestion" data-ask-id="${ask.id}" ${busy ? 'disabled' : ''}>Go with its suggestion</button>`}
+    </div>
+    <p class="fb-path">Releasing, approving or cancelling it yourself answers it too.</p>
+  </div>`;
+}
+
 export class ManagerLog {
   open = false;
   filter: LogFilter = 'all';
@@ -137,12 +156,14 @@ export class ManagerLog {
     )}</div>`;
   }
 
-  render(): SafeHtml {
+  render(info?: FactoryManagerInfo | null): SafeHtml {
     const rows = this.rows;
+    const on = !!info && info.state !== 'off';
     return html`<div class="fb-log">
       <div class="fb-log-head">
         <button type="button" class="btn-secondary fb-sm" data-fb="log-back">← Board</button>
         <h3>Manager decisions</h3>
+        ${on && html`<button type="button" class="btn-secondary fb-sm fb-manager-pause" data-fb="manager-pause" data-paused="${String(info?.state !== 'paused')}" title="${info?.state === 'paused' ? 'Let it act on factory events again' : 'Events keep queueing; it takes no factory action and is not woken. You can still talk to it.'}">${info?.state === 'paused' ? 'Resume the manager' : 'Pause the manager'}</button>`}
         <div class="fb-log-filters" role="group" aria-label="Show">${FILTERS.map(
           (f) => html`<button type="button" data-fb="log-filter" data-filter="${f.id}" aria-pressed="${String(f.id === this.filter)}">${f.label}</button>`
         )}</div>

@@ -31,6 +31,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
  *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
+ *   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]
  *
  * `factory` drives the code factory (project/code-factory.md) for this
  * session's project: `add` files loose work into the Inbox (`--from` files it
@@ -121,6 +122,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
+  node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]  (the factory manager only: one question to the user)
   The factory manager only: --project <name|path> on any factory command and on start names the project it acts on;
   --reason "<why>" goes with every action it takes (any session may give one).`;
 
@@ -208,7 +210,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -446,6 +448,41 @@ function stopRequest(argv, headers) {
 }
 
 /**
+ * `factory escalate <id> "<question>" [--suggest "<answer>"]` (project/factory-manager.md): the
+ * factory manager's one question to the user on a unit, with its suggested answer. Never
+ * capped; the server refuses it for any other session.
+ */
+function escalateRequest(argv, headers) {
+  const [, ...rest] = argv;
+  const positionals = [];
+  let suggest;
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--suggest(?:=(.*))?$/.exec(rest[i]);
+    if (!m) {
+      if (rest[i].startsWith('--')) throw new UsageError(`factory escalate does not take ${rest[i]}`);
+      positionals.push(rest[i]);
+      continue;
+    }
+    if (suggest !== undefined) throw new UsageError('--suggest goes once');
+    suggest = m[1] !== undefined ? m[1] : rest[++i];
+    if (suggest === undefined || !suggest.trim()) throw new UsageError('--suggest needs your suggested answer');
+  }
+  const [target, question, ...extra] = positionals;
+  if (!target || !target.trim()) throw new UsageError('factory escalate needs the feature id or track: factory escalate <feature-id> "<question>"');
+  if (question === undefined || !question.trim()) throw new UsageError('factory escalate needs one quoted question');
+  if (extra.length > 0) throw new UsageError('factory escalate takes the id and one quoted question');
+  return {
+    path: '/api/agent/factory/escalate',
+    request: {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, question, ...(suggest !== undefined ? { suggest } : {}) }),
+    },
+    newRoute: true,
+  };
+}
+
+/**
  * `factory events [--handled <id>...]` (project/factory-manager.md): the unhandled events,
  * each with what it needs now; `--handled` marks them (several, or comma-separated; all or
  * none). Only the factory manager marks them.
@@ -591,6 +628,8 @@ export async function main({
     try {
       ({ path, request, newRoute = false } = argv[1] === 'events'
         ? eventsRequest(argv.slice(1), headers)
+        : argv[1] === 'escalate'
+        ? escalateRequest(argv.slice(1), headers)
         : CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])

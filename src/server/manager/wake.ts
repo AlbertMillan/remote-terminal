@@ -96,3 +96,8 @@ export class ManagerWaker {
     logger.info({ id, events: events.length }, 'manager wake-up: typed the events line');
   }
 }
+
+/** The manager's id while it is on, running and not paused: the only time it is woken, and it handles what stops. */
+export function awakeId(row: { id: string } | null, settings: { enabled: boolean; paused: boolean }, isRunning: (id: string) => boolean): string | null {
+  return row && settings.enabled && !settings.paused && isRunning(row.id) ? row.id : null;
+}

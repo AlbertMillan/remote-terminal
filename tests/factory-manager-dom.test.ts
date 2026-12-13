@@ -176,3 +176,30 @@ describe('the board: chip, "manager on N", decision log and drawer lines', async
     expect(el.textContent).toContain('Manager: released — The test resets the list');
   });
 });
+
+describe('an escalation on the board', async () => {
+  const { renderManagerAsk } = await import('../src/client/factory-manager-log.js');
+  const { cardStatusLine } = await import('../src/client/factory-status.js');
+  const { setHtml } = await import('../src/client/html-utils.js');
+  const ask = { id: 7, question: 'Raise the size budget to 12 KB?', suggestion: 'Yes: the early paint needs it', at: new Date().toISOString() };
+
+  it('the drawer shows the question, the suggestion, an answer box and both buttons', () => {
+    const el = document.createElement('div');
+    setHtml(el, renderManagerAsk(ask, 'draft', false));
+    expect(el.querySelector('.fb-ask-q')?.textContent).toBe(ask.question);
+    expect(el.querySelector('.fb-ask-s')?.textContent).toBe(`It suggests: ${ask.suggestion}`);
+    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('draft');
+    expect(el.querySelector('[data-fb="ask-answer"]')?.getAttribute('data-ask-id')).toBe('7');
+    expect(el.querySelector('[data-fb="ask-suggestion"]')).not.toBeNull();
+    setHtml(el, renderManagerAsk({ ...ask, suggestion: null }, '', true));
+    expect(el.querySelector('[data-fb="ask-suggestion"]')).toBeNull();
+    expect((el.querySelector('[data-fb="ask-answer"]') as HTMLButtonElement).disabled).toBe(true);
+    setHtml(el, renderManagerAsk(null, '', false));
+    expect(el.textContent).toBe('');
+  });
+
+  it('the card says the manager asks you, with its question', () => {
+    const line = cardStatusLine({ managerAsks: ask, triage: false, claim: null, waitsFor: [], status: 'parked' } as never, 'you');
+    expect(line).toMatchObject({ tone: 'you', text: expect.stringMatching(/^manager asks you/), sub: ask.question });
+  });
+});

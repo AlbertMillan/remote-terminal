@@ -2,6 +2,7 @@ import { getDatabase } from '../db/schema.js';
 import { getManagerSession } from '../db/queries.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
+import { recordManagerEvent } from './events.js';
 
 const logger = createLogger('manager-decisions');
 
@@ -29,6 +30,9 @@ export interface Decision {
   kind: DecisionKind;
   actor: DecisionActor;
   sessionId: string | null;
+  /** An escalation's close: when the user next acted on its unit, and what they did or said. */
+  answeredAt: string | null;
+  answer: string | null;
 }
 
 interface Row {
@@ -43,6 +47,8 @@ interface Row {
   kind: DecisionKind;
   actor: DecisionActor;
   session_id: string | null;
+  answered_at: string | null;
+  answer: string | null;
 }
 
 function toDecision(row: Row): Decision {
@@ -65,6 +71,8 @@ function toDecision(row: Row): Decision {
     kind: row.kind,
     actor: row.actor,
     sessionId: row.session_id,
+    answeredAt: row.answered_at ?? null,
+    answer: row.answer ?? null,
   };
 }
 
@@ -126,6 +134,7 @@ export function recordDecision(
         sessionId
       );
     const decision = toDecision(db.prepare('SELECT * FROM factory_decisions WHERE id = ?').get(Number(info.lastInsertRowid)) as Row);
+    if (actor === 'user' && decision.unitId) closeEscalations(decision);
     try {
       listener?.(decision);
     } catch (error) {
@@ -136,6 +145,56 @@ export function recordDecision(
     logger.warn({ action: d.action, error: error instanceof Error ? error.message : String(error) }, 'decisions: could not record a decision');
     return null;
   }
+}
+
+/**
+ * The user acted on a unit the manager asked about: on the board's answer box (`reply`) or by
+ * releasing, approving or cancelling it themselves. Every open escalation on it closes with
+ * what they did, and an `answered` event takes it back to the manager (events.ts).
+ */
+function closeEscalations(by: Decision): void {
+  const db = getDatabase();
+  const open = db
+    .prepare(`SELECT * FROM factory_decisions WHERE kind = 'asked' AND answered_at IS NULL AND project_key = ? AND unit_id = ? ORDER BY id`)
+    .all(pathKey(by.projectCwd), by.unitId) as Row[];
+  if (open.length === 0) return;
+  const answer = by.action === 'reply' ? by.note : `you ${PAST[by.action] ?? by.action} it${by.note ? `: ${by.note}` : ''}`;
+  db.prepare(`UPDATE factory_decisions SET answered_at = ?, answer = ? WHERE id IN (${open.map(() => '?').join(', ')})`).run(by.at, answer, ...open.map((r) => r.id));
+  for (const row of open) {
+    recordManagerEvent({
+      projectCwd: row.project_cwd,
+      unitId: row.unit_id,
+      featureIds: toDecision(row).featureIds,
+      kind: 'answered',
+      detail: `${row.reason ?? ''} → ${answer ?? ''}`.slice(0, 2000),
+    });
+  }
+}
+
+export function getDecision(id: number): Decision | null {
+  const row = getDatabase().prepare('SELECT * FROM factory_decisions WHERE id = ?').get(id) as Row | undefined;
+  return row ? toDecision(row) : null;
+}
+
+/** Escalations the user has not acted on yet, oldest first. */
+export function openEscalations(): Decision[] {
+  const rows = getDatabase().prepare(`SELECT * FROM factory_decisions WHERE kind = 'asked' AND answered_at IS NULL ORDER BY id`).all() as Row[];
+  return rows.map(toDecision);
+}
+
+/**
+ * The manager's interventions on a unit since the user last acted on it (feature 5): its
+ * `decided` actions, new work (add, send, followup) aside. Escalating is never one.
+ */
+export function interventionsSince(projectCwd: string, unitId: string): number {
+  const row = getDatabase()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM factory_decisions
+        WHERE project_key = ? AND unit_id = ? AND actor = 'manager' AND kind = 'decided' AND action NOT IN ('add', 'send', 'followup')
+          AND id > COALESCE((SELECT MAX(id) FROM factory_decisions WHERE project_key = ? AND unit_id = ? AND actor = 'user'), 0)`
+    )
+    .get(pathKey(projectCwd), unitId, pathKey(projectCwd), unitId) as { n: number };
+  return row.n;
 }
 
 export interface DecisionFilter {
@@ -195,5 +254,8 @@ export const PAST: Record<string, string> = {
   merge: 'merged duplicates into',
   resolve: 'resolved',
   reopen: 'reopened',
+  return: 'returned',
+  done: 'marked done',
+  reply: 'answered',
   escalate: 'asked you',
 };

@@ -512,3 +512,20 @@ describe('--reason (project/factory-manager.md)', () => {
     }
   });
 });
+
+describe('factory escalate (project/factory-manager.md)', () => {
+  it('posts the target, the question and the suggestion', async () => {
+    const res = await run(['factory', 'escalate', 'f-aaaaaa', 'Fix the test or the parser?', '--suggest', 'The parser', '--project', 'beta']);
+    expect(res.code).toBe(0);
+    expect(String(res.fetchImpl.mock.calls[0][0])).toMatch(/\/api\/agent\/factory\/escalate$/);
+    expect(bodyOf(res.fetchImpl)).toEqual({ target: 'f-aaaaaa', question: 'Fix the test or the parser?', suggest: 'The parser', project: 'beta' });
+  });
+
+  it('needs the id and one question; takes no other flag', async () => {
+    for (const argv of [['factory', 'escalate'], ['factory', 'escalate', 'f-aaaaaa'], ['factory', 'escalate', 'f-aaaaaa', 'q', 'extra'], ['factory', 'escalate', 'f-aaaaaa', 'q', '--note', 'x'], ['factory', 'escalate', 'f-aaaaaa', 'q', '--suggest']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});

@@ -8,7 +8,8 @@ import { managerRow, setManagerAccount, startManager, stopManager, type ManagerL
 import { checkManagerPatch, INTERVENTIONS_RANGE, managerSettings, saveManagerSettings, type ManagerSettings } from './settings.js';
 import { managerInfo, pokeManager } from './state.js';
 import { managerSpendOn, type ManagerSpend } from './spend.js';
-import { listDecisions, PAST, type Decision, type DecisionActor, type DecisionKind } from './decisions.js';
+import { getDecision, listDecisions, recordDecision, PAST, type Decision, type DecisionActor, type DecisionKind } from './decisions.js';
+import { MAX_QUESTION } from './limits.js';
 import { projectName } from './caller.js';
 import type { FactoryManagerInfo } from '../../shared/protocol.js';
 
@@ -119,6 +120,36 @@ export function registerManagerRoutes(app: FastifyInstance, deps: ManagerRouteDe
     factoryEvents.emitChange();
     pokeManager();
     return view(lifecycle);
+  });
+
+  // Pause (the chip's and Settings' switch): events keep queueing, its actions are refused
+  // (caller.ts actionReason), no wake-up lines. The user can still talk to it.
+  app.post<{ Body?: unknown }>('/api/factory/manager/pause', async (request, reply) => {
+    if (await refused(request, reply)) return reply;
+    const body = request.body as { paused?: unknown } | undefined;
+    if (typeof body?.paused !== 'boolean') return reply.status(400).send({ error: 'Send { paused: true } or { paused: false }' });
+    saveManagerSettings({ paused: body.paused });
+    factoryEvents.emitChange();
+    // Resumed: what queued meanwhile wakes it.
+    pokeManager();
+    return view(deps.lifecycle());
+  });
+
+  // The user answers an escalation (the board, the phone): a decision of theirs on the unit,
+  // which closes it and sends the manager an `answered` event (decisions.ts).
+  app.post<{ Body?: unknown }>('/api/factory/manager/answer', async (request, reply) => {
+    if (await refused(request, reply)) return reply;
+    const body = request.body as { id?: unknown; answer?: unknown } | undefined;
+    if (!Number.isInteger(body?.id)) return reply.status(400).send({ error: 'id must be the escalation id' });
+    if (typeof body?.answer !== 'string' || !body.answer.trim() || body.answer.length > MAX_QUESTION) {
+      return reply.status(400).send({ error: `answer must be text of at most ${MAX_QUESTION} characters` });
+    }
+    const asked = getDecision(body.id as number);
+    if (!asked || asked.kind !== 'asked') return reply.status(404).send({ error: 'No such escalation' });
+    if (asked.answeredAt) return reply.status(409).send({ error: `Already answered: ${asked.answer ?? ''}` });
+    recordDecision({ projectCwd: asked.projectCwd, unitId: asked.unitId, featureIds: asked.featureIds, action: 'reply', note: body.answer, by: 'board' });
+    factoryEvents.emitChange();
+    return { ok: true, decision: decisionView(getDecision(asked.id) as Decision) };
   });
 
   // On: revive in place, or create it. Off: parked, to come back as it was.

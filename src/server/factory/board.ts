@@ -13,6 +13,7 @@ import type {
   FactoryDispatchState,
   FactoryFeatureProgress,
   FactoryFiled,
+  FactoryManagerAsk,
   FactoryMergeSummary,
   FactoryQuestion,
   FactoryReport,
@@ -46,6 +47,7 @@ import { getIntake } from './intake-store.js';
 import { SMALL_ITEM_MODEL, smallItemView } from './small-item.js';
 import { liveStatusOf } from './live-status.js';
 import { managerInfo } from '../manager/state.js';
+import { openEscalations } from '../manager/decisions.js';
 
 const logger = createLogger('factory-board');
 
@@ -369,6 +371,8 @@ interface BuildContext {
   filedDetails: Map<string, Map<string, FiledBody>>;
   /** Per project: resolved triage items' notes (triage.ts resolve), by feature id. */
   resolutions: Map<string, Map<string, string>>;
+  /** Open manager escalations by `<project key>|<unit id>`, the newest per unit. */
+  managerAsks: Map<string, FactoryManagerAsk>;
 }
 
 /**
@@ -451,6 +455,20 @@ function trackFeatures(
   }));
 }
 
+/** Open escalations (manager/decisions.ts), the newest per unit; none when the table cannot be read. */
+function managerAsksByUnit(): Map<string, FactoryManagerAsk> {
+  const asks = new Map<string, FactoryManagerAsk>();
+  try {
+    for (const d of openEscalations()) {
+      if (!d.unitId) continue;
+      asks.set(`${pathKey(d.projectCwd)}|${d.unitId}`, { id: d.id, question: d.reason ?? '', suggestion: d.note, at: d.at });
+    }
+  } catch {
+    /* no table yet: none */
+  }
+  return asks;
+}
+
 function stallOf(
   group: UnitGroup,
   column: FactoryColumn,
@@ -506,7 +524,8 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
   const waitsFor = [...new Set(ids.flatMap((id) => blockers.get(id) ?? []))].filter((id) => !ids.includes(id));
   // Held is your own doing (Add work's Hold): it waits, but asks nothing of you.
   const held = triage && items.some((i) => i.held);
-  const needsYou = status === 'parked' || (triage && !held);
+  const managerAsks = ctx.managerAsks.get(`${pathKey(projectCwd)}|${unitId}`) ?? null;
+  const needsYou = status === 'parked' || (triage && !held) || !!managerAsks;
   const escalated = !!state?.parkReason?.startsWith('review: escalated');
   const features = trackFeatures(group, titles, state, status);
   const stalled = stallOf(group, column, status, waitsFor, state, ctx);
@@ -564,6 +583,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     filed,
     held,
     resolution: status === 'done' && !isTrack ? (ctx.resolutions.get(pathKey(projectCwd))?.get(lead.featureId) ?? null) : null,
+    managerAsks,
     runState: null,
     queuePos: null,
     workflowSteps: templateFor(lead.workflow)?.steps.map((s) => s.id) ?? [],
@@ -680,6 +700,7 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
     filed,
     filedDetails: details,
     resolutions,
+    managerAsks: managerAsksByUnit(),
   };
 
   const built = groupUnits(items).map((g) => buildUnit(g, ctx));

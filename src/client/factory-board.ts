@@ -9,7 +9,7 @@ import { BOARD_COLUMNS, boardColumn, type BoardColumn, cardHeadline, cardState, 
 import { renderBuildReports, renderFixRounds, renderReportGate, renderRuns, renderStepper } from './factory-metrics.js';
 import { MockupDrawer, isMockupPark } from './factory-mockup.js';
 import { renderMarkdown } from './factory-markdown.js';
-import { ManagerLog, renderManagerChip, renderManagerOn, type LogFilter } from './factory-manager-log.js';
+import { ManagerLog, renderManagerAsk, renderManagerChip, renderManagerOn, type LogFilter } from './factory-manager-log.js';
 import { isFailurePark, renderCardStatus, renderFailureLine, renderPauseBar, renderPauseSwitch } from './factory-status.js';
 import { liveVerify, renderVerifyCard, renderVerifyDrawer } from './factory-verify.js';
 import {
@@ -729,6 +729,27 @@ export class FactoryBoardView {
       case 'log-back':
         this.managerLog.hide();
         return this.render();
+      case 'manager-pause': {
+        const paused = el.dataset.paused === 'true';
+        return this.act(paused ? 'Paused the manager' : 'Resumed the manager', () => this.post('/api/factory/manager/pause', { paused }));
+      }
+      case 'ask-answer':
+      case 'ask-suggestion': {
+        const id = Number(el.dataset.askId);
+        const ask = unit?.managerAsks;
+        if (!ask || ask.id !== id) return;
+        this.captureDrafts();
+        const answer = kind === 'ask-suggestion' ? (ask.suggestion ?? '') : (this.drafts.get(`ask:${id}`) ?? '').trim();
+        if (!answer) {
+          this.notice = { text: 'Write your answer first', error: true };
+          return this.render();
+        }
+        return this.act('Answered: the manager picks it up from here', async () => {
+          const res = await this.post('/api/factory/manager/answer', { id, answer });
+          this.drafts.delete(`ask:${id}`);
+          return res;
+        });
+      }
       case 'log-filter':
         this.managerLog.setFilter((el.dataset.filter as LogFilter) ?? 'all');
         return this.render();
@@ -1265,7 +1286,7 @@ export class FactoryBoardView {
       ${renderPauseBar(d.dispatch)}
       ${this.report ? this.renderReport(this.report) : ''}
       ${this.notice && !this.drawer ? html`<div class="fb-notice${this.notice.error ? ' error' : ''}">${this.notice.text}</div>` : ''}
-      ${this.managerLog.open ? this.managerLog.render() : this.triageList ? renderTriageList(d.units, this.triageFilter, this.drawer?.kind === 'unit' ? this.drawer.key : null) : this.renderColumns(d, looseMerges)}`;
+      ${this.managerLog.open ? this.managerLog.render(d.manager) : this.triageList ? renderTriageList(d.units, this.triageFilter, this.drawer?.kind === 'unit' ? this.drawer.key : null) : this.renderColumns(d, looseMerges)}`;
   }
 
   private renderColumns(d: FactoryBoard, looseMerges: FactoryMergeSummary[]): SafeHtml {
@@ -1438,6 +1459,7 @@ export class FactoryBoardView {
       ${u.stalled && html`<div class="fb-verdict">Stalled: ${u.stalled}</div>`}
       ${u.small && u.smallFullChecks && html`<div class="fb-verdict">Got the self-review and summary back: ${u.smallFullChecks}</div>`}
       ${u.resolution && html`<div class="fb-verdict fb-resolved">Resolved: ${u.resolution}</div>`}
+      ${this.renderAsk(u)}
       ${this.managerLog.drawerLines(u.key)}`;
 
     if (view === 'summary') {
@@ -1501,9 +1523,13 @@ export class FactoryBoardView {
   }
 
   /** A triage item (factory-triage.ts), or its Resolve form. */
+  private renderAsk(u: FactoryBoardUnit): SafeHtml {
+    return renderManagerAsk(u.managerAsks, u.managerAsks ? (this.drafts.get(`ask:${u.managerAsks.id}`) ?? '') : '', this.busy);
+  }
+
   private renderTriage(u: FactoryBoardUnit, view: UnitView): SafeHtml {
     const units = this.data?.units ?? [];
-    const head = renderTriageHead(u, units, this.triageFilter, copyButton);
+    const head = html`${renderTriageHead(u, units, this.triageFilter, copyButton)}${this.renderAsk(u)}`;
     if (view !== 'resolve') {
       // A reopened item ran before: its findings and runs sit under the decision.
       this.ensureMetrics(u);

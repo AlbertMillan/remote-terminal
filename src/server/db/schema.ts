@@ -883,6 +883,14 @@ function runMigrations(database: Database.Database): void {
       CREATE INDEX IF NOT EXISTS idx_factory_decisions_actor ON factory_decisions(actor, id);
     `,
   });
+  // An escalation (an `asked` decision) stays open until the user acts on its unit.
+  migrations.push({
+    name: '055_decision_answers',
+    sql: `
+      ALTER TABLE factory_decisions ADD COLUMN answered_at TEXT;
+      ALTER TABLE factory_decisions ADD COLUMN answer TEXT;
+    `,
+  });
   // --- end factory manager ----------------------------------------------------------
 
   const appliedMigrations = database

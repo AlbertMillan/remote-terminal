@@ -13,6 +13,10 @@ import { callerProject, isManager, knownProjects, projectName } from './caller.j
 import { listManagerEvents, markManagerEventsHandled, type ManagerEvent } from './events.js';
 import { setManagerActivity } from './activity.js';
 import { managerSettings } from './settings.js';
+import { escalate } from './limits.js';
+import type { Decision } from './decisions.js';
+import { ClaimError, resolveTarget } from '../factory/takeover.js';
+import { pushEscalation } from '../push/wire.js';
 
 const logger = createLogger('manager');
 
@@ -22,6 +26,9 @@ const logger = createLogger('manager');
  *   sees every project's; any other session its own project's (read only).
  * - POST /api/agent/factory/events/handled `{ ids }`: marks them; the manager only.
  * - POST /api/agent/manager/activity `{ state }`: its hooks say idle or busy; the manager only.
+ * - POST /api/agent/factory/escalate `{ target, question, suggest?, project }`: one question to
+ *   the user (feature 5); the manager only, never capped, allowed while paused (it is talking,
+ *   not acting).
  */
 
 export interface ManagerAgentDeps {
@@ -29,6 +36,8 @@ export interface ManagerAgentDeps {
   getSession(id: string): SessionMetadata | null;
   projectForCwd(cwd: string): RegistryProject | null;
   knownProjects(): RegistryProject[];
+  /** The escalation's push (push/wire.ts); never throws. */
+  pushEscalation(escalation: Decision): void;
 }
 
 export const defaultManagerAgentDeps: ManagerAgentDeps = {
@@ -36,6 +45,7 @@ export const defaultManagerAgentDeps: ManagerAgentDeps = {
   getSession: getSessionFromDb,
   projectForCwd,
   knownProjects,
+  pushEscalation,
 };
 
 export interface EventView {
@@ -75,7 +85,7 @@ export function eventNeeds(event: ManagerEvent): string {
 }
 
 function isKnownError(error: unknown): error is StatusError {
-  return error instanceof AgentSessionError;
+  return error instanceof AgentSessionError || error instanceof ClaimError;
 }
 
 function sendError(reply: FastifyReply, error: unknown): unknown {
@@ -132,6 +142,22 @@ export function registerManagerAgentRoutes(app: FastifyInstance, deps: ManagerAg
       const result = markManagerEventsHandled([...new Set(raw as number[])]);
       if ('error' in result) throw new AgentSessionError(409, result.error);
       return result;
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  app.post<{ Body?: unknown }>('/api/agent/factory/escalate', async (request, reply) => {
+    try {
+      const session = caller(request);
+      const body = (request.body ?? {}) as { target?: unknown; question?: unknown; suggest?: unknown; project?: unknown; cwd?: unknown };
+      if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager escalates; a session asks its user in its own terminal');
+      const project = callerProject(session, body, deps);
+      if (typeof body.target !== 'string' || !body.target.trim()) throw new AgentSessionError(400, 'Name the feature id or track to ask about');
+      const featureId = resolveTarget(project, body.target.trim());
+      const decision = escalate(session, project.cwd, featureId, body);
+      deps.pushEscalation(decision);
+      return { ok: true, id: decision.id, unit: decision.unitId, featureIds: decision.featureIds };
     } catch (error) {
       return sendError(reply, error);
     }

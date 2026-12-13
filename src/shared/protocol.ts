@@ -157,6 +157,8 @@ export interface FactoryUnitSummary {
   filed: FactoryFiled | null;
   /** A triage item resolved as already done outside the factory: the note saying how; null otherwise. */
   resolution: string | null;
+  /** The factory manager's open question on it (`factory escalate`), until you act on it; null otherwise. */
+  managerAsks: FactoryManagerAsk | null;
 
   // --- Factory seats (project/factory-seats.md) ---------------------------------
   /** Where it is with its seat; null once done. See FactoryRunState. */
@@ -164,6 +166,15 @@ export interface FactoryUnitSummary {
   /** 1-based place in line for a seat (agents waiting first, then unclaimed ready units in dispatch order); null when not queued. */
   queuePos: number | null;
   // --- end Factory seats ---------------------------------------------------------
+}
+
+/** An escalation (project/factory-manager.md, feature 5): one question and its suggested answer. */
+export interface FactoryManagerAsk {
+  /** The decision's id; answering closes it. */
+  id: number;
+  question: string;
+  suggestion: string | null;
+  at: string;
 }
 
 // --- Review follow-ups (project/review-follow-ups.md) ------------------------

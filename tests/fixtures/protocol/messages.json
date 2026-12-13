@@ -66,6 +66,7 @@
       "split": { "reason": "linked", "lanes": 0 },
       "filed": null,
       "resolution": null,
+      "managerAsks": null,
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["features", "verify", "self-review", "fix", "summary", "review", "review-fix", "next-feature", "merge"],
@@ -118,6 +119,7 @@
         "duplicates": ["f-dup222"]
       },
       "resolution": null,
+      "managerAsks": { "id": 7, "question": "Raise the size budget to 12 KB?", "suggestion": "Yes: the early paint needs it", "at": "2026-11-06T10:12:00.000Z" },
       "runState": "yourCall",
       "queuePos": null,
       "workflowSteps": ["shape", "mockup", "implement", "verify", "self-review", "fix", "summary", "review", "review-fix", "merge"],

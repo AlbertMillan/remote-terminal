@@ -28,6 +28,13 @@ const { registerFactoryRoutes } = await import('../src/server/factory/factory-ro
 const { registerFactoryBoardRoutes } = await import('../src/server/factory/board-routes.js');
 const { registerFactorySessionRoutes } = await import('../src/server/factory/session-routes.js');
 const { registerManagerRoutes } = await import('../src/server/manager/routes.js');
+const { registerManagerAgentRoutes } = await import('../src/server/manager/agent-routes.js');
+const { saveManagerSettings } = await import('../src/server/manager/settings.js');
+const { listManagerEvents } = await import('../src/server/manager/events.js');
+const { buildFactorySummary } = await import('../src/server/factory/board.js');
+const { awakeId } = await import('../src/server/manager/wake.js');
+const { waitsToPush, sessionPushAllowed } = await import('../src/server/push/wire.js');
+const { escalationMessage } = await import('../src/server/push/push.js');
 const decisions = await import('../src/server/manager/decisions.js');
 const { managerSpendOn, managerWorkingOn } = await import('../src/server/manager/spend.js');
 const { isInside } = await import('../src/server/utils/paths.js');
@@ -35,6 +42,7 @@ type SessionMetadata = import('../src/server/sessions/types.js').SessionMetadata
 
 let alpha: string;
 let app: FastifyInstance;
+let pushed: { reason: string | null; note: string | null }[] = [];
 
 const TOKENS: Record<string, string> = { 'tok-mgr': 'mgr', 'tok-main': 'sess-main' };
 const managerDir = join(dataDir, 'manager');
@@ -107,7 +115,10 @@ beforeEach(async () => {
     childrenOf: () => [],
     cancel: async (_cwd, featureId) => ({ cancelled: [featureId] }) as never,
   });
-  registerManagerRoutes(app, { lifecycle: () => ({ isRunning: () => false }) as never });
+  registerManagerRoutes(app, { lifecycle: () => ({ isRunning: () => false }) as never, verify: async () => true });
+  pushed = [];
+  registerManagerAgentRoutes(app, { ...common, knownProjects: () => [{ cwd: alpha, name: 'alpha' }] as never, pushEscalation: (d) => void pushed.push(d) });
+  saveManagerSettings({ paused: false, interventionsPerItem: 2 });
   await app.ready();
 });
 afterEach(async () => {
@@ -251,5 +262,117 @@ describe('spend and work', () => {
     parks.openPark(alpha, 'f-loose1', { kind: 'stuck', step: 'self-review', reason: 'again' }, Date.now() + 1000);
     store.updateItem(alpha, 'f-loose1', { status: 'parked' });
     expect(managerWorkingOn(Date.now() + 2000)).toBe(0);
+  });
+});
+
+// --- Feature 5: limits and escalation ------------------------------------------------------
+
+describe('the intervention cap', () => {
+  /** Park it again, as a run that stopped once more would. */
+  const repark = (id: string) => {
+    store.updateItem(alpha, id, { status: 'parked', step: 'self-review' });
+    parks.openPark(alpha, id, { kind: 'stuck', step: 'self-review', reason: 'again' });
+  };
+
+  it('the third action on an item is 409 "escalate instead"; escalate still works; a user action resets it', async () => {
+    parked('f-loose1');
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'one' })).statusCode).toBe(200);
+    repark('f-loose1');
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'two' })).statusCode).toBe(200);
+    repark('f-loose1');
+    const third = await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'three' });
+    expect(third.statusCode).toBe(409);
+    expect(third.json().error).toMatch(/2 of 2 interventions used on f-loose1: escalate instead/);
+    // Refused before acting: still parked, no third decision.
+    expect(store.getItem(alpha, 'f-loose1')?.status).toBe('parked');
+    expect((await agent('cancel', { target: 'f-loose1', project: 'alpha', reason: 'x' })).statusCode).toBe(409);
+
+    const asked = await agent('escalate', { target: 'f-loose1', project: 'alpha', question: 'Stuck on the same file: fix the test or the parser?', suggest: 'The parser' });
+    expect(asked.statusCode).toBe(200);
+    expect(pushed).toMatchObject([{ reason: 'Stuck on the same file: fix the test or the parser?', note: 'The parser' }]);
+    const unit = buildFactorySummary().units.find((u) => u.unitId === 'f-loose1');
+    expect(unit?.managerAsks).toMatchObject({ question: 'Stuck on the same file: fix the test or the parser?', suggestion: 'The parser' });
+    expect(unit?.needsYou).toBe(true);
+
+    // The user releases it on the board: the count starts again, the question closes and goes back as an event.
+    expect((await app.inject({ method: 'POST', url: '/api/factory/items/f-loose1/release', payload: { cwd: alpha } })).statusCode).toBe(200);
+    expect(buildFactorySummary().units.find((u) => u.unitId === 'f-loose1')?.managerAsks).toBeNull();
+    expect(listManagerEvents().filter((e) => e.kind === 'answered')).toMatchObject([{ unitId: 'f-loose1', detail: 'Stuck on the same file: fix the test or the parser? → you released it' }]);
+    repark('f-loose1');
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'after the user' })).statusCode).toBe(200);
+  });
+
+  it('another session is never capped and may not escalate', async () => {
+    parked('f-loose1');
+    for (let i = 0; i < 3; i++) {
+      expect((await agent('release', { target: 'f-loose1' }, 'tok-main')).statusCode).toBe(200);
+      repark('f-loose1');
+    }
+    expect((await agent('escalate', { target: 'f-loose1', question: 'q' }, 'tok-main')).statusCode).toBe(403);
+  });
+
+  it('escalate needs a question, and an item of the project', async () => {
+    parked('f-loose1');
+    expect((await agent('escalate', { target: 'f-loose1', project: 'alpha' })).statusCode).toBe(400);
+    expect((await agent('escalate', { target: 'f-nope99', project: 'alpha', question: 'q' })).statusCode).toBe(404);
+  });
+});
+
+describe('answering an escalation', () => {
+  it("the board's answer closes it, is the user's decision and an `answered` event; a second answer is 409", async () => {
+    parked('f-loose1');
+    const id = (await agent('escalate', { target: 'f-loose1', project: 'alpha', question: 'Raise the size budget?', suggest: 'Yes, to 12 KB' })).json().id;
+    const res = await app.inject({ method: 'POST', url: '/api/factory/manager/answer', payload: { id, answer: 'Yes, to 12 KB' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().decision).toMatchObject({ answer: 'Yes, to 12 KB' });
+    expect(decisions.listDecisions({ actor: 'user' })).toMatchObject([{ action: 'reply', note: 'Yes, to 12 KB' }]);
+    expect(listManagerEvents().filter((e) => e.kind === 'answered')).toMatchObject([{ detail: 'Raise the size budget? → Yes, to 12 KB' }]);
+    expect((await app.inject({ method: 'POST', url: '/api/factory/manager/answer', payload: { id, answer: 'again' } })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: '/api/factory/manager/answer', payload: { id: 999, answer: 'x' } })).statusCode).toBe(404);
+  });
+});
+
+describe('pause', () => {
+  it('refuses its actions (409) but not its questions; the switch saves it; no wake-ups while paused', async () => {
+    parked('f-loose1');
+    const paused = await app.inject({ method: 'POST', url: '/api/factory/manager/pause', payload: { paused: true } });
+    expect(paused.statusCode).toBe(200);
+    expect(paused.json().settings.paused).toBe(true);
+    const res = await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'go' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/the manager is paused/i);
+    expect(store.getItem(alpha, 'f-loose1')?.status).toBe('parked');
+    expect((await agent('escalate', { target: 'f-loose1', project: 'alpha', question: 'q' })).statusCode).toBe(200);
+    // Other sessions are unaffected.
+    expect((await agent('release', { target: 'f-loose1' }, 'tok-main')).statusCode).toBe(200);
+
+    const running = () => true;
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: true }, running)).toBeNull();
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: false }, running)).toBe('mgr');
+    expect(awakeId({ id: 'mgr' }, { enabled: false, paused: false }, running)).toBeNull();
+    expect((await app.inject({ method: 'POST', url: '/api/factory/manager/pause', payload: { paused: 'yes' } })).statusCode).toBe(400);
+  });
+});
+
+describe('pushes', () => {
+  const unit = { key: 'k', needsYou: true } as never;
+  it("while it handles what stops, the factory's waits push nothing; off or paused, as before", () => {
+    expect(waitsToPush([unit], { handling: () => true, isManager: () => false })).toEqual([]);
+    expect(waitsToPush([unit], { handling: () => false, isManager: () => false })).toEqual([unit]);
+    expect(waitsToPush([unit], undefined)).toEqual([unit]);
+  });
+
+  it("its own completed never pushes; its needs-input and other sessions' do", () => {
+    const manager = { handling: () => true, isManager: (id: string) => id === 'mgr' };
+    expect(sessionPushAllowed('completed', 'mgr', manager)).toBe(false);
+    expect(sessionPushAllowed('needs-input', 'mgr', manager)).toBe(true);
+    expect(sessionPushAllowed('completed', 'other', manager)).toBe(true);
+  });
+
+  it('an escalation pushes its question and suggestion to the unit screen', () => {
+    expect(escalationMessage({ key: 'k', projectCwd: 'C:\\p', projectName: 'p', title: 'Sidebar', question: 'Raise it?', suggestion: 'Yes' })).toEqual({
+      collapseKey: 'factory-k',
+      data: { kind: 'factory', event: 'escalated', projectCwd: 'C:\\p', unitKey: 'k', title: 'Manager asks: Sidebar', body: 'p: Raise it? (it suggests: Yes)' },
+    });
   });
 });

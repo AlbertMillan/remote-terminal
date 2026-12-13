@@ -20,12 +20,31 @@ interface ManagerSettingsView {
 export interface ManagerView {
   settings: ManagerSettingsView;
   session: { id: string; running: boolean; account: string } | null;
-  info: (FactoryManagerInfo & { spendToday?: { costUsd: number | null; tokens: number; note?: string } | null }) | null;
+  info: FactoryManagerInfo | null;
+  /** Older servers send none. */
+  spendToday?: ManagerSpendView;
   accounts: string[];
   interventionsRange: { min: number; max: number };
 }
 
+export interface ManagerSpendView {
+  day: string;
+  runs: number;
+  tokens: number;
+  costUsd: number | null;
+  note: string | null;
+}
+
 const REQUEST_TIMEOUT_MS = 15_000;
+
+/** "3 runs · 1.2M tokens · $4.10", or why it is partial. */
+export function managerSpendText(spend: ManagerSpendView | undefined): string {
+  if (!spend) return '–';
+  if (spend.runs === 0) return 'Nothing yet today';
+  const tokens = spend.tokens >= 1_000_000 ? `${(spend.tokens / 1_000_000).toFixed(1)}M` : spend.tokens >= 1000 ? `${Math.round(spend.tokens / 1000)}k` : String(spend.tokens);
+  const cost = spend.costUsd === null ? 'cost unknown' : `$${spend.costUsd.toFixed(2)}`;
+  return `${spend.runs} run${spend.runs === 1 ? '' : 's'} · ${tokens} tokens · ${cost}${spend.note ? ` (${spend.note})` : ''}`;
+}
 
 /** The one-line status beside the power button. */
 export function managerStatusText(view: ManagerView): string {
@@ -53,6 +72,7 @@ export class ManagerSetting {
     if (this.wired) return;
     this.wired = true;
     this.el<HTMLButtonElement>('setting-manager-power')?.addEventListener('click', () => void this.power());
+    this.el<HTMLButtonElement>('setting-manager-pause')?.addEventListener('click', () => void this.pause());
   }
 
   private show(view: ManagerView): void {
@@ -63,6 +83,15 @@ export class ManagerSetting {
       power.disabled = false;
       power.textContent = view.settings.enabled ? 'Turn off' : view.session ? 'Turn on' : 'Start the manager';
     }
+    const pause = this.el<HTMLButtonElement>('setting-manager-pause');
+    if (pause) {
+      pause.classList.toggle('hidden', !view.settings.enabled);
+      pause.disabled = false;
+      pause.textContent = view.settings.paused ? 'Resume' : 'Pause';
+      pause.setAttribute('aria-pressed', String(view.settings.paused));
+    }
+    const spend = this.el('setting-manager-spend');
+    if (spend) spend.textContent = managerSpendText(view.spendToday);
     const box = this.el('setting-manager-accounts');
     if (box) {
       box.textContent = '';
@@ -127,6 +156,26 @@ export class ManagerSetting {
       return;
     }
     if (power) power.disabled = false;
+    this.setStatus(result.data.error || (result.status === 0 ? 'Could not reach the server.' : `Refused (HTTP ${result.status}).`));
+  }
+
+  /** Pause or resume, at once: like on/off, not saved with the modal. */
+  private async pause(): Promise<void> {
+    const saved = this.saved;
+    if (!saved) return;
+    const pause = this.el<HTMLButtonElement>('setting-manager-pause');
+    if (pause) pause.disabled = true;
+    const result = await requestJson<ManagerView>('/api/factory/manager/pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused: !saved.settings.paused }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (result.ok && 'settings' in result.data) {
+      this.show(result.data);
+      return;
+    }
+    if (pause) pause.disabled = false;
     this.setStatus(result.data.error || (result.status === 0 ? 'Could not reach the server.' : `Refused (HTTP ${result.status}).`));
   }
 

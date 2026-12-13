@@ -56,6 +56,12 @@ export interface StatusLine {
 
 /** The card's status line, or null where the headline still says it (ready, queued, merging, done, a session's hold). */
 export function cardStatusLine(u: FactoryUnitSummary, state: CardState, now = Date.now()): StatusLine | null {
+  // The manager asks you about it (`factory escalate`): its question, ahead of why it stopped.
+  // `?.`: a server from before the manager sends no `managerAsks`.
+  if (u.managerAsks) {
+    const asked = ageText(u.managerAsks.at, now);
+    return { tone: 'you', icon: '?', text: asked ? `manager asks you · ${asked}` : 'manager asks you', sub: u.managerAsks.question };
+  }
   if (u.triage || claimStatus(u)) return null;
   const age = ageText(u.since, now);
   const withAge = (text: string) => (age ? `${text} · ${age}` : text);

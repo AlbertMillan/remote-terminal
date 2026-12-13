@@ -13,10 +13,8 @@ import { broadcastSessionAdded, broadcastSessionRow, detachViewers, sessionToInf
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { actionReason, callerProject, refuseOtherAccount } from '../manager/caller.js';
 import { recordDecision } from '../manager/decisions.js';
-import { unitFeatureIds } from '../manager/events.js';
+import { refuseOverCap, unitOfFeature } from '../manager/limits.js';
 import { BOARD_ACTOR } from './parks.js';
-import { unitIdFor } from './run-state.js';
-import { getItem } from './store.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { findWorkspaceProject } from '../projects/workspace.js';
 import { trackBranchContaining } from '../projects/track-store.js';
@@ -138,14 +136,6 @@ function boardCwd(deps: SessionRouteDeps, cwd: unknown): string {
   return project.cwd;
 }
 
-/** A decision on the unit of `featureId` (manager/decisions.ts), its features read before the action closes them. */
-function unitOfFeature(projectCwd: string, featureId: string): { unitId: string | null; featureIds: string[] } {
-  const item = getItem(projectCwd, featureId);
-  if (!item) return { unitId: featureId, featureIds: [featureId] };
-  const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
-  return { unitId, featureIds: unitFeatureIds(projectCwd, unitId) };
-}
-
 function checkFeature(id: string): void {
   if (!FEATURE.test(id)) throw new ClaimError(400, 'A feature id is required');
 }
@@ -263,6 +253,7 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
       const raw = bodyOf(request.body).target;
       if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name the feature id or track to cancel');
       const featureId = resolveTarget(caller.project, raw.trim());
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
       const unit = unitOfFeature(caller.project.cwd, featureId);
       const cancelled = await deps.cancel(caller.project.cwd, featureId);
       recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'cancel', reason, by: caller.id });
@@ -283,6 +274,7 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
       const raw = body.target ?? deps.trackOfFolder(caller.session.cwd);
       if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name a feature id or a track: this session is not in a track worktree');
       const featureId = resolveTarget(caller.project, raw.trim());
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
       const unit = unitOfFeature(caller.project.cwd, featureId);
       const taken = await takeOver({ projectCwd: caller.project.cwd, featureId, ownerId: caller.session.ownerId ?? undefined }, deps.takeover());
       recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'take', reason, by: caller.id });
@@ -298,6 +290,7 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
         const caller = agentCaller(deps, request, bodyOf(request.body));
         const reason = actionReason(caller.session, bodyOf(request.body));
         const { featureId, holder } = heldBy(deps, caller, bodyOf(request.body).target);
+        refuseOverCap(caller.session, caller.project.cwd, featureId);
         const unit = unitOfFeature(caller.project.cwd, featureId);
         const released = await releaseSessionClaim(
           { projectCwd: caller.project.cwd, featureId, sessionId: holder, callerId: caller.id },

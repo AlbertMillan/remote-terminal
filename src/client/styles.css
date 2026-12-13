@@ -5849,3 +5849,12 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
   .fb-log-row { grid-template-columns: 1fr; gap: 2px; }
   .fb-log-time, .fb-log-id { display: inline; }
 }
+/* The manager's open question in a drawer (factory-manager-log.ts renderManagerAsk). */
+.fb-ask { margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(224, 175, 104, 0.45); border-radius: 10px; background: rgba(224, 175, 104, 0.07); }
+.fb-ask-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--warning); }
+.fb-ask-ic { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--warning); display: inline-flex; align-items: center; justify-content: center; font: 600 10px var(--font-mono); }
+.fb-ask-q { margin: 6px 0 4px; font-size: 13.5px; color: var(--text-primary); overflow-wrap: anywhere; }
+.fb-ask-s { margin: 0 0 8px; font-size: 12.5px; color: var(--text-secondary); font-style: italic; overflow-wrap: anywhere; }
+.fb-ask-input { width: 100%; box-sizing: border-box; resize: vertical; }
+.fb-manager-pause { margin-left: auto; }
+.setting-manager-spend { color: var(--text-secondary); font-size: 13px; }
