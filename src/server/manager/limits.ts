@@ -2,6 +2,7 @@ import { AgentSessionError } from '../agent/agent-common.js';
 import { getItem } from '../factory/store.js';
 import { unitIdFor } from '../factory/run-state.js';
 import { isTrackWorkflow } from '../factory/templates.js';
+import { unitStop } from '../factory/unit-actions.js';
 import type { SessionMetadata } from '../sessions/types.js';
 import { isManager } from './caller.js';
 import { interventionsSince, recordDecision, type Decision } from './decisions.js';
@@ -34,6 +35,31 @@ export function refuseOverCap(session: Pick<SessionMetadata, 'role'>, projectCwd
       409,
       `${used} of ${cap} interventions used on ${featureId}: escalate instead (node "$CLAUDE_REMOTE_CLI" factory escalate ${featureId} "<question>" --suggest "<answer>")`
     );
+  }
+}
+
+/**
+ * Settings → Manager → Mockups and Shaping questions, enforced: by default approving or
+ * sending back a mockup, and answering a shaping question, are the user's. The manager is
+ * refused (409) and escalates instead; any other caller passes.
+ */
+export function refuseUserCall(session: Pick<SessionMetadata, 'role'>, projectCwd: string, featureId: string, action: string): void {
+  if (!isManager(session)) return;
+  const settings = managerSettings();
+  if (action === 'answer' && settings.questions !== 'answer') {
+    throw new AgentSessionError(
+      409,
+      `Shaping questions are the user's (Settings → Manager → Shaping questions: it asks you): escalate it with your suggested answer instead (node "$CLAUDE_REMOTE_CLI" factory escalate ${featureId} "<question>" --suggest "<answer>")`
+    );
+  }
+  if ((action === 'approve' || action === 'changes') && settings.mockups !== 'approve') {
+    const stop = unitStop(projectCwd, featureId);
+    if (stop?.parked && stop.step === 'mockup' && (stop.kind === null || stop.kind === 'mockup')) {
+      throw new AgentSessionError(
+        409,
+        `Mockups are the user's (Settings → Manager → Mockups: it asks you): escalate it with your opinion instead (node "$CLAUDE_REMOTE_CLI" factory escalate ${featureId} "<question>" --suggest "<your opinion>")`
+      );
+    }
   }
 }
 

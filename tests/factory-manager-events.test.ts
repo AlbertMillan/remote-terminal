@@ -25,7 +25,8 @@ const parks = await import('../src/server/factory/parks.js');
 const runState = await import('../src/server/factory/run-state.js');
 const events = await import('../src/server/manager/events.js');
 const activity = await import('../src/server/manager/activity.js');
-const { ManagerWaker, wakeLine, KEYSTROKE_QUIET_MS, IDLE_SETTLE_MS, ENTER_DELAY_MS } = await import('../src/server/manager/wake.js');
+const { ManagerWaker, wakeLine, awakeId, KEYSTROKE_QUIET_MS, IDLE_SETTLE_MS, ENTER_DELAY_MS, SUBMIT_TIMEOUT_MS } = await import('../src/server/manager/wake.js');
+const { waitsToPush } = await import('../src/server/push/wire.js');
 const { registerManagerAgentRoutes } = await import('../src/server/manager/agent-routes.js');
 const { recordMergedEvent } = await import('../src/server/factory/merge-queue.js');
 const { writeManagerHooks, ACTIVITY_SCRIPT } = await import('../src/server/manager/launch.js');
@@ -188,6 +189,7 @@ describe('activity', () => {
       const cmd = (entry: { hooks: { command: string }[] }) => entry.hooks[0].command;
       expect(cmd(settings.hooks.UserPromptSubmit[0])).toMatch(/activity\.mjs" busy$/);
       expect(cmd(settings.hooks.Stop[0])).toMatch(/activity\.mjs" idle$/);
+      expect(cmd(settings.hooks.SessionEnd[0])).toMatch(/activity\.mjs" ended$/);
       const starts = settings.hooks.SessionStart as { matcher: string; hooks: { command: string }[] }[];
       expect(starts.filter((s) => s.hooks[0].command.endsWith(' idle')).map((s) => s.matcher)).toEqual(['startup', 'resume', 'clear']);
       expect(starts.find((s) => s.matcher === 'compact')?.hooks[0].command).not.toMatch(/activity/);
@@ -340,7 +342,8 @@ describe('the wake-up', () => {
     parkedItem(beta, 'f-bbbbb1');
     awake = 'mgr';
     w.relaunched();
-    activity.setManagerActivity('busy', now);
+    // Its first prompt's UserPromptSubmit hook.
+    activity.reportManagerActivity('busy', now);
     w.poke();
     advance(60_000);
     expect(written).toEqual([wakeLine(1), '\r']);
@@ -354,5 +357,79 @@ describe('the wake-up', () => {
     w.poke();
     advance(60_000);
     expect(written.slice(2)).toEqual([wakeLine(3), '\r']);
+  });
+
+  it("its Claude exiting (SessionEnd): nothing typed into the bare shell, the factory's pushes go out; SessionStart wakes it once", async () => {
+    // As wire.ts composes them: awake only with a live Claude, and pushes held only while awake.
+    awake = null;
+    const w = new ManagerWaker({
+      awakeManager: () => awakeId({ id: 'mgr' }, { enabled: true, paused: false }, () => true, activity.managerActivity().state),
+      unhandled: () => events.listManagerEvents(),
+      write: (_id, data) => void written.push(data),
+      now: () => now,
+      setTimer: (fn, ms) => {
+        const t = { at: now + ms, fn };
+        timers.push(t);
+        return t;
+      },
+      clearTimer: (t) => {
+        timers = timers.filter((x) => x !== t);
+      },
+    });
+    const handling = { handling: () => awakeId({ id: 'mgr' }, { enabled: true, paused: false }, () => true, activity.managerActivity().state) !== null, isManager: () => false };
+    activity.onManagerActivity((state, previous) => w.activityChanged(state, previous));
+    const say = (state: string) => app.inject({ method: 'POST', url: '/api/agent/manager/activity', payload: { state }, headers: bearer('tok-mgr') });
+    // The hooks' timing on the test's clock; the route's mapping is checked with `ended` below.
+    activity.reportManagerActivity('idle', now);
+    advance(IDLE_SETTLE_MS);
+    const unit = { key: 'k', needsYou: true } as never;
+    expect(waitsToPush([unit], handling)).toEqual([]);
+
+    expect((await say('ended')).statusCode).toBe(200);
+    expect(activity.managerActivity().state).toBe('unknown');
+    parkedItem(alpha, 'f-aaaaa1');
+    w.poke();
+    advance(60_000);
+    expect(written).toEqual([]);
+    expect(waitsToPush([unit], handling)).toEqual([unit]);
+
+    // Claude started again: one line for what queued meanwhile.
+    activity.reportManagerActivity('idle', now);
+    advance(IDLE_SETTLE_MS - 1);
+    expect(written).toEqual([]);
+    advance(1);
+    expect(written).toEqual([wakeLine(1)]);
+    advance(60_000);
+    expect(written).toEqual([wakeLine(1), '\r']);
+  });
+
+  it('a line no hook answers within 30 s drops its forced busy, so the next new event tries again, once', () => {
+    const w = waker();
+    parkedItem(alpha, 'f-aaaaa1');
+    activity.setManagerActivity('idle', now - IDLE_SETTLE_MS);
+    w.poke();
+    expect(written).toEqual([wakeLine(1)]);
+    advance(SUBMIT_TIMEOUT_MS - 1);
+    expect(activity.managerActivity().state).toBe('busy');
+    advance(1);
+    expect(activity.managerActivity().state).toBe('idle');
+    // The same event never retries.
+    w.poke();
+    advance(60_000);
+    expect(written).toEqual([wakeLine(1), '\r']);
+    // A new one does, and the hook answering keeps it busy.
+    parkedItem(alpha, 'f-aaaaa2');
+    w.poke();
+    advance(IDLE_SETTLE_MS);
+    expect(written.slice(2)).toEqual([wakeLine(2), '\r']);
+    activity.reportManagerActivity('busy', now);
+    advance(SUBMIT_TIMEOUT_MS);
+    expect(activity.managerActivity().state).toBe('busy');
+  });
+
+  it('keystrokes of a session that stopped are dropped', () => {
+    activity.noteKeystroke('s1', 'x', 1);
+    activity.forgetKeystrokes('s1');
+    expect(activity.lastKeystroke('s1')).toBeNull();
   });
 });

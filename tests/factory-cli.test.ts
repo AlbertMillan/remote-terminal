@@ -529,3 +529,22 @@ describe('factory escalate (project/factory-manager.md)', () => {
     }
   });
 });
+
+describe('factory spend (project/factory-manager.md)', () => {
+  const urlOf = (f: { mock: { calls: unknown[][] } }) => String(f.mock.calls[0][0]);
+  it('reads the last 7 days, or the days given', async () => {
+    const all = await run(['factory', 'spend']);
+    expect(all.code).toBe(0);
+    expect(urlOf(all.fetchImpl)).toMatch(/\/api\/agent\/factory\/spend$/);
+    const range = await run(['factory', 'spend', '--from', '2026-12-01', '--to=2026-12-07']);
+    expect(urlOf(range.fetchImpl)).toMatch(/\/api\/agent\/factory\/spend\?from=2026-12-01&to=2026-12-07$/);
+  });
+
+  it('takes only --from and --to, each a day, once', async () => {
+    for (const argv of [['factory', 'spend', '--from'], ['factory', 'spend', '--from', 'last week'], ['factory', 'spend', '--all'], ['factory', 'spend', '--to', '2026-12-01', '--to', '2026-12-02']]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});

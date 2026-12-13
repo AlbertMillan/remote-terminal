@@ -57,15 +57,23 @@ can't settle, as one question with its suggested answer. Spec and approved desig
 - **Waking** types one line, `N factory events: node "$CLAUDE_REMOTE_CLI" factory events`,
   only when all hold:
   - it is on, running and not paused (`awakeId()`);
-  - its Claude is idle: the hooks post `busy` on `UserPromptSubmit` and `idle` on `Stop` and
-    `SessionStart` (`activity.mjs`, always exits 0). The notification state can't serve: it
-    clears whenever the user opens the session;
+  - its Claude is idle: the hooks post `busy` on `UserPromptSubmit`, `idle` on `Stop` and
+    `SessionStart`, and `ended` on `SessionEnd` (`activity.mjs`, always exits 0). The
+    notification state can't serve: it clears whenever the user opens the session;
   - nobody typed into it for 30 s (`noteKeystroke()` from `/ws` input; focus reports and
     terminal replies don't count), so it never types over the user;
   - there are events newer than the last line it typed (`wokenUpTo`), batched over a 2 s
     settle. A relaunch resets that mark, so what queued while it was off wakes it once.
   The text and the Enter go 200 ms apart, so a TUI that is still drawing doesn't take the
   Enter as part of a paste.
+- **Its Claude exited** (`/exit`, a crash: `SessionEnd`, activity `unknown`): the terminal is a
+  bare shell. Nothing is typed into it, the chip says off, and the factory's pushes go out as if
+  it were off. Only an idle or busy activity is a live Claude (`awakeId()`). When a Claude starts
+  there again (`SessionStart`, unknown → idle), what queued meanwhile wakes it once.
+- **A line that never submits** (it landed in a dialog): the wake-up sets `busy` as it types;
+  if no hook reports within `SUBMIT_TIMEOUT_MS` (30 s), it goes back to idle, so the next new
+  event can try again. The same events never re-wake it, or such a line would loop.
+- Keystroke times are kept per live session and dropped when a session stops.
 
 ## Decisions (`decisions.ts`, `spend.ts`)
 
@@ -81,6 +89,11 @@ can't settle, as one question with its suggested answer. Spec and approved desig
 - **Spend, recorded only:** the runs that follow a manager action on a unit, from the action
   until the unit next parks, from the usage ledger (never the `claude -p` envelope), summed
   per local day. Shown in the log, in Settings and in `factory status` for the manager. No cap.
+- **Earlier days:** `node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to
+  YYYY-MM-DD]` (`GET /api/agent/factory/spend`, `managerSpendDays()`), open to every session:
+  one row per local day (default the last 7, at most 92), runs, tokens, estimated cost. A day
+  it did nothing is 0 runs, $0; an unreadable ledger or unpriced runs give a null cost and a
+  note, never a made-up 0. Computed from the decisions and the ledger; nothing new is stored.
 
 ## Limits and escalation (`limits.ts`)
 
@@ -99,6 +112,10 @@ can't settle, as one question with its suggested answer. Spec and approved desig
   paused), the factory's own wait pushes are dropped but still recorded as seen, so turning it
   off doesn't announce old waits; escalations push instead (`event: 'escalated'`). Its own
   `completed` never pushes (it would after every event). Off or paused: as before.
+- **Mockups and shaping questions** (Settings): unless set to "it approves" / "it answers",
+  the agent routes refuse the manager (409, "escalate instead") `approve` and `changes` on a
+  unit waiting on a mockup, and `answer` on both answer routes (`refuseUserCall()`). Other
+  sessions and the board are unchanged.
 - **Pause** (`POST /api/factory/manager/pause`; the decision log's and Settings' switch):
   events keep queueing, its actions get 409 "the manager is paused" (checked in
   `actionReason()`), no wake-up lines. The user can still talk to it.

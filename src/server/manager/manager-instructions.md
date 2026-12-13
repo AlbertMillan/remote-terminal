@@ -36,8 +36,8 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   the same assertion; the note tells the builder the parser is wrong, not the test").
 - The `claude-remote-sessions` skill describes the rest of the CLI (`factory.md` in it for
   the factory). Read it when you need a command not listed here.
-- A refusal names why. 409 "escalate instead" means you used up this item's interventions:
-  escalate it. 409 "the manager is paused" means the user paused you: do nothing to the
+- A refusal names why. 409 "escalate instead" means you used up this item's interventions,
+  or that approving this mockup or answering this question is the user's: escalate it. 409 "the manager is paused" means the user paused you: do nothing to the
   factory until they resume you; you can still talk to them.
 
 ## Always the user's, never yours

@@ -79,7 +79,7 @@ const token = process.env.CLAUDE_REMOTE_TOKEN;
 process.stdin.resume();
 process.stdin.on('error', () => {});
 const done = () => process.exit(0);
-if (!url || !token || (state !== 'idle' && state !== 'busy')) done();
+if (!url || !token || (state !== 'idle' && state !== 'busy' && state !== 'ended')) done();
 else
   fetch(url.replace(/\\/+$/, '') + '/api/agent/manager/activity', {
     method: 'POST',
@@ -102,8 +102,9 @@ export function writeManagerHooks(dir: string = managerDir()): string {
   const activity = join(hooks, 'activity.mjs');
   writeFileSync(activity, ACTIVITY_SCRIPT, 'utf-8');
   const print = (file: string) => `node "${hookPath(script)}" "${hookPath(file)}"`;
-  // Idle and busy for the wake-up (activity.ts): never `compact`, which runs mid-turn.
-  const say = (state: 'idle' | 'busy') => ({ type: 'command', command: `node "${hookPath(activity)}" ${state}`, timeout: 10 });
+  // Idle and busy for the wake-up (activity.ts): never `compact`, which runs mid-turn. Ended:
+  // its Claude exited (/exit, a crash), leaving a bare shell that must not be typed into.
+  const say = (state: 'idle' | 'busy' | 'ended') => ({ type: 'command', command: `node "${hookPath(activity)}" ${state}`, timeout: 10 });
   const settings = {
     hooks: {
       PreCompact: [{ hooks: [{ type: 'command', command: print(instructions) }] }],
@@ -113,6 +114,7 @@ export function writeManagerHooks(dir: string = managerDir()): string {
       ],
       UserPromptSubmit: [{ hooks: [say('busy')] }],
       Stop: [{ hooks: [say('idle')] }],
+      SessionEnd: [{ hooks: [say('ended')] }],
     },
   };
   writeFileSync(join(hooks, 'settings.json'), JSON.stringify(settings, null, 2), 'utf-8');

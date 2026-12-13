@@ -11,9 +11,10 @@ import { unitStop, unitActions } from '../factory/unit-actions.js';
 import { getItem } from '../factory/store.js';
 import { callerProject, isManager, knownProjects, projectName } from './caller.js';
 import { listManagerEvents, markManagerEventsHandled, type ManagerEvent } from './events.js';
-import { setManagerActivity } from './activity.js';
+import { reportManagerActivity } from './activity.js';
 import { managerSettings } from './settings.js';
 import { escalate } from './limits.js';
+import { dayBefore, managerSpendDays, MAX_SPEND_DAYS, parseDay } from './spend.js';
 import type { Decision } from './decisions.js';
 import { ClaimError, resolveTarget } from '../factory/takeover.js';
 import { pushEscalation } from '../push/wire.js';
@@ -26,6 +27,9 @@ const logger = createLogger('manager');
  *   sees every project's; any other session its own project's (read only).
  * - POST /api/agent/factory/events/handled `{ ids }`: marks them; the manager only.
  * - POST /api/agent/manager/activity `{ state }`: its hooks say idle or busy; the manager only.
+ * - GET  /api/agent/factory/spend?from&to: the manager's spend per local day (default the last
+ *   7); read only, open to every session as `factory status` is, so any agent asked "what did
+ *   the manager spend last week?" can answer.
  * - POST /api/agent/factory/escalate `{ target, question, suggest?, project }`: one question to
  *   the user (feature 5); the manager only, never capped, allowed while paused (it is talking,
  *   not acting).
@@ -147,6 +151,30 @@ export function registerManagerAgentRoutes(app: FastifyInstance, deps: ManagerAg
     }
   });
 
+  app.get<{ Querystring: { from?: string; to?: string } }>('/api/agent/factory/spend', async (request, reply) => {
+    try {
+      caller(request);
+      const now = Date.now();
+      const to = request.query.to ?? dayBefore(now, 0);
+      const toDay = parseDay(to);
+      if (!toDay) throw new AgentSessionError(400, 'to must be a day, YYYY-MM-DD');
+      const from = request.query.from ?? dayBefore(toDay.start, 6);
+      const fromDay = parseDay(from);
+      if (!fromDay) throw new AgentSessionError(400, 'from must be a day, YYYY-MM-DD');
+      if (fromDay.start > toDay.start) throw new AgentSessionError(400, 'from must not be after to');
+      const days = managerSpendDays(from, to, now);
+      if (days.length > MAX_SPEND_DAYS) throw new AgentSessionError(400, `At most ${MAX_SPEND_DAYS} days at once`);
+      return {
+        from,
+        to,
+        days,
+        about: 'The agent runs that followed each factory manager action on a unit, until the unit next stopped, from the usage ledger; costs are estimates at API list price. Recorded only: there is no cap.',
+      };
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
   app.post<{ Body?: unknown }>('/api/agent/factory/escalate', async (request, reply) => {
     try {
       const session = caller(request);
@@ -168,8 +196,8 @@ export function registerManagerAgentRoutes(app: FastifyInstance, deps: ManagerAg
       const session = caller(request);
       if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager reports its activity');
       const state = (request.body as { state?: unknown } | null)?.state;
-      if (state !== 'idle' && state !== 'busy') throw new AgentSessionError(400, 'state must be idle or busy');
-      setManagerActivity(state);
+      if (state !== 'idle' && state !== 'busy' && state !== 'ended') throw new AgentSessionError(400, 'state must be idle, busy or ended');
+      reportManagerActivity(state === 'ended' ? 'unknown' : state);
       return { ok: true };
     } catch (error) {
       return sendError(reply, error);

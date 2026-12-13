@@ -32,6 +32,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
  *   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]
+ *   node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]
  *
  * `factory` drives the code factory (project/code-factory.md) for this
  * session's project: `add` files loose work into the Inbox (`--from` files it
@@ -123,6 +124,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]  (the factory manager only: one question to the user)
+  node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]  (the factory manager's spend per day; default the last 7 days)
   The factory manager only: --project <name|path> on any factory command and on start names the project it acts on;
   --reason "<why>" goes with every action it takes (any session may give one).`;
 
@@ -210,7 +212,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, spend, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -448,6 +450,26 @@ function stopRequest(argv, headers) {
 }
 
 /**
+ * `factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]` (project/factory-manager.md): the
+ * factory manager's spend per local day, read only, for any session. The server defaults to
+ * the last 7 days and checks the days.
+ */
+function spendRequest(argv, headers) {
+  const [, ...rest] = argv;
+  const query = new URLSearchParams();
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--(from|to)(?:=(.*))?$/.exec(rest[i]);
+    if (!m) throw new UsageError(`factory spend takes only --from and --to, not ${rest[i]}`);
+    const value = m[2] !== undefined ? m[2] : rest[++i];
+    if (value === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new UsageError(`--${m[1]} needs a day, YYYY-MM-DD`);
+    if (query.has(m[1])) throw new UsageError(`--${m[1]} goes once`);
+    query.set(m[1], value);
+  }
+  const q = query.toString();
+  return { path: `/api/agent/factory/spend${q ? `?${q}` : ''}`, request: { method: 'GET', headers }, newRoute: true };
+}
+
+/**
  * `factory escalate <id> "<question>" [--suggest "<answer>"]` (project/factory-manager.md): the
  * factory manager's one question to the user on a unit, with its suggested answer. Never
  * capped; the server refuses it for any other session.
@@ -630,6 +652,8 @@ export async function main({
         ? eventsRequest(argv.slice(1), headers)
         : argv[1] === 'escalate'
         ? escalateRequest(argv.slice(1), headers)
+        : argv[1] === 'spend'
+        ? spendRequest(argv.slice(1), headers)
         : CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])

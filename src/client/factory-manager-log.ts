@@ -52,7 +52,7 @@ const STATE_TITLE: Record<FactoryManagerInfo['state'], string> = {
   watching: 'Watching: it acts when an item stops',
   acting: 'Working on a factory event',
   paused: 'Paused: events queue, it takes no factory action',
-  off: 'Off: turn it on in Settings → Factory → Manager',
+  off: 'Off: turned off in Settings → Factory → Manager, or its Claude is not running in its terminal (start claude there again)',
 };
 
 /** The header chip; null-safe: no manager, no chip. Opens the decision log. */

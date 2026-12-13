@@ -197,6 +197,14 @@ node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
 - The others are refused (409) for an item not waiting in triage. Sessions you started are
   refused all of these (403).
 
+**The factory manager's spend** (any session may read it, e.g. "what did the manager spend
+last week?"): one row per day, runs, tokens and estimated cost; default the last 7 days.
+
+```bash
+node "$CLAUDE_REMOTE_CLI" factory spend
+node "$CLAUDE_REMOTE_CLI" factory spend --from 2026-12-01 --to 2026-12-07
+```
+
 **The factory manager only** (a session pinned as "Manager"; its playbook is in its own
 `CLAUDE.md`, not here). Another session gets 403 for these, except `--reason` (kept in the
 log) and `--project` naming its own project:
@@ -205,5 +213,6 @@ log) and `--project` naming its own project:
 - `--reason "<why>"` on every action (400 without; any session may give one).
 - `factory status --all`; `factory events [--handled <id>...]`;
   `factory escalate <id> "<question>" [--suggest "<answer>"]`: one question to the user.
-- Refusals it acts on: 409 "escalate instead" (its interventions on that item are used up),
-  409 "the manager is paused" (do nothing to the factory until resumed).
+- Refusals it acts on: 409 "escalate instead" (its interventions on that item are used up, or
+  approving a mockup / answering a shaping question is the user's per Settings), 409 "the
+  manager is paused" (do nothing to the factory until resumed).

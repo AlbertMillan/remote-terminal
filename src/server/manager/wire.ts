@@ -9,7 +9,7 @@ import { managerSettings } from './settings.js';
 import { setManagerInfoProvider, setManagerPoke } from './state.js';
 import { listManagerEvents, onManagerEvent } from './events.js';
 import { onDecision, openEscalations } from './decisions.js';
-import { managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
+import { forgetKeystrokes, managerActivity, onManagerActivity, setManagerActivity } from './activity.js';
 import { ManagerWaker, awakeId } from './wake.js';
 import { managerWorkingOn } from './spend.js';
 
@@ -50,7 +50,7 @@ export function liveManagerDeps(instructionsSource: string): ManagerLifecycleDep
 
 /** The manager's id while it is on, running and not paused (wake.ts awakeId). */
 function awakeManager(): string | null {
-  return awakeId(managerRow(), managerSettings(), (id) => sessionManager.isRunning(id));
+  return awakeId(managerRow(), managerSettings(), (id) => sessionManager.isRunning(id), managerActivity().state);
 }
 
 const waker = new ManagerWaker({
@@ -68,7 +68,9 @@ export function currentManagerInfo(): FactoryManagerInfo | null {
   const settings = managerSettings();
   if (!row && !settings.enabled) return null;
   const running = !!row && sessionManager.isRunning(row.id);
-  const state = !running || !settings.enabled ? 'off' : settings.paused ? 'paused' : managerActivity().state === 'busy' ? 'acting' : 'watching';
+  // Its Claude exited (or has not started): off, whatever the PTY, since nothing handles the factory.
+  const activity = managerActivity().state;
+  const state = !running || !settings.enabled || activity === 'unknown' ? 'off' : settings.paused ? 'paused' : activity === 'busy' ? 'acting' : 'watching';
   return { sessionId: row?.id ?? null, state, escalations: openEscalationUnits(), workingOn: managerWorkingOn() };
 }
 
@@ -95,11 +97,12 @@ export async function installManager(instructionsSource: string): Promise<void> 
   onManagerEvent(() => waker.poke());
   // Escalations and the user's answers change the board's needs-you and the badge.
   onDecision(() => factoryEvents.emitChange());
-  onManagerActivity(() => {
-    waker.poke();
+  onManagerActivity((state, previous) => {
+    waker.activityChanged(state, previous);
     factoryEvents.emitChange();
   });
   sessionManager.onAnyLiveChange((id) => {
+    if (!sessionManager.isRunning(id)) forgetKeystrokes(id);
     if (managerRow()?.id !== id) return;
     // Parked or exited: its Claude says nothing more until its next SessionStart.
     if (!sessionManager.isRunning(id)) setManagerActivity('unknown');

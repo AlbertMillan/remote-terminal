@@ -36,7 +36,7 @@ import { OWN_PROJECT_ONLY, actionReason, callerProject, isManager, knownProjects
 import { projectAccount } from '../accounts.js';
 import { recordDecision } from '../manager/decisions.js';
 import { managerSpendOn } from '../manager/spend.js';
-import { refuseOverCap } from '../manager/limits.js';
+import { refuseOverCap, refuseUserCall } from '../manager/limits.js';
 import { unitFeatureIds } from '../manager/events.js';
 
 const logger = createLogger('factory-routes');
@@ -823,6 +823,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
     const featureId = resolveTarget(caller.project, rawTarget.trim());
     refuseOverCap(caller.session, caller.project.cwd, featureId);
+    refuseUserCall(caller.session, caller.project.cwd, featureId, 'answer');
     const stop = unitStop(caller.project.cwd, featureId);
     if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
     if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
@@ -865,6 +866,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
         if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
         const featureId = resolveTarget(caller.project, raw.trim());
         refuseOverCap(caller.session, caller.project.cwd, featureId);
+        refuseUserCall(caller.session, caller.project.cwd, featureId, action);
         const result = runUnitCommand(caller.project.cwd, featureId, action, {
           ...(typeof note === 'string' && note.trim() ? { note } : {}),
           by: caller.id,

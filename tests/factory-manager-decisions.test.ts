@@ -35,6 +35,9 @@ const { buildFactorySummary } = await import('../src/server/factory/board.js');
 const { awakeId } = await import('../src/server/manager/wake.js');
 const { waitsToPush, sessionPushAllowed } = await import('../src/server/push/wire.js');
 const { escalationMessage } = await import('../src/server/push/push.js');
+const { writeMockupState } = await import('../src/server/factory/mockup-files.js');
+const intakeStore = await import('../src/server/factory/intake-store.js');
+const { managerSpendDays } = await import('../src/server/manager/spend.js');
 const decisions = await import('../src/server/manager/decisions.js');
 const { managerSpendOn, managerWorkingOn } = await import('../src/server/manager/spend.js');
 const { isInside } = await import('../src/server/utils/paths.js');
@@ -347,9 +350,11 @@ describe('pause', () => {
     expect((await agent('release', { target: 'f-loose1' }, 'tok-main')).statusCode).toBe(200);
 
     const running = () => true;
-    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: true }, running)).toBeNull();
-    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: false }, running)).toBe('mgr');
-    expect(awakeId({ id: 'mgr' }, { enabled: false, paused: false }, running)).toBeNull();
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: true }, running, 'idle')).toBeNull();
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: false }, running, 'idle')).toBe('mgr');
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: false }, running, 'busy')).toBe('mgr');
+    expect(awakeId({ id: 'mgr' }, { enabled: true, paused: false }, running, 'unknown')).toBeNull();
+    expect(awakeId({ id: 'mgr' }, { enabled: false, paused: false }, running, 'idle')).toBeNull();
     expect((await app.inject({ method: 'POST', url: '/api/factory/manager/pause', payload: { paused: 'yes' } })).statusCode).toBe(400);
   });
 });
@@ -374,5 +379,107 @@ describe('pushes', () => {
       collapseKey: 'factory-k',
       data: { kind: 'factory', event: 'escalated', projectCwd: 'C:\\p', unitKey: 'k', title: 'Manager asks: Sidebar', body: 'p: Raise it? (it suggests: Yes)' },
     });
+  });
+});
+
+describe('mockups and shaping questions are the user\'s unless Settings say otherwise', () => {
+  function stopped(id: string, step: string, kind: 'mockup' | 'question') {
+    store.createItem({ projectCwd: alpha, featureId: id, trackName: 'Inbox', workflow: 'item' });
+    store.updateItem(alpha, id, { status: 'parked', step });
+    const state = runState.ensureRunState(alpha, id);
+    state.progress.parked = step;
+    if (kind === 'mockup') writeMockupState(state.progress, { session: 's-mock', revisions: 1, comment: null, ready: true });
+    runState.saveRunState(alpha, id, { progress: state.progress, parkReason: `${step}: parked`, worktreePath: join(alpha, 'wt'), branch: `factory/${id}`, baseBranch: 'main' });
+    parks.openPark(alpha, id, { kind, step, reason: `${step}: parked` });
+    if (kind === 'question') {
+      intakeStore.insertIntake({ projectCwd: alpha, featureId: id, source: 'intake' });
+      intakeStore.updateIntake(alpha, id, { question: { question: 'Which?', options: ['a', 'b'], default: 'a' } });
+    }
+  }
+
+  it('approve and changes on a mockup are refused by default (escalate instead), accepted with "it approves"', async () => {
+    stopped('f-loose1', 'mockup', 'mockup');
+    for (const [path, extra] of [['approve', {}], ['changes', { note: 'bluer' }]] as const) {
+      const res = await agent(path, { target: 'f-loose1', project: 'alpha', reason: 'r', ...extra });
+      expect(res.statusCode, path).toBe(409);
+      expect(res.json().error).toMatch(/Mockups are the user's.*escalate it with your opinion instead/);
+    }
+    expect(decisions.listDecisions()).toEqual([]);
+    // Another session is unchanged.
+    expect((await agent('approve', { target: 'f-loose1' }, 'tok-main')).statusCode).toBe(200);
+    stopped('f-loose2', 'mockup', 'mockup');
+    saveManagerSettings({ mockups: 'approve' });
+    try {
+      expect((await agent('approve', { target: 'f-loose2', project: 'alpha', reason: 'follows the spec' })).statusCode).toBe(200);
+    } finally {
+      saveManagerSettings({ mockups: 'ask' });
+    }
+  });
+
+  it('answer on both routes is refused by default, accepted with "it answers"', async () => {
+    stopped('f-loose1', 'shape', 'question');
+    const body = { project: 'alpha', reason: 'r', answer: 'a' };
+    for (const res of [await agent('answer', { target: 'f-loose1', ...body }), await agent('items/f-loose1/answer', body)]) {
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatch(/Shaping questions are the user's.*escalate it with your suggested answer instead/);
+    }
+    saveManagerSettings({ questions: 'answer' });
+    try {
+      expect((await agent('answer', { target: 'f-loose1', ...body })).statusCode).toBe(200);
+    } finally {
+      saveManagerSettings({ questions: 'ask' });
+    }
+  });
+});
+
+describe('spend on earlier days', () => {
+  const at = (y: number, m: number, d: number, h: number) => new Date(y, m - 1, d, h).getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  function run(session: string, unit: string, startMs: number, input: number) {
+    const db = getDatabase();
+    const job = unitJobId(alpha, unit);
+    db.prepare(
+      `INSERT INTO agent_runs (session_id, project_cwd, kind, job_id, stage, feature_id, started_at, ended_at, queued_at, resumed)
+       VALUES (?, ?, 'factory', ?, 'implement', ?, ?, ?, ?, 0)`
+    ).run(session, alpha, job, unit, iso(startMs), iso(startMs + 600_000), iso(startMs));
+    db.prepare(
+      `INSERT INTO usage_messages (message_id, session_id, project_cwd, job_id, model, ts, input_tokens, output_tokens,
+         cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens)
+       VALUES (?, ?, ?, ?, 'claude-opus-5-5', ?, ?, 10, 0, 0, 0)`
+    ).run(`m-${session}`, session, alpha, job, iso(startMs + 60_000), input);
+  }
+
+  it('one row per day: the runs after its actions on two earlier days, zeros on a day with none', () => {
+    parked('f-loose1', at(2026, 12, 1, 8));
+    decisions.recordDecision({ projectCwd: alpha, unitId: 'f-loose1', featureIds: ['f-loose1'], action: 'release', reason: 'a', by: 'mgr' }, at(2026, 12, 1, 9));
+    run('s-d1', 'f-loose1', at(2026, 12, 1, 10), 1000);
+    parks.openPark(alpha, 'f-loose1', { kind: 'stuck', step: 'self-review', reason: 'again' }, at(2026, 12, 1, 12));
+    decisions.recordDecision({ projectCwd: alpha, unitId: 'f-loose1', featureIds: ['f-loose1'], action: 'retry', reason: 'b', by: 'mgr' }, at(2026, 12, 3, 9));
+    run('s-d3a', 'f-loose1', at(2026, 12, 3, 10), 2000);
+    run('s-d3b', 'f-loose1', at(2026, 12, 3, 11), 3000);
+    const days = managerSpendDays('2026-12-01', '2026-12-03', at(2026, 12, 13, 12));
+    expect(days.map((d) => [d.day, d.runs, d.tokens, d.note])).toEqual([
+      ['2026-12-01', 1, 1010, null],
+      ['2026-12-02', 0, 0, null],
+      ['2026-12-03', 2, 5020, null],
+    ]);
+    expect(days[0].costUsd).toBeGreaterThan(0);
+    expect(days[1].costUsd).toBe(0);
+    expect(days[2].costUsd).toBeGreaterThan(days[0].costUsd as number);
+  });
+
+  it('the agent route: any session reads it, the last 7 days by default; bad days are 400', async () => {
+    const get = (q: string, token = 'tok-main') => app.inject({ method: 'GET', url: `/api/agent/factory/spend${q}`, headers: bearer(token) });
+    const def = await get('');
+    expect(def.statusCode).toBe(200);
+    expect(def.json().days).toHaveLength(7);
+    expect(def.json().days.every((d: { runs: number; costUsd: number }) => d.runs === 0 && d.costUsd === 0)).toBe(true);
+    const range = await get('?from=2026-12-01&to=2026-12-03', 'tok-mgr');
+    expect(range.json().days.map((d: { day: string }) => d.day)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+    expect((await get('?from=2026-12-05&to=2026-12-01')).statusCode).toBe(400);
+    expect((await get('?from=2026-02-30')).statusCode).toBe(400);
+    expect((await get('?from=2026-01-01&to=2026-12-01')).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/agent/factory/spend' })).statusCode).toBe(401);
   });
 });
