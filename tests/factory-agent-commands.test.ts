@@ -45,7 +45,7 @@ const runState = await import('../src/server/factory/run-state.js');
 const mergeStore = await import('../src/server/factory/merge-queue-store.js');
 const { writeMockupState, readMockupState } = await import('../src/server/factory/mockup-files.js');
 const { sessionOwner } = await import('../src/server/factory/session-claims.js');
-const { runUnit, HANDBACK_NOTE } = await import('../src/server/factory/runner.js');
+const { runUnit, HANDBACK_NOTE, RELEASE_NOTE } = await import('../src/server/factory/runner.js');
 const { ASKED_CHANGES_NOTE } = await import('../src/server/factory/review-step.js');
 const { registerFactoryRoutes } = await import('../src/server/factory/factory-routes.js');
 const { registerFactoryBoardRoutes } = await import('../src/server/factory/board-routes.js');
@@ -324,7 +324,7 @@ describe('the board records itself', () => {
     const rel = await app.inject({ method: 'POST', url: '/api/factory/items/f-loose1/release', payload: { cwd: project, note: 'try the other parser' } });
     expect(rel.statusCode).toBe(200);
     expect(parks.parkHistory(project, 'f-loose1')[0]).toMatchObject({ actor: 'board', note: 'try the other parser' });
-    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[HANDBACK_NOTE]).toMatch(/try the other parser$/);
+    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[RELEASE_NOTE]).toMatch(/try the other parser$/);
 
     mockupWaiting('f-mock001');
     const c = await app.inject({ method: 'POST', url: '/api/factory/items/f-mock001/mockup/comment', payload: { cwd: project, text: 'blue' } });
@@ -336,7 +336,7 @@ describe('the board records itself', () => {
     parkedItem('f-loose1', 'fix', 'loop-cap');
     await app.inject({ method: 'POST', url: '/api/factory/items/f-loose1/release', payload: { cwd: project } });
     expect(parks.parkHistory(project, 'f-loose1')[0]).toMatchObject({ actor: 'board', note: null });
-    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[HANDBACK_NOTE]).toBeUndefined();
+    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[RELEASE_NOTE]).toBeUndefined();
   });
 });
 
@@ -387,7 +387,7 @@ describe('a release note reaches the next agent run', () => {
     expect(end).toMatchObject({ kind: 'parked', reason: expect.stringMatching(/^shape: /) });
     expect(f.runs.map((r) => r.step)).toEqual(['shape']);
     expect(f.runs[0].prompt.startsWith('This unit was released from its stop (stuck at setup) with a note for you:\nAsk about the log format first.')).toBe(true);
-    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[HANDBACK_NOTE]).toBeUndefined();
+    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[RELEASE_NOTE]).toBeUndefined();
 
     // Released again without a note: the next shaping run is told nothing.
     expect((await agent('release', { target: 'f-loose1' })).statusCode).toBe(200);
@@ -415,13 +415,14 @@ describe('a release note reaches the next agent run', () => {
     expect(f.runs[0].prompt.indexOf('half done')).toBeLessThan(f.runs[0].prompt.indexOf('streaming parser'));
     expect(f.runs.filter((r) => r.prompt.includes('half done'))).toHaveLength(1);
     expect(runState.getRunState(project, 'f-loose1')?.progress.notes[HANDBACK_NOTE]).toBeUndefined();
+    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[RELEASE_NOTE]).toBeUndefined();
   });
 
   it('a report-gate release merges anyway: its note is only recorded', async () => {
     parkedItem('f-loose1', 'merge', 'report-gate');
     const res = await agent('release', { target: 'f-loose1', note: 'C3 is covered by the e2e test.' });
     expect(res.statusCode).toBe(200);
-    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[HANDBACK_NOTE]).toBeUndefined();
+    expect(runState.getRunState(project, 'f-loose1')?.progress.notes[RELEASE_NOTE]).toBeUndefined();
     expect(parks.parkHistory(project, 'f-loose1')[0]).toMatchObject({ kind: 'report-gate', actor: 'sess-main', note: 'C3 is covered by the e2e test.' });
   });
 
@@ -449,6 +450,79 @@ describe('a release note reaches the next agent run', () => {
     expect(fix?.prompt).toContain('Retry loops forever');
     expect(runState.getRunState(project, 'f-loose1')?.progress.notes[ASKED_CHANGES_NOTE]).toBeUndefined();
   });
+
+  /** A unit whose walk got as far as the review, parked there as `kind`. */
+  function atReview(id: string, kind: FactoryParkKind) {
+    parkedItem(id, 'review', kind);
+    const state = runState.getRunState(project, id)!;
+    for (const step of ['shape', 'implement', 'verify', 'self-review', 'fix', 'summary']) state.progress.outcomes[step] = 'done';
+    state.progress.outcomes.mockup = 'skipped';
+    runState.saveRunState(project, id, { progress: state.progress });
+  }
+  const notes = (id: string) => runState.getRunState(project, id)!.progress.notes;
+  const run = async (id: string) => {
+    const f = fake();
+    await runUnit(claimed(id), f.deps, { signal: new AbortController().signal });
+    return f.runs;
+  };
+
+  it('a stuck review released with a note, then sent back: the fix gets the note once, the review never', async () => {
+    atReview('f-loose1', 'stuck');
+    expect((await agent('release', { target: 'f-loose1', note: 'The cap belongs in config.ts.' })).statusCode).toBe(200);
+    // The review runs again first (for you, Settings → review by me): no builder run yet, so the note waits.
+    const first = await run('f-loose1');
+    expect(first.filter((r) => r.prompt.includes('config.ts'))).toEqual([]);
+    expect(notes('f-loose1')[RELEASE_NOTE]).toMatch(/The cap belongs in config\.ts\.$/);
+
+    expect((await agent('changes', { target: 'f-loose1', note: 'Cap it at 3.' })).statusCode).toBe(200);
+    const second = await run('f-loose1');
+    const told = second.filter((r) => r.prompt.includes('The cap belongs in config.ts.'));
+    expect(told.map((r) => r.step)).toEqual(['review-fix']);
+    expect(told[0].prompt).toContain('Cap it at 3.');
+    expect(notes('f-loose1')[RELEASE_NOTE]).toBeUndefined();
+  });
+
+  it('a stuck review released with a note, then approved: no agent gets it, nothing is left in the progress', async () => {
+    atReview('f-loose1', 'stuck');
+    expect((await agent('release', { target: 'f-loose1', note: 'The cap belongs in config.ts.' })).statusCode).toBe(200);
+    const first = await run('f-loose1');
+    expect((await agent('approve', { target: 'f-loose1' })).statusCode).toBe(200);
+    const second = await run('f-loose1');
+    expect([...first, ...second].filter((r) => r.prompt.includes('config.ts'))).toEqual([]);
+    expect(notes('f-loose1')[RELEASE_NOTE]).toBeUndefined();
+    expect(parks.parkHistory(project, 'f-loose1')[0]).toMatchObject({ kind: 'stuck', actor: 'sess-main', note: 'The cap belongs in config.ts.' });
+  });
+
+  it('checks never read a release note: self-review and the summary run past it', async () => {
+    parkedItem('f-loose1', 'self-review', 'stuck');
+    const state = runState.getRunState(project, 'f-loose1')!;
+    for (const step of ['shape', 'implement', 'verify']) state.progress.outcomes[step] = 'done';
+    state.progress.outcomes.mockup = 'skipped';
+    runState.saveRunState(project, 'f-loose1', { progress: state.progress });
+    expect((await agent('release', { target: 'f-loose1', note: 'Mind the Windows paths.' })).statusCode).toBe(200);
+    const runs = await run('f-loose1');
+    expect(runs.map((r) => r.step)).toEqual(expect.arrayContaining(['self-review', 'summary']));
+    expect(runs.filter((r) => r.prompt.includes('Windows paths'))).toEqual([]);
+    expect(notes('f-loose1')[RELEASE_NOTE]).toMatch(/Mind the Windows paths\.$/);
+  });
+
+  it("a changes note is trimmed, and review-fix clears its copy in the review note, never the reviewer's", async () => {
+    atReview('f-loose1', 'review-waiting');
+    expect((await agent('changes', { target: 'f-loose1', note: '  Cap it at 3.  \n' })).statusCode).toBe(200);
+    expect(notes('f-loose1')).toMatchObject({ review: 'You asked for changes:\nCap it at 3.', [ASKED_CHANGES_NOTE]: 'Cap it at 3.' });
+    await run('f-loose1');
+    expect(notes('f-loose1').review).toBeUndefined();
+    expect(notes('f-loose1')[ASKED_CHANGES_NOTE]).toBeUndefined();
+
+    atReview('f-loose2', 'review-waiting');
+    expect((await agent('changes', { target: 'f-loose2', note: 'Cap it at 3.' })).statusCode).toBe(200);
+    // The reviewer's own text in the review note (as a later review writes it) stays.
+    const state = runState.getRunState(project, 'f-loose2')!;
+    state.progress.notes.review = 'The retry has no cap.';
+    runState.saveRunState(project, 'f-loose2', { progress: state.progress });
+    await run('f-loose2');
+    expect(notes('f-loose2').review).toBe('The retry has no cap.');
+  });
 });
 
 describe('migration 051', () => {
@@ -461,7 +535,57 @@ describe('migration 051', () => {
     initDatabase();
     const [row] = parks.parkHistory(project, 'f-loose1');
     expect(row).toMatchObject({ kind: 'loop-cap', endedBy: 'released', actor: null, note: null });
-    const detail = await app.inject({ method: 'GET', url: '/api/agent/factory/status/f-loose1', headers: bearer('tok-main') });
+    const detail = await app.inject({ method: 'GET', url: '/api/agent/factory/status/unit?target=f-loose1', headers: bearer('tok-main') });
     expect(detail.json().pastParks[0]).toMatchObject({ endedBy: 'released', by: 'unknown', note: null });
+  });
+});
+
+describe('a long track name (target out of the URL path)', () => {
+  /** The real CLI, its requests answered by the real routes. */
+  async function cli(argv: string[]) {
+    // @ts-expect-error -- a plain .mjs script with no type declarations
+    const { main } = await import('../scripts/cr-session.mjs');
+    let stderr = '';
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      const res = await app.inject({
+        method: (init.method ?? 'GET') as 'GET' | 'POST',
+        url: url.replace('http://127.0.0.1:4399', ''),
+        headers: init.headers as Record<string, string>,
+        ...(init.body ? { payload: init.body as string } : {}),
+      });
+      return new Response(res.body, { status: res.statusCode });
+    };
+    const code = await main({
+      argv,
+      env: { CLAUDE_REMOTE_URL: 'http://127.0.0.1:4399', CLAUDE_REMOTE_TOKEN: 'tok-main' },
+      stdin: null,
+      fetchImpl,
+      out: () => {},
+      err: (s: string) => (stderr += s),
+    });
+    return { code, error: stderr ? JSON.parse(stderr).error : null };
+  }
+
+  const LONG = `Track ${'x'.repeat(144)}`;
+
+  it("gets the server's own 404 for status, answer and release, never the Build & restart message", async () => {
+    expect(LONG).toHaveLength(150);
+    for (const argv of [['factory', 'status', LONG], ['factory', 'answer', LONG, 'a'], ['factory', 'release', LONG]]) {
+      const res = await cli(argv);
+      expect(res.code, argv[1]).toBe(1);
+      expect(res.error, argv[1]).toMatch(/^404: ".*" is neither a feature id nor a track with factory work$/);
+      expect(res.error).not.toMatch(/Build & restart/);
+    }
+  });
+
+  it('answers through the body route; the path route from before still works', async () => {
+    questionWaiting('f-quest01');
+    expect((await cli(['factory', 'status', 'f-quest01'])).code).toBe(0);
+    expect((await cli(['factory', 'answer', 'f-quest01', 'b'])).code).toBe(0);
+    expect(intakeStore.getIntake(project, 'f-quest01')?.answer).toBe('b');
+    questionWaiting('f-quest02');
+    expect((await answer('f-quest02', 'a')).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/api/agent/factory/answer', payload: { target: 'f-quest02', answer: 'a' }, headers: bearer('tok-kid') })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/agent/factory/answer', payload: { answer: 'a' }, headers: bearer('tok-main') })).statusCode).toBe(400);
   });
 });

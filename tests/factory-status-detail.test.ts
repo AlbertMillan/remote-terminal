@@ -7,7 +7,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 /**
  * Fuller factory status (project/factory-status-detail.md): `unitActions()` for every
  * park kind, a unit in the merge queue, one a session holds and an open one; the list's
- * new fields beside every old one; `GET /api/agent/factory/status/:target` for an item,
+ * new fields beside every old one; `GET /api/agent/factory/status/unit?target=` for an item,
  * a track and a lane's item, 404 for an unknown target and 403 for another project's cwd.
  * A real store and database in a temp folder; no git, no agent.
  */
@@ -261,7 +261,7 @@ describe('factory status <target>', () => {
       },
     }, Date.parse(state.createdAt) + 2000);
 
-    const res = await get('/api/agent/factory/status/f-loose1');
+    const res = await get('/api/agent/factory/status/unit?target=f-loose1');
     expect(res.statusCode).toBe(200);
     const d = res.json();
     expect(d).toMatchObject({
@@ -282,33 +282,33 @@ describe('factory status <target>', () => {
 
   it('never prints $0: no run yet says so', async () => {
     parkedItem('f-loose1', 'fix', 'loop-cap');
-    const d = (await get('/api/agent/factory/status/f-loose1')).json();
+    const d = (await get('/api/agent/factory/status/unit?target=f-loose1')).json();
     expect(d.cost).toEqual({ runs: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: null, note: 'no agent run yet' });
   });
 
   it('a track name means its unit (with lanes, the first lane); a lane item means its lane', async () => {
     trackWithLanes();
-    const byTrack = await get(`/api/agent/factory/status/${encodeURIComponent('Search')}`);
+    const byTrack = await get(`/api/agent/factory/status/unit?target=${encodeURIComponent('Search')}`);
     expect(byTrack.statusCode).toBe(200);
     expect(byTrack.json()).toMatchObject({ unitId: 'lane:Search:1', track: 'Search', featureIds: ['f-trk001'] });
-    const byItem = (await get('/api/agent/factory/status/f-trk002')).json();
+    const byItem = (await get('/api/agent/factory/status/unit?target=f-trk002')).json();
     expect(byItem).toMatchObject({ unitId: 'lane:Search:2', featureIds: ['f-trk002'], parked: null });
   });
 
   it('a whole track', async () => {
     store.createItem({ projectCwd: project, featureId: 'f-trk001', trackName: 'Search', workflow: 'track' });
     store.createItem({ projectCwd: project, featureId: 'f-trk002', trackName: 'Search', workflow: 'track' });
-    const d = (await get('/api/agent/factory/status/Search')).json();
+    const d = (await get('/api/agent/factory/status/unit?target=Search')).json();
     expect(d).toMatchObject({ unitId: 'track:Search', featureIds: ['f-trk001', 'f-trk002'] });
   });
 
   it('404 for an unknown target; 403 for another project; open to a started session', async () => {
-    expect((await get('/api/agent/factory/status/f-nothere')).statusCode).toBe(404);
-    expect((await get('/api/agent/factory/status/No%20such%20track')).statusCode).toBe(404);
+    expect((await get('/api/agent/factory/status/unit?target=f-nothere')).statusCode).toBe(404);
+    expect((await get('/api/agent/factory/status/unit?target=No%20such%20track')).statusCode).toBe(404);
     parkedItem('f-loose1', 'fix', 'loop-cap');
-    const cross = await get(`/api/agent/factory/status/f-loose1?cwd=${encodeURIComponent(other)}`);
+    const cross = await get(`/api/agent/factory/status/unit?target=f-loose1&cwd=${encodeURIComponent(other)}`);
     expect(cross.statusCode).toBe(403);
-    expect((await get('/api/agent/factory/status/f-loose1', 'tok-kid')).statusCode).toBe(200);
-    expect((await app.inject({ method: 'GET', url: '/api/agent/factory/status/f-loose1' })).statusCode).toBe(401);
+    expect((await get('/api/agent/factory/status/unit?target=f-loose1', 'tok-kid')).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/agent/factory/status/unit?target=f-loose1' })).statusCode).toBe(401);
   });
 });

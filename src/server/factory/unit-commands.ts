@@ -5,8 +5,8 @@ import { getMerge } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState, writeMockupState } from './mockup-files.js';
 import type { ParkEndedBy } from './parks.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
-import { ASKED_CHANGES_NOTE } from './review-step.js';
-import { HANDBACK_NOTE } from './runner.js';
+import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX } from './review-step.js';
+import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
 import { isTrackWorkflow } from './templates.js';
 import { actionRefusal, takesOutcome, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
@@ -39,10 +39,10 @@ export const MAX_COMMENT = 8_000;
 export type ReleaseOutcome = 'approved' | 'changes';
 
 /**
- * Whether a release note reaches an agent: only when the release starts another round
- * whose next step runs one. A report-gate release goes straight to the merge, and the
- * board's other releases (a review re-run by a person) may run none; left in the progress,
- * the note would reach an unrelated later step, so it is only recorded on the park.
+ * Whether a release note is kept for a builder run: only when the release starts another
+ * round. A report-gate release goes straight to the merge, so it is only recorded on the
+ * park. Kept, the runner hands it to the next builder run and drops it at the merge step
+ * if none came (runner.ts RELEASE_NOTE).
  */
 function noteReachesAgent(stop: UnitStop): boolean {
   return unitActions(stop).includes('release') && stop.step !== 'merge';
@@ -62,7 +62,7 @@ function handbackLine(stop: UnitStop, note: string): string {
 export function releaseUnit(
   projectCwd: string,
   featureId: string,
-  opts: { outcome?: ReleaseOutcome; note?: string; by: ParkEndedBy['actor'] }
+  opts: { outcome?: ReleaseOutcome; note?: string; by: ParkEndedBy['actor']; stop?: UnitStop }
 ): void {
   const { outcome, note } = opts;
   const item = getItem(projectCwd, featureId);
@@ -90,16 +90,19 @@ export function releaseUnit(
   if (state && outcome === 'changes' && text) {
     // review-fix reads the findings from the `review` note when the reviewer stored none, and
     // the person's own (ASKED_CHANGES_NOTE) always, beside whatever the reviewer found.
-    state.progress.notes.review = `You asked for changes:\n${note}`;
+    // review-fix clears that `review` text once it used the note (it is not the reviewer's verdict).
+    state.progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
     state.progress.notes[ASKED_CHANGES_NOTE] = text;
     saveRunState(projectCwd, unitId, { progress: state.progress });
   } else if (state && outcome === undefined && text) {
-    const stop = unitStop(projectCwd, featureId);
+    // The caller's facts when it has them (runUnitCommand read them to check the action).
+    const stop = opts.stop ?? unitStop(projectCwd, featureId);
     if (stop && noteReachesAgent(stop)) {
-      // As `factory return` hands back (runner.ts reads it once): a note already waiting stays.
-      const waiting = state.progress.notes[HANDBACK_NOTE];
+      // For the next builder run only (runner.ts RELEASE_NOTE): a review it re-runs first never reads it,
+      // and it goes, kept only on the park row, if no builder run follows. An earlier one still waiting stays.
+      const waiting = state.progress.notes[RELEASE_NOTE];
       const line = handbackLine(stop, text);
-      state.progress.notes[HANDBACK_NOTE] = waiting ? `${waiting.trim()}\n\n${line}` : line;
+      state.progress.notes[RELEASE_NOTE] = waiting ? `${waiting.trim()}\n\n${line}` : line;
       saveRunState(projectCwd, unitId, { progress: state.progress });
     }
   }
@@ -190,21 +193,21 @@ export function runUnitCommand(
   };
   switch (action) {
     case 'release':
-      releaseUnit(projectCwd, featureId, { note: opts.note, by: opts.by });
+      releaseUnit(projectCwd, featureId, { note: opts.note, by: opts.by, stop });
       return done;
     case 'approve':
-      releaseUnit(projectCwd, featureId, { outcome: 'approved', by: opts.by });
+      releaseUnit(projectCwd, featureId, { outcome: 'approved', by: opts.by, stop });
       return done;
     case 'changes':
       if (stop.step === 'mockup') return { ...done, revision: commentOnMockup(projectCwd, featureId, opts.note ?? '', opts.by).revision };
-      releaseUnit(projectCwd, featureId, { outcome: 'changes', note: opts.note, by: opts.by });
+      releaseUnit(projectCwd, featureId, { outcome: 'changes', note: opts.note, by: opts.by, stop });
       return done;
     case 'retry':
       if (stop.handedOff) {
         if (!stop.merge) throw new UnitCommandError(409, actionRefusal(stop, featureId));
         return { ...done, position: retryMerge(stop.merge.id, opts.by).position };
       }
-      releaseUnit(projectCwd, featureId, { by: opts.by });
+      releaseUnit(projectCwd, featureId, { by: opts.by, stop });
       return done;
   }
 }

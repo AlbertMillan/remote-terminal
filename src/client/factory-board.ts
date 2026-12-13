@@ -1525,7 +1525,7 @@ export class FactoryBoardView {
     } else if (u.status === 'parked' && !hasDecision(u) && !isFailurePark(u)) {
       parts.push(html`<div class="fb-verdict"><b>Parked</b> at ${u.step ?? 'setup'}</div>
         ${u.detail.parkReason && html`<pre class="fb-pre">${u.detail.parkReason}</pre>`}
-        ${this.renderReleaseNote(u, 'Optional: a note the next agent run reads first')}
+        ${this.renderReleaseNote(u, 'Optional: a note for the next run that works on the code (never a review or check)')}
         <div class="fb-acts">
           <button type="button" class="btn-primary" data-fb="release" ${this.busy ? 'disabled' : ''}>Release for another round</button>
           ${u.detail.worktreePath && this.viewButton('diff', 'Open diff')}

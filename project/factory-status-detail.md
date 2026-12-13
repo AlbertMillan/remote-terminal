@@ -39,7 +39,8 @@ Build this before `project/factory-agent-commands.md`: its commands use the `act
 ## Planned changes
 
 - `src/server/factory/`: `unitActions()` (new small module); `factoryStatus()` in
-  `factory-routes.ts` gains the fields; `GET /api/agent/factory/status/:target`, its project
+  `factory-routes.ts` gains the fields; `GET /api/agent/factory/status/unit?target=…` (changed
+  at review from `/status/:target`: a long track name in the path is a framework 404), its project
   from `agentCaller()` and its target from `resolveTarget()`, as `cancel`.
 - `scripts/cr-session.mjs`: `status` takes one optional positional target.
 - Skill and `docs/code-factory.md`: what the output holds.

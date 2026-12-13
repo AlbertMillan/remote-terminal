@@ -341,7 +341,7 @@ is listed as parked too, its `reason` being the entry's detail.
 - The board's routes accept a little more than the rule lists (a release with no outcome
   on any parked unit, an approval of any park at `review`), as they always did. They share
   `takesOutcome()` with it.
-- `cr factory status <feature-id>|<track>` (`GET /api/agent/factory/status/:target`, the
+- `cr factory status <feature-id>|<track>` (`GET /api/agent/factory/status/unit?target=…`, the
   target resolved as for `cancel`: a track name means its first live unit, with lanes the
   first lane's) adds the full reason, the checks of this run state with their findings,
   the criteria each feature's newest build report leaves open, cost, every past park, and
@@ -356,9 +356,14 @@ is listed as parked too, its `reason` being the entry's detail.
 ## Acting on stopped units from a session (`unit-commands.ts`, spec `project/factory-agent-commands.md`)
 
 `cr factory release <id> [--note]`, `approve <id>`, `changes <id> --note`, `retry <id>` and
-`answer <id> "<text>"` (`POST /api/agent/factory/{release,approve,changes,retry}`, and the
-existing `…/items/:id/answer`) do what the board's buttons do. `<id>` is a feature id or a
-track name, as for `cancel`.
+`answer <id> "<text>"` (`POST /api/agent/factory/{release,approve,changes,retry,answer}`;
+the older `…/items/:id/answer` still answers, with the same checks) do what the board's
+buttons do. `<id>` is a feature id or a track name, as for `cancel`.
+
+- **The target never goes in the URL path** (the body, or `?target=` for status): Fastify
+  404s a path segment over 100 characters as a missing route, which the CLI reads as a
+  server needing a Build & restart. Status detail has a path of its own rather than
+  `?target=` on the list's route, so an old server answers 404 instead of the whole list.
 
 - **One implementation.** The board's release, mockup comment and merge retry routes call
   `releaseUnit()`, `commentOnMockup()` and `retryMerge()` in `unit-commands.ts`, with the
@@ -372,18 +377,25 @@ track name, as for `cancel`.
   use them only when the user asks.
 - **A unit a session holds is never released**: `unitActions()` is empty for it, so every
   command is 409 naming the holder, and no run starts under the session working in it.
-- **A release note reaches the next agent run, once.** It is appended to the `handback`
-  note (`factory return`'s, which stays when one is waiting) and the runner prefixes it to
-  the next prompt: through `agent()` for the work steps, and through the runner's wrapped
-  `deps.runClaude` for the steps that call claude themselves (shaping, mockup, review),
-  which never read it before. It is dropped once a run that was told it ends. Only a release
-  that starts another round writes it: a report-gate release goes straight to the merge,
-  so its note is only recorded on the park.
+- **A release note reaches the next builder run, once.** It waits in its own
+  `release-note` progress note (`RELEASE_NOTE`, appended to one still waiting) and the
+  runner prefixes it to the next run of a step that works on the code: the work steps, fix
+  and review-fix (through `agent()`), shaping and the mockup (which call claude themselves,
+  through the runner's wrapped `deps.runClaude`). Never a check: released on a stuck review,
+  the review re-runs first and must not be briefed by it. When the walk reaches the merge
+  step (the review approved) or ends with no builder run, the runner drops it, so it can't
+  reach an unrelated later step; the park row keeps it. A report-gate release writes none.
+- **The `handback` note is not that.** `factory return`/`done` leave it for whichever run
+  comes next, checks included (`done`'s tells the self-review the building is finished), and
+  it reaches the steps that call claude themselves too. A waiting handback reads before a
+  release note.
 - **Changes reach review-fix beside the reviewer's findings.** `changes` (and the board's
   Send back) also writes the `asked-changes` note; review-fix sends it first and the
   reviewer's last stored findings after. Before, review-fix preferred the stored result,
   so a note sent after an escalation at the loop cap (a stored `changes` verdict) never
-  reached the fix.
+  reached the fix. Once used, review-fix also clears the `review` note if it still holds
+  the "You asked for changes" copy (the board shows that note as the verdict); a `review`
+  note the reviewer wrote stays.
 - **Who ended a park.** `factory_parks` gained `actor` (a session id, or `board`) and
   `note` (migration 051), written by release, approve, changes, retry and answer when they
   close it. Rows from before, and ends by the factory itself, have neither: `status <id>`

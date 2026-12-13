@@ -54,6 +54,12 @@ The sessions skill is in use for parents that start children. What must hold:
 - Where no agent runs next (a `report-gate` release, a merge retry) the note is only recorded.
   Left in the progress, it would reach an unrelated later step.
 - The board's **Release** gets an optional note field, sent the same way.
+- *Changed at review (13 Dec 2026):* the release note is for the builder side only. It
+  waits in its own progress note and reaches the next run that works on the code (a work
+  step, fix or review-fix, shaping, the mockup), never a review or check; dropped, kept on
+  the park row, if none follows. `factory return`/`done`'s handback is unchanged.
+- *Changed at review:* the target goes in the body (`POST /api/agent/factory/answer`), not the
+  path: a path segment over 100 characters is a framework 404. The path route stays.
 
 ### Who ended a stop, and why
 

@@ -209,7 +209,7 @@ async function factoryRequest(argv, stdin, headers) {
   if (sub === 'status') {
     // No target: the list, exactly the request it always was. A target: that one unit in detail.
     if (target === undefined) return { path: '/api/agent/factory/status', request: { method: 'GET', headers } };
-    return { path: `/api/agent/factory/status/${encodeURIComponent(target)}`, request: { method: 'GET', headers }, newRoute: true };
+    return { path: `/api/agent/factory/status/unit?target=${encodeURIComponent(target)}`, request: { method: 'GET', headers }, newRoute: true };
   }
   if (sub === 'send') {
     if (flags.review !== undefined && !REVIEWS.includes(flags.review)) {
@@ -417,7 +417,7 @@ function stopRequest(argv, headers) {
   if (sub === 'answer') {
     if (extra.length > 0) throw new UsageError('factory answer takes the id and one quoted answer');
     if (text === undefined || !text.trim()) throw new UsageError('factory answer needs the answer: factory answer <feature-id> "<text>"');
-    return post(`/api/agent/factory/items/${encodeURIComponent(target)}/answer`, { answer: text });
+    return post(`/api/agent/factory/answer`, { target, answer: text });
   }
   if (text !== undefined) throw new UsageError(`factory ${sub} takes one feature id or track name`);
   if (sub === 'changes' && (note === undefined || !note.trim())) throw new UsageError('factory changes needs --note "<what to change>"');

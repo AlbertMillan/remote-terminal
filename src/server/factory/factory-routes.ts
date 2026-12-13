@@ -16,18 +16,17 @@ import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus }
 import { AttachmentError, readItemImage } from './attachments.js';
 import { addWork, defaultIntakeDeps, fileReport, IntakeError, type IntakeDeps } from './intake.js';
 import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
-import { listMerges, type MergeStatus } from './merge-queue-store.js';
-import { getRunState, parseUnitId, unitIdFor } from './run-state.js';
+import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
+import { parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
 import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
-import { CLOSED_STATUSES, type ItemStatus } from './types.js';
-import { actionRefusal, unitActions, unitStop, type UnitAction } from './unit-actions.js';
+import { CLOSED_STATUSES, type FactoryItem, type ItemStatus } from './types.js';
+import { actionRefusal, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
 import { MAX_NOTE, runUnitCommand, UnitCommandError } from './unit-commands.js';
-import { BOARD_ACTOR } from './parks.js';
-import { ClaimError, resolveTarget, unitOf } from './takeover.js';
-import { parkHistory } from './parks.js';
+import { BOARD_ACTOR, parkHistory } from './parks.js';
+import { ClaimError, resolveTarget } from './takeover.js';
 import { listCheckResults } from './check-results.js';
 import { listBuildReports, openCriteria as openCriteriaOf } from './build-report.js';
 import { unitJobId } from './deps.js';
@@ -117,19 +116,21 @@ export interface FactoryStatus {
   dispatch: DispatchStatus | null;
 }
 
-export function factoryStatus(project: RegistryProject): FactoryStatus {
-  const cwd = project.cwd;
-  const all = listItems({ projectCwd: cwd });
-  const open = all.filter((i) => !CLOSED_STATUSES.includes(i.status));
-  const byId = new Map(all.map((i) => [i.featureId, i]));
-  let titles = new Map<string, string>();
+/** Feature titles from the plan; empty (ids stand in) when it can't be read. */
+function planTitles(project: RegistryProject): Map<string, string> {
   try {
-    titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+    return new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
   } catch (error) {
-    logger.warn({ cwd, error: (error as Error).message }, 'factory status: plan not read');
+    logger.warn({ cwd: project.cwd, error: (error as Error).message }, 'factory status: plan not read');
+    return new Map();
   }
-  const deps = listDependencies(cwd);
-  const items: StatusItem[] = open.map((i) => ({
+}
+
+/** The list's rows for `rows`; `all` (every item of the project) says which blockers still hold. */
+function statusItems(project: RegistryProject, all: FactoryItem[], rows: FactoryItem[], titles: Map<string, string>): StatusItem[] {
+  const byId = new Map(all.map((i) => [i.featureId, i]));
+  const deps = listDependencies(project.cwd);
+  return rows.map((i) => ({
     featureId: i.featureId,
     title: titles.get(i.featureId) ?? i.featureId,
     track: i.trackName,
@@ -149,6 +150,21 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
       }),
     discoveredFrom: deps.filter((d) => d.fromFeature === i.featureId && d.type === 'discovered-from').map((d) => d.toFeature),
   }));
+}
+
+/** Merge entries `factory status` lists: not merged, failed or dropped yet. */
+const UNFINISHED_MERGE: MergeStatus[] = ['queued', 'holding', 'running', 'parked'];
+
+function statusMerge(m: MergeRecord): StatusMerge {
+  return { id: m.id, kind: m.kind, branch: m.branch, status: m.status, detail: m.detail, featureIds: m.featureIds };
+}
+
+export function factoryStatus(project: RegistryProject): FactoryStatus {
+  const cwd = project.cwd;
+  const all = listItems({ projectCwd: cwd });
+  const open = all.filter((i) => !CLOSED_STATUSES.includes(i.status));
+  const titles = planTitles(project);
+  const items = statusItems(project, all, open, titles);
 
   const parkedUnits = new Map<string, ParkedUnit>();
   for (const i of open.filter((x) => x.status === 'parked')) {
@@ -161,17 +177,11 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
     parkedUnits.set(unitId, parkedUnitOf(cwd, i.featureId, unitId, i.step));
   }
 
-  const merges = listMerges(cwd, ['queued', 'holding', 'running', 'parked']).map((m) => ({
-    id: m.id,
-    kind: m.kind,
-    branch: m.branch,
-    status: m.status,
-    detail: m.detail,
-    featureIds: m.featureIds,
-  }));
+  const merges = listMerges(cwd, UNFINISHED_MERGE).map(statusMerge);
 
   const backlogged = listBacklogged(cwd).map((b) => b.featureId);
   const inBacklog = new Set(backlogged);
+  const byId = new Map(all.map((i) => [i.featureId, i]));
   return {
     items,
     parked: [...parkedUnits.values()],
@@ -186,8 +196,8 @@ export function factoryStatus(project: RegistryProject): FactoryStatus {
 }
 
 /** One parked unit as the list shows it: its reason, kind, file, age and the actions it takes. */
-function parkedUnitOf(cwd: string, featureId: string, unitId: string, step: string | null): ParkedUnit {
-  const stop = unitStop(cwd, featureId);
+function parkedUnitOf(cwd: string, featureId: string, unitId: string, step: string | null, read?: UnitStop | null): ParkedUnit {
+  const stop = read === undefined ? unitStop(cwd, featureId) : read;
   const park = stop?.park ?? null;
   // Handed off, the run state's reason is cleared: the merge entry says why it parked.
   const reason = stop?.handedOff ? (stop.merge?.detail ?? null) : (stop?.state?.parkReason ?? null);
@@ -196,7 +206,8 @@ function parkedUnitOf(cwd: string, featureId: string, unitId: string, step: stri
     featureIds: [featureId],
     step,
     reason,
-    question: getIntake(cwd, featureId)?.question ?? null,
+    // unitStop read the lead item's intake already; a track has no shaping question.
+    question: stop?.question ?? null,
     kind: park?.kind ?? null,
     file: park?.kind === 'stuck' ? park.detail : null,
     since: park?.startedAt ?? null,
@@ -294,15 +305,18 @@ function unitCost(jobId: string): StatusCost {
 /** One unit in detail, read through the functions the board's drawer uses; no agent run. */
 export function factoryStatusDetail(project: RegistryProject, featureId: string): FactoryUnitStatusDetail {
   const cwd = project.cwd;
-  const unit = unitOf(cwd, featureId);
-  if (!unit) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
-  const state = getRunState(cwd, unit.unitId);
+  const stop = unitStop(cwd, featureId);
+  if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+  const { unit, state } = stop;
   const since = state?.createdAt;
-  // The list's view of the same items and park, so the two never disagree.
-  const status = factoryStatus(project);
+  // Only this unit's entries, built by the functions the list uses, so the two never disagree.
   const ids = unit.items.length > 0 ? unit.items.map((i) => i.featureId) : [featureId];
-  const listed = status.parked.find((p) => p.unitId === unit.unitId) ?? null;
-  const merge = state?.handedOffAt ? (status.merges.find((m) => m.featureIds.some((id) => ids.includes(id))) ?? null) : null;
+  const open = unit.items.filter((i) => !CLOSED_STATUSES.includes(i.status));
+  const items = open.length > 0 ? statusItems(project, listItems({ projectCwd: cwd }), open, planTitles(project)) : [];
+  const parkedItems = open.filter((i) => i.status === 'parked');
+  const listed = parkedItems.length > 0 ? parkedUnitOf(cwd, parkedItems[0].featureId, unit.unitId, parkedItems[0].step, stop) : null;
+  if (listed) listed.featureIds = parkedItems.map((i) => i.featureId);
+  const merge = stop.merge && UNFINISHED_MERGE.includes(stop.merge.status) ? statusMerge(stop.merge) : null;
 
   const checks = listCheckResults(cwd, unit.unitId, since).map((c) => ({
     step: c.step,
@@ -321,7 +335,7 @@ export function factoryStatusDetail(project: RegistryProject, featureId: string)
     unitId: unit.unitId,
     track: unit.lead.trackName,
     featureIds: ids,
-    items: status.items.filter((i) => ids.includes(i.featureId)),
+    items,
     parked: listed,
     merge,
     checks,
@@ -714,10 +728,13 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   });
 
   // One unit in detail (project/factory-status-detail.md): open to every session of the project, as the list is.
-  app.get<{ Params: { target: string }; Querystring: { cwd?: string } }>('/api/agent/factory/status/:target', async (request, reply) => {
+  // The target travels in the query, never the path: Fastify 404s a path segment over 100
+  // characters as a missing route, which the CLI reads as an old server. A path of its own
+  // (not `?target=` on the list's route) so an old server answers 404, not the whole list.
+  app.get<{ Querystring: { cwd?: string; target?: string } }>('/api/agent/factory/status/unit', async (request, reply) => {
     try {
       const { project } = agentCaller(deps, request, request.query.cwd);
-      const target = request.params.target.trim();
+      const target = typeof request.query.target === 'string' ? request.query.target.trim() : '';
       if (!target) throw new FactoryRouteError(400, 'Name a feature id or a track');
       return factoryStatusDetail(project, resolveTarget(project, target));
     } catch (error) {
@@ -725,18 +742,31 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     }
   });
 
-  // `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
+  /** `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel. */
+  const answerFromSession = (request: Parameters<typeof authenticate>[0], body: Body, rawTarget: unknown) => {
+    const caller = agentCaller(deps, request, body.cwd);
+    refuseStarted(caller, 'answer');
+    if (typeof rawTarget !== 'string' || !rawTarget.trim()) throw new FactoryRouteError(400, 'Name the feature id or track to answer');
+    if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
+    const featureId = resolveTarget(caller.project, rawTarget.trim());
+    const stop = unitStop(caller.project.cwd, featureId);
+    if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
+    if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
+    return answerItem(caller.project, featureId, body.answer, caller.id);
+  };
+  // The target in the body, as release and the rest take it (a long track name in a path is a 404).
+  app.post<{ Body?: unknown }>('/api/agent/factory/answer', async (request, reply) => {
     try {
       const body = bodyOf(request.body);
-      const caller = agentCaller(deps, request, body.cwd);
-      refuseStarted(caller, 'answer');
-      if (typeof body.answer !== 'string' || !body.answer.trim()) throw new FactoryRouteError(400, 'answer is required');
-      const featureId = resolveTarget(caller.project, request.params.featureId.trim());
-      const stop = unitStop(caller.project.cwd, featureId);
-      if (!stop) throw new FactoryRouteError(404, `${featureId} is not a factory item of this project`);
-      if (!unitActions(stop).includes('answer')) throw new FactoryRouteError(409, actionRefusal(stop, featureId));
-      return answerItem(caller.project, featureId, body.answer, caller.id);
+      return answerFromSession(request, body, body.target);
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+  // The route from before, kept for what already calls it; the same checks.
+  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
+    try {
+      return answerFromSession(request, bodyOf(request.body), request.params.featureId);
     } catch (error) {
       return sendError(reply, error);
     }

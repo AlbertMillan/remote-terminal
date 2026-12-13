@@ -156,7 +156,7 @@ describe('factory status and usage', () => {
   it('GETs one unit in detail with a target, encoded; no target sends the same request as before', async () => {
     const res = await run(['factory', 'status', 'Split view/2']);
     const [url, init] = res.fetchImpl.mock.calls[0];
-    expect(url).toBe('http://127.0.0.1:4399/api/agent/factory/status/Split%20view%2F2');
+    expect(url).toBe('http://127.0.0.1:4399/api/agent/factory/status/unit?target=Split%20view%2F2');
     expect(init.method).toBe('GET');
     expect(init.body).toBeUndefined();
     const plain = await run(['factory', 'status']);
@@ -165,7 +165,7 @@ describe('factory status and usage', () => {
   });
 
   it('says the server needs a Build & restart when it lacks the detail route, and passes on its own 404s', async () => {
-    const missing = vi.fn(async () => new Response(JSON.stringify({ message: 'Route GET:/api/agent/factory/status/f-x not found', error: 'Not Found', statusCode: 404 }), { status: 404 }));
+    const missing = vi.fn(async () => new Response(JSON.stringify({ message: 'Route GET:/api/agent/factory/status/unit?target=f-x not found', error: 'Not Found', statusCode: 404 }), { status: 404 }));
     const old = await run(['factory', 'status', 'f-x'], { fetchImpl: missing as never });
     expect(old.code).toBe(1);
     expect(JSON.parse(old.stderr).error).toMatch(/needs a Build & restart/);
@@ -383,7 +383,7 @@ describe('factory release|approve|changes|retry|answer (project/factory-agent-co
       [['factory', 'approve', 'f-aaaaaa'], '/api/agent/factory/approve', { target: 'f-aaaaaa' }],
       [['factory', 'changes', 'f-aaaaaa', '--note', 'Name it --dry-run.'], '/api/agent/factory/changes', { target: 'f-aaaaaa', note: 'Name it --dry-run.' }],
       [['factory', 'retry', 'Split view'], '/api/agent/factory/retry', { target: 'Split view' }],
-      [['factory', 'answer', 'f-aaaaaa', 'b, and keep a'], '/api/agent/factory/items/f-aaaaaa/answer', { answer: 'b, and keep a' }],
+      [['factory', 'answer', 'f-aaaaaa', 'b, and keep a'], '/api/agent/factory/answer', { target: 'f-aaaaaa', answer: 'b, and keep a' }],
     ];
     for (const [argv, path, body] of cases) {
       const res = await run(argv);

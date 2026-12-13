@@ -1,5 +1,5 @@
 import type { FactoryParkKind } from '../../shared/protocol.js';
-import { getIntake } from './intake-store.js';
+import { getIntake, type ShapeQuestion } from './intake-store.js';
 import { latestMergeFor, type MergeRecord } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState } from './mockup-files.js';
 import { isFailureKind, openParkOf, type ParkRow } from './parks.js';
@@ -43,6 +43,8 @@ export interface UnitStop {
   questionPending: boolean;
   /** The item has a shaping question at all (answered or not). */
   hasQuestion: boolean;
+  /** That question, as `factory status` lists it; null for a track or an item with none. */
+  question: ShapeQuestion | null;
   mockup: { ready: boolean; revisions: number } | null;
 }
 
@@ -71,6 +73,7 @@ export function unitStop(projectCwd: string, featureId: string): UnitStop | null
     holder: unitSessionHolder(unit),
     questionPending: !!intake?.question && !intake.answer,
     hasQuestion: !!intake?.question,
+    question: intake?.question ?? null,
     mockup: mockupState ? { ready: mockupState.ready, revisions: mockupState.revisions } : null,
   };
 }

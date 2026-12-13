@@ -477,6 +477,9 @@ async function review(ctx: StepContext): Promise<StepResult> {
  */
 export const ASKED_CHANGES_NOTE = 'asked-changes';
 
+/** How releaseUnit's copy of a person's changes in the `review` note starts (what the board shows as the verdict until review-fix used it). */
+export const ASKED_CHANGES_PREFIX = 'You asked for changes:\n';
+
 async function reviewFix(ctx: StepContext): Promise<StepResult> {
   const title = `fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`;
   // Changes a person asked for (the board's Send back, `cr factory changes`): theirs first,
@@ -491,6 +494,9 @@ async function reviewFix(ctx: StepContext): Promise<StepResult> {
       title
     );
     delete ctx.progress.notes[ASKED_CHANGES_NOTE];
+    // releaseUnit's copy in the `review` note is used too; the board would show it as the
+    // verdict until the next review. A `review` note the reviewer wrote stays.
+    if (ctx.progress.notes[REVIEW_NOTE] === `${ASKED_CHANGES_PREFIX}${asked}`) delete ctx.progress.notes[REVIEW_NOTE];
     ctx.saveProgress();
     return { outcome: DONE };
   }

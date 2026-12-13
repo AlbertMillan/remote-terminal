@@ -82,6 +82,13 @@ export const seatHolderOf = (projectCwd: string, unitId: string) => `${pathKey(p
  */
 const WORK_HANDLERS = new Set(['implement', 'track-features', 'track-features-reviewed', 'fix', 'review-fix']);
 
+/**
+ * Builder steps outside WORK_HANDLERS that a release note reaches too: shaping and the
+ * mockup work on the item and call runClaude themselves. Checks (self-review, review,
+ * summary) never get it.
+ */
+const BRIEFED_HANDLERS = new Set(['shape', 'mockup']);
+
 /** Handlers that fix what a check found: each finished one bumps `progress.fixRounds`. */
 const FIX_HANDLERS = new Set(['fix', 'review-fix']);
 
@@ -106,6 +113,13 @@ tree: check what is there and carry on from it rather than starting over.
 
 /** `progress.notes` key: what a terminal session that held the unit left for the next run. */
 export const HANDBACK_NOTE = 'handback';
+
+/**
+ * `progress.notes` key: what a person wrote when releasing a stopped unit (unit-commands.ts
+ * `releaseUnit`), for the next builder run only. Apart from HANDBACK_NOTE, which reaches
+ * whichever run comes next (`factory done`'s is for the self-review).
+ */
+export const RELEASE_NOTE = 'release-note';
 
 /** `progress.notes` key: the current step's agent was killed by a logoff or shutdown this many times running. */
 export const SHUTDOWN_NOTE = 'shutdown-kills';
@@ -145,15 +159,23 @@ export async function runUnit(
       seat.requested = true;
       // A handback still waiting reaches this run: the steps that call runClaude themselves
       // (review, shaping, mockup) never go through agent(), which otherwise takes it first.
-      // Kept until a run that was told it ends: a failed resume's fresh retry is told too.
+      // A release note only reaches a builder run (builderSteps): never a check (self-review,
+      // review, summary), or a note released on a stuck review would brief the reviewer.
+      // Each is kept until a run that was told it ends: a failed resume's fresh retry is told too.
       const told = handback;
+      const released = releaseNote && builderSteps.has(options.tag?.stage ?? currentStep ?? '') ? releaseNote : null;
+      const brief = [told, released].filter((s): s is string => !!s).map((s) => `${s.trim()}\n\n`).join('');
       try {
-        const result = await runClaude(folder, told ? `${told.trim()}\n\n${prompt}` : prompt, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+        const result = await runClaude(folder, `${brief}${prompt}`, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
         if (told && handback === told) {
           handback = null;
           delete progress.notes[HANDBACK_NOTE];
-          save();
         }
+        if (released && releaseNote === released) {
+          releaseNote = null;
+          delete progress.notes[RELEASE_NOTE];
+        }
+        if (told || released) save();
         return result;
       } finally {
         if (!ac.signal.aborted) chained = true;
@@ -200,6 +222,15 @@ export async function runUnit(
   else opts.signal.addEventListener('abort', () => stop('stopped'), { once: true });
 
   const workSteps = workStepIds(template);
+  // The steps a release note reaches (the wrapped runClaude above): the ones that work on the code.
+  const builderSteps = new Set(template.steps.filter((s) => WORK_HANDLERS.has(s.handler) || BRIEFED_HANDLERS.has(s.handler)).map((s) => s.id));
+  /** No builder run follows from here (merge, or the walk is over): a release note still waiting goes, kept only on its park row. */
+  const dropReleaseNote = () => {
+    if (!releaseNote && !progress.notes[RELEASE_NOTE]) return;
+    logger.info({ cwd, unit: ref.unitId }, 'factory: no builder run followed the release; its note stays only in the park history');
+    releaseNote = null;
+    delete progress.notes[RELEASE_NOTE];
+  };
   // A reopened item (triage.ts reopenItem) or a track sent again: the ledger keeps every
   // token its earlier runs spent, and the runaway guard must not count them again.
   if (startsOver && deps.lastSessionOf(jobId, workSteps) !== null) progress.tokenBase = deps.tokensUsed(jobId);
@@ -215,8 +246,11 @@ export async function runUnit(
   // The step the previous run died inside, if any: its first agent call is told so.
   let interruptedStep: string | null = progress.current;
   // A terminal session held the unit since the last run (session-claims.ts): the
-  // first agent call is told what it left, whichever step that call is.
+  // first agent call is told what it left, whichever step that call is (`done`'s
+  // note is for the self-review).
   let handback: string | null = progress.notes[HANDBACK_NOTE] ?? null;
+  // A release left a note (unit-commands.ts): the next builder run is told it, checks never are.
+  let releaseNote: string | null = progress.notes[RELEASE_NOTE] ?? null;
   // The newest working session: recorded in agent_runs before each spawn, so it
   // survives a run killed before its envelope (and so before state.sessionId) existed.
   // Only this run state's: a session from before a cancel worked in a worktree that is gone,
@@ -285,6 +319,13 @@ export async function runUnit(
     const agent = async (stepId: string, req: AgentRequest): Promise<ClaudeRunResult> => {
       let note = stepId === interruptedStep ? INTERRUPTED : '';
       if (note) interruptedStep = null;
+      // A release note, on a builder step, after a handback waiting since before it.
+      if (releaseNote && builderSteps.has(stepId)) {
+        note = `${releaseNote.trim()}\n\n${note}`;
+        releaseNote = null;
+        delete progress.notes[RELEASE_NOTE];
+        save();
+      }
       if (handback) {
         note = `${handback.trim()}\n\n${note}`;
         handback = null;
@@ -397,6 +438,7 @@ export async function runUnit(
 
       const next = nextStep(template, progress);
       if (next.kind === 'finished') {
+        dropReleaseNote();
         save();
         releaseAll(cwd, ref.featureIds, claimant, deps.now());
         return { kind: 'finished' };
@@ -410,6 +452,7 @@ export async function runUnit(
       const handler = stepHandler(step.handler);
       if (!handler) return park(`no handler "${step.handler}" for step ${step.id}`, step.id);
       currentStep = step.id;
+      if (step.handler === 'merge') dropReleaseNote();
       for (const id of ref.featureIds) updateItem(cwd, id, { step: step.id }, deps.now());
       progress.current = step.id;
       progress.notes[STEP_AT_NOTE] = new Date(deps.now()).toISOString();

@@ -131,8 +131,10 @@ node "$CLAUDE_REMOTE_CLI" factory answer f-ab12cd "b, and keep a as the default"
   Any other is refused (409) with the ones that fit, e.g. "f-ab12cd waits on a mockup:
   approve it, or send changes". Nothing changes on a refusal.
 - `release`: another round for a `stuck`, `loop-cap` or `runaway` stop (and the rest that
-  only wait for a go), or merge anyway past a `report-gate`. A `--note` reaches the next
-  agent run once, first in its prompt; on a release to merge it is only recorded.
+  only wait for a go), or merge anyway past a `report-gate`. A `--note` is for the builder:
+  the next run that works on the code (a build or fix step, shaping, the mockup) reads it
+  once, first in its prompt. A review or other check never does; if none of those runs
+  follows (the review approves, a release to merge), it is only recorded in the park history.
 - `approve`: a waiting review passes, or a mockup is approved and built.
 - `changes`: a review goes back to its fix with your note beside the reviewer's findings,
   or a mockup is revised with it as the comment. The note is required.
