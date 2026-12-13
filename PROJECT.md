@@ -282,3 +282,8 @@ status: active
 - [x] P1 Report context — view, session, build, page errors and click trail shown before sending and given to the agents, never typed text → project/bug-reporter.md
 - [x] P2 Record — 60 s at 2 pictures a second, Mark, at most 8 frames chosen by reason, Play and Show all → project/bug-reporter.md
 - [x] P2 Highlight and Hide — hide painted in before upload, on all captures or one, filing waits until each is checked → project/bug-reporter.md
+
+## Track: Factory agent commands
+- [ ] P1 Fuller factory status — typed stop reason, file, age and the actions that would work per stopped item; `status <id>` adds checks, open report criteria, cost and past stops → project/factory-status-detail.md
+- [ ] P1 Act on stopped items from the CLI — release with a note, approve, changes, retry, answer; refused for started sessions; notes reach the next agent; who and why kept per stop → project/factory-agent-commands.md
+- [ ] P2 Sessions skill split — factory commands move to factory.md, so parents that only start children load less → project/factory-agent-commands.md
