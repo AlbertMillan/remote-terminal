@@ -188,7 +188,7 @@ status: active
 - [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
 - [ ] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
-- [ ] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
+- [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
 - [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 
 ## Track: Factory page redesign
