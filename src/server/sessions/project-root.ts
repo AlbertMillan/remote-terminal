@@ -61,6 +61,11 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** Whether `path` is no longer a folder on disk. A network path is never looked at. */
+export function isDeletedFolder(path: string): boolean {
+  return !NETWORK_PATH.test(path) && !isDirectory(path);
+}
+
 /**
  * The project to suggest for `path`: its main checkout when it is in a linked worktree,
  * else the path itself. Null when there is nothing to suggest: an agent's own folder, or

@@ -177,7 +177,14 @@ status: active
 - [x] `f-lv14hf` New Session dropdown can offer Claude Code scratchpad folders
 - [x] `f-9w4o9e` Put header status items on the same row as the Factory title and buttons
 - [ ] `f-v3kajo` Folder search blocks the server ~135 ms per query
-- [ ] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [x] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [ ] `f-s8eyys` Folder picker touches UNC recent paths on disk
+- [ ] `f-9zny2b` Folder search also walks every default-folder child on each query
+- [ ] `f-xq6wei` Discard parked merge-queue entries from the board and CLI
+- [ ] `f-bszvcf` Automatically drop parked session-land entries whose track or branch is gone
+- [ ] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
+- [ ] `f-uf1rv6` Project Logs and workspace reads touch UNC project paths
+- [ ] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
