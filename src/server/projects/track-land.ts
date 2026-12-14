@@ -49,13 +49,9 @@ export async function landAndBuild(
  * Holds the project lock for the checks only — never across the reply, which
  * is sent before the Land itself runs and takes the lock again.
  */
-export function landPreflightForSession(
-  project: RegistryProject,
-  trackName: string,
-  sessions?: { cwd: string }[]
-): Promise<void> {
+export function landPreflightForSession(project: RegistryProject, trackName: string): Promise<void> {
   return withProjectLock(project.cwd, `checking "${trackName}" before a session's Land`, async () => {
-    const { track } = await landPreflight(project, trackName, { sessions });
+    const { track } = await landPreflight(project, trackName);
     const behind = await behindMain(project, track);
     if (behind?.wouldConflict?.length) {
       throw new TrackBranchError(

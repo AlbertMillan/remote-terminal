@@ -275,6 +275,7 @@ export function renderTrackActions(
   return html`
     <span class="pw-track-actions">
       ${badge}
+      ${renderMergeInProgress(project, track)}
       ${behind}
       ${alsoOnMain}
       ${onMain}
@@ -285,6 +286,21 @@ export function renderTrackActions(
       ${land}
       ${menu}
     </span>`;
+}
+
+/**
+ * A merge left in progress in the track's worktree, and Abort merge. The button
+ * is disabled while a session runs there: it may be resolving it.
+ */
+export function renderMergeInProgress(project: WorkspaceProject, track: WorkspaceTrack): SafeHtml {
+  if (!track.branch || track.worktreeMissing || !track.mergeInProgress) return html``;
+  const busy = (track.openSessions ?? 0) > 0;
+  const title = busy
+    ? 'A session is open in this track’s worktree: finish the merge in that session or close it first'
+    : 'Run git merge --abort in this track’s worktree';
+  return html`<span class="pw-merging" title="${track.branch.worktreePath} has a merge in progress">merge in progress</span>
+      <button class="pw-track-abort-merge" data-cwd="${project.cwd}" data-track="${track.name}"
+              title="${title}" ${busy ? 'disabled' : ''}>Abort merge</button>`;
 }
 
 /**

@@ -14,7 +14,6 @@ import { testCostReport } from './tests/helpers/test-cost-report';
  * stays in the fast set.
  */
 export const INTEGRATION_TESTS = [
-  'tests/abandoned-merge.test.ts',
   'tests/agent-land.test.ts',
   'tests/factory-intake.test.ts',
   'tests/factory-merge-queue.test.ts',

@@ -25,12 +25,12 @@ import {
   moveIntoBranch,
   readSpecForTrack,
 } from './track-branches.js';
-import { addBehindMain } from './track-update.js';
+import { abortTrackMerge, addBehindMain } from './track-update.js';
 import { allFeatureIds, planFileFor, readProjectPlan, type PlanCopy } from './project-plan.js';
 import { attributionContext, guessTrackWork } from './track-attribution.js';
 import { ProjectBusyError, withProjectLock } from './project-lock.js';
 import { updateAndInstall } from './track-land.js';
-import { queueLand } from '../factory/merge-queue.js';
+import { kickMergeQueue, queueLand } from '../factory/merge-queue.js';
 import { installDependencies, needsInstall } from './project-deps.js';
 import { sessionManager } from '../sessions/manager.js';
 import { broadcastLandResult, removeWorktreeSessions } from '../websocket/connections.js';
@@ -495,6 +495,27 @@ export function registerProjectRoutes(app: FastifyInstance): void {
       return withErrors(reply, () =>
         updateAndInstall(project, body.track as string)
       );
+    }
+  );
+
+  // Undo a merge left in progress in a track's worktree (docs/track-branches.md,
+  // "Abort merge"). A merge-queue entry holding on it re-checks at once.
+  app.post<{ Body?: { cwd?: string; track?: string } }>(
+    '/api/projects/track/abort-merge',
+    async (request, reply) => {
+      const body = request.body || {};
+      if (!body.cwd || !body.track) {
+        return reply.status(400).send({ error: 'cwd and track required' });
+      }
+      const project = projectOr404(reply, body.cwd);
+      if (!project) return reply;
+      return withErrors(reply, async () => {
+        const result = await withProjectLock(project.cwd, `aborting the merge in "${body.track}"`, () =>
+          abortTrackMerge(project, body.track as string, runningSessions())
+        );
+        kickMergeQueue(project.cwd);
+        return result;
+      });
     }
   );
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import Fastify from 'fastify';
 import { execFileSync, spawnSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -33,6 +34,12 @@ const tracks = {
   ...(await import('../src/server/projects/track-update.js')),
 };
 const { updateAndInstall } = await import('../src/server/projects/track-land.js');
+const { registerProjectRoutes } = await import('../src/server/projects/routes.js');
+const { withProjectLock } = await import('../src/server/projects/project-lock.js');
+const { sessionManager } = await import('../src/server/sessions/manager.js');
+const queue = await import('../src/server/factory/merge-queue.js');
+const store = await import('../src/server/factory/store.js');
+const { getMerge } = await import('../src/server/factory/merge-queue-store.js');
 type InstallResult = import('../src/server/projects/project-deps.js').InstallResult;
 const NO_SESSIONS = { sessions: [], terminateSession: async () => true, removeSessions: async () => undefined };
 
@@ -626,5 +633,177 @@ describe('updateAndInstall', () => {
     const f = fakes();
     expect((await updateAndInstall(project(), 'Alpha', f.deps)).mergeSha).toBeNull();
     expect(f.announced).toEqual([]);
+  });
+});
+
+describe('POST /api/projects/track/abort-merge', () => {
+  const registryPath = join(dataDir, 'projects.json');
+  let app: ReturnType<typeof Fastify>;
+  let running: { id: string; name: string; cwd: string }[];
+
+  beforeAll(async () => {
+    app = Fastify();
+    registerProjectRoutes(app);
+    await app.ready();
+  });
+  afterAll(() => app.close());
+
+  beforeEach(() => {
+    getDatabase().exec('DELETE FROM factory_merges; DELETE FROM factory_items');
+    writeFileSync(registryPath, JSON.stringify({ projects: [{ cwd: repo }] }));
+    running = [];
+    vi.spyOn(sessionManager, 'getRunningSessions').mockImplementation(() => running as never);
+  });
+
+  afterEach(() => {
+    queue.resetMergeQueue();
+    vi.restoreAllMocks();
+    rmSync(registryPath, { force: true });
+  });
+
+  const abort = (track = 'Alpha') =>
+    app.inject({ method: 'POST', url: '/api/projects/track/abort-merge', payload: { cwd: repo, track } });
+  const merging = (cwd: string) => spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).status === 0;
+  const onBoard = async (branch: string, worktreePath: string) => {
+    const board = [
+      { cwd: repo, tracks: [{ name: 'Alpha', branch: { name: branch, worktreePath }, worktreeMissing: false }] },
+    ] as unknown as Parameters<typeof tracks.addBehindMain>[0];
+    return (await tracks.addBehindMain(board))[0].tracks[0].mergeInProgress;
+  };
+
+  /** A track whose Update conflicted on shared.ts and was left for its session. */
+  async function midMerge() {
+    const t = await branchedTrack(project(), 'Alpha');
+    commitFile(t.worktreePath, 'shared.ts', 'track side\n', 'track edit');
+    commitFile(repo, 'shared.ts', 'main side\n', 'main edit');
+    const head = git(t.worktreePath, 'rev-parse', 'HEAD');
+    const doc = read(t.worktreePath, 'PROJECT.md');
+    await tracks.updateTrackFromMain(project(), 'Alpha', { keepConflict: true });
+    expect(merging(t.worktreePath)).toBe(true);
+    return { t, wt: t.worktreePath, head, doc };
+  }
+
+  it('aborts: the pre-merge commit, plan and specs are back, and the board drops the badge', async () => {
+    const { t, wt, head, doc } = await midMerge();
+    writeFileSync(join(wt, 'shared.ts'), 'resolved\n');
+    git(wt, 'add', 'shared.ts');
+    expect(await onBoard(t.branch, wt)).toBe(true);
+
+    const res = await abort();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().detail).toContain('Alpha');
+    expect(merging(wt)).toBe(false);
+    expect(git(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(wt, 'status', '--porcelain')).toBe('');
+    expect(read(wt, 'shared.ts')).toBe('track side\n');
+    expect(read(wt, 'PROJECT.md')).toBe(doc);
+    expect(read(wt, 'project/alpha.md')).toBe('# Alpha\n\nPlanned on main.\n');
+    expect(read(wt, 'project/alpha-notes.md')).toBe('# Alpha notes\n\nNever touched.\n');
+    expect(await onBoard(t.branch, wt)).toBe(false);
+  });
+
+  it('answers 404 for a track with no branch and 409 with no merge in progress', async () => {
+    expect((await abort('Beta')).statusCode).toBe(404);
+    await branchedTrack(project(), 'Alpha');
+    const res = await abort();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toContain('no merge in progress');
+  });
+
+  it('refuses while a session, a factory agent or the lock holds it, leaving the merge', async () => {
+    const { wt } = await midMerge();
+    const refused = async (why: string) => {
+      const res = await abort();
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toContain(why);
+      expect(merging(wt)).toBe(true);
+    };
+
+    running = [{ id: 's1', name: 's1', cwd: join(wt, 'project') }];
+    await refused('session is running');
+    running = [];
+
+    store.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    expect(store.claimItem(repo, 'f-aaaaaa', { owner: 'run:1', kind: 'run' }).ok).toBe(true);
+    await refused('factory agent is running');
+
+    // An agent in a worktree of its own (a single item) doesn't count.
+    getDatabase().exec('DELETE FROM factory_items');
+    store.createItem({ projectCwd: repo, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'build' });
+    expect(store.claimItem(repo, 'f-bbbbbb', { owner: 'run:2', kind: 'run' }).ok).toBe(true);
+    let release = () => {};
+    const holding = withProjectLock(repo, 'a test', () => new Promise<void>((done) => (release = done)));
+    await refused('busy');
+    release();
+    await holding;
+
+    expect((await abort()).statusCode).toBe(200);
+    expect(merging(wt)).toBe(false);
+  });
+
+  it('says the worktree is still mid-merge when git cannot abort', async () => {
+    const { wt } = await midMerge();
+    writeFileSync(join(wt, 'shared.ts'), 'resolved\n');
+    git(wt, 'add', 'shared.ts');
+    writeFileSync(join(wt, 'shared.ts'), 'edited again\n');
+
+    const res = await abort();
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toContain('still mid-merge');
+    expect(merging(wt)).toBe(true);
+    expect(read(wt, 'shared.ts')).toBe('edited again\n');
+  });
+
+  /** A factory item waiting to merge into the track, which holds on the merge in progress. */
+  async function holdingEntry(branch: string, wt: string) {
+    const itemPath = join(mkdtempSync(join(tmpdir(), 'cr-update-item-')), 'item');
+    git(repo, 'worktree', 'add', '-q', '-b', 'factory/item', itemPath, branch);
+    commitFile(itemPath, 'item.ts', 'item\n', 'item');
+    queue.configureMergeQueue({
+      verify: async () => ({ ok: true, detail: 'ok' }),
+      project: (cwd) => ({ cwd }),
+      sessionsIn: () => [],
+      // Long: only a kick wakes a holding entry within the test.
+      holdPollMs: 600_000,
+      busyRetryMs: 50,
+    });
+    const ticket = queue.enqueueMerge({
+      projectCwd: repo,
+      kind: 'item',
+      branch: 'factory/item',
+      worktreePath: itemPath,
+      baseBranch: branch,
+      featureIds: ['f-aaaaaa'],
+      trackName: 'Alpha',
+    });
+    await vi.waitFor(() => expect(getMerge(ticket.id)?.status).toBe('holding'), { timeout: 20_000 });
+    expect(getMerge(ticket.id)?.detail).toContain('Abort merge button');
+    return { ticket, wt, itemPath };
+  }
+
+  it('is not refused by a holding merge entry, and wakes it', async () => {
+    const { t, wt } = await midMerge();
+    const { ticket, itemPath } = await holdingEntry(t.branch, wt);
+
+    expect((await abort()).statusCode).toBe(200);
+
+    expect((await ticket.done).status).toBe('merged');
+    expect(read(wt, 'item.ts')).toBe('item\n');
+    rmSync(join(itemPath, '..'), { recursive: true, force: true });
+  });
+
+  it('nor is `update --continue`, which the entry waits for', async () => {
+    const { t, wt } = await midMerge();
+    const { ticket, itemPath } = await holdingEntry(t.branch, wt);
+    writeFileSync(join(wt, 'shared.ts'), 'resolved\n');
+    git(wt, 'add', 'shared.ts');
+
+    await tracks.continueTrackUpdate(project(), 'Alpha');
+    queue.kickMergeQueue(repo);
+
+    expect((await ticket.done).status).toBe('merged');
+    rmSync(join(itemPath, '..'), { recursive: true, force: true });
   });
 });

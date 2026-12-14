@@ -17,13 +17,6 @@ import {
   nameFiles,
   returnSectionToMain,
 } from './track-plan.js';
-import {
-  ABANDONED_MERGE_HINT,
-  leftoverNote,
-  releaseAbandonedMerge,
-  setAsideMerge,
-  setAsideNote,
-} from './abandoned-merge.js';
 
 const logger = createLogger('track-branches');
 import { TrackBranchError, reattachIfMissing } from './track-branches.js';
@@ -90,10 +83,7 @@ export async function landTrack(
   trackName: string,
   deps: LandDeps
 ): Promise<LandResult> {
-  const { track, mainEntries } = await landPreflight(project, trackName, {
-    ownMerge: deps.ownMerge,
-    sessions: deps.sessions,
-  });
+  const { track, mainEntries } = await landPreflight(project, trackName, { ownMerge: deps.ownMerge });
   const docRel = docRelOf(project);
 
   // Every refusal is behind us, so closing now never kills a session for a
@@ -177,9 +167,6 @@ export async function landTrack(
         `Then run "git worktree remove ${track.worktreePath}" and "git branch -D ${track.branch}".`
       : '';
 
-  // Whenever it was set aside (here, or while the factory's merge held): the
-  // branch is gone now, so this is the last chance to say where it went.
-  const setAside = await setAsideMerge(project.cwd, track.branch);
   const synced = returned.featureIds;
   const closed = toClose.length;
   logger.info({ cwd: project.cwd, track: trackName, mergeSha, pushed, synced, closed }, 'track landed');
@@ -191,7 +178,6 @@ export async function landTrack(
     detail:
       (pushed ? `Landed into ${track.baseBranch} and pushed` : `Landed into ${track.baseBranch}`) +
       (closed > 0 ? ` — closed ${closed} open session${closed === 1 ? '' : 's'} in its worktree` : '') +
-      (setAside ? `. ${setAsideNote(setAside)}` : '') +
       leftover,
   };
 }
@@ -211,7 +197,7 @@ export async function landTrack(
 export async function landPreflight(
   project: RegistryProject,
   trackName: string,
-  opts: { ownMerge?: string; sessions?: { cwd: string }[] } = {}
+  opts: { ownMerge?: string } = {}
 ): Promise<{ track: TrackBranch; mainEntries: GitStatusEntry[] }> {
   const track = getActiveTrackBranch(project.cwd, trackName);
   if (!track) throw new TrackBranchError('This track has no branch to land', 404);
@@ -264,14 +250,8 @@ export async function landPreflight(
     );
   }
   // Before the uncommitted-code check, which would list the merge's files as code.
-  // An abandoned one is set aside first; without the sessions, none counts as abandoned.
-  if (opts.sessions) {
-    await releaseAbandonedMerge(track, {
-      sessionOpen: sessionsInWorktree(opts.sessions, track.worktreePath).length > 0,
-    });
-  }
   if (await mergeInProgress(track.worktreePath)) {
-    throw new TrackBranchError(`${mergeInProgressMessage(track.worktreePath, 'land')} ${ABANDONED_MERGE_HINT}`, 409);
+    throw new TrackBranchError(mergeInProgressMessage(track.worktreePath, 'land'), 409);
   }
   const worktreeCode = await commitWorktreePlanning(
     track.worktreePath,
@@ -281,7 +261,7 @@ export async function landPreflight(
   if (worktreeCode) {
     throw new TrackBranchError(
       `The track worktree has uncommitted changes (${track.worktreePath}): ${nameFiles(worktreeCode)}. ` +
-        `Commit or discard them first${await leftoverNote(project.cwd, track.branch, worktreeCode)}.`,
+        'Commit or discard them first.',
       409
     );
   }

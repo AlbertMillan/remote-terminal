@@ -354,26 +354,18 @@ blocks the rest instead: Land's preflight, Delete, Update itself and the merge q
 board's button and the merge queue's resolver path (`prepareTrackUpdate`) keep
 abort-and-refuse.
 
-**An abandoned merge** (`projects/abandoned-merge.ts`). A session that ends with the merge
-unfinished would otherwise block for ever: Land refuses on it and a factory merge into the
-track holds. So both first call `releaseAbandonedMerge()`, under the project lock. A merge
-is abandoned when no session is running in the worktree, no factory agent is running there
-(a non-lane unit of the track), and neither MERGE_HEAD, the index nor any uncommitted file
-has changed for 10 minutes. The quiet period covers what "no session" can't: a user
-resolving in an editor, or a session parked by a restart and not yet revived. The worktree,
-half-done resolutions and untracked files included, is committed to
-`refs/claude-remote/abandoned-merges/<branch>/<ms>` and then `git merge --abort`ed; if git
-can't save or abort it, the merge stays, no ref is kept, and it is not tried again until
-something in it changes (never while there is an `index.lock`). git refuses the abort over a file edited after it was
-staged, so only those are staged for a second try (never `add -A`: the abort deletes or
-reverts what is staged), and the index is put back if that fails too. Untracked and unrelated
-uncommitted files stay in the worktree, so they still refuse a Land or hold a factory merge;
-the refusal names the ref if it holds one of those files, and removing them is the user's call. The Land's
-result and `update --continue`'s refusal name a ref up to 7 days old (`git checkout <ref> -- <file>` brings a
-file back). `update --continue` is not refused over merge entries that are queued or holding: they wait for
-that very merge. Delete track and
-the board's Update still refuse a merge in progress. Any merge counts, not only Update's:
-the ref makes aborting one by mistake recoverable.
+**Abort merge** (`abortTrackMerge()`, `POST /api/projects/track/abort-merge`). A session that
+ends with the merge unfinished leaves Land, Delete, Update and factory merges into the track
+refusing or holding. The board marks a branched track whose worktree has a MERGE_HEAD "merge in
+progress" (read from the files, filled in by `addBehindMain`) with an Abort merge button, which
+asks first and runs `git merge --abort` there, whoever started the merge; the merge queue is
+then kicked. Under the try lock it refuses (409, merge left as it is) while a session runs in
+the worktree (the button is disabled then), while a factory agent runs a step in it, or while
+the lock is busy; 404 for a track with no branch, 409 with no merge in progress. If git cannot
+abort, the error says the worktree is still mid-merge. Queued or holding merge entries and
+unmerged lanes don't refuse it, and `update --continue` passes them for the same reason: they
+wait for that merge. Nothing aborts a merge by itself (not session exit, boot, board load or a
+queue poll): a session a restart parked can be revived mid-resolution.
 
 A Land after an Update is clean: Land resets the branch's PROJECT.md to the new
 merge-base (main's file at the Update), and the specs main gets back from

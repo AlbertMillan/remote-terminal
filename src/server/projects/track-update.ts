@@ -4,7 +4,8 @@ import { dirname, join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { COMMIT_IDENTITY, git, runGit } from '../utils/git.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
-import { pathKey } from '../utils/paths.js';
+import { pathKey, sessionsInWorktree } from '../utils/paths.js';
+import { listItems } from '../factory/store.js';
 import { loadRegistry, type RegistryProject } from './registry.js';
 import { parseProjectDoc, renderProjectDoc, replaceTrack, type Track } from './project-doc-format.js';
 import type { WorkspaceProject } from './workspace.js';
@@ -15,13 +16,13 @@ import {
   docRelOf,
   entriesAt,
   hasConflictMarkers,
+  hasMergeHead,
   mergeInProgress,
   mergeTrapAdvice,
   nameFiles,
   specFolderOf,
   specsOf,
 } from './track-plan.js';
-import { setAsideMerge, setAsideNote } from './abandoned-merge.js';
 
 const logger = createLogger('track-branches');
 import { TrackBranchError, reattachIfMissing } from './track-branches.js';
@@ -144,8 +145,8 @@ async function sectionAt(cwd: string, rev: string, docRel: string, trackName: st
 }
 
 /**
- * The board's `behind` and `wouldConflict` for every branched track. Run
- * after the board is built, since that is synchronous and this is git. Never
+ * The board's `behind`, `wouldConflict` and `mergeInProgress` for every branched
+ * track. Run after the board is built, since that is synchronous and this is git. Never
  * throws: a track whose state can't be read just shows no warning.
  */
 export async function addBehindMain(projects: WorkspaceProject[]): Promise<WorkspaceProject[]> {
@@ -162,6 +163,7 @@ export async function addBehindMain(projects: WorkspaceProject[]): Promise<Works
     const entry = registered.find((r) => pathKey(r.cwd) === pathKey(p.cwd)) ?? { cwd: p.cwd };
     for (const t of p.tracks) {
       if (!t.branch || t.worktreeMissing) continue;
+      t.mergeInProgress = hasMergeHead(t.branch.worktreePath);
       jobs.push(
         (async () => {
           try {
@@ -177,6 +179,53 @@ export async function addBehindMain(projects: WorkspaceProject[]): Promise<Works
   }
   await Promise.all(jobs);
   return projects;
+}
+
+// --- Abort a merge -------------------------------------------------------
+
+/**
+ * The board's Abort merge: `git merge --abort` in a track's worktree, whoever
+ * started the merge. Only ever the user's action, never automatic: a session a
+ * restart parked can be revived mid-resolution. Refuses, leaving the merge
+ * alone, while a session or a factory agent is at work there. Queued or holding
+ * merge entries don't refuse: they wait for this. The caller holds the project lock.
+ */
+export async function abortTrackMerge(
+  project: RegistryProject,
+  trackName: string,
+  sessions: { cwd: string }[]
+): Promise<{ detail: string }> {
+  const track = getActiveTrackBranch(project.cwd, trackName);
+  if (!track) throw new TrackBranchError('This track has no branch', 404);
+  const wt = track.worktreePath;
+  if (!(await mergeInProgress(wt))) {
+    throw new TrackBranchError(`There is no merge in progress in the track worktree (${wt})`, 409);
+  }
+  if (sessionsInWorktree(sessions, wt).length > 0) {
+    throw new TrackBranchError(
+      `A session is running in the track worktree (${wt}): finish the merge in that session or close it first`,
+      409
+    );
+  }
+  // Only a whole-track unit runs here: lanes and single items have worktrees of their own.
+  const agent = listItems({ projectCwd: project.cwd }).find(
+    (i) => i.trackName === trackName && i.workflow === 'track' && i.lane === null && i.status === 'in_progress' && i.claimKind === 'run'
+  );
+  if (agent) {
+    throw new TrackBranchError(
+      `A factory agent is running ${agent.step ?? 'its first step'} of ${agent.featureId} in the track worktree (${wt})`,
+      409
+    );
+  }
+  const aborted = await runGit(wt, ['merge', '--abort']);
+  if (!aborted.ok) {
+    throw new TrackBranchError(
+      `\`git merge --abort\` failed, so the track worktree (${wt}) is still mid-merge: ${aborted.stderr.trim()}`,
+      409
+    );
+  }
+  logger.info({ cwd: project.cwd, track: trackName, wt }, 'merge aborted from the board');
+  return { detail: `Aborted the merge in "${trackName}"` };
 }
 
 // --- Update from main ----------------------------------------------------
@@ -332,10 +381,8 @@ export async function continueTrackUpdate(project: RegistryProject, trackName: s
   const wt = track.worktreePath;
   const baseSha = (await git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']))?.trim();
   if (!baseSha) {
-    const setAside = await setAsideMerge(project.cwd, track.branch);
     throw new TrackBranchError(
-      `There is no merge in progress in the track worktree (${wt}) to continue. Run \`update\` to merge ${base} in.` +
-        (setAside ? ` ${setAsideNote(setAside)}.` : ''),
+      `There is no merge in progress in the track worktree (${wt}) to continue. Run \`update\` to merge ${base} in.`,
       409
     );
   }
@@ -456,7 +503,8 @@ async function updatePreflight(
   if (await mergeInProgress(wt)) {
     throw new TrackBranchError(
       `A merge is already in progress in the track worktree (${wt}). Resolve it, \`git add\` each file, ` +
-        'then run `update --continue` in the track’s session; or undo it with `git merge --abort` there.',
+        'then run `update --continue` in the track’s session; or undo it with the board’s Abort merge button ' +
+        'on the track (or `git merge --abort` there).',
       409
     );
   }

@@ -222,9 +222,6 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   → `docs/track-branches.md`
 - Land and Update refuse while the track's factory work runs (`trackFactoryWork()`; the
   queue passes its own entry as `ownMerge`), or they remove a worktree an agent writes in.
-- Land and factory merges abort an **abandoned** merge in a track worktree (no session or
-  agent there, untouched 10 min) only through `releaseAbandonedMerge()`, which first saves
-  the worktree to a ref, or a half-done resolution is lost.
 - `track_branches` is unique only among **unlanded** rows (partial index).
 - Worktree sessions are session-logged into main (`worktreeOwner()`), run there too, or the
   entry dies with the folder and the run holds it open (`EBUSY`).
