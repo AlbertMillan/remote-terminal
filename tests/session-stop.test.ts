@@ -8,6 +8,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 type FakePty = { pid: number; write: ReturnType<typeof vi.fn>; exits: Array<(e: { exitCode: number }) => void> };
 const ptys: FakePty[] = [];
+/** One per output listener, resolved once the fake shell has printed to it. */
+const prints: Array<Promise<void>> = [];
 
 const createPty = vi.fn(() => {
   const pty: FakePty & Record<string, unknown> = {
@@ -17,7 +19,10 @@ const createPty = vi.fn(() => {
     kill: vi.fn(),
     exits: [],
     onData: vi.fn((cb: (data: string) => void) => {
-      setTimeout(() => cb('$ '), 0);
+      prints.push(new Promise((resolve) => setTimeout(() => {
+        cb('$ ');
+        resolve();
+      }, 0)));
       return { dispose: vi.fn() };
     }),
     // Every listener, the manager's own and ptyExit's, so a kill reaches both as it does live.
@@ -157,8 +162,8 @@ function running(id: string, overrides: Record<string, unknown> = {}) {
   manager.reviveSession({ id });
 }
 
-/** Let the fake shells print, so each scrollback has something to persist. */
-const settle = () => new Promise((r) => setTimeout(r, 5));
+/** Wait for the fake shells to print, so each scrollback has something to persist. */
+const printed = () => Promise.all(prints);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -168,6 +173,7 @@ beforeEach(() => {
     for (const cb of [...pty.exits]) cb({ exitCode: 1 });
   });
   ptys.length = 0;
+  prints.length = 0;
   rows.clear();
   manager = createSessionManager();
 });
@@ -175,7 +181,7 @@ beforeEach(() => {
 describe('stopSession', () => {
   it('parks the row idle with no PTY, so it lists as stopped and revivable', async () => {
     running(PARENT);
-    await settle();
+    await printed();
 
     expect(await manager.stopSession(PARENT)).toEqual([PARENT]);
 
@@ -189,7 +195,7 @@ describe('stopSession', () => {
 
   it('persists the scrollback and writes a session-log entry', async () => {
     running(PARENT);
-    await settle();
+    await printed();
 
     await manager.stopSession(PARENT);
 
@@ -226,7 +232,7 @@ describe('stopSession', () => {
   it('runs beforeKill for each session after its scrollback is saved, children first', async () => {
     running(PARENT);
     running(CHILD, { spawnedBy: PARENT });
-    await settle();
+    await printed();
     const order: string[] = [];
     persistScrollback.mockImplementation((id: string) => order.push(`persist ${id}`));
 
@@ -237,7 +243,7 @@ describe('stopSession', () => {
 
   it('a failed scrollback write stops nothing further and never detaches that session', async () => {
     running(PARENT);
-    await settle();
+    await printed();
     persistScrollback.mockImplementation(() => {
       throw new Error('database is locked');
     });
@@ -308,7 +314,7 @@ describe('Build & restart parking (project/revive-after-build-restart.md)', () =
   it('parks each idle with its scrollback, writes no session-log entry, and revive brings it back', async () => {
     running(PARENT);
     running(OTHER);
-    await settle();
+    await printed();
 
     expect(await manager.parkForRestart([PARENT, OTHER])).toEqual([PARENT, OTHER]);
 
@@ -324,7 +330,7 @@ describe('Build & restart parking (project/revive-after-build-restart.md)', () =
   it('one session failing to park does not stop the rest', async () => {
     running(PARENT);
     running(OTHER);
-    await settle();
+    await printed();
     // By id, not mockImplementationOnce: the sessions park concurrently, so which one
     // reaches persistScrollback first depends on timing (it was OTHER on CI).
     persistScrollback.mockImplementation((id: string) => {
