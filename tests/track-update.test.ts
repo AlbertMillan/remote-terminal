@@ -728,6 +728,12 @@ describe('POST /api/projects/track/abort-merge', () => {
     expect(store.claimItem(repo, 'f-aaaaaa', { owner: 'run:1', kind: 'run' }).ok).toBe(true);
     await refused('factory agent is running');
 
+    // The review of a laned track runs in the track worktree too.
+    getDatabase().exec('DELETE FROM factory_items');
+    store.createItem({ projectCwd: repo, featureId: 'f-cccccc', trackName: 'Alpha', workflow: 'track-review' });
+    expect(store.claimItem(repo, 'f-cccccc', { owner: 'run:3', kind: 'run' }).ok).toBe(true);
+    await refused('factory agent is running');
+
     // An agent in a worktree of its own (a single item) doesn't count.
     getDatabase().exec('DELETE FROM factory_items');
     store.createItem({ projectCwd: repo, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'build' });

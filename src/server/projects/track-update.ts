@@ -6,6 +6,7 @@ import { COMMIT_IDENTITY, git, runGit } from '../utils/git.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
 import { pathKey, sessionsInWorktree } from '../utils/paths.js';
 import { listItems } from '../factory/store.js';
+import { isTrackWorkflow } from '../factory/templates.js';
 import { loadRegistry, type RegistryProject } from './registry.js';
 import { parseProjectDoc, renderProjectDoc, replaceTrack, type Track } from './project-doc-format.js';
 import type { WorkspaceProject } from './workspace.js';
@@ -207,9 +208,9 @@ export async function abortTrackMerge(
       409
     );
   }
-  // Only a whole-track unit runs here: lanes and single items have worktrees of their own.
+  // Only a whole-track or track-review unit runs here: lanes and single items have worktrees of their own.
   const agent = listItems({ projectCwd: project.cwd }).find(
-    (i) => i.trackName === trackName && i.workflow === 'track' && i.lane === null && i.status === 'in_progress' && i.claimKind === 'run'
+    (i) => i.trackName === trackName && isTrackWorkflow(i.workflow) && i.lane === null && i.status === 'in_progress' && i.claimKind === 'run'
   );
   if (agent) {
     throw new TrackBranchError(
