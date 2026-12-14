@@ -161,6 +161,18 @@ describe('parseReport', () => {
     expect(parsed.blocking).toBe(false);
   });
 
+  it('reads a bulleted "- None." section as no items, not as open work', () => {
+    const none = { Summary: 'x', Closed: '- None.', 'Open·blocking': '- None.', Unverified: '* n/a', 'Open·note': '1. None', 'To review': '- None.\n\n- None.' };
+    const empty = parseReport(report(none), []);
+    expect([empty.closed, empty.openBlocking, empty.unverified, empty.openNote, empty.toReview]).toEqual([[], [], [], [], []]);
+    expect(empty.blocking).toBe(false);
+
+    const parsed = parseReport(report({ ...none, Closed: '- C1\n- C2\n- C3\n- C4' }), criteria);
+    expect(parsed.openBlocking).toEqual([]);
+    expect(parsed.blocking).toBe(false);
+    expect(blockingLines(parsed)).toEqual([]);
+  });
+
   it('keeps prose with no bullets as one item', () => {
     const parsed = parseReport(
       report({ Summary: 'x', Closed: 'C1 C2 C3 C4 all done.', 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': 'None.', 'To review': 'The cache.' }),
