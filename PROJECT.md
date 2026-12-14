@@ -177,7 +177,7 @@ status: active
 - [x] `f-lv14hf` New Session dropdown can offer Claude Code scratchpad folders
 - [x] `f-9w4o9e` Put header status items on the same row as the Factory title and buttons
 - [ ] `f-v3kajo` Folder search blocks the server ~135 ms per query
-- [ ] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [x] `f-wjoqpa` Deleted folders still take up recent-path slots
 - [ ] `f-s8eyys` Folder picker touches UNC recent paths on disk
 - [ ] `f-9zny2b` Folder search also walks every default-folder child on each query
 - [ ] `f-xq6wei` Discard parked merge-queue entries from the board and CLI
