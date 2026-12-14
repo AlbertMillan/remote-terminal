@@ -150,10 +150,15 @@ function scanProjects(): DiscoveredProject[] {
   const projects: DiscoveredProject[] = [];
   for (const acc of byKey.values()) {
     acc.transcripts.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let hasLog: boolean | undefined;
     projects.push({
       cwd: acc.cwd,
       name: basename(acc.cwd) || acc.cwd,
-      hasLog: existsSync(join(acc.cwd, fileName)),
+      // Looked up when read, not by the scan: the folder picker never reads it, and a
+      // stat of a UNC cwd offers the user's NTLM hash to that host.
+      get hasLog() {
+        return (hasLog ??= existsSync(join(acc.cwd, fileName)));
+      },
       lastActivity: acc.lastActivityMs > 0 ? new Date(acc.lastActivityMs).toISOString() : null,
       transcriptCount: acc.transcripts.length,
       transcriptPaths: acc.transcripts.slice(0, MAX_TRANSCRIPTS_PER_PROJECT).map((t) => t.path),

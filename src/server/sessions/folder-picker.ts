@@ -12,7 +12,7 @@ import { emptyFrontmatter, renderProjectDoc } from '../projects/project-doc-form
 import { loadRegistry } from '../projects/registry.js';
 import { discoverProjects } from '../projects/project-discovery.js';
 import { getRecentPaths } from './recent-paths.js';
-import { isLinkedWorktree, projectRoot } from './project-root.js';
+import { isLinkedWorktree, isNetworkPath, projectRoot } from './project-root.js';
 
 const logger = createLogger('folder-picker');
 const execFileAsync = promisify(execFile);
@@ -344,7 +344,8 @@ export async function completeFolder(q: string, home: string = homedir()): Promi
     // Recent projects, so an empty field still offers somewhere to go.
     const items = await Promise.all(
       getRecentPaths()
-        .filter((p) => existsSync(p.cwd))
+        // Lexical first: `existsSync` on a UNC path already reaches its host.
+        .filter((p) => !isNetworkPath(p.cwd) && existsSync(p.cwd))
         .slice(0, 8)
         .map((p) => folderItem(p.cwd, recent, home))
     );

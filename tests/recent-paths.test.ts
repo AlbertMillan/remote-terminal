@@ -93,6 +93,18 @@ describe('getRecentPaths', () => {
     ]);
   });
 
+  it('leaves out network and device paths, without spending the limit on them', () => {
+    const project = join(dataDir, 'my-project');
+    const network = ['\\\\host\\share\\proj', '//host/share/other', '\\\\?\\C:\\proj'];
+    rows = [
+      ...network,
+      ...Array.from({ length: 20 }, (_, i) => `\\\\host\\share\\p${i}`),
+    ].map((cwd) => ({ cwd, lastAccessedAt: new Date(Date.UTC(2026, 0, 2)).toISOString() }));
+    rows.push({ cwd: project, lastAccessedAt: new Date(0).toISOString() });
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
+  });
+
   it('lists a submodule, and never follows a network gitdir', () => {
     const submodule = join(dataDir, 'super', 'lib');
     const remote = join(dataDir, 'remote-worktree');
