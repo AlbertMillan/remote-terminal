@@ -33,6 +33,7 @@ import {
   mergeInProgress,
   nameFiles,
 } from '../projects/track-plan.js';
+import { ABANDONED_MERGE_HINT, releaseAbandonedMerge } from '../projects/abandoned-merge.js';
 import { findFeature, parseProjectDoc, renderProjectDoc, updateFeature } from '../projects/project-doc-format.js';
 import { readProjectPlan } from '../projects/project-plan.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
@@ -71,7 +72,9 @@ const logger = createLogger('merge-queue');
  * An entry, at its turn:
  *  1. waits (`holding`) while the checkout it merges into has uncommitted
  *     code, staged files, or another branch checked out: the queue never
- *     merges under the user. It resumes by itself once that is clean.
+ *     merges under the user. It resumes by itself once that is clean. A track
+ *     worktree left mid-merge with nobody to finish it is not waited for: the
+ *     merge is saved to a ref and aborted (projects/abandoned-merge.ts).
  *  2. brings its branch up to date with the base. A conflict goes to a
  *     resolver agent in the entry's worktree; whatever it can't settle parks
  *     the entry with both sides named, and the worktree is as it was.
@@ -664,11 +667,11 @@ async function holdUntilClear(
   base: string,
   docRel: string,
   branch?: string,
-  extra: () => string | null = () => null
+  extra: () => string | null | Promise<string | null> = () => null
 ): Promise<void> {
   let held = false;
   for (;;) {
-    const reason = extra() ?? (await holdReason(cwd, base, docRel, branch));
+    const reason = (await extra()) ?? (await holdReason(cwd, base, docRel, branch));
     if (reason === null) break;
     if (!held) logger.info({ id: record.id, reason }, 'merge queue: holding');
     held = true;
@@ -676,6 +679,28 @@ async function holdUntilClear(
     await sleep(lane, deps.holdPollMs);
   }
   if (held) updateMerge(record.id, { status: 'running', detail: null });
+}
+
+/**
+ * Why a merge must wait for a track worktree's merge in progress, or null. An
+ * abandoned one is set aside here (releaseAbandonedMerge), or the wait would
+ * never end; a busy lock leaves that to the next look.
+ */
+async function trackMergeHold(record: MergeRecord, track: TrackBranch): Promise<string | null> {
+  const wt = track.worktreePath;
+  if (!(await mergeInProgress(wt))) return null;
+  try {
+    await withProjectLock(record.projectCwd, `setting aside an abandoned merge in "${track.trackName}"`, () =>
+      releaseAbandonedMerge(track, { sessionOpen: deps.sessionsIn(wt).length > 0 })
+    );
+  } catch (error) {
+    if (!(error instanceof ProjectBusyError)) throw error;
+  }
+  if (!(await mergeInProgress(wt))) return null;
+  return (
+    `${wt} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there. ` +
+    ABANDONED_MERGE_HINT
+  );
 }
 
 /**
@@ -746,9 +771,10 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
   // A lane merges into a track worktree no agent writes in, but a session open there
   // may: the merge waits for it to close, as a session holding a track holds its siblings.
   const sessionHold = () => (track && isLaneBranch(record.branch) ? laneSessionHold(track.worktreePath) : null);
+  const trackHold = async () => sessionHold() ?? (track ? await trackMergeHold(record, track) : null);
 
   for (let round = 1; ; round++) {
-    await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch, sessionHold);
+    await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch, trackHold);
     // A lane's plan edits (a tick a session made in it) go before anything merges.
     if (track && isLaneBranch(record.branch)) await dropLanePlanEdits(record, docRel);
     // The item's worktree is its own: no lock while it updates and verifies.
@@ -963,7 +989,15 @@ async function mergeTrack(lane: Lane, record: MergeRecord): Promise<Done> {
   for (let round = 1; ; round++) {
     // Land refuses on a dirty main by itself; only the factory's own track
     // waits for it instead, as an item does.
-    if (factoryRun) await holdUntilClear(lane, record, record.projectCwd, track.baseBranch, docRel);
+    // A session's Land never holds: it sets an abandoned merge aside here, before
+    // the checks below, and they refuse one that isn't.
+    if (factoryRun) {
+      await holdUntilClear(lane, record, record.projectCwd, track.baseBranch, docRel, undefined, () =>
+        trackMergeHold(record, track)
+      );
+    } else {
+      await trackMergeHold(record, track);
+    }
 
     // A session's Land merges as Land always has, unless the dry run says it
     // would conflict: then Update from main with the resolver first.

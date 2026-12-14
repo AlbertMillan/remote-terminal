@@ -354,6 +354,20 @@ blocks the rest instead: Land's preflight, Delete, Update itself and the merge q
 board's button and the merge queue's resolver path (`prepareTrackUpdate`) keep
 abort-and-refuse.
 
+**An abandoned merge** (`projects/abandoned-merge.ts`). A session that ends with the merge
+unfinished would otherwise block for ever: Land refuses on it and a factory merge into the
+track holds. So both first call `releaseAbandonedMerge()`, under the project lock. A merge
+is abandoned when no session is running in the worktree, no factory agent is running there
+(a non-lane unit of the track), and neither MERGE_HEAD, the index nor any uncommitted file
+has changed for 10 minutes. The quiet period covers what "no session" can't: a user
+resolving in an editor, or a session parked by a restart and not yet revived. The worktree,
+half-done resolutions and untracked files included, is committed to
+`refs/claude-remote/abandoned-merges/<branch>/<ms>` and then `git merge --abort`ed; if git
+can't save or abort it, the merge stays. The Land's result and `update --continue`'s
+refusal name the ref (`git checkout <ref> -- <file>` brings a file back). Delete track and
+the board's Update still refuse a merge in progress. Any merge counts, not only Update's:
+the ref makes aborting one by mistake recoverable.
+
 A Land after an Update is clean: Land resets the branch's PROJECT.md to the new
 merge-base (main's file at the Update), and the specs main gets back from
 `returnSectionToMain` are identical on both sides.

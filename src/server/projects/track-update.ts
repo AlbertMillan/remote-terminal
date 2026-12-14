@@ -21,6 +21,7 @@ import {
   specFolderOf,
   specsOf,
 } from './track-plan.js';
+import { setAsideMerge, setAsideNote } from './abandoned-merge.js';
 
 const logger = createLogger('track-branches');
 import { TrackBranchError, reattachIfMissing } from './track-branches.js';
@@ -330,8 +331,10 @@ export async function continueTrackUpdate(project: RegistryProject, trackName: s
   const wt = track.worktreePath;
   const baseSha = (await git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']))?.trim();
   if (!baseSha) {
+    const setAside = await setAsideMerge(project.cwd, track.branch);
     throw new TrackBranchError(
-      `There is no merge in progress in the track worktree (${wt}) to continue. Run \`update\` to merge ${base} in.`,
+      `There is no merge in progress in the track worktree (${wt}) to continue. Run \`update\` to merge ${base} in.` +
+        (setAside ? ` ${setAsideNote(setAside)}.` : ''),
       409
     );
   }

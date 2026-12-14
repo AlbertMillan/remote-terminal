@@ -61,7 +61,7 @@ export const defaultLandDeps: AgentLandDeps = {
     return branch && branch.landedAt === null ? branch : null;
   },
   projectForCwd,
-  preflight: landPreflightForSession,
+  preflight: (project, trackName) => landPreflightForSession(project, trackName, sessionManager.getRunningSessions()),
   // The queue's land kind runs landAndBuild with the running sessions, as before.
   land: (project, trackName) => queueLand(project, trackName).result,
   notify: (payload) => {
