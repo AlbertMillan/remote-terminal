@@ -43,6 +43,7 @@ describe('getRecentPaths', () => {
   it('leaves out worktrees and factory task folders, without spending the limit on them', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
     const project = join(dataDir, 'my-project');
+    mkdirSync(project, { recursive: true });
     // More internal folders than the list holds, all newer than the project.
     rows = [
       { cwd: join(dataDir, 'factory', 'intake'), lastAccessedAt: at(59) },
@@ -59,6 +60,7 @@ describe('getRecentPaths', () => {
 
   it('leaves out scratchpad factory folders, other data folders’ worktrees and removed agent worktrees', () => {
     const project = join(dataDir, 'my-project');
+    mkdirSync(project, { recursive: true });
     rows = [
       join(tmpdir(), 'claude', 's', '653527246481', 'scratchpad', 'data', 'factory', 'intake'),
       join(homedir(), '.claude-remote', 'worktrees', 'tracks', 'gone'),
@@ -80,6 +82,7 @@ describe('getRecentPaths', () => {
     linkGit(nested, join(repo, '.git', 'worktrees', 'x'));
     linkGit(sibling, join(repo, '.git', 'worktrees', 'repo-feature'));
     mkdirSync(join(sibling, 'src'));
+    mkdirSync(other);
     // Used only through its worktrees: it must not disappear.
     rows = [
       { cwd: join(sibling, 'src'), lastAccessedAt: at(9) },
@@ -103,6 +106,25 @@ describe('getRecentPaths', () => {
     rows.push({ cwd: project, lastAccessedAt: new Date(0).toISOString() });
 
     expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
+  });
+
+  it('leaves out deleted folders, without spending the limit on them', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+    const kept = join(dataDir, 'kept');
+    const file = join(dataDir, 'now-a-file');
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(file, 'x');
+    // More deleted folders than the list holds, all newer than the one still there.
+    rows = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        cwd: join(dataDir, `deleted-${i}`),
+        lastAccessedAt: at(30 + i),
+      })),
+      { cwd: file, lastAccessedAt: at(20) },
+      { cwd: kept, lastAccessedAt: at(1) },
+    ];
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([kept]);
   });
 
   it('lists a submodule, and never follows a network gitdir', () => {

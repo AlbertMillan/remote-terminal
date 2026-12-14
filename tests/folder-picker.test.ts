@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -23,10 +23,19 @@ let registered: { cwd: string }[] = [];
 // The network-path tests run the real discovery, over stand-in session rows and no transcripts.
 let realDiscovery = false;
 let rows: { cwd: string; lastAccessedAt: string }[] = [];
+// How often the known-project walk ran, and which paths it resolved.
+let discoveries = 0;
+const resolved: string[] = [];
 vi.mock('../src/server/sessions/recent-paths.js', () => ({ getRecentPaths: () => recent }));
 vi.mock('../src/server/projects/project-discovery.js', async (orig) => {
   const real = await orig<typeof import('../src/server/projects/project-discovery.js')>();
-  return { ...real, discoverProjects: () => (realDiscovery ? real.discoverProjects({ force: true }) : discovered) };
+  return {
+    ...real,
+    discoverProjects: () => {
+      discoveries++;
+      return realDiscovery ? real.discoverProjects({ force: true }) : discovered;
+    },
+  };
 });
 vi.mock('../src/server/db/queries.js', async (orig) => ({
   ...(await orig<typeof import('../src/server/db/queries.js')>()),
@@ -40,6 +49,20 @@ vi.mock('../src/server/projects/registry.js', async (orig) => ({
   ...(await orig<typeof import('../src/server/projects/registry.js')>()),
   loadRegistry: () => ({ projects: registered, splitChildren: [], favorites: [] }),
 }));
+// The real `projectRoot`, watched: it reads the disk synchronously, so a search limits its calls.
+// One mock feeds both `resolved` and `rootSpy`: a second vi.mock of the same module replaces the first.
+const rootSpy = vi.hoisted(() => vi.fn<(cwd: string) => void>());
+vi.mock('../src/server/sessions/project-root.js', async (orig) => {
+  const real = await orig<typeof import('../src/server/sessions/project-root.js')>();
+  return {
+    ...real,
+    projectRoot: (cwd: string) => {
+      resolved.push(cwd);
+      rootSpy(cwd);
+      return real.projectRoot(cwd);
+    },
+  };
+});
 // Which paths reached the disk: a refused path must reach none. `touched` holds the
 // fs/promises calls, `touchedSync` the synchronous ones.
 const { touched, touchedSync, watch } = vi.hoisted(() => {
@@ -76,6 +99,7 @@ vi.mock('fs', async (orig) => {
 const { loadConfig } = await import('../src/server/config.js');
 const picker = await import('../src/server/sessions/folder-picker.js');
 const discovery = await import('../src/server/projects/project-discovery.js');
+const { projectRoot } = await import('../src/server/sessions/project-root.js');
 loadConfig();
 
 afterAll(() => {
@@ -97,8 +121,12 @@ beforeEach(() => {
   registered = [];
   realDiscovery = false;
   rows = [];
+  discoveries = 0;
+  resolved.length = 0;
   touched.length = 0;
   touchedSync.length = 0;
+  rootSpy.mockClear();
+  picker.resetFolderCaches();
 });
 
 describe('checkLexically', () => {
@@ -319,6 +347,63 @@ describe('completeFolder', () => {
     expect((await picker.checkFolder(worktree, home)).kind).toBe('exists');
   });
 
+  describe('runs projectRoot only on folders that can be shown', () => {
+    const numbered = (n: number) => `app-${String(n).padStart(2, '0')}`;
+    const checked = () => rootSpy.mock.calls.map(([cwd]) => cwd);
+    const makeApps = (count: number) => {
+      // Newest name first, so an unsorted check would show.
+      for (let n = count; n >= 1; n--) mkdirSync(join(projects, numbered(n)));
+    };
+    /** A linked worktree of market-analyzer, kept in the default folder. */
+    const makeWorktree = (name: string) => {
+      const path = join(projects, name);
+      mkdirSync(path);
+      const gitdir = join(projects, 'market-analyzer', '.git', 'worktrees', name);
+      writeFileSync(join(path, '.git'), `gitdir: ${gitdir}\n`);
+      return path;
+    };
+
+    it('not on a name without the query', async () => {
+      const c = await picker.completeFolder('ANALY', home);
+      expect(c.items.map((i) => i.name)).toEqual(['market-analyzer', 'Market-Analyzer-client']);
+      expect(checked()).toEqual([join(projects, 'market-analyzer'), join(projects, 'Market-Analyzer-client')]);
+    });
+
+    it('not again on a folder already among the known projects', async () => {
+      const known = join(projects, 'market-analyzer');
+      discovered = [{ cwd: known, lastActivity: null }];
+      await picker.completeFolder('market', home);
+      // Once, as a known project; not a second time as a child of the default folder.
+      expect(checked().filter((p) => p === known)).toHaveLength(1);
+    });
+
+    it('by name, and no further than fills the list', async () => {
+      makeApps(25);
+      const c = await picker.completeFolder('app-', home);
+      const first20 = Array.from({ length: 20 }, (_, i) => numbered(i + 1));
+      expect(c.items.map((i) => i.name)).toEqual(first20);
+      expect(checked()).toEqual(first20.map((n) => join(projects, n)));
+    });
+
+    it('counts the known projects toward the limit', async () => {
+      makeApps(25);
+      discovered = [{ cwd: join(projects, numbered(25)), lastActivity: null }];
+      const c = await picker.completeFolder('app-', home);
+      const next19 = Array.from({ length: 19 }, (_, i) => numbered(i + 1));
+      expect(c.items.map((i) => i.name)).toEqual([numbered(25), ...next19]);
+      expect(checked()).toEqual([numbered(25), ...next19].map((n) => join(projects, n)));
+    });
+
+    it('gives a rejected folder’s place to a later match', async () => {
+      const worktree = makeWorktree('app-00');
+      makeApps(21);
+      const c = await picker.completeFolder('app-', home);
+      expect(c.items.map((i) => i.name)).toEqual(Array.from({ length: 20 }, (_, i) => numbered(i + 1)));
+      expect(checked()).toContain(worktree);
+      expect(checked()).not.toContain(join(projects, numbered(21)));
+    });
+  });
+
   it('offers no new folder for a name that exists', async () => {
     const c = await picker.completeFolder('mcps', home);
     expect(c.newFolder).toBeNull();
@@ -380,6 +465,86 @@ describe('network paths in the suggestions', () => {
     expect(Object.fromEntries(found.map((p) => [p.name, p.hasLog]))).toEqual({ 'market-analyzer': true, mcps: false });
     // It survives serialising, as a plain field would.
     expect(JSON.parse(JSON.stringify(found))[0]).toHaveProperty('hasLog');
+  });
+});
+
+describe('the known-project cache', () => {
+  // Outside the default folder, so only the known-project walk ever offers these.
+  const elsewhere = join(home, 'elsewhere');
+  const alpha = join(elsewhere, 'alpha-app');
+  const beta = join(elsewhere, 'beta-app');
+  const names = async (q: string) => (await picker.completeFolder(q, home)).items.map((i) => i.name);
+
+  beforeEach(() => {
+    mkdirSync(alpha, { recursive: true });
+    mkdirSync(beta, { recursive: true });
+    discovered = [{ cwd: alpha, lastActivity: null }];
+    recent = [{ cwd: beta, lastUsed: 1 }];
+    // Only the clock: the search's own filesystem promises stay real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('resolves the known projects once for several queries', async () => {
+    expect(await names('alpha')).toEqual(['alpha-app']);
+    expect(discoveries).toBe(1);
+    expect(resolved).toContain(alpha);
+    resolved.length = 0;
+
+    // A different query, filtered from the same list.
+    expect(await names('beta')).toEqual(['beta-app']);
+    expect(discoveries).toBe(1);
+    expect(resolved).not.toContain(alpha);
+    expect(resolved).not.toContain(beta);
+  });
+
+  it('rebuilds the list once the lifetime is over', async () => {
+    expect(await names('app')).toEqual(['beta-app', 'alpha-app']);
+    const gamma = join(elsewhere, 'gamma-app');
+    mkdirSync(gamma);
+    discovered = [...discovered, { cwd: gamma, lastActivity: null }];
+
+    vi.advanceTimersByTime(4_999);
+    expect(await names('gamma')).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(await names('gamma')).toEqual(['gamma-app']);
+    expect(discoveries).toBe(2);
+  });
+
+  it('never offers a folder deleted while the list is cached', async () => {
+    expect(await names('alpha')).toEqual(['alpha-app']);
+    rmSync(alpha, { recursive: true });
+    expect(await names('alpha')).toEqual([]);
+    expect(discoveries).toBe(1);
+  });
+});
+
+describe('projectRoot', () => {
+  const repo = join(projects, 'market-analyzer');
+  const worktree = join(projects, 'market-analyzer-wt');
+
+  beforeEach(() => {
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), `gitdir: ${join(repo, '.git', 'worktrees', 'wt')}\n`);
+  });
+
+  it('walks up to the nearest .git, past levels that have none or do not exist', () => {
+    mkdirSync(join(worktree, 'src', 'deep'), { recursive: true });
+    expect(projectRoot(join(worktree, 'src', 'deep'))).toBe(repo);
+    expect(projectRoot(join(worktree, 'gone', 'deeper'))).toBe(repo);
+  });
+
+  it('lets a repository inside a worktree be its own project', () => {
+    const nested = join(worktree, 'vendor');
+    mkdirSync(join(nested, '.git'), { recursive: true });
+    expect(projectRoot(nested)).toBe(nested);
+  });
+
+  it('keeps a path with no .git anywhere above it', () => {
+    expect(projectRoot(join(projects, 'mcps'))).toBe(join(projects, 'mcps'));
   });
 });
 
