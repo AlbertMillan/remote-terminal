@@ -186,6 +186,7 @@ status: active
 - [ ] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
 - [ ] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
 - [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
+- [ ] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
