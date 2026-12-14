@@ -323,7 +323,8 @@ export async function continueTrackUpdate(project: RegistryProject, trackName: s
   if (!track) throw new TrackBranchError('This track has no branch to update', 404);
   const docRel = docRelOf(project);
   const base = track.baseBranch;
-  const working = trackFactoryWork(project.cwd, trackName);
+  // A merge that waits in the queue waits for this one to finish, so it must not refuse it.
+  const working = trackFactoryWork(project.cwd, trackName, undefined, { waitingMergesPass: true });
   if (working.length > 0) throw new TrackBranchError(trackFactoryWorkMessage('update', working), 409);
   if (isInstalling(track.worktreePath)) {
     throw new TrackBranchError('Dependencies are still installing in this track’s worktree — try again shortly', 409);

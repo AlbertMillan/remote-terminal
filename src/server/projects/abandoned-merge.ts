@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
@@ -26,6 +26,12 @@ export const ABANDONED_MERGE_QUIET_MS = 10 * 60_000;
 export const ABANDONED_MERGE_HINT =
   `With no session open there, it is set aside by itself once untouched for ${ABANDONED_MERGE_QUIET_MS / 60_000} minutes.`;
 
+/** How long a set-aside merge is still worth mentioning. */
+const SET_ASIDE_RECENT_MS = 7 * 24 * 60 * 60_000;
+
+/** Worktrees whose abort failed, with the state it failed in: retrying that would only fail again. */
+const failedAborts = new Map<string, string>();
+
 const refPrefix = (branch: string) => `refs/claude-remote/abandoned-merges/${branch}/`;
 
 /**
@@ -36,7 +42,8 @@ const refPrefix = (branch: string) => `refs/claude-remote/abandoned-merges/${bra
  * nothing is lost. The caller holds the project lock.
  *
  * Returns that ref, or null when nothing was aborted: no merge, not abandoned,
- * or git could not save or undo it (the merge then stays exactly as it was).
+ * or git could not save or undo it (the merge then stays exactly as it was,
+ * with no ref, and is not tried again until something in it changes).
  */
 export async function releaseAbandonedMerge(
   track: TrackBranch,
@@ -50,9 +57,11 @@ export async function releaseAbandonedMerge(
   );
   if (agentHere) return null;
 
-  const touched = await lastTouched(wt);
+  const seen = await lookAt(wt);
   const now = opts.now ?? Date.now();
-  if (touched === null || now - touched < ABANDONED_MERGE_QUIET_MS) return null;
+  // With an index.lock, live or left over, the abort cannot work.
+  if (seen === null || seen.locked || now - seen.touched < ABANDONED_MERGE_QUIET_MS) return null;
+  if (failedAborts.get(wt) === seen.state) return null;
 
   const ref = `${refPrefix(track.branch)}${now}`;
   if (!(await saveWorktree(wt, ref))) {
@@ -60,9 +69,14 @@ export async function releaseAbandonedMerge(
     return null;
   }
   if (!(await abortMerge(wt))) {
-    logger.warn({ wt, ref }, 'abandoned merge: git merge --abort failed');
+    // Nothing was set aside, so no ref may say it was.
+    await git(wt, ['update-ref', '-d', ref]);
+    // Looked at again: the second try rewrites the index.
+    failedAborts.set(wt, (await lookAt(wt))?.state ?? seen.state);
+    logger.warn({ wt }, 'abandoned merge: git merge --abort failed, so it was left as it is');
     return null;
   }
+  failedAborts.delete(wt);
   logger.warn({ cwd: track.projectCwd, track: track.trackName, wt, ref }, 'abandoned merge set aside');
   return ref;
 }
@@ -104,10 +118,12 @@ async function abortMerge(wt: string): Promise<boolean> {
   return false;
 }
 
-/** The newest ref a merge of `branch` was set aside to, or null. */
+/** The newest ref a merge of `branch` was recently set aside to, or null. */
 export async function setAsideMerge(cwd: string, branch: string): Promise<string | null> {
   const out = await git(cwd, ['for-each-ref', '--format=%(refname)', '--sort=-refname', refPrefix(branch)]);
-  return out?.split('\n')[0].trim() || null;
+  const ref = out?.split('\n')[0].trim();
+  // The last part of the name is when it was set aside.
+  return ref && Date.now() - Number(ref.slice(ref.lastIndexOf('/') + 1)) < SET_ASIDE_RECENT_MS ? ref : null;
 }
 
 /** What to tell someone looking for the merge that was set aside. */
@@ -116,30 +132,41 @@ export function setAsideNote(ref: string): string {
 }
 
 /**
- * For a refusal over uncommitted files where a merge was set aside before:
- * the abort leaves its untracked files, which nothing can tell from the
- * user's own, so they are named as something to check, never removed.
+ * For a refusal over `uncommitted` files, when a merge set aside before holds
+ * one of them: the abort leaves its untracked files, which nothing can tell
+ * from the user's own, so they are named as something to check, never removed.
  */
-export async function leftoverNote(cwd: string, branch: string): Promise<string> {
+export async function leftoverNote(cwd: string, branch: string, uncommitted: string[]): Promise<string> {
   const ref = await setAsideMerge(cwd, branch);
-  return ref ? `. ${setAsideNote(ref)}. Untracked files it left stay there: delete those that were only part of that merge` : '';
+  if (!ref) return '';
+  const saved = new Set((await git(cwd, ['diff', '--name-only', '-z', '--no-renames', `${ref}^1`, ref]))?.split('\0'));
+  if (!uncommitted.some((path) => saved.has(path))) return '';
+  return `. ${setAsideNote(ref)}. Untracked files it left stay there: delete those that were only part of that merge`;
 }
 
-/** When the merge or a file it left uncommitted last changed; null when unreadable. */
-async function lastTouched(wt: string): Promise<number | null> {
+/**
+ * The merge and the files it left uncommitted: when they last changed, a
+ * `state` that differs once any of them does, and whether the index is locked.
+ * Null when unreadable.
+ */
+async function lookAt(wt: string): Promise<{ touched: number; state: string; locked: boolean } | null> {
   const gitDir = (await git(wt, ['rev-parse', '--absolute-git-dir']))?.trim();
   const entries = await gitStatusEntries(wt, { allUntracked: true });
   if (!gitDir || entries === null) return null;
   const paths = [join(gitDir, 'MERGE_HEAD'), join(gitDir, 'index'), ...entries.map((e) => join(wt, e.path))];
-  let newest = 0;
-  for (const path of paths) {
+  const times = paths.map((path) => {
     try {
-      newest = Math.max(newest, statSync(path).mtimeMs);
+      return statSync(path).mtimeMs;
     } catch {
       // Deleted by the merge or its resolution: the index records when.
+      return 0;
     }
-  }
-  return newest;
+  });
+  return {
+    touched: Math.max(...times),
+    state: JSON.stringify(paths.map((path, i) => [path, times[i]])),
+    locked: existsSync(join(gitDir, 'index.lock')),
+  };
 }
 
 /**

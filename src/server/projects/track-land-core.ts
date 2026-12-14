@@ -281,7 +281,7 @@ export async function landPreflight(
   if (worktreeCode) {
     throw new TrackBranchError(
       `The track worktree has uncommitted changes (${track.worktreePath}): ${nameFiles(worktreeCode)}. ` +
-        `Commit or discard them first${await leftoverNote(project.cwd, track.branch)}.`,
+        `Commit or discard them first${await leftoverNote(project.cwd, track.branch, worktreeCode)}.`,
       409
     );
   }

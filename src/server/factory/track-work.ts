@@ -30,11 +30,18 @@ export function lanesLeft(projectCwd: string, trackName: string): number[] {
  * Doesn't block: a unit a terminal session holds (Land closes the worktree's
  * sessions after every refusal), a parked or closed whole-track unit, and
  * `ownMerge`, the queue's own entry whose Land or update is the one asking.
+ * With `waitingMergesPass` (`update --continue`), nor do entries queued or
+ * holding, or the lanes in them: they wait for the merge being finished.
  *
  * Returns one line per blocker, naming it and what it is doing; empty when
  * nothing blocks. Reads only the factory's leaf stores, so projects/ can call it.
  */
-export function trackFactoryWork(projectCwd: string, trackName: string, ownMerge?: string): string[] {
+export function trackFactoryWork(
+  projectCwd: string,
+  trackName: string,
+  ownMerge?: string,
+  opts: { waitingMergesPass?: boolean } = {}
+): string[] {
   const items = listItems({ projectCwd }).filter((i) => i.trackName === trackName);
   const ids = new Set(items.map((i) => i.featureId));
   const out: string[] = [];
@@ -44,13 +51,16 @@ export function trackFactoryWork(projectCwd: string, trackName: string, ownMerge
     }
   }
   const running = new Set(items.filter((i) => i.status === 'in_progress' && i.claimKind === 'run').map((i) => i.featureId));
+  const merges = listMerges(projectCwd, ['queued', 'holding', 'running']);
+  const passes = (status: string) => !!opts.waitingMergesPass && status !== 'running';
+  const waiting = new Set(merges.filter((m) => passes(m.status)).flatMap((m) => m.featureIds));
   for (const lane of lanesLeft(projectCwd, trackName)) {
     const ids = items.filter((i) => i.lane === lane && i.workflow === 'track' && !CLOSED_STATUSES.includes(i.status)).map((i) => i.featureId);
-    if (ids.every((id) => running.has(id))) continue;
+    if (ids.every((id) => running.has(id) || waiting.has(id))) continue;
     out.push(`lane ${lane} (${ids.join(', ')}), not yet merged into the track`);
   }
-  for (const m of listMerges(projectCwd, ['queued', 'holding', 'running'])) {
-    if (m.id === ownMerge || m.kind === 'session-land') continue;
+  for (const m of merges) {
+    if (m.id === ownMerge || m.kind === 'session-land' || passes(m.status)) continue;
     if (m.trackName !== trackName && !m.featureIds.some((f) => ids.has(f))) continue;
     out.push(`the factory's merge of ${m.kind === 'track' ? `"${trackName}"` : m.featureIds.join(', ')} (${m.status} in the merge queue)`);
   }

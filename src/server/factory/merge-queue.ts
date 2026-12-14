@@ -720,7 +720,7 @@ export async function holdReason(cwd: string, base: string, docRel: string, bran
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
   if (entries === null) return `the repository state at ${cwd} could not be read`;
   const code = entries.filter((e) => !isPlanningPath(e.path, docRel) && !isSessionLogPath(e.path)).map((e) => e.path);
-  if (code.length > 0) return `${cwd} has uncommitted changes (${nameFiles(code)})${await leftoverNote(cwd, base)}`;
+  if (code.length > 0) return `${cwd} has uncommitted changes (${nameFiles(code)})${await leftoverNote(cwd, base, code)}`;
   const staged = entries.filter((e) => !e.untracked && e.staged !== ' ').map((e) => e.path);
   if (staged.length > 0) return `${cwd} has staged files (${nameFiles(staged)})`;
   if (branch && entries.length > 0) {

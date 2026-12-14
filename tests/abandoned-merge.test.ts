@@ -161,6 +161,15 @@ describe('releaseAbandonedMerge', () => {
       status: 409,
       message: expect.stringContaining(savedRefs()[0]),
     });
+
+    // Once what the merge left is gone, an unrelated file is not blamed on it.
+    rmSync(join(wt, 'notes.txt'));
+    git(wt, 'checkout', '--', 'other.ts');
+    writeFileSync(join(wt, 'later.txt'), 'later\n');
+    await expect(landTrack(project(), 'Alpha', landDeps())).rejects.toMatchObject({
+      status: 409,
+      message: expect.not.stringContaining('set aside'),
+    });
   });
 
   it('leaves the index as it was when the second try fails too', async () => {
@@ -183,6 +192,31 @@ describe('releaseAbandonedMerge', () => {
     expect(merging(wt)).toBe(true);
     expect(git(wt, '--no-optional-locks', 'status', '--porcelain')).toBe(status);
     expect(read(wt, 'gone.ts')).toBe('mine\n');
+  });
+
+  it('keeps no ref for an abort that fails, and tries again once something changes', async () => {
+    const track = await branchedTrack(project(), 'Alpha');
+    const wt = track.worktreePath;
+    commitFile(wt, 'shared.ts', 'one\nfrom the track\n');
+    commitFile(repo, 'shared.ts', 'one\nfrom main\n');
+    git(repo, 'rm', '-q', 'gone.ts');
+    git(repo, 'commit', '-q', '-m', 'drop gone.ts');
+    await updateTrackFromMain(project(), 'Alpha', { keepConflict: true });
+    // In the way of the abort, with nothing edited after staging to try again with.
+    writeFileSync(join(wt, 'gone.ts'), 'mine\n');
+    leaveAlone(wt);
+
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).toBeNull();
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).toBeNull();
+
+    expect(savedRefs()).toEqual([]);
+    expect(merging(wt)).toBe(true);
+
+    rmSync(join(wt, 'gone.ts'));
+    leaveAlone(wt);
+
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).not.toBeNull();
+    expect(merging(wt)).toBe(false);
   });
 
   it('leaves alone a merge while a factory agent runs in the worktree', async () => {
@@ -237,6 +271,44 @@ describe('Land', () => {
 });
 
 describe('a factory merge into the track', () => {
+  it('lets `update --continue` finish the merge its track entry holds on, with a session open', async () => {
+    const track = await midMerge();
+    const wt = track.worktreePath;
+    rmSync(join(wt, 'notes.txt'));
+    queue.configureMergeQueue({
+      verify: async () => ({ ok: true, detail: 'ok' }),
+      project: (cwd) => ({ cwd }),
+      sessionsIn: () => ['s1'],
+      land: async () => ({
+        trackName: 'Alpha',
+        mergeSha: 'abc',
+        pushed: false,
+        detail: 'landed',
+        build: { ran: false, ok: true, detail: '' },
+      }) as never,
+      holdPollMs: 50,
+      busyRetryMs: 50,
+    });
+
+    const ticket = queue.enqueueMerge({
+      projectCwd: repo,
+      kind: 'track',
+      branch: track.branch,
+      worktreePath: wt,
+      baseBranch: track.baseBranch,
+      featureIds: [],
+      trackName: 'Alpha',
+    });
+    await vi.waitFor(() => expect(getMerge(ticket.id)?.status).toBe('holding'), { timeout: 30_000 });
+    writeFileSync(join(wt, 'shared.ts'), 'resolved\n');
+    git(wt, 'add', 'shared.ts');
+
+    await continueTrackUpdate(project(), 'Alpha');
+
+    expect(merging(wt)).toBe(false);
+    expect((await ticket.done).status).toBe('merged');
+  });
+
   it('holds while the merge is recent, then sets it aside and merges', async () => {
     const track = await midMerge();
     const wt = track.worktreePath;
