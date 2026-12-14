@@ -178,6 +178,7 @@ status: active
 - [x] `f-9w4o9e` Put header status items on the same row as the Factory title and buttons
 - [ ] `f-v3kajo` Folder search blocks the server ~135 ms per query
 - [ ] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [ ] `f-s8eyys` Folder picker touches UNC recent paths on disk
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
