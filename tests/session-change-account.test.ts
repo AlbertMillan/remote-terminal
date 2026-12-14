@@ -279,7 +279,10 @@ describe('changeSessionAccount: while the files move', () => {
     );
 
     const moving = manager.changeSessionAccount(PARENT, 'work');
-    await settle();
+    // Wait for the move to start, not a fixed time: the stop before it waits for the shell to
+    // exit, which can outlast any fixed delay on a loaded machine, and `finish` exists only once
+    // the move has been called.
+    await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1));
     expect(generateSessionLog).not.toHaveBeenCalled(); // not at the stop: it would read a moving file
     finish();
     await moving;
