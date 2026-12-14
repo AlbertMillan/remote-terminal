@@ -96,6 +96,18 @@ describe('getRecentPaths', () => {
     ]);
   });
 
+  it('leaves out network and device paths, without spending the limit on them', () => {
+    const project = join(dataDir, 'my-project');
+    const network = ['\\\\host\\share\\proj', '//host/share/other', '\\\\?\\C:\\proj'];
+    rows = [
+      ...network,
+      ...Array.from({ length: 20 }, (_, i) => `\\\\host\\share\\p${i}`),
+    ].map((cwd) => ({ cwd, lastAccessedAt: new Date(Date.UTC(2026, 0, 2)).toISOString() }));
+    rows.push({ cwd: project, lastAccessedAt: new Date(0).toISOString() });
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
+  });
+
   it('leaves out deleted folders, without spending the limit on them', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
     const kept = join(dataDir, 'kept');
@@ -113,13 +125,6 @@ describe('getRecentPaths', () => {
     ];
 
     expect(getRecentPaths().map((p) => p.cwd)).toEqual([kept]);
-  });
-
-  it('keeps a network path, which is never looked at on disk', () => {
-    const share = '\\\\no-such-host\\share\\project';
-    rows = [{ cwd: share, lastAccessedAt: new Date(0).toISOString() }];
-
-    expect(getRecentPaths().map((p) => p.cwd)).toEqual([share]);
   });
 
   it('lists a submodule, and never follows a network gitdir', () => {

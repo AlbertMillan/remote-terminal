@@ -19,20 +19,35 @@ process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
 let recent: { cwd: string; lastUsed: number }[] = [];
 let discovered: { cwd: string; lastActivity: string | null }[] = [];
+let registered: { cwd: string }[] = [];
+// The network-path tests run the real discovery, over stand-in session rows and no transcripts.
+let realDiscovery = false;
+let rows: { cwd: string; lastAccessedAt: string }[] = [];
 // How often the known-project walk ran, and which paths it resolved.
 let discoveries = 0;
 const resolved: string[] = [];
 vi.mock('../src/server/sessions/recent-paths.js', () => ({ getRecentPaths: () => recent }));
-vi.mock('../src/server/projects/project-discovery.js', async (orig) => ({
-  ...(await orig<typeof import('../src/server/projects/project-discovery.js')>()),
-  discoverProjects: () => {
-    discoveries++;
-    return discovered;
-  },
+vi.mock('../src/server/projects/project-discovery.js', async (orig) => {
+  const real = await orig<typeof import('../src/server/projects/project-discovery.js')>();
+  return {
+    ...real,
+    discoverProjects: () => {
+      discoveries++;
+      return realDiscovery ? real.discoverProjects({ force: true }) : discovered;
+    },
+  };
+});
+vi.mock('../src/server/db/queries.js', async (orig) => ({
+  ...(await orig<typeof import('../src/server/db/queries.js')>()),
+  getRecentCwds: () => rows,
+}));
+vi.mock('../src/server/accounts.js', async (orig) => ({
+  ...(await orig<typeof import('../src/server/accounts.js')>()),
+  allProjectsDirs: () => [],
 }));
 vi.mock('../src/server/projects/registry.js', async (orig) => ({
   ...(await orig<typeof import('../src/server/projects/registry.js')>()),
-  loadRegistry: () => ({ projects: [], splitChildren: [], favorites: [] }),
+  loadRegistry: () => ({ projects: registered, splitChildren: [], favorites: [] }),
 }));
 // The real `projectRoot`, watched: it reads the disk synchronously, so a search limits its calls.
 // One mock feeds both `resolved` and `rootSpy`: a second vi.mock of the same module replaces the first.
@@ -48,21 +63,42 @@ vi.mock('../src/server/sessions/project-root.js', async (orig) => {
     },
   };
 });
-// Which paths reached the disk: a refused path must reach none.
-const touched: string[] = [];
+// Which paths reached the disk: a refused path must reach none. `touched` holds the
+// fs/promises calls, `touchedSync` the synchronous ones.
+const { touched, touchedSync, watch } = vi.hoisted(() => {
+  const watch =
+    (into: string[]) =>
+    <F>(fn: F): F =>
+      ((p: unknown, ...rest: unknown[]) => {
+        into.push(String(p));
+        return (fn as (...args: unknown[]) => unknown)(p, ...rest);
+      }) as F;
+  return { touched: [] as string[], touchedSync: [] as string[], watch };
+});
 vi.mock('fs/promises', async (orig) => {
   const real = await orig<typeof import('fs/promises')>();
-  const watch =
-    <A extends unknown[], R>(fn: (p: string, ...rest: A) => R) =>
-    (p: string, ...rest: A): R => {
-      touched.push(String(p));
-      return fn(p, ...rest);
-    };
-  return { ...real, stat: watch(real.stat), realpath: watch(real.realpath), readdir: watch(real.readdir) };
+  const w = watch(touched);
+  return { ...real, stat: w(real.stat), realpath: w(real.realpath), readdir: w(real.readdir) };
+});
+vi.mock('fs', async (orig) => {
+  const real = await orig<typeof import('fs')>();
+  const w = watch(touchedSync);
+  return {
+    ...real,
+    accessSync: w(real.accessSync),
+    existsSync: w(real.existsSync),
+    lstatSync: w(real.lstatSync),
+    openSync: w(real.openSync),
+    readdirSync: w(real.readdirSync),
+    readFileSync: w(real.readFileSync),
+    realpathSync: w(real.realpathSync),
+    statSync: w(real.statSync),
+  };
 });
 
 const { loadConfig } = await import('../src/server/config.js');
 const picker = await import('../src/server/sessions/folder-picker.js');
+const discovery = await import('../src/server/projects/project-discovery.js');
 const { projectRoot } = await import('../src/server/sessions/project-root.js');
 loadConfig();
 
@@ -82,9 +118,13 @@ beforeEach(() => {
   mkdirSync(outside, { recursive: true });
   recent = [];
   discovered = [];
+  registered = [];
+  realDiscovery = false;
+  rows = [];
   discoveries = 0;
   resolved.length = 0;
   touched.length = 0;
+  touchedSync.length = 0;
   rootSpy.mockClear();
   picker.resetFolderCaches();
 });
@@ -375,6 +415,56 @@ describe('completeFolder', () => {
     expect(c.home).toBe(home);
     expect(c.defaultDisplay).toBe('~/NodeProjects');
     expect(c.verdict.kind).toBe('empty');
+  });
+});
+
+describe('network paths in the suggestions', () => {
+  const unc = ['\\\\evil-host\\share\\proj', '//evil-host/share/proj', '\\\\?\\UNC\\evil-host\\share\\proj'];
+  const device = '\\\\?\\C:\\evil-host\\proj';
+  const network = [...unc, device];
+  const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
+  const reached = () => [...touched, ...touchedSync].filter((p) => p.includes('evil-host'));
+
+  it('lists none in an empty field, touches none, and spends no slot on them', async () => {
+    const local = ['market-analyzer', 'Market-Analyzer-client', 'mcps'].map((n) => join(projects, n));
+    recent = [...Array.from({ length: 3 }, () => network).flat(), ...local].map((cwd, i) => ({
+      cwd,
+      lastUsed: 100 - i,
+    }));
+    const c = await picker.completeFolder('', home);
+    expect(c.items.map((i) => i.path)).toEqual(local);
+    expect(c.items[0]).toMatchObject({ git: true, projectDoc: true });
+    expect(reached()).toEqual([]);
+    // The watch is live: the local folders did go through it.
+    expect(touchedSync).toContain(local[0]);
+  });
+
+  it('searches past them without touching any, discovery included', async () => {
+    realDiscovery = true;
+    // More than the search list holds, all used more recently than the local project.
+    const many = Array.from({ length: 24 }, (_, i) => `\\\\evil-host\\share\\proj-${i}`);
+    rows = [...network, ...many].map((cwd) => ({ cwd, lastAccessedAt: at(30) }));
+    rows.push({ cwd: join(projects, 'market-analyzer'), lastAccessedAt: at(1) });
+    registered = network.map((cwd) => ({ cwd }));
+    recent = network.map((cwd) => ({ cwd, lastUsed: 5 }));
+
+    expect((await picker.completeFolder('proj', home)).items).toEqual([]);
+    const c = await picker.completeFolder('a', home);
+    expect(c.items.map((i) => i.name)).toContain('market-analyzer');
+    expect(c.items.filter((i) => i.path.includes('evil-host'))).toEqual([]);
+    expect(reached()).toEqual([]);
+  });
+
+  it('leaves discovery’s other callers the same hasLog', () => {
+    realDiscovery = true;
+    const logged = join(projects, 'market-analyzer');
+    writeFileSync(join(logged, 'SESSION-LOG.md'), '# log\n');
+    rows = [logged, join(projects, 'mcps')].map((cwd) => ({ cwd, lastAccessedAt: at(1) }));
+
+    const found = discovery.discoverProjects();
+    expect(Object.fromEntries(found.map((p) => [p.name, p.hasLog]))).toEqual({ 'market-analyzer': true, mcps: false });
+    // It survives serialising, as a plain field would.
+    expect(JSON.parse(JSON.stringify(found))[0]).toHaveProperty('hasLog');
   });
 });
 
