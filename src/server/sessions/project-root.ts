@@ -42,12 +42,14 @@ export function isLinkedWorktree(dir: string): boolean {
 function mainCheckoutOf(path: string): string | null {
   for (let dir = path; ; dir = dirname(dir)) {
     try {
+      // Most levels have no `.git`: asked not to throw, as building the error is the cost.
+      const git = statSync(join(dir, '.git'), { throwIfNoEntry: false });
       // The nearest `.git` decides: a repository inside a worktree is its own project.
-      if (statSync(join(dir, '.git')).isFile()) return mainCheckoutAt(dir);
-      return null;
+      if (git) return git.isFile() ? mainCheckoutAt(dir) : null;
     } catch {
-      if (dirname(dir) === dir) return null;
+      // Unreadable (access denied, say): the parent decides.
     }
+    if (dirname(dir) === dir) return null;
   }
 }
 

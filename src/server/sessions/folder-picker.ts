@@ -273,6 +273,8 @@ async function completePath(q: string, recent: Set<string>, home: string): Promi
 
 /** The registry's folders, re-read at most every few seconds: the field asks per keystroke. */
 const REGISTRY_TTL_MS = 5_000;
+/** The resolved known projects, kept as long: see `knownProjects()`. */
+const KNOWN_TTL_MS = 5_000;
 let registryCache: { cwds: string[]; expiresAt: number } | null = null;
 function registryCwds(): string[] {
   if (registryCache && registryCache.expiresAt > Date.now()) return registryCache.cwds;
@@ -286,8 +288,23 @@ function registryCwds(): string[] {
   return cwds;
 }
 
-/** Every folder a session has run in or the workspace knows, newest use first. */
-function knownProjects(): { path: string; lastUsed: number }[] {
+type KnownProject = { path: string; lastUsed: number };
+let knownCache: { projects: KnownProject[]; expiresAt: number } | null = null;
+
+/** Forget the cached lists, so one test never sees another's. */
+export function resetFolderCaches(): void {
+  registryCache = null;
+  knownCache = null;
+}
+
+/**
+ * Every folder a session has run in or the workspace knows, newest use first. Cached for a
+ * few seconds: the walk is synchronous (`projectRoot()` stats up the tree for every cwd),
+ * and running it per keystroke stalls the server, terminal output included. A folder may
+ * be gone by the time it is read, so the caller still checks `existsSync`.
+ */
+function knownProjects(): KnownProject[] {
+  if (knownCache && knownCache.expiresAt > Date.now()) return knownCache.projects;
   const seen = new Map<string, { path: string; lastUsed: number }>();
   const add = (cwd: string, lastUsed: number) => {
     const path = projectRoot(cwd);
@@ -303,7 +320,9 @@ function knownProjects(): { path: string; lastUsed: number }[] {
   }
   for (const cwd of registryCwds()) add(cwd, 0);
   for (const p of getRecentPaths()) add(p.cwd, p.lastUsed);
-  return [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  const projects = [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  knownCache = { projects, expiresAt: Date.now() + KNOWN_TTL_MS };
+  return projects;
 }
 
 /** The folders directly inside the default folder: projects no session has run in yet. */
