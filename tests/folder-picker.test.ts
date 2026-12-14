@@ -99,6 +99,7 @@ vi.mock('fs', async (orig) => {
 const { loadConfig } = await import('../src/server/config.js');
 const picker = await import('../src/server/sessions/folder-picker.js');
 const discovery = await import('../src/server/projects/project-discovery.js');
+const workspace = await import('../src/server/projects/workspace.js');
 const { projectRoot } = await import('../src/server/sessions/project-root.js');
 loadConfig();
 
@@ -453,6 +454,32 @@ describe('network paths in the suggestions', () => {
     expect(c.items.map((i) => i.name)).toContain('market-analyzer');
     expect(c.items.filter((i) => i.path.includes('evil-host'))).toEqual([]);
     expect(reached()).toEqual([]);
+  });
+
+  it('keeps the ones past sessions ran in off both boards, touching none', () => {
+    realDiscovery = true;
+    const local = join(projects, 'market-analyzer');
+    rows = [...network, local].map((cwd) => ({ cwd, lastAccessedAt: at(1) }));
+    discovery.invalidateProjectCache();
+
+    expect(workspace.getWorkspaceBoard().map((p) => p.cwd)).toEqual([local]);
+    expect(workspace.listBoardCwds()).toEqual([local]);
+    expect(workspace.findWorkspaceProject(unc[0])).toBeNull();
+    expect(discovery.getProjectBoard().map((p) => p.cwd)).toEqual([local]);
+    expect(discovery.findProjectByCwd(unc[0])).toBeUndefined();
+    expect(reached()).toEqual([]);
+    expect(touchedSync).toContain(join(local, 'PROJECT.md'));
+  });
+
+  it('still discovers the ones projects.json covers', () => {
+    realDiscovery = true;
+    const own = '\\\\my-nas\\code\\app';
+    const under = `${own}\\sub`;
+    registered = [{ cwd: own }];
+    rows = [own, under, '\\\\my-nas\\code\\app-other', unc[0]].map((cwd) => ({ cwd, lastAccessedAt: at(1) }));
+
+    // Only the names: reading `hasLog` would reach for the host.
+    expect(discovery.discoverProjects().map((p) => p.cwd)).toEqual([own, under]);
   });
 
   it('leaves discovery’s other callers the same hasLog', () => {
