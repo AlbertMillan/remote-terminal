@@ -189,7 +189,6 @@ status: active
 - [ ] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [ ] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [ ] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
-- [ ] `f-ob38io` f-awjijo looks already fixed but is unticked
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
