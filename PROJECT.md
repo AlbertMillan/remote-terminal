@@ -185,6 +185,7 @@ status: active
 - [x] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
 - [ ] `f-uf1rv6` Project Logs and workspace reads touch UNC project paths
 - [ ] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
+- [ ] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
