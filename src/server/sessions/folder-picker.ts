@@ -306,11 +306,28 @@ function knownProjects(): { path: string; lastUsed: number }[] {
   return [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
 }
 
-/** The folders directly inside the default folder: projects no session has run in yet. */
-async function defaultFolderChildren(home: string): Promise<string[]> {
+/**
+ * The folders directly inside the default folder (projects no session has run in yet): the
+ * first `limit` by name that `wanted` takes. `projectRoot()` reads the disk synchronously and
+ * the field searches per keystroke, so it runs only on folders that can still be shown.
+ */
+async function defaultFolderChildren(
+  home: string,
+  wanted: (path: string) => boolean,
+  limit: number
+): Promise<string[]> {
   const parent = defaultCwd(home);
-  // A worktree kept beside its repository is not another project.
-  return (await listChildFolders(parent, home)).map((n) => join(parent, n)).filter((p) => projectRoot(p) === p);
+  const candidates = (await listChildFolders(parent, home))
+    .map((n) => join(parent, n))
+    .filter(wanted)
+    .sort((a, b) => basename(a).localeCompare(basename(b), undefined, { sensitivity: 'base' }));
+  const found: string[] = [];
+  for (const path of candidates) {
+    if (found.length >= limit) break;
+    // A worktree kept beside its repository is not another project.
+    if (projectRoot(path) === path) found.push(path);
+  }
+  return found;
 }
 
 /**
@@ -324,9 +341,11 @@ async function searchProjects(q: string, recent: Set<string>, home: string): Pro
     .map((p) => p.path)
     .filter((p) => matches(p) && existsSync(p));
   const seen = new Set(known.map(pathKey));
-  const others = (await defaultFolderChildren(home))
-    .filter((p) => matches(p) && !seen.has(pathKey(p)))
-    .sort((a, b) => basename(a).localeCompare(basename(b), undefined, { sensitivity: 'base' }));
+  const others = await defaultFolderChildren(
+    home,
+    (p) => matches(p) && !seen.has(pathKey(p)),
+    MAX_PROJECT_ITEMS - known.length
+  );
   return Promise.all(
     [...known, ...others].slice(0, MAX_PROJECT_ITEMS).map((p) => folderItem(p, recent, home))
   );
