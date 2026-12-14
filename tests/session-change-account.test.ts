@@ -252,14 +252,16 @@ describe('changeSessionAccount', () => {
 describe('changeSessionAccount: while the files move', () => {
   it('refuses a revive, a stop and a second move until the move is done', async () => {
     running(PARENT);
-    await settle();
     let finish!: () => void;
     moveTranscript.mockImplementation(
       () => new Promise((resolve) => (finish = () => resolve({ fromDir: '/a', toDir: '/b' })))
     );
 
     const moving = manager.changeSessionAccount(PARENT, 'work');
-    // Wait for the move to start (see the next test): `finish` exists only once it has been called.
+    // Wait for the move to start, not a fixed time: the stop before it waits for the shell to
+    // exit, which can outlast any fixed delay on a loaded machine, and `finish` exists only once
+    // the move has been called. The session is marked moving before that first wait, so the
+    // refusals below hold from here on.
     await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     expect(() => manager.reviveSession({ id: PARENT })).toThrow(/moving to another account/);
     expect(() => manager.stopTargets(PARENT)).toThrow(/moving to another account/);
