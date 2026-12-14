@@ -363,7 +363,11 @@ has changed for 10 minutes. The quiet period covers what "no session" can't: a u
 resolving in an editor, or a session parked by a restart and not yet revived. The worktree,
 half-done resolutions and untracked files included, is committed to
 `refs/claude-remote/abandoned-merges/<branch>/<ms>` and then `git merge --abort`ed; if git
-can't save or abort it, the merge stays. The Land's result and `update --continue`'s
+can't save or abort it, the merge stays. git refuses the abort over a file edited after it was
+staged, so only those are staged for a second try (never `add -A`: the abort deletes or
+reverts what is staged), and the index is put back if that fails too. Untracked and unrelated
+uncommitted files stay in the worktree, so they still refuse a Land or hold a factory merge;
+the refusal names the ref, and removing them is the user's call. The Land's result and `update --continue`'s
 refusal name the ref (`git checkout <ref> -- <file>` brings a file back). Delete track and
 the board's Update still refuse a merge in progress. Any merge counts, not only Update's:
 the ref makes aborting one by mistake recoverable.

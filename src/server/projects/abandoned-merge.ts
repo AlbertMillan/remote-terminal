@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
@@ -59,17 +59,49 @@ export async function releaseAbandonedMerge(
     logger.warn({ wt }, 'abandoned merge: could not save the worktree, so it was left as it is');
     return null;
   }
-  if ((await git(wt, ['merge', '--abort'])) === null) {
-    // git refuses over a file edited after it was staged. The ref holds that
-    // edit, so stage everything and try again.
-    await git(wt, ['add', '-A']);
-    if ((await git(wt, ['merge', '--abort'])) === null) {
-      logger.warn({ wt, ref }, 'abandoned merge: git merge --abort failed');
-      return null;
-    }
+  if (!(await abortMerge(wt))) {
+    logger.warn({ wt, ref }, 'abandoned merge: git merge --abort failed');
+    return null;
   }
   logger.warn({ cwd: track.projectCwd, track: track.trackName, wt, ref }, 'abandoned merge set aside');
   return ref;
+}
+
+/**
+ * `git merge --abort`, or false with the merge and its index as they were.
+ *
+ * git refuses over a file edited after it was staged. Only those are staged
+ * for the retry: the abort deletes or reverts whatever is staged, so `add -A`
+ * would take untracked files and unrelated edits with it, and mark conflicts
+ * resolved with their markers in.
+ */
+async function abortMerge(wt: string): Promise<boolean> {
+  const abort = async () => (await git(wt, ['merge', '--abort'])) !== null;
+  // A file only touched since it was staged reads as edited until the index is
+  // refreshed. It exits non-zero over unmerged entries, which is expected here.
+  await git(wt, ['update-index', '-q', '--refresh']);
+  if (await abort()) return true;
+
+  const names = async (...args: string[]) =>
+    (await git(wt, ['diff', '--name-only', '-z', '--no-renames', ...args]))?.split('\0').filter(Boolean) ?? null;
+  const unstaged = await names();
+  // Lower-case u: without the unmerged ones.
+  const staged = await names('--cached', '--diff-filter=u');
+  const gitDir = (await git(wt, ['rev-parse', '--absolute-git-dir']))?.trim();
+  if (!unstaged || !staged || !gitDir) return false;
+  const isStaged = new Set(staged);
+  const editedAfter = unstaged.filter((p) => isStaged.has(p));
+  if (editedAfter.length === 0) return false;
+
+  const index = join(gitDir, 'index');
+  const before = readFileSync(index);
+  // In batches: Windows caps a command line at 32k characters.
+  for (let i = 0; i < editedAfter.length; i += 100) {
+    await git(wt, ['--literal-pathspecs', 'add', '-A', '--', ...editedAfter.slice(i, i + 100)]);
+  }
+  if (await abort()) return true;
+  writeFileSync(index, before);
+  return false;
 }
 
 /** The newest ref a merge of `branch` was set aside to, or null. */
@@ -81,6 +113,16 @@ export async function setAsideMerge(cwd: string, branch: string): Promise<string
 /** What to tell someone looking for the merge that was set aside. */
 export function setAsideNote(ref: string): string {
   return `An abandoned merge in the track worktree was set aside; its files are saved at ${ref}`;
+}
+
+/**
+ * For a refusal over uncommitted files where a merge was set aside before:
+ * the abort leaves its untracked files, which nothing can tell from the
+ * user's own, so they are named as something to check, never removed.
+ */
+export async function leftoverNote(cwd: string, branch: string): Promise<string> {
+  const ref = await setAsideMerge(cwd, branch);
+  return ref ? `. ${setAsideNote(ref)}. Untracked files it left stay there: delete those that were only part of that merge` : '';
 }
 
 /** When the merge or a file it left uncommitted last changed; null when unreadable. */

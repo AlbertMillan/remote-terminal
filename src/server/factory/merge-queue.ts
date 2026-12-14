@@ -33,7 +33,7 @@ import {
   mergeInProgress,
   nameFiles,
 } from '../projects/track-plan.js';
-import { ABANDONED_MERGE_HINT, releaseAbandonedMerge } from '../projects/abandoned-merge.js';
+import { ABANDONED_MERGE_HINT, leftoverNote, releaseAbandonedMerge } from '../projects/abandoned-merge.js';
 import { findFeature, parseProjectDoc, renderProjectDoc, updateFeature } from '../projects/project-doc-format.js';
 import { readProjectPlan } from '../projects/project-plan.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
@@ -720,7 +720,7 @@ export async function holdReason(cwd: string, base: string, docRel: string, bran
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
   if (entries === null) return `the repository state at ${cwd} could not be read`;
   const code = entries.filter((e) => !isPlanningPath(e.path, docRel) && !isSessionLogPath(e.path)).map((e) => e.path);
-  if (code.length > 0) return `${cwd} has uncommitted changes (${nameFiles(code)})`;
+  if (code.length > 0) return `${cwd} has uncommitted changes (${nameFiles(code)})${await leftoverNote(cwd, base)}`;
   const staged = entries.filter((e) => !e.untracked && e.staged !== ' ').map((e) => e.path);
   if (staged.length > 0) return `${cwd} has staged files (${nameFiles(staged)})`;
   if (branch && entries.length > 0) {

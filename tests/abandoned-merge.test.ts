@@ -26,6 +26,7 @@ const { landTrack } = await import('../src/server/projects/track-land-core.js');
 const { updateTrackFromMain, continueTrackUpdate } = await import('../src/server/projects/track-update.js');
 const { ABANDONED_MERGE_QUIET_MS, releaseAbandonedMerge } = await import('../src/server/projects/abandoned-merge.js');
 const queue = await import('../src/server/factory/merge-queue.js');
+const store = await import('../src/server/factory/store.js');
 const { getMerge } = await import('../src/server/factory/merge-queue-store.js');
 
 const DOC = `## Track: Alpha
@@ -94,7 +95,7 @@ beforeEach(() => {
   getDatabase().exec('DELETE FROM track_branches; DELETE FROM factory_merges; DELETE FROM factory_items');
   repo = mkdtempSync(join(tmpdir(), 'cr-abandoned-repo-'));
   scratch = mkdtempSync(join(tmpdir(), 'cr-abandoned-wt-'));
-  testRepo(repo, { 'PROJECT.md': DOC, 'shared.ts': 'one\ntwo\n' });
+  testRepo(repo, { 'PROJECT.md': DOC, 'shared.ts': 'one\ntwo\n', 'other.ts': 'other\n', 'gone.ts': 'gone\n' });
 });
 
 afterEach(() => {
@@ -139,6 +140,61 @@ describe('releaseAbandonedMerge', () => {
     expect(ref).not.toBeNull();
     expect(merging(wt)).toBe(false);
     expect(git(repo, 'show', `${ref}:shared.ts`)).toBe('edited again');
+  });
+
+  it('keeps untracked files and unrelated edits through the second try', async () => {
+    const track = await midMerge();
+    const wt = track.worktreePath;
+    writeFileSync(join(wt, 'shared.ts'), 'resolved\n');
+    git(wt, 'add', 'shared.ts');
+    writeFileSync(join(wt, 'shared.ts'), 'edited again\n');
+    writeFileSync(join(wt, 'other.ts'), 'unrelated edit\n');
+    leaveAlone(wt);
+
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).not.toBeNull();
+
+    expect(merging(wt)).toBe(false);
+    expect(read(wt, 'shared.ts')).toBe('one\nfrom the track\n');
+    expect(read(wt, 'notes.txt')).toBe('half-done\n');
+    expect(read(wt, 'other.ts')).toBe('unrelated edit\n');
+    await expect(landTrack(project(), 'Alpha', landDeps())).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining(savedRefs()[0]),
+    });
+  });
+
+  it('leaves the index as it was when the second try fails too', async () => {
+    commitFile(repo, 'added.ts', 'added\n');
+    const track = await branchedTrack(project(), 'Alpha');
+    const wt = track.worktreePath;
+    commitFile(wt, 'shared.ts', 'one\nfrom the track\n');
+    commitFile(repo, 'shared.ts', 'one\nfrom main\n');
+    git(repo, 'rm', '-q', 'gone.ts');
+    commitFile(repo, 'added.ts', 'added on main\n');
+    await updateTrackFromMain(project(), 'Alpha', { keepConflict: true });
+    // The abort would have to write gone.ts over this untracked one.
+    writeFileSync(join(wt, 'gone.ts'), 'mine\n');
+    writeFileSync(join(wt, 'added.ts'), 'edited after staging\n');
+    const status = git(wt, '--no-optional-locks', 'status', '--porcelain');
+    leaveAlone(wt);
+
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).toBeNull();
+
+    expect(merging(wt)).toBe(true);
+    expect(git(wt, '--no-optional-locks', 'status', '--porcelain')).toBe(status);
+    expect(read(wt, 'gone.ts')).toBe('mine\n');
+  });
+
+  it('leaves alone a merge while a factory agent runs in the worktree', async () => {
+    const track = await midMerge();
+    leaveAlone(track.worktreePath);
+    store.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'build' });
+    expect(store.claimItem(repo, 'f-aaaaaa', { owner: 'run:1', kind: 'run' }).ok).toBe(true);
+
+    expect(await releaseAbandonedMerge(track, { sessionOpen: false })).toBeNull();
+
+    expect(merging(track.worktreePath)).toBe(true);
+    expect(savedRefs()).toEqual([]);
   });
 
   it('leaves alone a merge with a session open, or one touched recently', async () => {

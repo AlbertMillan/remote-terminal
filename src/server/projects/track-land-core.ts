@@ -17,7 +17,13 @@ import {
   nameFiles,
   returnSectionToMain,
 } from './track-plan.js';
-import { ABANDONED_MERGE_HINT, releaseAbandonedMerge, setAsideMerge, setAsideNote } from './abandoned-merge.js';
+import {
+  ABANDONED_MERGE_HINT,
+  leftoverNote,
+  releaseAbandonedMerge,
+  setAsideMerge,
+  setAsideNote,
+} from './abandoned-merge.js';
 
 const logger = createLogger('track-branches');
 import { TrackBranchError, reattachIfMissing } from './track-branches.js';
@@ -275,7 +281,7 @@ export async function landPreflight(
   if (worktreeCode) {
     throw new TrackBranchError(
       `The track worktree has uncommitted changes (${track.worktreePath}): ${nameFiles(worktreeCode)}. ` +
-        'Commit or discard them first.',
+        `Commit or discard them first${await leftoverNote(project.cwd, track.branch)}.`,
       409
     );
   }
