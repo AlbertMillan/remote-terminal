@@ -187,7 +187,7 @@ status: active
 - [ ] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
 - [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
 - [ ] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
-- [ ] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
+- [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [ ] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
 
 ## Track: Factory page redesign
