@@ -146,6 +146,30 @@ describe('opening it', () => {
   });
 });
 
+describe('the copy button', () => {
+  it('puts the description on the clipboard and says so', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    start();
+    await click('#bug-btn');
+    write('the list jumps');
+    await click('[data-br="copy"]');
+    expect(writeText).toHaveBeenCalledWith('the list jumps');
+    expect(text('[data-br="copy"]')).toBe('Copied');
+  });
+
+  it('copies nothing while the description is empty', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    start();
+    await click('#bug-btn');
+    write('   ');
+    await click('[data-br="copy"]');
+    expect(writeText).not.toHaveBeenCalled();
+    expect(text('[data-br="copy"]')).toBe('Copy');
+  });
+});
+
 describe('where it cannot capture', () => {
   it('opens with no picture, says why, and has no Screenshot to press', async () => {
     start({ capture: false });

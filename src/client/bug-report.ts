@@ -1,5 +1,6 @@
 import type { FactoryReportContext } from '../shared/protocol.js';
 import { failureMessage, jsonPost, requestJson } from './api.js';
+import { copyText } from './clipboard.js';
 import { BugContext, type Where } from './bug-context.js';
 import { AddAttachments, MAX_ATTACHMENTS, pastesText, refusal } from './factory-add-attachments.js';
 import { chooseFrames, MAX_FRAMES, type FrameReason } from './frame-choice.js';
@@ -431,7 +432,10 @@ export class BugReporter {
           <div id="br-left" class="br-left"></div>
           <div class="br-side">
             <div>
-              <label class="br-label" for="br-text">What went wrong?</label>
+              <div class="br-label-row">
+                <label class="br-label" for="br-text">What went wrong?</label>
+                <button type="button" class="fb-link" data-br="copy" title="Copy the description to the clipboard">Copy</button>
+              </div>
               <textarea id="br-text" class="fb-textarea" placeholder="What you did, what you expected, what happened"></textarea>
               <p id="br-err" class="br-err hidden" role="alert">Describe the bug in a sentence first.</p>
             </div>
@@ -556,6 +560,17 @@ export class BugReporter {
     releaseRecording(report.recording);
   }
 
+  /** Copy the description as typed; the button says so for a moment. Nothing typed: back to the field. */
+  private async copyDescription(button: HTMLElement): Promise<void> {
+    const text = this.textarea().value;
+    if (!text.trim()) return this.textarea().focus();
+    const ok = await copyText(text);
+    button.textContent = ok ? 'Copied' : 'Not copied';
+    setTimeout(() => {
+      if (button.isConnected) button.textContent = 'Copy';
+    }, 1600);
+  }
+
   private onClick(e: Event): void {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-br]');
     const report = this.report;
@@ -567,6 +582,8 @@ export class BugReporter {
         return this.cancel();
       case 'file':
         return void this.file();
+      case 'copy':
+        return void this.copyDescription(el);
       case 'select':
         return this.select(at);
       case 'remove':

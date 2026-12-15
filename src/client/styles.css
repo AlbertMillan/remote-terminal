@@ -4979,6 +4979,7 @@ body {
 .br-none { display: grid; place-content: center; justify-items: center; aspect-ratio: 16 / 9.6; padding: 20px; border: 1px dashed var(--border); border-radius: 8px; text-align: center; color: var(--text-secondary); font-size: 13px; }
 .br-none p { max-width: 44ch; }
 .br-side { display: flex; flex-direction: column; gap: 12px; }
+.br-label-row { display: flex; justify-content: space-between; align-items: baseline; }
 .br-label { display: block; font-size: 12.5px; color: var(--text-secondary); }
 .br-side textarea { width: 100%; min-height: 128px; font: 14px/1.5 var(--font-ui); }
 .br-side .fb-check { margin: 0; }
