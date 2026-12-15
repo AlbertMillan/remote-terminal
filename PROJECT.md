@@ -191,7 +191,7 @@ status: active
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
 - [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 - [ ] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
-- [ ] `f-iuunse` Add a copy-to-clipboard button to the feedback panel
+- [x] `f-iuunse` Add a copy-to-clipboard button to the feedback panel
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
