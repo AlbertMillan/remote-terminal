@@ -24,7 +24,6 @@
  *   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
-  node "$CLAUDE_REMOTE_CLI" factory drop-merge <mq-id> --reason "<why>"  (discard a parked merge-queue entry nothing live depends on; the reason is required)
  *   node "$CLAUDE_REMOTE_CLI" factory drop-merge <mq-id> --reason "<why>"
  *   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "…"]
  *   node "$CLAUDE_REMOTE_CLI" factory approve|retry <feature-id>|<track>
@@ -117,6 +116,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory drop-merge <mq-id> --reason "<why>"  (discard a parked merge-queue entry nothing live depends on; the reason is required)
   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "<for the next agent run>"]
   node "$CLAUDE_REMOTE_CLI" factory approve <feature-id>|<track>
   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "<what to change>"

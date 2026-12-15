@@ -1754,7 +1754,8 @@ export class FactoryBoardView {
         <div class="fb-acts"><button type="button" class="btn-primary" data-fb="discard-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Discard entry</button><button type="button" data-fb="discard-merge-keep">Keep it</button></div>`}`;
   }
 
-  /** A live unit waiting on this entry needs it (Cancel the unit instead); the server refuses it too. */
+  /** A live unit waiting on this entry needs it (Cancel the unit instead); the server refuses it too.
+   *  In a unit drawer the viewed unit is usually that unit, so the button shows there only once it is done. */
   private canDiscard(m: FactoryMergeSummary): boolean {
     return !(this.data?.units ?? []).some((u) => u.mergeId === m.id && u.column !== 'done');
   }

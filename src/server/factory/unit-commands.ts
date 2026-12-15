@@ -12,6 +12,7 @@ import { CLOSED_STATUSES } from './types.js';
 import { isTrackWorkflow } from './templates.js';
 import { actionRefusal, takesOutcome, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
 import { pathKey } from '../utils/paths.js';
+import { MAX_REASON } from '../manager/caller.js';
 import { recordDecision } from '../manager/decisions.js';
 import { unitFeatureIds } from '../manager/events.js';
 
@@ -196,8 +197,8 @@ export function retryMerge(id: string, by: ParkEndedBy['actor'], reason?: string
   return { position: ticket.position };
 }
 
-/** Longest reason a discard keeps. */
-export const MAX_DISCARD_REASON = 2_000;
+/** Longest reason a discard keeps: the agent route's limit, so the board and the CLI agree. */
+export const MAX_DISCARD_REASON = MAX_REASON;
 
 /**
  * The live unit whose current merge entry is `entry`, or null: a unit not done or cancelled,
