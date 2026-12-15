@@ -170,7 +170,7 @@ status: active
 - [x] `f-7q99xf` Clear a blocking build report when a later fix run closes it
 - [x] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
-- [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
+- [x] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
 - [x] `f-8tqq2i` Add a small-item fast path that skips shape, self-review and summary for small factory items
 - [x] `f-ktmyfy` Hide factory task and worktree paths from the project dropdown
 - [x] `f-9a3u4i` Project board can list factory/intake as a project
@@ -185,6 +185,11 @@ status: active
 - [x] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
 - [ ] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
 - [ ] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
+- [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
+- [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
+- [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
+- [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
+- [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

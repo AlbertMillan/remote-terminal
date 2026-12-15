@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { dirname, join, posix } from 'path';
+import { dirname, join, posix, resolve } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { posixKey, toPosix } from '../utils/paths.js';
@@ -108,8 +108,22 @@ export function mergeInProgressMessage(worktreePath: string, what: string): stri
   return (
     `The track worktree (${worktreePath}) has a merge in progress, so it cannot ${what} now. ` +
     'Finish it in the track’s session (resolve, `git add`, then `cr-session update --continue`) ' +
-    'or undo it with `git merge --abort` there.'
+    'or undo it with the board’s Abort merge button on the track (or `git merge --abort` there).'
   );
+}
+
+/**
+ * `mergeInProgress` read from the files, for the board: it polls every branched
+ * track, and a git process each would cost tens of ms on Windows. False when
+ * unreadable; whatever acts on a merge asks git.
+ */
+export function hasMergeHead(worktreePath: string): boolean {
+  try {
+    const gitDir = /^gitdir: (.+)$/m.exec(readFileSync(join(worktreePath, '.git'), 'utf-8'))?.[1].trim();
+    return !!gitDir && existsSync(join(resolve(worktreePath, gitDir), 'MERGE_HEAD'));
+  } catch {
+    return false;
+  }
 }
 
 /**

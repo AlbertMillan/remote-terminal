@@ -70,6 +70,8 @@ export interface WorkspaceTrack {
   behind?: number;
   /** Paths merging the base in would conflict on (plan files excluded); null: unknown. */
   wouldConflict?: string[] | null;
+  /** The worktree has a merge in progress. */
+  mergeInProgress?: boolean;
 }
 
 /** The Land confirmation, naming the worktree sessions Land will close. */
@@ -79,6 +81,14 @@ export function landConfirmText(track: string, openSessions: number): string {
       ? ` ${openSessions} open session${openSessions === 1 ? '' : 's'} in its worktree will be closed.`
       : '';
   return `Land "${track}"? Its branch is merged, its worktree removed, and the project rebuilt.${closing}`;
+}
+
+/** The Abort merge confirmation, naming what is lost. */
+export function abortMergeConfirmText(track: string): string {
+  return (
+    `Abort the merge in "${track}"? Any conflict resolution and other uncommitted changes made during the merge ` +
+    `will be discarded.`
+  );
 }
 
 /** The Update from main confirmation, naming the branch merged in. */
@@ -809,6 +819,13 @@ export class ProjectWorkspace {
     if (data) this.flash(data.detail);
   }
 
+  /** `git merge --abort` in the track's worktree (the board's Abort merge). */
+  async abortMerge(cwd: string, track: string): Promise<void> {
+    const data = await this.trackRequest<{ detail: string }>('/api/projects/track/abort-merge', { cwd, track });
+    await this.reload();
+    if (data) this.flash(data.detail);
+  }
+
   /**
    * ▶: the track's open features to the factory, Settings defaults, nothing overridden;
    * split into lanes when groups of them have no link. `oneAgent` keeps it whole.
@@ -1109,6 +1126,13 @@ export class ProjectWorkspace {
         const cwd = trackUpdate.dataset.cwd || '';
         const base = this.getProject(cwd)?.tracks.find((t) => t.name === track)?.branch?.baseBranch || 'main';
         if (confirm(updateConfirmText(track, base))) void this.updateTrack(cwd, track);
+        return;
+      }
+
+      const abortMerge = target.closest('.pw-track-abort-merge') as HTMLElement | null;
+      if (abortMerge) {
+        const track = abortMerge.dataset.track || '';
+        if (confirm(abortMergeConfirmText(track))) void this.abortMerge(abortMerge.dataset.cwd || '', track);
         return;
       }
 
