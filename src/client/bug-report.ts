@@ -1,11 +1,11 @@
 import type { FactoryReportContext } from '../shared/protocol.js';
 import { failureMessage, jsonPost, requestJson } from './api.js';
-import { copyText } from './clipboard.js';
+import { copyImage } from './clipboard.js';
 import { BugContext, type Where } from './bug-context.js';
 import { AddAttachments, MAX_ATTACHMENTS, pastesText, refusal } from './factory-add-attachments.js';
 import { chooseFrames, MAX_FRAMES, type FrameReason } from './frame-choice.js';
 import { html, patchHtml, setHtml, type SafeHtml } from './html-utils.js';
-import { loadImage, paintMarks, type ImageMark } from './image-marks.js';
+import { loadImage, markedPng, paintMarks, type ImageMark } from './image-marks.js';
 import { dragHasFiles, filesFromTransfer } from './pasted-file.js';
 import { canCapture, captureFailure, takeScreenshot } from './screen-capture.js';
 import { MAX_RECORDING_S, Recorder, releaseRecording, type Recording } from './screen-recorder.js';
@@ -432,10 +432,7 @@ export class BugReporter {
           <div id="br-left" class="br-left"></div>
           <div class="br-side">
             <div>
-              <div class="br-label-row">
-                <label class="br-label" for="br-text">What went wrong?</label>
-                <button type="button" class="fb-link" data-br="copy" title="Copy the description to the clipboard">Copy</button>
-              </div>
+              <label class="br-label" for="br-text">What went wrong?</label>
               <textarea id="br-text" class="fb-textarea" placeholder="What you did, what you expected, what happened"></textarea>
               <p id="br-err" class="br-err hidden" role="alert">Describe the bug in a sentence first.</p>
             </div>
@@ -560,14 +557,18 @@ export class BugReporter {
     releaseRecording(report.recording);
   }
 
-  /** Copy the description as typed; the button says so for a moment. Nothing typed: back to the field. */
-  private async copyDescription(button: HTMLElement): Promise<void> {
-    const text = this.textarea().value;
-    if (!text.trim()) return this.textarea().focus();
-    const ok = await copyText(text);
+  /**
+   * Copy the image on the stage, its marks painted in (what is hidden stays hidden); the
+   * button says so for a moment. A render meanwhile redraws it as Copy, which is fine.
+   */
+  private async copyShot(button: HTMLElement): Promise<void> {
+    const shot = this.report?.shots[this.report.selected];
+    if (!shot) return;
+    const ok = await copyImage(markedPng(shot.file, [...shot.marks]));
+    if (!button.isConnected) return;
     button.textContent = ok ? 'Copied' : 'Not copied';
     setTimeout(() => {
-      if (button.isConnected) button.textContent = 'Copy';
+      if (button.isConnected) button.textContent = 'Copy image';
     }, 1600);
   }
 
@@ -583,7 +584,7 @@ export class BugReporter {
       case 'file':
         return void this.file();
       case 'copy':
-        return void this.copyDescription(el);
+        return void this.copyShot(el);
       case 'select':
         return this.select(at);
       case 'remove':
@@ -784,7 +785,8 @@ export class BugReporter {
         html`${segment('tool', 'Mark the image', report.tool, [
             ['highlight', 'Highlight', 'Outline the problem'],
             ['hide', 'Hide', 'Cover something private'],
-          ])}<button type="button" class="btn-secondary" data-br="undo" ${shot.marks.length ? '' : 'disabled'}>Undo</button>`}
+          ])}<button type="button" class="btn-secondary" data-br="undo" ${shot.marks.length ? '' : 'disabled'}>Undo</button>
+          <button type="button" class="btn-secondary" data-br="copy" title="Copy this image, as marked, to the clipboard">Copy image</button>`}
         <span class="fb-grow"></span>
         ${!report.captureOff &&
         html`<button type="button" class="btn-secondary" data-br="shot" ${full}>Screenshot</button>

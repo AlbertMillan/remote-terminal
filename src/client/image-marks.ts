@@ -37,11 +37,8 @@ export function loadImage(file: Blob): Promise<HTMLImageElement> {
   });
 }
 
-/**
- * `file` with its marks painted in, as a new JPEG. Rejects rather than ever answering with
- * the image as it was: the caller uploads whatever this returns.
- */
-export async function paintMarks(file: File, marks: ImageMark[]): Promise<File> {
+/** `file` drawn on a canvas of its own size, its marks painted over it. */
+async function paintCanvas(file: Blob, marks: ImageMark[]): Promise<HTMLCanvasElement> {
   const img = await loadImage(file);
   const canvas = document.createElement('canvas');
   const [width, height] = [img.naturalWidth, img.naturalHeight];
@@ -66,6 +63,26 @@ export async function paintMarks(file: File, marks: ImageMark[]): Promise<File> 
       g.strokeRect(x0, y0, x1 - x0, y1 - y0);
     }
   }
-  const blob = await canvasJpeg(canvas, 0.85);
+  return canvas;
+}
+
+/**
+ * `file` with its marks painted in, as a new JPEG. Rejects rather than ever answering with
+ * the image as it was: the caller uploads whatever this returns.
+ */
+export async function paintMarks(file: File, marks: ImageMark[]): Promise<File> {
+  const blob = await canvasJpeg(await paintCanvas(file, marks), 0.85);
   return new File([blob], `${file.name.replace(/\.[^.]*$/, '') || 'image'}.jpg`, { type: blob.type });
+}
+
+/**
+ * `file` with its marks painted in, as a PNG: the one image type every browser's clipboard
+ * takes. Painted even with no marks, since a JPEG is refused there. Rejects rather than
+ * answering with the image unmarked: what is hidden must not reach the clipboard either.
+ */
+export async function markedPng(file: Blob, marks: ImageMark[]): Promise<Blob> {
+  const canvas = await paintCanvas(file, marks);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the picture could not be saved'))), 'image/png');
+  });
 }

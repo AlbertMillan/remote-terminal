@@ -146,30 +146,6 @@ describe('opening it', () => {
   });
 });
 
-describe('the copy button', () => {
-  it('puts the description on the clipboard and says so', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    start();
-    await click('#bug-btn');
-    write('the list jumps');
-    await click('[data-br="copy"]');
-    expect(writeText).toHaveBeenCalledWith('the list jumps');
-    expect(text('[data-br="copy"]')).toBe('Copied');
-  });
-
-  it('copies nothing while the description is empty', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    start();
-    await click('#bug-btn');
-    write('   ');
-    await click('[data-br="copy"]');
-    expect(writeText).not.toHaveBeenCalled();
-    expect(text('[data-br="copy"]')).toBe('Copy');
-  });
-});
-
 describe('where it cannot capture', () => {
   it('opens with no picture, says why, and has no Screenshot to press', async () => {
     start({ capture: false });
@@ -520,6 +496,60 @@ describe('Highlight and Hide', () => {
     for (let y = Math.floor(0.35 * 53); y < (40 / 60) * 53; y++) {
       for (let x = Math.floor(0.33 * 97); x < 0.51 * 97; x++) expect(pixels[y * width + x]).toBe(0);
     }
+  });
+
+  /** A clipboard that takes images; what was written lands in `items`. */
+  function stubClipboard() {
+    const items: Record<string, Blob | Promise<Blob>>[] = [];
+    vi.stubGlobal('ClipboardItem', class {
+      constructor(readonly data: Record<string, Blob | Promise<Blob>>) {}
+    });
+    const write = vi.fn(async (list: { data: Record<string, Blob | Promise<Blob>> }[]) => {
+      for (const item of list) items.push(item.data);
+    });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write } });
+    return { items, write };
+  }
+
+  it('copies the image on the stage as a PNG, with what is hidden painted over', async () => {
+    const clip = stubClipboard();
+    start();
+    await reporter.trigger();
+    await tool('hide');
+    await drag([25, 15], [75, 30]);
+    await click('[data-br="copy"]');
+    expect(clip.items).toHaveLength(1);
+    const png = await clip.items[0]['image/png'];
+    expect(png.type).toBe('image/png');
+    const bytes = new Uint8Array(await png.arrayBuffer());
+    expect(covered({ bytes }, [0.25, 0.25, 0.75, 0.5])).toEqual({ inside: true, outside: true });
+    expect(text('[data-br="copy"]')).toBe('Copied');
+  });
+
+  it('copies the frame that is selected, not another', async () => {
+    const clip = stubClipboard();
+    start();
+    await reporter.trigger();
+    capture.screen = flat(40, 30, 7);
+    await click('[data-br="shot"]');
+    await click('[data-br="select"][data-at="1"]');
+    await click('[data-br="copy"]');
+    const bytes = new Uint8Array(await (await clip.items[0]['image/png']).arrayBuffer());
+    expect(decode(bytes).pixels.every((v) => v === 7)).toBe(true);
+  });
+
+  it('says so where the browser has no image clipboard', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn() } });
+    start();
+    await reporter.trigger();
+    await click('[data-br="copy"]');
+    expect(text('[data-br="copy"]')).toBe('Not copied');
+  });
+
+  it('has no Copy image with no image on the stage', async () => {
+    start({ capture: false });
+    await reporter.trigger();
+    expect($('[data-br="copy"]')).toBeNull();
   });
 
   it('covers a capture taken later, and a frame put back, which then wait to be checked', async () => {
