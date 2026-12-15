@@ -717,3 +717,13 @@ be copied there by hand:
 > plan back on main.
 
 The rule is advisory. Detecting work that lands on main anyway is `f-4blxce`.
+
+## Parked Land sweep
+
+`factory/merge-sweep.ts` deletes parked `session-land` entries that can no longer lead to a
+useful Land: no unlanded `track_branches` row for the entry's track and branch, the branch
+gone, or its tip already in the base with no uncommitted code in the track worktree (planning
+files and SESSION-LOG.md don't count). A git or status read that fails keeps the entry (only a
+database-level "track gone" drops it). It runs at boot, after each queue entry finishes, after
+Delete track, and before the board response; the delete is conditional on `status = 'parked'`
+so an entry requeued meanwhile survives. It never throws.

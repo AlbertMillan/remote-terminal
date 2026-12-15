@@ -45,6 +45,7 @@ import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } f
 import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
+import { sweepParkedLands } from './merge-sweep.js';
 import { isLaneBranch } from './lanes.js';
 import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
 import { recordManagerEvent } from '../manager/events.js';
@@ -490,6 +491,7 @@ async function drain(lane: Lane): Promise<void> {
         outcome = { id: next.record.id, status: 'parked', mergeSha: null, detail, conflict: null, error: error as Error, land: null };
       }
       lane.current = null;
+      void sweepParkedLands(next.record.projectCwd);
       // Only unfinished entries need a live ticket; a finished one answers from its row.
       tickets.delete(next.record.id);
       next.resolve(outcome);
