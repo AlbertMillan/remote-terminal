@@ -4304,6 +4304,19 @@ body {
   text-overflow: ellipsis;
 }
 .pw-behind-conflict { color: var(--warning); }
+.pw-merging { flex: 0 0 auto; font-size: 10px; color: var(--warning); white-space: nowrap; }
+.pw-track-abort-merge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.pw-track-abort-merge:hover:not(:disabled) { border-color: var(--accent); }
+.pw-track-abort-merge:disabled { opacity: 0.5; cursor: default; }
 .pw-track-update {
   flex: 0 0 auto;
   font-size: 10px;
