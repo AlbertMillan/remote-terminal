@@ -181,7 +181,7 @@ status: active
 - [x] `f-s8eyys` Folder picker touches UNC recent paths on disk
 - [x] `f-9zny2b` Folder search also walks every default-folder child on each query
 - [ ] `f-xq6wei` Discard parked merge-queue entries from the board and CLI
-- [ ] `f-bszvcf` Automatically drop parked session-land entries whose track or branch is gone
+- [x] `f-bszvcf` Automatically drop parked session-land entries whose track or branch is gone
 - [x] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
 - [x] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
 - [x] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
