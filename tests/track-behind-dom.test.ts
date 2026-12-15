@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
-import { renderBehind } from '../src/client/project-feature-board.js';
-import { updateConfirmText, type WorkspaceProject, type WorkspaceTrack } from '../src/client/project-workspace.js';
+import { renderBehind, renderMergeInProgress } from '../src/client/project-feature-board.js';
+import { abortMergeConfirmText, updateConfirmText, type WorkspaceProject, type WorkspaceTrack } from '../src/client/project-workspace.js';
 
 /**
  * "N behind main" on a branched track's heading, what merging it in would
@@ -51,5 +51,38 @@ describe('renderBehind', () => {
 
   it('names the base branch in the confirmation', () => {
     expect(updateConfirmText('Alpha', 'develop')).toContain('Merge develop into "Alpha"');
+  });
+});
+
+describe('renderMergeInProgress', () => {
+  const merging = (extra: Partial<WorkspaceTrack> = {}) => {
+    const el = document.createElement('div');
+    el.innerHTML = renderMergeInProgress(project, branched({ mergeInProgress: true, ...extra })).value;
+    return el;
+  };
+  const button = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('.pw-track-abort-merge');
+
+  it('shows nothing without a merge, a branch or a worktree', () => {
+    expect(merging({ mergeInProgress: false }).innerHTML).toBe('');
+    expect(merging({ branch: null }).innerHTML).toBe('');
+    expect(merging({ worktreeMissing: true }).innerHTML).toBe('');
+  });
+
+  it('shows the badge and an enabled Abort merge button', () => {
+    const el = merging();
+    expect(el.querySelector('.pw-merging')?.textContent).toBe('merge in progress');
+    expect(button(el)?.disabled).toBe(false);
+    expect(button(el)?.dataset).toMatchObject({ cwd: 'C:\\p\\demo', track: 'Alpha' });
+  });
+
+  it('keeps the badge but disables the button while a session is open in the worktree', () => {
+    const el = merging({ openSessions: 1 });
+    expect(el.querySelector('.pw-merging')).not.toBeNull();
+    expect(button(el)?.disabled).toBe(true);
+    expect(button(el)?.title).toContain('finish the merge in that session or close it first');
+  });
+
+  it('says in the confirmation what is discarded', () => {
+    expect(abortMergeConfirmText('Alpha')).toMatch(/conflict resolution and other uncommitted changes.*discarded/);
   });
 });

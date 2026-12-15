@@ -690,7 +690,8 @@ export async function holdReason(cwd: string, base: string, docRel: string, bran
   if (off !== null) return `${cwd} has "${off}" checked out, not ${base}`;
   // A track session resolving an Update from main's conflicts (update --continue).
   if (await mergeInProgress(cwd)) {
-    return `${cwd} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there`;
+    const button = trackBranchContaining(cwd) ? ', or use the board’s Abort merge button on the track' : '';
+    return `${cwd} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there${button}`;
   }
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
   if (entries === null) return `the repository state at ${cwd} could not be read`;

@@ -7,7 +7,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
  * session-stop.test.ts's.
  */
 
-type FakePty = { pid: number; write: ReturnType<typeof vi.fn>; exits: Array<(e: { exitCode: number }) => void> };
+type FakePty = {
+  pid: number;
+  write: ReturnType<typeof vi.fn>;
+  exits: Array<(e: { exitCode: number }) => void>;
+  dataCbs: Array<(data: string) => void>;
+};
 const ptys: FakePty[] = [];
 
 const createPty = vi.fn(() => {
@@ -17,8 +22,10 @@ const createPty = vi.fn(() => {
     resize: vi.fn(),
     kill: vi.fn(),
     exits: [],
+    dataCbs: [],
+    // Kept, not timed: printPrompt() feeds them when a test wants output in the scrollback.
     onData: vi.fn((cb: (data: string) => void) => {
-      setTimeout(() => cb('$ '), 0);
+      pty.dataCbs.push(cb);
       return { dispose: vi.fn() };
     }),
     // Every listener, the manager's own and ptyExit's, so a kill reaches both as it does live.
@@ -163,14 +170,20 @@ function row(id: string, overrides: Record<string, unknown> = {}) {
 
 let manager: ReturnType<typeof createSessionManager>;
 
-/** A running session: a parked row brought up through revive, the path stop must reverse. */
+/**
+ * A running session: a parked row brought up through revive, the path stop must reverse.
+ * Its fake shell prints a prompt at once, so the scrollback has something to persist.
+ */
 function running(id: string, overrides: Record<string, unknown> = {}) {
   rows.set(id, row(id, overrides));
   manager.reviveSession({ id });
+  printPrompt(ptys[ptys.length - 1]);
 }
 
-/** Let the fake shells print, so each scrollback has something to persist. */
-const settle = () => new Promise((r) => setTimeout(r, 5));
+/** Feeds the shell's output to the session's mirror. stop() awaits the mirror (caughtUp), so no wait is needed. */
+function printPrompt(pty: FakePty) {
+  for (const cb of pty.dataCbs) cb('$ ');
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -189,7 +202,6 @@ beforeEach(() => {
 describe('changeSessionAccount', () => {
   it('parks a running session, moves its transcript and repoints the row; the client revives it', async () => {
     running(PARENT);
-    await settle();
     const detached: string[] = [];
 
     const result = await manager.changeSessionAccount(PARENT, 'work', { beforeKill: (id) => detached.push(id) });
@@ -219,7 +231,6 @@ describe('changeSessionAccount', () => {
   it('refuses before stopping anything: a started session, running children, a refused login', async () => {
     running(PARENT);
     running(CHILD, { spawnedBy: PARENT });
-    await settle();
     await expect(manager.changeSessionAccount(CHILD, 'work')).rejects.toThrow(/session that started it/);
     await expect(manager.changeSessionAccount(PARENT, 'work')).rejects.toThrow(/1 running started session/);
 
@@ -237,7 +248,6 @@ describe('changeSessionAccount', () => {
 
   it('keeps the account when the move fails, and says the session was stopped for it', async () => {
     running(PARENT);
-    await settle();
     moveTranscript.mockImplementation(() => Promise.reject(new Error('EBUSY: resource busy')));
 
     const error = await manager.changeSessionAccount(PARENT, 'work').catch((e: unknown) => e);
@@ -252,14 +262,16 @@ describe('changeSessionAccount', () => {
 describe('changeSessionAccount: while the files move', () => {
   it('refuses a revive, a stop and a second move until the move is done', async () => {
     running(PARENT);
-    await settle();
     let finish!: () => void;
     moveTranscript.mockImplementation(
       () => new Promise((resolve) => (finish = () => resolve({ fromDir: '/a', toDir: '/b' })))
     );
 
     const moving = manager.changeSessionAccount(PARENT, 'work');
-    // Wait for the move to start (see the next test): `finish` exists only once it has been called.
+    // Wait for the move to start, not a fixed time: the stop before it waits for the shell to
+    // exit, which can outlast any fixed delay on a loaded machine, and `finish` exists only once
+    // the move has been called. The session is marked moving before that first wait, so the
+    // refusals below hold from here on.
     await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     expect(() => manager.reviveSession({ id: PARENT })).toThrow(/moving to another account/);
     expect(() => manager.stopTargets(PARENT)).toThrow(/moving to another account/);
@@ -273,7 +285,6 @@ describe('changeSessionAccount: while the files move', () => {
 
   it('logs the session once, after the move, under the account the transcript ended up in', async () => {
     running(PARENT);
-    await settle();
     let finish!: () => void;
     moveTranscript.mockImplementation(
       () => new Promise((resolve) => (finish = () => resolve({ fromDir: '/a', toDir: '/b' })))
@@ -293,7 +304,6 @@ describe('changeSessionAccount: while the files move', () => {
 
   it('logs under the old account when the move fails, and releases the session', async () => {
     running(PARENT);
-    await settle();
     moveTranscript.mockImplementation(() => Promise.reject(new Error('EIO')));
 
     await expect(manager.changeSessionAccount(PARENT, 'work')).rejects.toThrow(/EIO/);

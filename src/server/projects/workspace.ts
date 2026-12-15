@@ -58,6 +58,8 @@ export interface WorkspaceTrack {
    */
   behind: number;
   wouldConflict: string[] | null;
+  /** The worktree has a MERGE_HEAD (the board's Abort merge). Filled with `behind`. */
+  mergeInProgress: boolean;
 }
 
 export interface WorkspaceProject {
@@ -284,6 +286,7 @@ export function getWorkspaceBoard(options: BoardOptions = {}): WorkspaceProject[
           openSessions: 0,
           behind: 0,
           wouldConflict: [],
+          mergeInProgress: false,
         };
       }
       const b = c.branch;
@@ -300,6 +303,7 @@ export function getWorkspaceBoard(options: BoardOptions = {}): WorkspaceProject[
         openSessions: sessionsInWorktree(runningSessions, b.worktreePath).length,
         behind: 0,
         wouldConflict: [],
+        mergeInProgress: false,
       };
     };
     const tracks: WorkspaceTrack[] = state ? state.doc.tracks.map((t) => toTrack(t.name, featuresOf(t))) : [];
