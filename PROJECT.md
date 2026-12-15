@@ -176,8 +176,20 @@ status: active
 - [x] `f-9a3u4i` Project board can list factory/intake as a project
 - [x] `f-lv14hf` New Session dropdown can offer Claude Code scratchpad folders
 - [x] `f-9w4o9e` Put header status items on the same row as the Factory title and buttons
-- [ ] `f-v3kajo` Folder search blocks the server ~135 ms per query
-- [ ] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [x] `f-v3kajo` Folder search blocks the server ~135 ms per query
+- [x] `f-wjoqpa` Deleted folders still take up recent-path slots
+- [x] `f-s8eyys` Folder picker touches UNC recent paths on disk
+- [x] `f-9zny2b` Folder search also walks every default-folder child on each query
+- [ ] `f-xq6wei` Discard parked merge-queue entries from the board and CLI
+- [ ] `f-bszvcf` Automatically drop parked session-land entries whose track or branch is gone
+- [x] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
+- [ ] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
+- [ ] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
+- [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
+- [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
+- [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
+- [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
+- [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
