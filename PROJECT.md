@@ -170,7 +170,7 @@ status: active
 - [x] `f-7q99xf` Clear a blocking build report when a later fix run closes it
 - [x] `f-gz8se3` Integration suites time out at their fixed 30s/10s limits on a loaded Windows machine
 - [x] `f-gxnpus` Make a laned track's lane work its features strictly in declared order
-- [ ] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
+- [x] `f-nq6tvr` A track worktree left mid-merge by an abandoned session blocks Land and factory merges indefinitely
 - [x] `f-8tqq2i` Add a small-item fast path that skips shape, self-review and summary for small factory items
 - [x] `f-ktmyfy` Hide factory task and worktree paths from the project dropdown
 - [x] `f-9a3u4i` Project board can list factory/intake as a project
