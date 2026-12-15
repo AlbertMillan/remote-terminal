@@ -14,6 +14,7 @@ import type {
   FactoryFeatureProgress,
   FactoryFiled,
   FactoryManagerAsk,
+  FactoryMergeStatus,
   FactoryMergeSummary,
   FactoryQuestion,
   FactoryReport,
@@ -27,7 +28,7 @@ import type {
 import { getItem, listDependencies, listItems } from './store.js';
 import { sessionLiveness, sessionOfOwner } from './session-claims.js';
 import { getRunState, unitIdFor, type RunState } from './run-state.js';
-import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
+import { discardedMergeIds, listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
 import { verifyProgress } from './verify-progress.js';
 import { isTrackReviewWorkflow, isTrackWorkflow, templateFor } from './templates.js';
 import { lanesLeft } from './track-work.js';
@@ -298,7 +299,8 @@ function toMergeSummary(r: MergeRecord, projectName: string, titles: Map<string,
     title: mergeTitle(r, titles),
     branch: r.branch,
     featureIds: [...r.featureIds],
-    status: r.status,
+    // listMerges leaves discarded entries out.
+    status: r.status as FactoryMergeStatus,
     detail: truncate(r.detail, 400),
     conflictPaths: r.conflict?.paths ?? [],
     mergeSha: r.mergeSha,
@@ -571,7 +573,7 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     features,
     waitsFor,
     mergeId: mergeLive?.id ?? null,
-    mergeStatus: mergeLive?.status ?? null,
+    mergeStatus: (mergeLive?.status as FactoryMergeStatus | undefined) ?? null,
     tokens: unitTokens(unitJobId(projectCwd, unitId)),
     modelTier: lead.modelTier,
     stalled,
@@ -718,7 +720,8 @@ function build(opts: BoardOptions, withDetail: boolean): Omit<FactoryBoard, 'can
   }
   mergeList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: mergeList.map((m) => m.id) } : undefined;
+  // A discarded entry's resolver runs still count, though the entry is no longer listed.
+  const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: [...mergeList.map((m) => m.id), ...discardedMergeIds(opts.projectCwd)] } : undefined;
   const tokenRows = tokenRowsSince(since, scope);
   const tokensToday = tokenRows.reduce((sum, r) => sum + r.tokens, 0);
   const tokensTodayByModel = sumTokensBy(tokenRows, 'model').map((r) => ({ model: r.key, tokens: r.tokens }));
@@ -788,7 +791,7 @@ export function buildFactoryReport(since: string, opts: Omit<BoardOptions, 'sinc
   }
   const mergeNames = new Map(board.merges.map((m) => [m.id, { projectName: m.projectName, title: `merge: ${m.title}` }]));
 
-  const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: [...mergeNames.keys()] } : undefined;
+  const scope = opts.projectCwd !== undefined ? { cwd: opts.projectCwd, mergeIds: [...mergeNames.keys(), ...discardedMergeIds(opts.projectCwd)] } : undefined;
   const tokens = tokensSince(since, scope).map((row) => {
     const named = units.get(row.jobId) ?? mergeNames.get(row.jobId);
     return { projectName: named?.projectName ?? '', title: named?.title ?? row.jobId, tokens: row.tokens };

@@ -1,15 +1,18 @@
 import { FactoryEngineError, getDispatcher, releaseParked } from './dispatcher.js';
 import { tearDownWhenMerged } from './factory-boot.js';
 import { requeueMerge } from './merge-queue.js';
-import { getMerge } from './merge-queue-store.js';
+import { discardMerge, getMerge, latestMergeFor } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState, writeMockupState } from './mockup-files.js';
 import type { ParkEndedBy } from './parks.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
 import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX } from './review-step.js';
 import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
+import { CLOSED_STATUSES } from './types.js';
 import { isTrackWorkflow } from './templates.js';
 import { actionRefusal, takesOutcome, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
+import { pathKey } from '../utils/paths.js';
+import { MAX_REASON } from '../manager/caller.js';
 import { recordDecision } from '../manager/decisions.js';
 import { unitFeatureIds } from '../manager/events.js';
 
@@ -192,6 +195,52 @@ export function retryMerge(id: string, by: ParkEndedBy['actor'], reason?: string
   if (record) tearDownWhenMerged(record, ticket);
   // Its outcome arrives through the feed (`done` never rejects); nobody waits on it here.
   return { position: ticket.position };
+}
+
+/** Longest reason a discard keeps: the agent route's limit, so the board and the CLI agree. */
+export const MAX_DISCARD_REASON = MAX_REASON;
+
+/**
+ * The live unit whose current merge entry is `entry`, or null: a unit not done or cancelled,
+ * handed off, whose branch's newest entry this is. Discarding that entry would leave the unit
+ * handed off with no action; Cancel is the way out of it.
+ */
+export function liveUnitOfMerge(entry: { id: string; projectCwd: string; featureIds: string[] }): { featureId: string } | null {
+  for (const featureId of entry.featureIds) {
+    const item = getItem(entry.projectCwd, featureId);
+    if (!item || CLOSED_STATUSES.includes(item.status)) continue;
+    const state = getRunState(entry.projectCwd, unitIdFor(item, isTrackWorkflow(item.workflow)));
+    if (state?.handedOffAt && state.branch && latestMergeFor(entry.projectCwd, state.branch)?.id === entry.id) return { featureId };
+  }
+  return null;
+}
+
+/**
+ * Discard a parked merge entry: its row stays as `discarded` with who, why and when, and no git
+ * state is touched. Every refusal comes before the one conditional write. `projectCwd` (the
+ * agent door) refuses an entry of another project.
+ */
+export function discardParkedMerge(id: string, by: ParkEndedBy['actor'], reason: unknown, projectCwd?: string): void {
+  if (typeof reason !== 'string' || !reason.trim()) throw new UnitCommandError(400, 'Say why the merge entry is discarded (reason)');
+  if (reason.length > MAX_DISCARD_REASON) throw new UnitCommandError(400, `reason must be at most ${MAX_DISCARD_REASON} characters`);
+  const entry = getMerge(id);
+  if (!entry || (projectCwd !== undefined && pathKey(entry.projectCwd) !== pathKey(projectCwd))) {
+    throw new UnitCommandError(404, 'No such merge entry in this project');
+  }
+  if (entry.status !== 'parked') throw new UnitCommandError(409, `That merge entry is ${entry.status}, not parked: only a parked entry can be discarded`);
+  const live = liveUnitOfMerge(entry);
+  if (live) throw new UnitCommandError(409, `${live.featureId} is still live and depends on this merge entry: cancel the unit instead (that drops its parked merge)`);
+  if (!discardMerge(id, by, reason.trim())) throw new UnitCommandError(409, 'That merge entry is no longer parked');
+  const item = entry.featureIds.map((f) => getItem(entry.projectCwd, f)).find((i) => !!i);
+  recordDecision({
+    projectCwd: entry.projectCwd,
+    unitId: item ? unitIdFor(item, isTrackWorkflow(item.workflow)) : null,
+    featureIds: entry.featureIds,
+    action: 'drop-merge',
+    reason: reason.trim(),
+    note: id,
+    by,
+  });
 }
 
 export interface UnitCommandResult {

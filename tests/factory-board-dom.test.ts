@@ -412,6 +412,25 @@ describe('drawers', () => {
     expect(drawer().textContent).toContain('History search');
     expect(drawer().textContent).toContain('queued');
   });
+
+  it('discards a parked loose merge with a reason and a confirmation, but not one a live unit waits on', async () => {
+    // mq-1 belongs to the live f-merge unit: Retry merge only.
+    await open('f-merge');
+    expect(drawer().querySelector('[data-fb="discard-merge-ask"]')).toBeNull();
+
+    const loose: FactoryMergeSummary = { ...land, id: 'mq-3', status: 'parked', title: 'Stale Land' };
+    responses['/api/factory/board'] = { ...BOARD, merges: [merge, land, loose] };
+    await open();
+    await click('[data-merge-card="mq-3"]');
+    await click('[data-fb="discard-merge-ask"]', drawer());
+    const calls0 = calls.length;
+    await click('[data-fb="discard-merge"]', drawer());
+    expect(calls.length).toBe(calls0);
+    expect(drawer().querySelector('.fb-notice.error')!.textContent).toContain('Say why');
+    drawer().querySelector<HTMLTextAreaElement>('textarea[data-draft="discard:mq-3"]')!.value = ' refused Land ';
+    await click('[data-fb="discard-merge"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/merges/mq-3/discard', method: 'POST', body: { reason: 'refused Land' } });
+  });
 });
 
 describe('merge verify (project/factory-verify-retries.md)', () => {

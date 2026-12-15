@@ -219,6 +219,8 @@ export class FactoryBoardView {
   private error: string | null = null;
   private visible = false;
   private drawer: Drawer | null = null;
+  /** The parked merge entry whose Discard asks for its reason and a confirmation. */
+  private discarding: string | null = null;
   /** What hide() closed, for resume(). */
   private left: { drawer: Drawer | null; triageList: boolean; triageFilter: TriageFilter } | null = null;
   private summaries = new Map<string, string>();
@@ -708,6 +710,7 @@ export class FactoryBoardView {
       case 'close':
         // Add work's images stay with its draft text: reopening it finds both.
         this.drawer = null;
+        this.discarding = null;
         this.notice = null;
         return this.render();
       case 'add-attach':
@@ -1022,6 +1025,30 @@ export class FactoryBoardView {
             this.drawer = null;
           }
         );
+      case 'discard-merge-ask': {
+        this.discarding = el.dataset.mergeId ?? null;
+        this.notice = null;
+        return this.render();
+      }
+      case 'discard-merge-keep': {
+        this.discarding = null;
+        return this.render();
+      }
+      case 'discard-merge': {
+        const id = el.dataset.mergeId;
+        if (!id) return;
+        this.captureDrafts();
+        const reason = (this.drafts.get(`discard:${id}`) ?? '').trim();
+        if (!reason) {
+          this.notice = { text: 'Say why it is discarded first.', error: true };
+          return this.render();
+        }
+        return this.act('Merge entry discarded', () => this.post(`/api/factory/merges/${encodeURIComponent(id)}/discard`, { reason }), () => {
+          this.drafts.delete(`discard:${id}`);
+          this.discarding = null;
+          if (this.drawer?.kind === 'merge') this.drawer = null;
+        });
+      }
       case 'retry-merge': {
         const id = el.dataset.mergeId;
         if (!id) return;
@@ -1720,7 +1747,17 @@ export class FactoryBoardView {
       ${renderVerifyDrawer(m.verify, copyButton)}
       ${m.detail && html`<div class="fb-verdict">${m.status === 'parked' ? html`<b>Parked</b>: ` : ''}${m.detail}</div>`}
       ${m.conflictPaths.length > 0 && html`<h4>Conflicts the resolver could not settle</h4><ul>${m.conflictPaths.map((p) => html`<li class="fb-mono">${p}</li>`)}</ul>`}
-      ${m.status === 'parked' && html`<div class="fb-acts"><button type="button" class="btn-primary" data-fb="retry-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Retry merge</button></div>`}`;
+      ${m.status === 'parked' && html`<div class="fb-acts"><button type="button" class="btn-primary" data-fb="retry-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Retry merge</button>${this.canDiscard(m) && this.discarding !== m.id && html`<button type="button" data-fb="discard-merge-ask" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Discard</button>`}</div>`}
+      ${m.status === 'parked' && this.canDiscard(m) && this.discarding === m.id && html`<h4>Discard this merge entry?</h4>
+        <p>It leaves the board for good. The branch and worktree stay as they are, and Retry merge is gone with it.</p>
+        <textarea class="fb-input" rows="2" data-draft="discard:${m.id}" placeholder="Why is it discarded?">${this.drafts.get(`discard:${m.id}`) ?? ''}</textarea>
+        <div class="fb-acts"><button type="button" class="btn-primary" data-fb="discard-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Discard entry</button><button type="button" data-fb="discard-merge-keep">Keep it</button></div>`}`;
+  }
+
+  /** A live unit waiting on this entry needs it (Cancel the unit instead); the server refuses it too.
+   *  In a unit drawer the viewed unit is usually that unit, so the button shows there only once it is done. */
+  private canDiscard(m: FactoryMergeSummary): boolean {
+    return !(this.data?.units ?? []).some((u) => u.mergeId === m.id && u.column !== 'done');
   }
 
   private renderAdd(): SafeHtml {

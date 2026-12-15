@@ -24,6 +24,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory take|return|done [<feature-id>|<track>]
  *   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+ *   node "$CLAUDE_REMOTE_CLI" factory drop-merge <mq-id> --reason "<why>"
  *   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "…"]
  *   node "$CLAUDE_REMOTE_CLI" factory approve|retry <feature-id>|<track>
  *   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "…"
@@ -115,6 +116,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory return [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory done [<feature-id>|<track>]
   node "$CLAUDE_REMOTE_CLI" factory cancel <feature-id>|<track>
+  node "$CLAUDE_REMOTE_CLI" factory drop-merge <mq-id> --reason "<why>"  (discard a parked merge-queue entry nothing live depends on; the reason is required)
   node "$CLAUDE_REMOTE_CLI" factory release <feature-id>|<track> [--note "<for the next agent run>"]
   node "$CLAUDE_REMOTE_CLI" factory approve <feature-id>|<track>
   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "<what to change>"
@@ -212,7 +214,7 @@ async function factoryRequest(argv, stdin, headers) {
     status: ['all'],
     followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
   }[sub];
-  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, spend, take, return, done, cancel, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
+  if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, spend, take, return, done, cancel, drop-merge, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
   const FLAG = { models: 'model', lanes: 'lane', oneAgent: 'one-agent' };
   if (extra) throw new UsageError(`factory ${sub} does not take --${FLAG[extra] ?? extra}`);
@@ -402,6 +404,23 @@ function claimRequest(argv, headers) {
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(target !== undefined ? { target } : {}),
     },
+  };
+}
+
+/**
+ * `factory drop-merge <mq-id> --reason "<why>"`: discard a parked merge-queue entry. The reason
+ * (taken out by takeManagerFlags) is required of every caller; the server checks the rest.
+ */
+export function dropMergeRequest(argv, headers, reason) {
+  const [, ...rest] = argv;
+  const bad = rest.find((a) => a.startsWith('-'));
+  if (bad) throw new UsageError(`factory drop-merge does not take ${bad.split('=')[0]}`);
+  if (rest.length !== 1 || !/^mq-[0-9a-f-]+$/.test(rest[0])) throw new UsageError('factory drop-merge takes one merge entry id (mq-…)');
+  if (reason === undefined || !reason.trim()) throw new UsageError('factory drop-merge needs --reason "<why>"');
+  return {
+    path: '/api/agent/factory/drop-merge',
+    request: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ target: rest[0], reason }) },
+    newRoute: true,
   };
 }
 
@@ -654,6 +673,8 @@ export async function main({
         ? escalateRequest(argv.slice(1), headers)
         : argv[1] === 'spend'
         ? spendRequest(argv.slice(1), headers)
+        : argv[1] === 'drop-merge'
+        ? dropMergeRequest(argv.slice(1), headers, reason)
         : CLAIM_SUBS.includes(argv[1])
         ? claimRequest(argv.slice(1), headers)
         : TRIAGE_SUBS.includes(argv[1])
