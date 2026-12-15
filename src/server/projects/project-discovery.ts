@@ -3,7 +3,9 @@ import { basename, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { getRecentCwds } from '../db/queries.js';
-import { pathKey } from '../utils/paths.js';
+import { isInside, pathKey } from '../utils/paths.js';
+import { isNetworkPath } from '../sessions/project-root.js';
+import { loadRegistry } from './registry.js';
 import { allProjectsDirs } from '../accounts.js';
 import { parseLogEntries, parsePhasesBlock, type LogEntryMeta, type ParsedLogEntry, type PhaseGroup } from '../sessions/session-log-format.js';
 
@@ -66,6 +68,8 @@ let cache: { at: number; projects: DiscoveredProject[] } | null = null;
  *    transcript line, since the slugified dir name is lossy), and
  *  - distinct cwds recorded in the sessions DB.
  *
+ * A network folder is listed only when projects.json covers it (see `isDeclared`).
+ *
  * Cached for a few seconds because the scan is fully synchronous fs IO and the
  * dashboard may poll it. Pass { force: true } to bypass the cache.
  */
@@ -122,6 +126,18 @@ function scanProjectsDir(projectsDir: string, byKey: Map<string, Accum>): void {
   }
 }
 
+/** Whether a folder is, or is under, one the user wrote into projects.json. */
+function isDeclared(): (cwd: string) => boolean {
+  let roots: string[] | undefined;
+  return (cwd) => {
+    if (!roots) {
+      const registry = loadRegistry();
+      roots = [...registry.projects.map((p) => p.cwd), ...registry.splitChildren];
+    }
+    return roots.some((root) => isInside(root, cwd));
+  };
+}
+
 function scanProjects(): DiscoveredProject[] {
   const byKey = new Map<string, Accum>();
 
@@ -148,12 +164,21 @@ function scanProjects(): DiscoveredProject[] {
 
   const fileName = getConfig().projectLog.fileName;
   const projects: DiscoveredProject[] = [];
+  const declared = isDeclared();
   for (const acc of byKey.values()) {
+    // The boards read every folder listed here (PROJECT.md, git, SESSION-LOG.md), and
+    // reading a UNC one a past session ran in offers the user's NTLM hash to that host.
+    if (isNetworkPath(acc.cwd) && !declared(acc.cwd)) continue;
     acc.transcripts.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let hasLog: boolean | undefined;
     projects.push({
       cwd: acc.cwd,
       name: basename(acc.cwd) || acc.cwd,
-      hasLog: existsSync(join(acc.cwd, fileName)),
+      // Looked up when read, not by the scan: the folder picker never reads it, and a
+      // stat of a UNC cwd offers the user's NTLM hash to that host.
+      get hasLog() {
+        return (hasLog ??= existsSync(join(acc.cwd, fileName)));
+      },
       lastActivity: acc.lastActivityMs > 0 ? new Date(acc.lastActivityMs).toISOString() : null,
       transcriptCount: acc.transcripts.length,
       transcriptPaths: acc.transcripts.slice(0, MAX_TRANSCRIPTS_PER_PROJECT).map((t) => t.path),

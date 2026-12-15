@@ -213,3 +213,20 @@ export function listUnfinishedMerges(): MergeRecord[] {
     .all() as MergeRow[];
   return rows.map(toRecord);
 }
+
+/** Parked Land entries (one project's, or every project's), oldest first. */
+export function listParkedLands(projectCwd?: string): MergeRecord[] {
+  const rows = (
+    projectCwd === undefined
+      ? getDatabase()
+          .prepare(`SELECT * FROM factory_merges WHERE kind = 'session-land' AND status = 'parked' ORDER BY created_at, rowid`)
+          .all()
+      : getDatabase()
+          .prepare(
+            `SELECT * FROM factory_merges WHERE kind = 'session-land' AND status = 'parked' AND project_key = ?
+             ORDER BY created_at, rowid`
+          )
+          .all(pathKey(projectCwd))
+  ) as MergeRow[];
+  return rows.map(toRecord);
+}

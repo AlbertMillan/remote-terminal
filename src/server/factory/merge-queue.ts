@@ -45,6 +45,7 @@ import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } f
 import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
+import { sweepParkedLands } from './merge-sweep.js';
 import { isLaneBranch } from './lanes.js';
 import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
 import { recordManagerEvent } from '../manager/events.js';
@@ -490,6 +491,7 @@ async function drain(lane: Lane): Promise<void> {
         outcome = { id: next.record.id, status: 'parked', mergeSha: null, detail, conflict: null, error: error as Error, land: null };
       }
       lane.current = null;
+      void sweepParkedLands(next.record.projectCwd);
       // Only unfinished entries need a live ticket; a finished one answers from its row.
       tickets.delete(next.record.id);
       next.resolve(outcome);
@@ -690,7 +692,8 @@ export async function holdReason(cwd: string, base: string, docRel: string, bran
   if (off !== null) return `${cwd} has "${off}" checked out, not ${base}`;
   // A track session resolving an Update from main's conflicts (update --continue).
   if (await mergeInProgress(cwd)) {
-    return `${cwd} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there`;
+    const button = trackBranchContaining(cwd) ? ', or use the board’s Abort merge button on the track' : '';
+    return `${cwd} has a merge in progress: finish it (\`cr-session update --continue\`) or run \`git merge --abort\` there${button}`;
   }
   const entries = await gitStatusEntries(cwd, { allUntracked: true });
   if (entries === null) return `the repository state at ${cwd} could not be read`;
