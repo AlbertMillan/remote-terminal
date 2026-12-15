@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseQaDoc, checkDriver, qaDocRelPath } from '../src/server/qa/qa-doc.js';
+import { parseQaDoc, qaDocRelPath } from '../src/server/qa/qa-doc.js';
 
 const DOC = [
   '---',
@@ -54,37 +54,6 @@ describe('parseQaDoc', () => {
   it('handles CRLF and empty input', () => {
     expect(parseQaDoc(DOC.replace(/\n/g, '\r\n')).commands).toHaveLength(2);
     expect(parseQaDoc('').exists).toBe(false);
-  });
-});
-
-describe('checkDriver', () => {
-  const noProcess = () => false;
-  const unityRunning = (name: string) => name === 'Unity';
-
-  it('always allows the commands driver', () => {
-    expect(checkDriver('commands', 'C:/anywhere').available).toBe(true);
-  });
-
-  it('refuses playwright when the project has no Playwright set up', () => {
-    const result = checkDriver('playwright', 'C:/definitely/not/a/project');
-    expect(result.available).toBe(false);
-    expect(result.reason).toMatch(/Playwright/);
-  });
-
-  it('refuses unity when the editor is not running, and says why', () => {
-    const result = checkDriver('unity', 'C:/proj', noProcess);
-    expect(result.available).toBe(false);
-    expect(result.reason).toMatch(/Unity Editor/);
-  });
-
-  it('allows unity when the editor is running', () => {
-    expect(checkDriver('unity', 'C:/proj', unityRunning).available).toBe(true);
-  });
-
-  it('treats manual QA as never automatable, with an explanation', () => {
-    const result = checkDriver('manual', 'C:/proj');
-    expect(result.available).toBe(false);
-    expect(result.reason).toMatch(/manual/);
   });
 });
 

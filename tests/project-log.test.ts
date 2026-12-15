@@ -5,7 +5,6 @@ import {
   buildEntrySkeleton,
   type LogEntryMeta,
 } from '../src/server/sessions/session-log-format.js';
-import { transcriptHasEdits, countUserTurns } from '../src/server/sessions/transcript.js';
 import { pathKey } from '../src/server/utils/paths.js';
 
 const meta = (over: Partial<LogEntryMeta> = {}): LogEntryMeta => ({
@@ -71,26 +70,6 @@ describe('session-log-format: skeleton', () => {
       expect(skeleton).toContain(label);
     }
     expect(skeleton).toContain('## 2026-06-28 · Refactor auth · main');
-  });
-});
-
-describe('transcript skip-gate signals', () => {
-  it('detects edit tool calls', () => {
-    expect(transcriptHasEdits('{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit"}]}}')).toBe(true);
-    expect(transcriptHasEdits('...{"name":"Write"}...')).toBe(true);
-    expect(transcriptHasEdits('...{"name": "MultiEdit"}...')).toBe(true);
-    expect(transcriptHasEdits('...{"name":"NotebookEdit"}...')).toBe(true);
-  });
-
-  it('ignores read-only tool calls and plain conversation', () => {
-    expect(transcriptHasEdits('{"name":"Read"}{"name":"Grep"}{"name":"Bash"}')).toBe(false);
-    expect(transcriptHasEdits('just a question and an answer')).toBe(false);
-  });
-
-  it('counts user turns', () => {
-    const t = '{"type":"user"}\n{"type":"assistant"}\n{"type":"user"}\n{"type":"summary"}';
-    expect(countUserTurns(t)).toBe(2);
-    expect(countUserTurns('no turns')).toBe(0);
   });
 });
 

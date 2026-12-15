@@ -50,11 +50,6 @@ export function managerRow(): SessionMetadata | null {
   return getManagerSession();
 }
 
-/** The manager's session id when this one is it. */
-export function isManagerSession(id: string | null | undefined): boolean {
-  return !!id && managerRow()?.id === id;
-}
-
 function refreshInstructions(deps: ManagerLifecycleDeps): void {
   writeManagerInstructions(deps.instructionsSource, managerDir());
 }

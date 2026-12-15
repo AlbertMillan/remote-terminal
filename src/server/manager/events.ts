@@ -135,12 +135,6 @@ export function listManagerEvents(filter: { projectCwd?: string; handled?: boole
   return rows.map(toEvent);
 }
 
-/** The newest event's id, 0 for none. */
-export function lastManagerEventId(): number {
-  const row = getDatabase().prepare('SELECT MAX(id) AS id FROM manager_events').get() as { id: number | null };
-  return row.id ?? 0;
-}
-
 /**
  * Mark events handled. All or none: an id that is no event, or already handled, refuses the
  * whole call naming it, so a typo never leaves half a batch marked.

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { replyWithError, type StatusError } from '../utils/http-errors.js';
+import { guardedRoutes, replyWithError, type StatusError } from '../utils/http-errors.js';
 import { AccountRefusedError } from '../accounts.js';
 import { sessionManager } from '../sessions/manager.js';
 import { sessionForToken } from '../sessions/session-env.js';
@@ -184,124 +184,98 @@ function unitHas(held: { featureId: string; workflow: string }, featureId: strin
 }
 
 export function registerFactorySessionRoutes(app: FastifyInstance, deps: SessionRouteDeps = defaultSessionRouteDeps): void {
+  const api = guardedRoutes(app, sendError);
+
   // --- The board ---------------------------------------------------------------
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/take', async (request, reply) => {
-    try {
-      checkFeature(request.params.featureId);
-      const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-      const unit = unitOfFeature(cwd, request.params.featureId);
-      const taken = await takeOver({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover());
-      recordDecision({ projectCwd: cwd, ...unit, action: 'take', by: BOARD_ACTOR });
-      return taken;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/take', async (request) => {
+    checkFeature(request.params.featureId);
+    const cwd = boardCwd(deps, bodyOf(request.body).cwd);
+    const unit = unitOfFeature(cwd, request.params.featureId);
+    const taken = await takeOver({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover());
+    recordDecision({ projectCwd: cwd, ...unit, action: 'take', by: BOARD_ACTOR });
+    return taken;
   });
 
   // Ask an agent (ask-agent.ts): a briefed session on a review that waits for you; claims nothing.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/ask', async (request, reply) => {
-    try {
-      checkFeature(request.params.featureId);
-      const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-      return await askAgent({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover(), summaryPathAllowed);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/ask', async (request) => {
+    checkFeature(request.params.featureId);
+    const cwd = boardCwd(deps, bodyOf(request.body).cwd);
+    return await askAgent({ projectCwd: cwd, featureId: request.params.featureId }, deps.takeover(), summaryPathAllowed);
   });
 
   for (const end of ['return', 'done'] as const) {
-    app.post<{ Params: { featureId: string }; Body?: unknown }>(`/api/factory/items/:featureId/${end}`, async (request, reply) => {
-      try {
-        checkFeature(request.params.featureId);
-        const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-        return await releaseSessionClaim(
-          { projectCwd: cwd, featureId: request.params.featureId },
-          end === 'return' ? 'returned' : 'done',
-          deps.takeover()
-        );
-      } catch (error) {
-        return sendError(reply, error);
-      }
+    api.post<{ Params: { featureId: string }; Body?: unknown }>(`/api/factory/items/:featureId/${end}`, async (request) => {
+      checkFeature(request.params.featureId);
+      const cwd = boardCwd(deps, bodyOf(request.body).cwd);
+      return await releaseSessionClaim(
+        { projectCwd: cwd, featureId: request.params.featureId },
+        end === 'return' ? 'returned' : 'done',
+        deps.takeover()
+      );
     });
   }
 
   // Cancel a unit (cancel.ts): its run aborted and awaited, its items closed, a loose
   // item's worktree removed. Refused while a terminal session holds it.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/cancel', async (request, reply) => {
-    try {
-      checkFeature(request.params.featureId);
-      const cwd = boardCwd(deps, bodyOf(request.body).cwd);
-      const unit = unitOfFeature(cwd, request.params.featureId);
-      const cancelled = await deps.cancel(cwd, request.params.featureId);
-      recordDecision({ projectCwd: cwd, ...unit, action: 'cancel', by: BOARD_ACTOR });
-      return cancelled;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/cancel', async (request) => {
+    checkFeature(request.params.featureId);
+    const cwd = boardCwd(deps, bodyOf(request.body).cwd);
+    const unit = unitOfFeature(cwd, request.params.featureId);
+    const cancelled = await deps.cancel(cwd, request.params.featureId);
+    recordDecision({ projectCwd: cwd, ...unit, action: 'cancel', by: BOARD_ACTOR });
+    return cancelled;
   });
 
   // --- Sessions (cr factory take|return|done|cancel) -------------------------------
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/cancel', async (request, reply) => {
-    try {
-      const caller = agentCaller(deps, request, bodyOf(request.body));
-      const reason = actionReason(caller.session, bodyOf(request.body));
-      // As for take: a started session (a builder, a read-only peer) must not cancel work, and
-      // with it a loose item's worktree, on its own; its parent or the board does.
-      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot cancel factory work; ask the session that started it');
-      const raw = bodyOf(request.body).target;
-      if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name the feature id or track to cancel');
-      const featureId = resolveTarget(caller.project, raw.trim());
-      refuseOverCap(caller.session, caller.project.cwd, featureId);
-      const unit = unitOfFeature(caller.project.cwd, featureId);
-      const cancelled = await deps.cancel(caller.project.cwd, featureId);
-      recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'cancel', reason, by: caller.id });
-      return cancelled;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/cancel', async (request) => {
+    const caller = agentCaller(deps, request, bodyOf(request.body));
+    const reason = actionReason(caller.session, bodyOf(request.body));
+    // As for take: a started session (a builder, a read-only peer) must not cancel work, and
+    // with it a loose item's worktree, on its own; its parent or the board does.
+    if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot cancel factory work; ask the session that started it');
+    const raw = bodyOf(request.body).target;
+    if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name the feature id or track to cancel');
+    const featureId = resolveTarget(caller.project, raw.trim());
+    refuseOverCap(caller.session, caller.project.cwd, featureId);
+    const unit = unitOfFeature(caller.project.cwd, featureId);
+    const cancelled = await deps.cancel(caller.project.cwd, featureId);
+    recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'cancel', reason, by: caller.id });
+    return cancelled;
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/take', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const caller = agentCaller(deps, request, body);
-      const reason = actionReason(caller.session, body);
-      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions, so it cannot take over factory work');
-      // Its new session would run under the manager's account, in a project of another.
-      refuseOtherAccount(caller.session, caller.project, 'take');
-      const raw = body.target ?? deps.trackOfFolder(caller.session.cwd);
-      if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name a feature id or a track: this session is not in a track worktree');
-      const featureId = resolveTarget(caller.project, raw.trim());
-      refuseOverCap(caller.session, caller.project.cwd, featureId);
-      const unit = unitOfFeature(caller.project.cwd, featureId);
-      const taken = await takeOver({ projectCwd: caller.project.cwd, featureId, ownerId: caller.session.ownerId ?? undefined }, deps.takeover());
-      recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'take', reason, by: caller.id });
-      return taken;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/take', async (request) => {
+    const body = bodyOf(request.body);
+    const caller = agentCaller(deps, request, body);
+    const reason = actionReason(caller.session, body);
+    if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions, so it cannot take over factory work');
+    // Its new session would run under the manager's account, in a project of another.
+    refuseOtherAccount(caller.session, caller.project, 'take');
+    const raw = body.target ?? deps.trackOfFolder(caller.session.cwd);
+    if (typeof raw !== 'string' || !raw.trim()) throw new ClaimError(400, 'Name a feature id or a track: this session is not in a track worktree');
+    const featureId = resolveTarget(caller.project, raw.trim());
+    refuseOverCap(caller.session, caller.project.cwd, featureId);
+    const unit = unitOfFeature(caller.project.cwd, featureId);
+    const taken = await takeOver({ projectCwd: caller.project.cwd, featureId, ownerId: caller.session.ownerId ?? undefined }, deps.takeover());
+    recordDecision({ projectCwd: caller.project.cwd, ...unit, action: 'take', reason, by: caller.id });
+    return taken;
   });
 
   for (const end of ['return', 'done'] as const) {
-    app.post<{ Body?: unknown }>(`/api/agent/factory/${end}`, async (request, reply) => {
-      try {
-        const caller = agentCaller(deps, request, bodyOf(request.body));
-        const reason = actionReason(caller.session, bodyOf(request.body));
-        const { featureId, holder } = heldBy(deps, caller, bodyOf(request.body).target);
-        refuseOverCap(caller.session, caller.project.cwd, featureId);
-        const unit = unitOfFeature(caller.project.cwd, featureId);
-        const released = await releaseSessionClaim(
-          { projectCwd: caller.project.cwd, featureId, sessionId: holder, callerId: caller.id },
-          end === 'return' ? 'returned' : 'done',
-          deps.takeover()
-        );
-        recordDecision({ projectCwd: caller.project.cwd, ...unit, action: end, reason, by: caller.id });
-        return released;
-      } catch (error) {
-        return sendError(reply, error);
-      }
+    api.post<{ Body?: unknown }>(`/api/agent/factory/${end}`, async (request) => {
+      const caller = agentCaller(deps, request, bodyOf(request.body));
+      const reason = actionReason(caller.session, bodyOf(request.body));
+      const { featureId, holder } = heldBy(deps, caller, bodyOf(request.body).target);
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
+      const unit = unitOfFeature(caller.project.cwd, featureId);
+      const released = await releaseSessionClaim(
+        { projectCwd: caller.project.cwd, featureId, sessionId: holder, callerId: caller.id },
+        end === 'return' ? 'returned' : 'done',
+        deps.takeover()
+      );
+      recordDecision({ projectCwd: caller.project.cwd, ...unit, action: end, reason, by: caller.id });
+      return released;
     });
   }
 }

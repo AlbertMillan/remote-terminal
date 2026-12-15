@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { replyWithError, type StatusError } from '../utils/http-errors.js';
+import { guardedRoutes, replyWithError, type StatusError } from '../utils/http-errors.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { sessionForToken } from '../sessions/session-env.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
@@ -97,6 +97,8 @@ function sendError(reply: FastifyReply, error: unknown): unknown {
 }
 
 export function registerManagerAgentRoutes(app: FastifyInstance, deps: ManagerAgentDeps = defaultManagerAgentDeps): void {
+  const api = guardedRoutes(app, sendError);
+
   const caller = (request: Parameters<typeof authenticate>[0]) => {
     const id = authenticate(request, deps);
     const session = deps.getSession(id);
@@ -104,103 +106,83 @@ export function registerManagerAgentRoutes(app: FastifyInstance, deps: ManagerAg
     return session;
   };
 
-  app.get<{ Querystring: { cwd?: string; project?: string } }>('/api/agent/factory/events', async (request, reply) => {
-    try {
-      const session = caller(request);
-      const manager = isManager(session);
-      // The manager: every project's, or the one it names. Any other session: its own only.
-      const scoped = !manager || request.query.project || request.query.cwd ? callerProject(session, request.query, deps) : null;
-      const names = new Map(deps.knownProjects().map((p) => [pathKey(p.cwd), projectName(p)]));
-      const events = listManagerEvents(scoped ? { projectCwd: scoped.cwd } : {}).map(
-        (e): EventView => ({
-          id: e.id,
-          project: names.get(pathKey(e.projectCwd)) ?? projectName({ cwd: e.projectCwd }),
-          projectCwd: e.projectCwd,
-          unit: e.unitId,
-          featureIds: e.featureIds,
-          kind: e.kind,
-          detail: e.detail,
-          at: e.createdAt,
-          needs: eventNeeds(e),
-        })
-      );
-      const s = managerSettings();
-      return {
-        // What it may decide itself; the rest it escalates (its CLAUDE.md reads these).
-        settings: { mockups: s.mockups, questions: s.questions, interventionsPerItem: s.interventionsPerItem, paused: s.paused },
-        events,
-      };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get<{ Querystring: { cwd?: string; project?: string } }>('/api/agent/factory/events', async (request) => {
+    const session = caller(request);
+    const manager = isManager(session);
+    // The manager: every project's, or the one it names. Any other session: its own only.
+    const scoped = !manager || request.query.project || request.query.cwd ? callerProject(session, request.query, deps) : null;
+    const names = new Map(deps.knownProjects().map((p) => [pathKey(p.cwd), projectName(p)]));
+    const events = listManagerEvents(scoped ? { projectCwd: scoped.cwd } : {}).map(
+      (e): EventView => ({
+        id: e.id,
+        project: names.get(pathKey(e.projectCwd)) ?? projectName({ cwd: e.projectCwd }),
+        projectCwd: e.projectCwd,
+        unit: e.unitId,
+        featureIds: e.featureIds,
+        kind: e.kind,
+        detail: e.detail,
+        at: e.createdAt,
+        needs: eventNeeds(e),
+      })
+    );
+    const s = managerSettings();
+    return {
+      // What it may decide itself; the rest it escalates (its CLAUDE.md reads these).
+      settings: { mockups: s.mockups, questions: s.questions, interventionsPerItem: s.interventionsPerItem, paused: s.paused },
+      events,
+    };
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/events/handled', async (request, reply) => {
-    try {
-      const session = caller(request);
-      if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager marks events handled');
-      const raw = (request.body as { ids?: unknown } | null)?.ids;
-      if (!Array.isArray(raw) || raw.length === 0 || !raw.every((x) => Number.isInteger(x) && (x as number) > 0)) {
-        throw new AgentSessionError(400, 'ids must be a list of event ids');
-      }
-      const result = markManagerEventsHandled([...new Set(raw as number[])]);
-      if ('error' in result) throw new AgentSessionError(409, result.error);
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
+  api.post<{ Body?: unknown }>('/api/agent/factory/events/handled', async (request) => {
+    const session = caller(request);
+    if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager marks events handled');
+    const raw = (request.body as { ids?: unknown } | null)?.ids;
+    if (!Array.isArray(raw) || raw.length === 0 || !raw.every((x) => Number.isInteger(x) && (x as number) > 0)) {
+      throw new AgentSessionError(400, 'ids must be a list of event ids');
     }
+    const result = markManagerEventsHandled([...new Set(raw as number[])]);
+    if ('error' in result) throw new AgentSessionError(409, result.error);
+    return result;
   });
 
-  app.get<{ Querystring: { from?: string; to?: string } }>('/api/agent/factory/spend', async (request, reply) => {
-    try {
-      caller(request);
-      const now = Date.now();
-      const to = request.query.to ?? dayBefore(now, 0);
-      const toDay = parseDay(to);
-      if (!toDay) throw new AgentSessionError(400, 'to must be a day, YYYY-MM-DD');
-      const from = request.query.from ?? dayBefore(toDay.start, 6);
-      const fromDay = parseDay(from);
-      if (!fromDay) throw new AgentSessionError(400, 'from must be a day, YYYY-MM-DD');
-      if (fromDay.start > toDay.start) throw new AgentSessionError(400, 'from must not be after to');
-      const days = managerSpendDays(from, to, now);
-      if (days.length > MAX_SPEND_DAYS) throw new AgentSessionError(400, `At most ${MAX_SPEND_DAYS} days at once`);
-      return {
-        from,
-        to,
-        days,
-        about: 'The agent runs that followed each factory manager action on a unit, until the unit next stopped, from the usage ledger; costs are estimates at API list price. Recorded only: there is no cap.',
-      };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get<{ Querystring: { from?: string; to?: string } }>('/api/agent/factory/spend', async (request) => {
+    caller(request);
+    const now = Date.now();
+    const to = request.query.to ?? dayBefore(now, 0);
+    const toDay = parseDay(to);
+    if (!toDay) throw new AgentSessionError(400, 'to must be a day, YYYY-MM-DD');
+    const from = request.query.from ?? dayBefore(toDay.start, 6);
+    const fromDay = parseDay(from);
+    if (!fromDay) throw new AgentSessionError(400, 'from must be a day, YYYY-MM-DD');
+    if (fromDay.start > toDay.start) throw new AgentSessionError(400, 'from must not be after to');
+    const days = managerSpendDays(from, to, now);
+    if (days.length > MAX_SPEND_DAYS) throw new AgentSessionError(400, `At most ${MAX_SPEND_DAYS} days at once`);
+    return {
+      from,
+      to,
+      days,
+      about: 'The agent runs that followed each factory manager action on a unit, until the unit next stopped, from the usage ledger; costs are estimates at API list price. Recorded only: there is no cap.',
+    };
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/escalate', async (request, reply) => {
-    try {
-      const session = caller(request);
-      const body = (request.body ?? {}) as { target?: unknown; question?: unknown; suggest?: unknown; project?: unknown; cwd?: unknown };
-      if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager escalates; a session asks its user in its own terminal');
-      const project = callerProject(session, body, deps);
-      if (typeof body.target !== 'string' || !body.target.trim()) throw new AgentSessionError(400, 'Name the feature id or track to ask about');
-      const featureId = resolveTarget(project, body.target.trim());
-      const decision = escalate(session, project.cwd, featureId, body);
-      deps.pushEscalation(decision);
-      return { ok: true, id: decision.id, unit: decision.unitId, featureIds: decision.featureIds };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/escalate', async (request) => {
+    const session = caller(request);
+    const body = (request.body ?? {}) as { target?: unknown; question?: unknown; suggest?: unknown; project?: unknown; cwd?: unknown };
+    if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager escalates; a session asks its user in its own terminal');
+    const project = callerProject(session, body, deps);
+    if (typeof body.target !== 'string' || !body.target.trim()) throw new AgentSessionError(400, 'Name the feature id or track to ask about');
+    const featureId = resolveTarget(project, body.target.trim());
+    const decision = escalate(session, project.cwd, featureId, body);
+    deps.pushEscalation(decision);
+    return { ok: true, id: decision.id, unit: decision.unitId, featureIds: decision.featureIds };
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/manager/activity', async (request, reply) => {
-    try {
-      const session = caller(request);
-      if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager reports its activity');
-      const state = (request.body as { state?: unknown } | null)?.state;
-      if (state !== 'idle' && state !== 'busy' && state !== 'ended') throw new AgentSessionError(400, 'state must be idle, busy or ended');
-      reportManagerActivity(state === 'ended' ? 'unknown' : state);
-      return { ok: true };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/manager/activity', async (request) => {
+    const session = caller(request);
+    if (!isManager(session)) throw new AgentSessionError(403, 'Only the factory manager reports its activity');
+    const state = (request.body as { state?: unknown } | null)?.state;
+    if (state !== 'idle' && state !== 'busy' && state !== 'ended') throw new AgentSessionError(400, 'state must be idle, busy or ended');
+    reportManagerActivity(state === 'ended' ? 'unknown' : state);
+    return { ok: true };
   });
 }

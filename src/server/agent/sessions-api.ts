@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createLogger } from '../utils/logger.js';
 import { isInside } from '../utils/paths.js';
-import { replyWithError, type StatusError } from '../utils/http-errors.js';
+import { guardedRoutes, replyWithError, type StatusError } from '../utils/http-errors.js';
 import { sessionManager } from '../sessions/manager.js';
 import { sessionForToken } from '../sessions/session-env.js';
 import { writePromptFile } from '../sessions/prompt-file.js';
@@ -708,20 +708,18 @@ export function registerAgentSessionRoutes(
   landDeps: AgentLandDeps = defaultLandDeps,
   updateDeps: AgentUpdateDeps = defaultUpdateDeps
 ): void {
+  const api = guardedRoutes(app, sendError);
+
   // `{ continue: true }` finishes a merge an earlier update left in progress for the caller.
-  app.post<{ Body?: UpdateBody }>('/api/agent/update', async (request, reply) => {
-    try {
-      const callerId = authenticate(request, deps);
-      return await requestUpdate(updateDeps, callerId, (request.body ?? {}) as UpdateBody);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: UpdateBody }>('/api/agent/update', async (request) => {
+    const callerId = authenticate(request, deps);
+    return await requestUpdate(updateDeps, callerId, (request.body ?? {}) as UpdateBody);
   });
 
   // Phase 2 of each accepted Land, run once its 202 has been sent: the Land
   // closes the session that asked, and its agent must have its answer first.
   const acceptedLands = new WeakMap<FastifyRequest, AcceptedLand>();
-  app.post<{ Body?: TrackBody }>(
+  api.post<{ Body?: TrackBody }>(
     '/api/agent/land',
     {
       onResponse: async (request) => {
@@ -740,43 +738,31 @@ export function registerAgentSessionRoutes(
       },
     },
     async (request, reply) => {
-      try {
-        const callerId = authenticate(request, deps);
-        refuseForManager(deps.getSession(callerId), 'Land');
-        const accepted = await requestLand(landDeps, callerId, (request.body ?? {}) as TrackBody);
-        acceptedLands.set(request, accepted);
-        const closing = accepted.closesCaller ? 'this session will close' : "the track's sessions will close";
-        const queued = accepted.queuedBehind
-          ? ` It is queued behind ${accepted.queuedBehind}; Land's checks run at its turn.`
-          : '';
-        return reply.code(202).send({
-          accepted: true,
-          track: accepted.track,
-          closesCaller: accepted.closesCaller,
-          queuedBehind: accepted.queuedBehind,
-          detail: `Land of "${accepted.track}" accepted; ${closing}.${queued} The result is sent as a notification.`,
-        });
-      } catch (error) {
-        return sendError(reply, error);
-      }
+      const callerId = authenticate(request, deps);
+      refuseForManager(deps.getSession(callerId), 'Land');
+      const accepted = await requestLand(landDeps, callerId, (request.body ?? {}) as TrackBody);
+      acceptedLands.set(request, accepted);
+      const closing = accepted.closesCaller ? 'this session will close' : "the track's sessions will close";
+      const queued = accepted.queuedBehind
+        ? ` It is queued behind ${accepted.queuedBehind}; Land's checks run at its turn.`
+        : '';
+      return reply.code(202).send({
+        accepted: true,
+        track: accepted.track,
+        closesCaller: accepted.closesCaller,
+        queuedBehind: accepted.queuedBehind,
+        detail: `Land of "${accepted.track}" accepted; ${closing}.${queued} The result is sent as a notification.`,
+      });
     }
   );
 
-  app.post<{ Body?: StartBody }>('/api/agent/sessions', async (request, reply) => {
-    try {
-      const callerId = authenticate(request, deps);
-      return await startAgentSession(deps, callerId, (request.body ?? {}) as StartBody);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: StartBody }>('/api/agent/sessions', async (request) => {
+    const callerId = authenticate(request, deps);
+    return await startAgentSession(deps, callerId, (request.body ?? {}) as StartBody);
   });
 
-  app.get('/api/agent/sessions', async (request, reply) => {
-    try {
-      const callerId = authenticate(request, deps);
-      return { sessions: listAgentSessions(deps, callerId) };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get('/api/agent/sessions', async (request) => {
+    const callerId = authenticate(request, deps);
+    return { sessions: listAgentSessions(deps, callerId) };
   });
 }

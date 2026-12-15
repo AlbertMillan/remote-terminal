@@ -6,17 +6,13 @@ import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailsca
 import { checkLimitsPatch, factoryLimits, LIMIT_RANGES, type FactoryLimits } from './limits.js';
 import { FIX_LOOP_MAX } from './templates.js';
 import {
+  checkRunsPatch,
   CONTEXT_CAP_RANGE,
   CONTINUATIONS_RANGE,
   factoryRunSettings,
-  isContextCap,
-  isContinuations,
-  isSmallItemLines,
-  isStuckRounds,
-  isSummaryModel,
+  RUN_KEYS,
   SMALL_ITEM_LINES_RANGE,
   STUCK_ROUNDS_RANGE,
-  SUMMARY_MODELS,
   type FactoryRunSettings,
 } from './run-settings.js';
 import { checkSeatsPatch, factorySeatSettings, SEATS_RANGE, type FactorySeatSettings } from './seats.js';
@@ -145,7 +141,8 @@ export interface SettingsPatch {
  */
 export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { error: string } {
   if (!isObject(body)) return { error: 'Send a JSON object' };
-  const { limits, split, trackReview, summaryModel, contextCap, timeoutContinuations, smallItems, smallItemLines, stuckByFile, stuckByFileRounds, seats, ...rest } = body;
+  const { limits, split, trackReview, seats, ...others } = body;
+  const rest = Object.fromEntries(Object.entries(others).filter(([k]) => !(RUN_KEYS as string[]).includes(k)));
   const patch: SettingsPatch = { review: {}, limits: {}, lanes: {}, runs: {}, seats: {} };
   if (Object.keys(rest).length > 0) {
     const review = checkReviewPatch(rest);
@@ -167,42 +164,9 @@ export function checkSettingsPatch(body: unknown): { patch: SettingsPatch } | { 
     }
     patch.lanes.trackReview = trackReview as TrackReviewMode;
   }
-  if (summaryModel !== undefined) {
-    if (!isSummaryModel(summaryModel)) return { error: `summaryModel must be one of ${SUMMARY_MODELS.join(', ')}` };
-    patch.runs.summaryModel = summaryModel;
-  }
-  if (contextCap !== undefined) {
-    if (!isContextCap(contextCap)) {
-      return { error: `contextCap must be 0 (no cap) or a whole number of tokens from ${CONTEXT_CAP_RANGE.min} to ${CONTEXT_CAP_RANGE.max}` };
-    }
-    patch.runs.contextCap = contextCap;
-  }
-  if (timeoutContinuations !== undefined) {
-    if (!isContinuations(timeoutContinuations)) {
-      return { error: `timeoutContinuations must be a whole number from ${CONTINUATIONS_RANGE.min} to ${CONTINUATIONS_RANGE.max}` };
-    }
-    patch.runs.timeoutContinuations = timeoutContinuations;
-  }
-  if (smallItems !== undefined) {
-    if (typeof smallItems !== 'boolean') return { error: 'smallItems must be true or false' };
-    patch.runs.smallItems = smallItems;
-  }
-  if (smallItemLines !== undefined) {
-    if (!isSmallItemLines(smallItemLines)) {
-      return { error: `smallItemLines must be a whole number from ${SMALL_ITEM_LINES_RANGE.min} to ${SMALL_ITEM_LINES_RANGE.max}` };
-    }
-    patch.runs.smallItemLines = smallItemLines;
-  }
-  if (stuckByFile !== undefined) {
-    if (typeof stuckByFile !== 'boolean') return { error: 'stuckByFile must be true or false' };
-    patch.runs.stuckByFile = stuckByFile;
-  }
-  if (stuckByFileRounds !== undefined) {
-    if (!isStuckRounds(stuckByFileRounds)) {
-      return { error: `stuckByFileRounds must be a whole number from ${STUCK_ROUNDS_RANGE.min} to ${STUCK_ROUNDS_RANGE.max}` };
-    }
-    patch.runs.stuckByFileRounds = stuckByFileRounds;
-  }
+  const runs = checkRunsPatch(others);
+  if ('error' in runs) return runs;
+  patch.runs = runs.patch;
   if (seats !== undefined) {
     const checked = checkSeatsPatch(seats);
     if ('error' in checked) return checked;

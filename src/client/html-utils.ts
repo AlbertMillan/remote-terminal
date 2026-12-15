@@ -23,9 +23,6 @@ export function escapeHtml(text: string): string {
   return String(text).replace(/[&<>"']/g, (c) => ESCAPES[c]);
 }
 
-/** Same as escapeHtml; kept so attribute call sites read as what they are. */
-export const escapeAttr = escapeHtml;
-
 /** Markup already built safely. Only `html` and `raw` make one. */
 export class SafeHtml {
   /** @internal Use `html` or `raw`. */
@@ -142,10 +139,4 @@ function patchElement(current: Element, next: Element): void {
       if (field.value !== value) field.value = value;
     }
   }
-}
-
-/** Like `insertAdjacentHTML`, for `SafeHtml` only. */
-export function insertHtml(el: Element, position: InsertPosition, markup: SafeHtml): void {
-  // eslint-disable-next-line no-restricted-syntax -- the sink itself
-  el.insertAdjacentHTML(position, markup.value);
 }

@@ -74,21 +74,34 @@ export const DEFAULT_RUN_SETTINGS: FactoryRunSettings = {
   stuckByFileRounds: 3,
 };
 
-export const isStuckRounds = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && v >= STUCK_ROUNDS_RANGE.min && v <= STUCK_ROUNDS_RANGE.max;
-
-export const isSmallItemLines = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && v >= SMALL_ITEM_LINES_RANGE.min && v <= SMALL_ITEM_LINES_RANGE.max;
-
-export const isContinuations = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && v >= CONTINUATIONS_RANGE.min && v <= CONTINUATIONS_RANGE.max;
-
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-export const isSummaryModel = (v: unknown): v is SummaryModel => (SUMMARY_MODELS as readonly unknown[]).includes(v);
+const wholeIn = (range: { min: number; max: number }) => (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= range.min && v <= range.max;
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
+const wholeError = (key: string, range: { min: number; max: number }) => `${key} must be a whole number from ${range.min} to ${range.max}`;
 
-export const isContextCap = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isInteger(v) && (v === 0 || (v >= CONTEXT_CAP_RANGE.min && v <= CONTEXT_CAP_RANGE.max));
+type RunChecks = { [K in keyof FactoryRunSettings]: { ok: (v: unknown) => v is FactoryRunSettings[K]; error: string } };
+
+/** Each key's check and the message Settings → Factory refuses a bad value with; config reads fall back to the default instead. */
+const RUN_CHECKS: RunChecks = {
+  summaryModel: {
+    ok: (v): v is SummaryModel => (SUMMARY_MODELS as readonly unknown[]).includes(v),
+    error: `summaryModel must be one of ${SUMMARY_MODELS.join(', ')}`,
+  },
+  contextCap: {
+    ok: (v): v is number => v === 0 || wholeIn(CONTEXT_CAP_RANGE)(v),
+    error: `contextCap must be 0 (no cap) or a whole number of tokens from ${CONTEXT_CAP_RANGE.min} to ${CONTEXT_CAP_RANGE.max}`,
+  },
+  timeoutContinuations: { ok: wholeIn(CONTINUATIONS_RANGE), error: wholeError('timeoutContinuations', CONTINUATIONS_RANGE) },
+  smallItems: { ok: isBoolean, error: 'smallItems must be true or false' },
+  smallItemLines: { ok: wholeIn(SMALL_ITEM_LINES_RANGE), error: wholeError('smallItemLines', SMALL_ITEM_LINES_RANGE) },
+  stuckByFile: { ok: isBoolean, error: 'stuckByFile must be true or false' },
+  stuckByFileRounds: { ok: wholeIn(STUCK_ROUNDS_RANGE), error: wholeError('stuckByFileRounds', STUCK_ROUNDS_RANGE) },
+};
+
+/** The run keys, in the order a patch is checked (the first bad one is the one named). */
+export const RUN_KEYS = Object.keys(RUN_CHECKS) as (keyof FactoryRunSettings)[];
 
 /** The reviewer agent's model (review-step.ts), whatever the unit's tier. Here so the board can name it without importing the step. */
 export const REVIEWER_MODEL = 'opus';
@@ -109,13 +122,18 @@ export function stepModel(step: string | null, settings: FactoryRunSettings = fa
 /** The run settings in force (config `factory.runs`), bad values replaced by their defaults. */
 export function factoryRunSettings(raw: unknown = getConfig().factory?.runs): FactoryRunSettings {
   const r = isObject(raw) ? raw : {};
-  return {
-    summaryModel: isSummaryModel(r.summaryModel) ? r.summaryModel : DEFAULT_RUN_SETTINGS.summaryModel,
-    contextCap: isContextCap(r.contextCap) ? r.contextCap : DEFAULT_RUN_SETTINGS.contextCap,
-    timeoutContinuations: isContinuations(r.timeoutContinuations) ? r.timeoutContinuations : DEFAULT_RUN_SETTINGS.timeoutContinuations,
-    smallItems: typeof r.smallItems === 'boolean' ? r.smallItems : DEFAULT_RUN_SETTINGS.smallItems,
-    smallItemLines: isSmallItemLines(r.smallItemLines) ? r.smallItemLines : DEFAULT_RUN_SETTINGS.smallItemLines,
-    stuckByFile: typeof r.stuckByFile === 'boolean' ? r.stuckByFile : DEFAULT_RUN_SETTINGS.stuckByFile,
-    stuckByFileRounds: isStuckRounds(r.stuckByFileRounds) ? r.stuckByFileRounds : DEFAULT_RUN_SETTINGS.stuckByFileRounds,
-  };
+  const out: Record<string, unknown> = { ...DEFAULT_RUN_SETTINGS };
+  for (const key of RUN_KEYS) if (RUN_CHECKS[key].ok(r[key])) out[key] = r[key];
+  return out as unknown as FactoryRunSettings;
+}
+
+/** A checked patch of the run keys `body` sends, or the first bad value's message. Every key is checked before any is kept. */
+export function checkRunsPatch(body: Record<string, unknown>): { patch: Partial<FactoryRunSettings> } | { error: string } {
+  const patch: Record<string, unknown> = {};
+  for (const key of RUN_KEYS) {
+    if (body[key] === undefined) continue;
+    if (!RUN_CHECKS[key].ok(body[key])) return { error: RUN_CHECKS[key].error };
+    patch[key] = body[key];
+  }
+  return { patch: patch as Partial<FactoryRunSettings> };
 }

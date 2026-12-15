@@ -9,7 +9,6 @@ import { pathKey, posixKey } from '../utils/paths.js';
 import { createWorktree, ensureGitRepo, removeWorktree, worktreeRoot } from '../worktrees/worktree.js';
 import { loadRegistry, type RegistryProject } from './registry.js';
 import { readProjectDoc } from './project-store.js';
-import { findFeature } from './project-doc-format.js';
 import {
   getActiveTrackBranch,
   listUnmigratedTrackBranches,
@@ -286,11 +285,6 @@ export async function reattachIfMissing(project: RegistryProject, track: TrackBr
     path: track.worktreePath,
     branch: track.branch,
   });
-}
-
-/** The track a feature sits in — main's plan or any in-progress worktree's — or null for an unknown id. */
-export function trackOfFeature(project: RegistryProject, featureId: string): string | null {
-  return findFeature(readProjectPlan(project).doc, featureId)?.track.name ?? null;
 }
 
 /**

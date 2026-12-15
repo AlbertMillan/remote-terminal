@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { escapeAttr, escapeHtml, html, joinHtml, raw, SafeHtml } from '../src/client/html-utils.js';
+import { escapeHtml, html, joinHtml, raw, SafeHtml } from '../src/client/html-utils.js';
 
 describe('escapeHtml', () => {
   it('escapes quotes too, so it is safe inside an attribute', () => {
     expect(escapeHtml(`<a href="x" onclick='y'>&`)).toBe('&lt;a href=&quot;x&quot; onclick=&#x27;y&#x27;&gt;&amp;');
-    expect(escapeAttr('"')).toBe('&quot;');
   });
 });
 

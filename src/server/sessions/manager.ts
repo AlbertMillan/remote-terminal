@@ -968,17 +968,6 @@ export function createSessionManager(): SessionManager {
   return new SessionManager();
 }
 
-/**
- * Reset the singleton instance.
- * Only use this in tests to ensure clean state between test runs.
- */
-export async function resetSessionManager(): Promise<void> {
-  if (sessionManagerInstance) {
-    await sessionManagerInstance.shutdown();
-    sessionManagerInstance = null;
-  }
-}
-
 // Startup sweeps (crash recovery for forks, project-log reconciliation) live in
 // boot-sweep.ts -- re-exported here since app.ts imports them alongside sessionManager.
 export { cleanupOrphanedForkFiles, sweepUnloggedSessions } from './boot-sweep.js';

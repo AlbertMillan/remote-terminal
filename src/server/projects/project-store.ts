@@ -171,14 +171,6 @@ export function companionRoot(project: RegistryProject): string {
   return join(dirname(docPathFor(project)), COMPANION_DIR);
 }
 
-export function qaDocPath(project: RegistryProject): string {
-  return join(companionRoot(project), 'QA.md');
-}
-
-export function reviewsDir(project: RegistryProject): string {
-  return join(companionRoot(project), REVIEWS_DIR);
-}
-
 /**
  * Resolve a spec path recorded in PROJECT.md to an absolute path, refusing
  * anything that escapes the project directory. Spec links come from a

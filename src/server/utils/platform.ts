@@ -14,14 +14,6 @@ export function isWindows(): boolean {
   return getPlatform() === 'windows';
 }
 
-export function isLinux(): boolean {
-  return getPlatform() === 'linux';
-}
-
-export function isMac(): boolean {
-  return getPlatform() === 'darwin';
-}
-
 export function getDefaultShell(): string {
   const p = getPlatform();
   if (p === 'windows') {

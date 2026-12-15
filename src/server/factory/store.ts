@@ -522,28 +522,6 @@ export function listDependencies(projectCwd: string, featureId?: string): Factor
   return rows.map(toDependency);
 }
 
-/**
- * Drop inferred dependencies whose blocker is done: they were intake's hints
- * about ordering, and once the blocker merged there is nothing left to order.
- * `updateItem()` already does this as an item reaches `done`; this sweeps any
- * left behind (an item closed before its hint was filed). Returns how many.
- */
-export function dropResolvedInferredDeps(projectCwd?: string): number {
-  const key = projectCwd === undefined ? null : pathKey(projectCwd);
-  const info = getDatabase()
-    .prepare(
-      `DELETE FROM factory_deps
-        WHERE inferred = 1 AND (? IS NULL OR project_key = ?)
-          AND EXISTS (SELECT 1 FROM factory_items b
-                       WHERE b.project_key = factory_deps.project_key
-                         AND b.feature_id = factory_deps.to_feature
-                         AND b.status = 'done')`
-    )
-    .run(key, key);
-  if (info.changes > 0) factoryEvents.emitChange();
-  return info.changes;
-}
-
 // ---------------------------------------------------------------------------
 // Ready queue, claims and leases
 

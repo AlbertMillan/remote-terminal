@@ -223,18 +223,6 @@ describe('inferred dependencies', () => {
     expect(store.listDependencies(ALPHA).map((d) => d.fromFeature)).toEqual(['f-declared']);
   });
 
-  it('are swept by dropResolvedInferredDeps when the blocker closed outside updateItem', () => {
-    item('f-blocker');
-    item('f-hinted');
-    getDatabase().prepare(`UPDATE factory_items SET status = 'done' WHERE feature_id = 'f-blocker'`).run();
-    store.addDependency({
-      projectCwd: ALPHA, fromFeature: 'f-hinted', toFeature: 'f-blocker', type: 'blocks', inferred: true,
-    });
-    expect(store.dropResolvedInferredDeps(BETA)).toBe(0);
-    expect(store.dropResolvedInferredDeps(ALPHA)).toBe(1);
-    expect(store.listDependencies(ALPHA)).toEqual([]);
-  });
-
   it('a declared edge re-added over an inferred one is kept past done', () => {
     item('f-blocker');
     item('f-waiter');

@@ -185,14 +185,6 @@ export function handedOffUnits(): Set<string> {
   return new Set(rows.map((r) => `${r.project_key}\n${r.unit_id}`));
 }
 
-/**
- * Take a unit back from the merge sink (a failed merge the queue returns to
- * the factory): dispatch may claim it again, resuming at its current step.
- */
-export function clearHandoff(projectCwd: string, unitId: string, now = Date.now()): void {
-  saveRunState(projectCwd, unitId, { handedOffAt: null }, now);
-}
-
 export function unitKey(projectCwd: string, unitId: string): string {
   return `${pathKey(projectCwd)}\n${unitId}`;
 }

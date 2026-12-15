@@ -55,7 +55,6 @@ import {
   getMerge,
   insertMerge,
   latestMergeFor,
-  listMerges,
   listUnfinishedMerges,
   updateMerge,
   type MergeRecord,
@@ -461,11 +460,6 @@ export function queueLand(project: RegistryProject, trackName: string): QueuedLa
 /** Re-check a holding entry now instead of at its next poll (the checkout was just cleaned). */
 export function kickMergeQueue(projectCwd: string): void {
   lanes.get(pathKey(projectCwd))?.wake?.();
-}
-
-/** The project's entries still to run, the running one first. */
-export function pendingMerges(projectCwd: string): MergeRecord[] {
-  return listMerges(projectCwd, ['running', 'holding', 'queued']);
 }
 
 function describe(r: MergeRecord): string {

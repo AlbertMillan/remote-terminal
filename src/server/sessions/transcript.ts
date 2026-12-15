@@ -12,19 +12,6 @@ export function readTranscript(path: string): string {
   }
 }
 
-/** True if the transcript contains any file-editing tool call. */
-export function transcriptHasEdits(transcript: string): boolean {
-  return EDIT_TOOL_RE.test(transcript);
-}
-
-/** Count user turns in a transcript (rough signal of session substance). */
-export function countUserTurns(transcript: string): number {
-  let count = 0;
-  const re = /"type"\s*:\s*"user"/g;
-  while (re.exec(transcript)) count++;
-  return count;
-}
-
 /**
  * Robust JSONL location — tries the computed slug first, falls back to scanning
  * all project dirs. Claude Code derives its project folder by replacing path

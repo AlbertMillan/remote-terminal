@@ -1,4 +1,4 @@
-import { exec, execFile, spawn } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import { isWindows } from '../utils/platform.js';
 import { createLogger } from '../utils/logger.js';
@@ -51,23 +51,6 @@ export async function createTmuxSession(sessionName: string, shell: string, cwd:
   }
 }
 
-export async function attachToTmuxSession(sessionName: string): Promise<{ stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream } | null> {
-  if (!(await isTmuxAvailable())) return null;
-
-  try {
-    const tmux = spawn('tmux', ['attach-session', '-t', sessionName], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return {
-      stdin: tmux.stdin,
-      stdout: tmux.stdout,
-    };
-  } catch (error) {
-    logger.error({ error, sessionName }, 'Failed to attach to tmux session');
-    return null;
-  }
-}
-
 export async function killTmuxSession(sessionName: string): Promise<boolean> {
   if (!(await isTmuxAvailable())) return false;
 
@@ -116,11 +99,6 @@ export async function listTmuxSessions(): Promise<TmuxSession[]> {
   }
 }
 
-export async function tmuxSessionExists(sessionName: string): Promise<boolean> {
-  const sessions = await listTmuxSessions();
-  return sessions.some((s) => s.name === sessionName);
-}
-
 // Windows persistence - store scrollback and allow reconnection.  is a
 // ScreenMirror.persistable() snapshot (screen-mirror.ts), not a raw byte log.
 export function persistScrollback(sessionId: string, content: string): void {
@@ -131,10 +109,4 @@ export function persistScrollback(sessionId: string, content: string): void {
 /** The stored scrollback as saved: a snapshot, or a legacy raw log (see storedToReplay()). */
 export function restoreScrollbackRaw(sessionId: string): string {
   return getScrollback(sessionId) || '';
-}
-
-// Get persistence strategy for current platform
-export function getPersistenceStrategy(): 'tmux' | 'scrollback' {
-  // tmux is available on Linux and macOS, Windows uses scrollback persistence
-  return isWindows() ? 'scrollback' : 'tmux';
 }

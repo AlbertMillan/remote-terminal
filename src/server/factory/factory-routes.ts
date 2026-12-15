@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
-import { replyWithError, type StatusError } from '../utils/http-errors.js';
+import { guardedRoutes, replyWithError, type StatusError } from '../utils/http-errors.js';
 import { sessionForToken } from '../sessions/session-env.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
 import type { SessionMetadata } from '../sessions/types.js';
@@ -558,261 +558,187 @@ function actingCaller(deps: FactoryRouteDeps, request: Parameters<typeof authent
 }
 
 export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDeps = defaultFactoryRouteDeps): void {
+  const api = guardedRoutes(app, sendError);
+
   // --- The board --------------------------------------------------------------
 
-  app.post<{ Body?: unknown }>('/api/factory/add', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const project = boardProject(deps, body.cwd);
-      return await addWork(
-        { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments, size: body.size, hold: body.hold },
-        deps.intake
-      );
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/factory/add', async (request) => {
+    const body = bodyOf(request.body);
+    const project = boardProject(deps, body.cwd);
+    return await addWork(
+      { project, text: body.text, track: body.track, mockupFirst: body.mockupFirst, attachments: body.attachments, size: body.size, hold: body.hold },
+      deps.intake
+    );
   });
 
   // A bug in claude-remote, reported from the page (report.ts): always filed to claude-remote
   // itself, so a `cwd` in the body means nothing here.
-  app.post<{ Body?: unknown }>('/api/factory/report', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const project = deps.reportFolder ? deps.findProject(deps.reportFolder) : null;
-      if (!project) {
-        throw new FactoryRouteError(409, "Bug reports go to claude-remote's own project, and the folder this server runs from is not a registered project");
-      }
-      return await fileReport(
-        { project, description: body.description, context: body.context, attachments: body.attachments, startNow: body.startNow },
-        deps.intake
-      );
-    } catch (error) {
-      return sendError(reply, error);
+  api.post<{ Body?: unknown }>('/api/factory/report', async (request) => {
+    const body = bodyOf(request.body);
+    const project = deps.reportFolder ? deps.findProject(deps.reportFolder) : null;
+    if (!project) {
+      throw new FactoryRouteError(409, "Bug reports go to claude-remote's own project, and the folder this server runs from is not a registered project");
     }
+    return await fileReport(
+      { project, description: body.description, context: body.context, attachments: body.attachments, startNow: body.startNow },
+      deps.intake
+    );
   });
 
   // One image of an item, named as the board's drawer detail names it (`filedImages`).
-  app.get<{ Params: { featureId: string; image: string }; Querystring: { cwd?: string } }>(
+  api.get<{ Params: { featureId: string; image: string }; Querystring: { cwd?: string } }>(
     '/api/factory/items/:featureId/images/:image',
     async (request, reply) => {
-      try {
-        const project = boardProject(deps, request.query.cwd);
-        const { data, type } = await readItemImage(getIntake(project.cwd, request.params.featureId)?.attachments ?? [], request.params.image);
-        return reply
-          .header('Content-Type', type)
-          .header('X-Content-Type-Options', 'nosniff')
-          .header('Content-Security-Policy', "default-src 'none'; sandbox")
-          .header('Cache-Control', 'private, max-age=3600')
-          .send(data);
-      } catch (error) {
-        return sendError(reply, error);
-      }
+      const project = boardProject(deps, request.query.cwd);
+      const { data, type } = await readItemImage(getIntake(project.cwd, request.params.featureId)?.attachments ?? [], request.params.image);
+      return reply
+        .header('Content-Type', type)
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Security-Policy', "default-src 'none'; sandbox")
+        .header('Cache-Control', 'private, max-age=3600')
+        .send(data);
     }
   );
 
-  app.post<{ Body?: unknown }>('/api/factory/send', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const project = boardProject(deps, body.cwd);
-      return await sendTrack({ project, track: body.track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/factory/send', async (request) => {
+    const body = bodyOf(request.body);
+    const project = boardProject(deps, body.cwd);
+    return await sendTrack({ project, track: body.track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
   });
 
   // Split a track by hand while it is still in Ready (the board's drawer).
-  app.post<{ Body?: unknown }>('/api/factory/tracks/lanes', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      return relaneTrack({ project: boardProject(deps, body.cwd), track: body.track, assignment: body.assignment });
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/factory/tracks/lanes', async (request) => {
+    const body = bodyOf(request.body);
+    return relaneTrack({ project: boardProject(deps, body.cwd), track: body.track, assignment: body.assignment });
   });
 
-  app.get<{ Querystring: { cwd?: string } }>('/api/factory/status', async (request, reply) => {
-    try {
-      return factoryStatus(boardProject(deps, request.query.cwd));
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get<{ Querystring: { cwd?: string } }>('/api/factory/status', async (request) => {
+    return factoryStatus(boardProject(deps, request.query.cwd));
   });
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/answer', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      return answerItem(boardProject(deps, body.cwd), request.params.featureId, body.answer);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/answer', async (request) => {
+    const body = bodyOf(request.body);
+    return answerItem(boardProject(deps, body.cwd), request.params.featureId, body.answer);
   });
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note);
-      if (result.action === 'accept') void getDispatcher()?.tick();
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request) => {
+    const body = bodyOf(request.body);
+    const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note);
+    if (result.action === 'accept') void getDispatcher()?.tick();
+    return result;
   });
 
   // A backlogged item sent on: into the factory, or back to triage.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/backlog/:featureId', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const project = boardProject(deps, body.cwd);
-      const result = await backlogAction(project, request.params.featureId, body.action);
-      recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, by: BOARD_ACTOR });
-      if (result.action === 'send') void getDispatcher()?.tick();
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/backlog/:featureId', async (request) => {
+    const body = bodyOf(request.body);
+    const project = boardProject(deps, body.cwd);
+    const result = await backlogAction(project, request.params.featureId, body.action);
+    recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, by: BOARD_ACTOR });
+    if (result.action === 'send') void getDispatcher()?.tick();
+    return result;
   });
 
   // A cancelled item back into triage, its history kept.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/reopen', async (request, reply) => {
-    try {
-      const project = boardProject(deps, bodyOf(request.body).cwd);
-      const result = reopenItem(project, request.params.featureId, unitRunning);
-      recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', by: BOARD_ACTOR });
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/items/:featureId/reopen', async (request) => {
+    const project = boardProject(deps, bodyOf(request.body).cwd);
+    const result = reopenItem(project, request.params.featureId, unitRunning);
+    recordDecision({ projectCwd: project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', by: BOARD_ACTOR });
+    return result;
   });
 
   // A review's follow-ups from the board's "File follow-up" buttons: into triage.
-  app.post<{ Body?: unknown }>('/api/factory/followups', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      return await fileFollowups(boardProject(deps, body.cwd), body, null);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/factory/followups', async (request) => {
+    const body = bodyOf(request.body);
+    return await fileFollowups(boardProject(deps, body.cwd), body, null);
   });
 
   // --- Sessions (cr factory …) ------------------------------------------------
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/backlog/:featureId', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const caller = actingCaller(deps, request, body);
-      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
-      const result = await backlogAction(caller.project, request.params.featureId, body.action);
-      recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, reason: caller.reason, by: caller.id });
-      if (result.action === 'send') void getDispatcher()?.tick();
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/backlog/:featureId', async (request) => {
+    const body = bodyOf(request.body);
+    const caller = actingCaller(deps, request, body);
+    refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
+    const result = await backlogAction(caller.project, request.params.featureId, body.action);
+    recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: `backlog-${result.action}`, reason: caller.reason, by: caller.id });
+    if (result.action === 'send') void getDispatcher()?.tick();
+    return result;
   });
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/reopen', async (request, reply) => {
-    try {
-      const caller = actingCaller(deps, request, bodyOf(request.body));
-      // As settling triage: a started session never brings work back that was cancelled.
-      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot reopen work; ask the session that started it');
-      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
-      const result = reopenItem(caller.project, request.params.featureId, unitRunning);
-      recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', reason: caller.reason, by: caller.id });
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/reopen', async (request) => {
+    const caller = actingCaller(deps, request, bodyOf(request.body));
+    // As settling triage: a started session never brings work back that was cancelled.
+    if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot reopen work; ask the session that started it');
+    refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
+    const result = reopenItem(caller.project, request.params.featureId, unitRunning);
+    recordDecision({ projectCwd: caller.project.cwd, unitId: request.params.featureId, featureIds: [request.params.featureId], action: 'reopen', reason: caller.reason, by: caller.id });
+    return result;
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const { project, id, reason } = actingCaller(deps, request, body);
-      const filed = await fileFollowups(project, body, id);
-      recordDecision({ projectCwd: project.cwd, featureIds: filed.map((f) => f.featureId), action: 'followup', reason, by: id });
-      return filed;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request) => {
+    const body = bodyOf(request.body);
+    const { project, id, reason } = actingCaller(deps, request, body);
+    const filed = await fileFollowups(project, body, id);
+    recordDecision({ projectCwd: project.cwd, featureIds: filed.map((f) => f.featureId), action: 'followup', reason, by: id });
+    return filed;
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/add', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const { project, id, reason } = actingCaller(deps, request, body);
-      let from: string[] | undefined;
-      if (body.discoveredFrom !== undefined) {
-        const raw = body.discoveredFrom;
-        const list = typeof raw === 'string' ? [raw] : raw;
-        if (!Array.isArray(list) || list.length === 0 || !list.every((x) => typeof x === 'string' && /^f-[a-z0-9]+$/.test(x))) {
-          throw new FactoryRouteError(400, 'discoveredFrom must be feature ids');
-        }
-        from = [...new Set(list as string[])];
+  api.post<{ Body?: unknown }>('/api/agent/factory/add', async (request) => {
+    const body = bodyOf(request.body);
+    const { project, id, reason } = actingCaller(deps, request, body);
+    let from: string[] | undefined;
+    if (body.discoveredFrom !== undefined) {
+      const raw = body.discoveredFrom;
+      const list = typeof raw === 'string' ? [raw] : raw;
+      if (!Array.isArray(list) || list.length === 0 || !list.every((x) => typeof x === 'string' && /^f-[a-z0-9]+$/.test(x))) {
+        throw new FactoryRouteError(400, 'discoveredFrom must be feature ids');
       }
-      const added = await addWork(
-        { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, hold: body.hold, sourceSessionId: id },
-        deps.intake
-      );
-      recordDecision({ projectCwd: project.cwd, featureIds: added.features.map((f) => f.featureId), action: 'add', reason, by: id });
-      return added;
-    } catch (error) {
-      return sendError(reply, error);
+      from = [...new Set(list as string[])];
     }
+    const added = await addWork(
+      { project, text: body.text, track: body.track, discoveredFrom: from, mockupFirst: body.mockupFirst, size: body.size, hold: body.hold, sourceSessionId: id },
+      deps.intake
+    );
+    recordDecision({ projectCwd: project.cwd, featureIds: added.features.map((f) => f.featureId), action: 'add', reason, by: id });
+    return added;
   });
 
-  app.post<{ Body?: unknown }>('/api/agent/factory/send', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const { project, session, reason } = actingCaller(deps, request, body);
-      // No track named: the one whose worktree this session is in.
-      const track = body.track ?? deps.trackOfFolder(session.cwd);
-      if (track === null) throw new FactoryRouteError(400, 'Name the track: this session is not in a track worktree');
-      const sent = await sendTrack({ project, track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
-      recordDecision({ projectCwd: project.cwd, unitId: typeof track === 'string' ? `track:${track}` : null, action: 'send', reason, note: typeof track === 'string' ? track : null, by: session.id });
-      return sent;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/send', async (request) => {
+    const body = bodyOf(request.body);
+    const { project, session, reason } = actingCaller(deps, request, body);
+    // No track named: the one whose worktree this session is in.
+    const track = body.track ?? deps.trackOfFolder(session.cwd);
+    if (track === null) throw new FactoryRouteError(400, 'Name the track: this session is not in a track worktree');
+    const sent = await sendTrack({ project, track, review: body.review, models: body.models, lanes: body.lanes, after: body.after, oneAgent: body.oneAgent }, deps.send);
+    recordDecision({ projectCwd: project.cwd, unitId: typeof track === 'string' ? `track:${track}` : null, action: 'send', reason, note: typeof track === 'string' ? track : null, by: session.id });
+    return sent;
   });
 
-  app.get<{ Querystring: { cwd?: string; project?: string } }>('/api/agent/factory/status', async (request, reply) => {
-    try {
-      const caller = agentCaller(deps, request, request.query);
-      const status = factoryStatus(caller.project);
-      // The manager's own runs' spend today (manager/spend.ts), shown, never capped.
-      return isManager(caller.session) ? { ...status, spendToday: managerSpendOn() } : status;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get<{ Querystring: { cwd?: string; project?: string } }>('/api/agent/factory/status', async (request) => {
+    const caller = agentCaller(deps, request, request.query);
+    const status = factoryStatus(caller.project);
+    // The manager's own runs' spend today (manager/spend.ts), shown, never capped.
+    return isManager(caller.session) ? { ...status, spendToday: managerSpendOn() } : status;
   });
 
   // One unit in detail (project/factory-status-detail.md): open to every session of the project, as the list is.
   // The target travels in the query, never the path: Fastify 404s a path segment over 100
   // characters as a missing route, which the CLI reads as an old server. A path of its own
   // (not `?target=` on the list's route) so an old server answers 404, not the whole list.
-  app.get<{ Querystring: { cwd?: string; project?: string; target?: string } }>('/api/agent/factory/status/unit', async (request, reply) => {
-    try {
-      const { project } = agentCaller(deps, request, request.query);
-      const target = typeof request.query.target === 'string' ? request.query.target.trim() : '';
-      if (!target) throw new FactoryRouteError(400, 'Name a feature id or a track');
-      return factoryStatusDetail(project, resolveTarget(project, target));
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get<{ Querystring: { cwd?: string; project?: string; target?: string } }>('/api/agent/factory/status/unit', async (request) => {
+    const { project } = agentCaller(deps, request, request.query);
+    const target = typeof request.query.target === 'string' ? request.query.target.trim() : '';
+    if (!target) throw new FactoryRouteError(400, 'Name a feature id or a track');
+    return factoryStatusDetail(project, resolveTarget(project, target));
   });
 
   // `cr factory status --all` (project/factory-manager.md): every project with open work, its
   // account beside it, for the manager only; every other session sees its own project's.
-  app.get('/api/agent/factory/status/all', async (request, reply) => {
-    try {
-      const id = authenticate(request, deps);
-      const session = deps.getSession(id);
-      if (!session) throw new AgentSessionError(401, 'The calling session is gone');
-      if (!isManager(session)) throw new AgentSessionError(403, `${OWN_PROJECT_ONLY}: factory status shows it`);
-      return { projects: allProjectsStatus(deps.knownProjects ?? knownProjects), spendToday: managerSpendOn() };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.get('/api/agent/factory/status/all', async (request) => {
+    const id = authenticate(request, deps);
+    const session = deps.getSession(id);
+    if (!session) throw new AgentSessionError(401, 'The calling session is gone');
+    if (!isManager(session)) throw new AgentSessionError(403, `${OWN_PROJECT_ONLY}: factory status shows it`);
+    return { projects: allProjectsStatus(deps.knownProjects ?? knownProjects), spendToday: managerSpendOn() };
   });
 
   /** `cr factory answer <id> "<text>"`: the id a feature id or a track name, as for cancel. */
@@ -830,91 +756,71 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     return answerItem(caller.project, featureId, body.answer, caller.id, caller.reason);
   };
   // The target in the body, as release and the rest take it (a long track name in a path is a 404).
-  app.post<{ Body?: unknown }>('/api/agent/factory/answer', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      return answerFromSession(request, body, body.target);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/answer', async (request) => {
+    const body = bodyOf(request.body);
+    return answerFromSession(request, body, body.target);
   });
   // The route from before, kept for what already calls it; the same checks.
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request, reply) => {
-    try {
-      return answerFromSession(request, bodyOf(request.body), request.params.featureId);
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/items/:featureId/answer', async (request) => {
+    return answerFromSession(request, bodyOf(request.body), request.params.featureId);
   });
 
   // `cr factory release|approve|changes|retry <id>` (project/factory-agent-commands.md): what the
   // board's buttons do, through the same functions (unit-commands.ts), refused unless the
   // unit's status lists the action.
   for (const action of ['release', 'approve', 'changes', 'retry'] as const) {
-    app.post<{ Body?: unknown }>(`/api/agent/factory/${action}`, async (request, reply) => {
-      try {
-        const body = bodyOf(request.body);
-        const caller = actingCaller(deps, request, body);
-        refuseStarted(caller, action);
-        const raw = body.target;
-        if (typeof raw !== 'string' || !raw.trim()) throw new FactoryRouteError(400, `Name the feature id or track to ${action === 'changes' ? 'send changes to' : action}`);
-        const note = body.note;
-        if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
-          throw new FactoryRouteError(400, `note must be text of at most ${MAX_NOTE} characters`);
-        }
-        if (action === 'changes' && (typeof note !== 'string' || !note.trim())) throw new FactoryRouteError(400, 'Say what to change (note)');
-        if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
-        const featureId = resolveTarget(caller.project, raw.trim());
-        refuseOverCap(caller.session, caller.project.cwd, featureId);
-        refuseUserCall(caller.session, caller.project.cwd, featureId, action);
-        const result = runUnitCommand(caller.project.cwd, featureId, action, {
-          ...(typeof note === 'string' && note.trim() ? { note } : {}),
-          by: caller.id,
-          reason: caller.reason,
-        });
-        logger.info({ cwd: caller.project.cwd, session: caller.id, action, unit: result.unitId }, 'factory: a session acted on a stopped unit');
-        return result;
-      } catch (error) {
-        return sendError(reply, error);
+    api.post<{ Body?: unknown }>(`/api/agent/factory/${action}`, async (request) => {
+      const body = bodyOf(request.body);
+      const caller = actingCaller(deps, request, body);
+      refuseStarted(caller, action);
+      const raw = body.target;
+      if (typeof raw !== 'string' || !raw.trim()) throw new FactoryRouteError(400, `Name the feature id or track to ${action === 'changes' ? 'send changes to' : action}`);
+      const note = body.note;
+      if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
+        throw new FactoryRouteError(400, `note must be text of at most ${MAX_NOTE} characters`);
       }
+      if (action === 'changes' && (typeof note !== 'string' || !note.trim())) throw new FactoryRouteError(400, 'Say what to change (note)');
+      if ((action === 'approve' || action === 'retry') && note !== undefined) throw new FactoryRouteError(400, `${action} takes no note`);
+      const featureId = resolveTarget(caller.project, raw.trim());
+      refuseOverCap(caller.session, caller.project.cwd, featureId);
+      refuseUserCall(caller.session, caller.project.cwd, featureId, action);
+      const result = runUnitCommand(caller.project.cwd, featureId, action, {
+        ...(typeof note === 'string' && note.trim() ? { note } : {}),
+        by: caller.id,
+        reason: caller.reason,
+      });
+      logger.info({ cwd: caller.project.cwd, session: caller.id, action, unit: result.unitId }, 'factory: a session acted on a stopped unit');
+      return result;
     });
   }
 
   // `cr factory drop-merge <mq-id> --reason "<why>"`: discard a parked merge entry of the caller's project.
-  app.post<{ Body?: unknown }>('/api/agent/factory/drop-merge', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const caller = actingCaller(deps, request, body);
-      refuseStarted(caller, 'drop merge entries of');
-      const raw = body.target;
-      if (typeof raw !== 'string' || !/^mq-[0-9a-f-]+$/.test(raw.trim())) throw new FactoryRouteError(400, 'Name the merge entry id (mq-…) to discard');
-      const id = raw.trim();
-      if (typeof body.reason !== 'string' || !body.reason.trim()) throw new FactoryRouteError(400, 'Say why the merge entry is discarded: --reason "<why>"');
-      const entry = getMerge(id);
-      if (!entry || pathKey(entry.projectCwd) !== pathKey(caller.project.cwd)) throw new FactoryRouteError(404, 'No such merge entry in this project');
-      // Over its cap, a manager escalates; a merge with no factory item has no unit to count against.
-      const featureId = entry.featureIds.find((f) => getItem(entry.projectCwd, f));
-      if (featureId) refuseOverCap(caller.session, caller.project.cwd, featureId);
-      discardParkedMerge(id, caller.id, body.reason, caller.project.cwd);
-      logger.info({ cwd: caller.project.cwd, session: caller.id, merge: id }, 'factory: a session discarded a parked merge entry');
-      return { ok: true, id };
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Body?: unknown }>('/api/agent/factory/drop-merge', async (request) => {
+    const body = bodyOf(request.body);
+    const caller = actingCaller(deps, request, body);
+    refuseStarted(caller, 'drop merge entries of');
+    const raw = body.target;
+    if (typeof raw !== 'string' || !/^mq-[0-9a-f-]+$/.test(raw.trim())) throw new FactoryRouteError(400, 'Name the merge entry id (mq-…) to discard');
+    const id = raw.trim();
+    if (typeof body.reason !== 'string' || !body.reason.trim()) throw new FactoryRouteError(400, 'Say why the merge entry is discarded: --reason "<why>"');
+    const entry = getMerge(id);
+    if (!entry || pathKey(entry.projectCwd) !== pathKey(caller.project.cwd)) throw new FactoryRouteError(404, 'No such merge entry in this project');
+    // Over its cap, a manager escalates; a merge with no factory item has no unit to count against.
+    const featureId = entry.featureIds.find((f) => getItem(entry.projectCwd, f));
+    if (featureId) refuseOverCap(caller.session, caller.project.cwd, featureId);
+    discardParkedMerge(id, caller.id, body.reason, caller.project.cwd);
+    logger.info({ cwd: caller.project.cwd, session: caller.id, merge: id }, 'factory: a session discarded a parked merge entry');
+    return { ok: true, id };
   });
 
-  app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
-    try {
-      const body = bodyOf(request.body);
-      const caller = actingCaller(deps, request, body);
-      // Agents must not close another agent's work (as `factory cancel`).
-      if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
-      refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
-      const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason);
-      if (result.action === 'accept') void getDispatcher()?.tick();
-      return result;
-    } catch (error) {
-      return sendError(reply, error);
-    }
+  api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request) => {
+    const body = bodyOf(request.body);
+    const caller = actingCaller(deps, request, body);
+    // Agents must not close another agent's work (as `factory cancel`).
+    if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
+    refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
+    const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason);
+    if (result.action === 'accept') void getDispatcher()?.tick();
+    return result;
   });
 }

@@ -84,8 +84,6 @@ vi.mock('../src/server/utils/platform.js', () => ({
   getDefaultShell: vi.fn(() => '/bin/bash'),
   getShellArgs: vi.fn(() => []),
   isWindows: vi.fn(() => false),
-  isLinux: vi.fn(() => true),
-  isMac: vi.fn(() => false),
   getPlatform: vi.fn(() => 'linux'),
 }));
 
@@ -94,7 +92,6 @@ vi.mock('../src/server/sessions/persistence.js', () => ({
   isTmuxAvailable: vi.fn(() => Promise.resolve(false)),
   createTmuxSession: vi.fn(),
   killTmuxSession: vi.fn(),
-  tmuxSessionExists: vi.fn(),
   persistScrollback: vi.fn(),
   restoreScrollback: vi.fn(() => []),
 }));

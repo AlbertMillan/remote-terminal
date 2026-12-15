@@ -32,14 +32,6 @@ export function clearVerifyProgress(mergeId: string): void {
   if (progress.delete(mergeId)) push();
 }
 
-/** Every entry forgotten and no push pending (tests). */
-export function resetVerifyProgress(): void {
-  progress.clear();
-  if (pending) clearTimeout(pending);
-  pending = null;
-  lastPush = 0;
-}
-
 function push(): void {
   if (pending) clearTimeout(pending);
   pending = null;

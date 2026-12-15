@@ -12,8 +12,6 @@ import {
   resolveSpecPath,
   readSpec,
   hasProjectDoc,
-  qaDocPath,
-  reviewsDir,
 } from '../src/server/projects/project-store.js';
 import {
   addFeature,
@@ -162,11 +160,6 @@ describe('mutateProjectDoc', () => {
 });
 
 describe('companion paths', () => {
-  it('places QA and reviews beside the index', () => {
-    expect(qaDocPath(project())).toBe(join(dir, 'project', 'QA.md'));
-    expect(reviewsDir(project())).toBe(join(dir, 'project', 'reviews'));
-  });
-
   it('resolves a spec path inside the project', () => {
     expect(resolveSpecPath(project(), 'project/a.md')).toBe(join(dir, 'project', 'a.md'));
   });
