@@ -371,6 +371,13 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   accepted the command. A command the unit doesn't take is 409 naming the ones it does
   (`actionRefusal()`: "f-ab12cd waits on a mockup: approve it, or send changes"). Every
   refusal is thrown before any write: a refused `changes` leaves no note behind for the step.
+- **Discard a parked merge entry** (`discardParkedMerge()` in `unit-commands.ts`; board
+  `POST /api/factory/merges/:id/discard`, CLI `factory drop-merge <mq-id> --reason`). The row
+  stays as `discarded` (migration 056: who, reason, time), written by one
+  `UPDATE … WHERE status = 'parked'`. `listMerges()` and `latestMergeFor()` skip it, so a later
+  merge of the branch is a new entry; `discardedMergeIds()` keeps its resolver tokens counted.
+  Refused 409 for any other status and for the current entry of a live handed-off unit
+  (Cancel drops that one). The reason is required (400) for every caller.
 - **Started sessions never act** (`spawnedBy`, read-only peers included): 403 "ask the
   session that started it" on all five, the answer route too (it had no guard). As for
   cancel, take and triage, the parent or the board decides. The skill tells a session to

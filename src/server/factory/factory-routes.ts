@@ -16,7 +16,7 @@ import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus }
 import { AttachmentError, readItemImage } from './attachments.js';
 import { addWork, defaultIntakeDeps, fileReport, IntakeError, type IntakeDeps } from './intake.js';
 import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
-import { listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
+import { getMerge, listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
 import { parseUnitId, unitIdFor } from './run-state.js';
 import { defaultSendDeps, relaneTrack, sendTrack, SendError, type SendDeps } from './send.js';
 import { getItem, listDependencies, listItems } from './store.js';
@@ -24,7 +24,7 @@ import { isTrackReviewWorkflow, isTrackWorkflow } from './templates.js';
 import { backlogAction, checkFollowups, fileWork, reopenItem, triageItem, TriageError, type FiledWork } from './triage.js';
 import { CLOSED_STATUSES, type FactoryItem, type ItemStatus } from './types.js';
 import { actionRefusal, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
-import { MAX_NOTE, runUnitCommand, UnitCommandError } from './unit-commands.js';
+import { discardParkedMerge, MAX_NOTE, runUnitCommand, UnitCommandError } from './unit-commands.js';
 import { BOARD_ACTOR, parkHistory } from './parks.js';
 import { ClaimError, resolveTarget } from './takeover.js';
 import { listCheckResults } from './check-results.js';
@@ -879,6 +879,29 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
       }
     });
   }
+
+  // `cr factory drop-merge <mq-id> --reason "<why>"`: discard a parked merge entry of the caller's project.
+  app.post<{ Body?: unknown }>('/api/agent/factory/drop-merge', async (request, reply) => {
+    try {
+      const body = bodyOf(request.body);
+      const caller = actingCaller(deps, request, body);
+      refuseStarted(caller, 'drop merge entries of');
+      const raw = body.target;
+      if (typeof raw !== 'string' || !/^mq-[0-9a-f-]+$/.test(raw.trim())) throw new FactoryRouteError(400, 'Name the merge entry id (mq-…) to discard');
+      const id = raw.trim();
+      if (typeof body.reason !== 'string' || !body.reason.trim()) throw new FactoryRouteError(400, 'Say why the merge entry is discarded: --reason "<why>"');
+      const entry = getMerge(id);
+      if (!entry || pathKey(entry.projectCwd) !== pathKey(caller.project.cwd)) throw new FactoryRouteError(404, 'No such merge entry in this project');
+      // Over its cap, a manager escalates; a merge with no factory item has no unit to count against.
+      const featureId = entry.featureIds.find((f) => getItem(entry.projectCwd, f));
+      if (featureId) refuseOverCap(caller.session, caller.project.cwd, featureId);
+      discardParkedMerge(id, caller.id, body.reason, caller.project.cwd);
+      logger.info({ cwd: caller.project.cwd, session: caller.id, merge: id }, 'factory: a session discarded a parked merge entry');
+      return { ok: true, id };
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
 
   app.post<{ Params: { featureId: string }; Body?: unknown }>('/api/agent/factory/triage/:featureId', async (request, reply) => {
     try {

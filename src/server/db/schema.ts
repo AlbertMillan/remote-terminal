@@ -891,6 +891,16 @@ function runMigrations(database: Database.Database): void {
       ALTER TABLE factory_decisions ADD COLUMN answer TEXT;
     `,
   });
+  // A discarded merge-queue entry keeps its row (status 'discarded') with who, why and when
+  // (factory/merge-queue-store.ts discardMerge).
+  migrations.push({
+    name: '056_factory_merges_discarded',
+    sql: `
+      ALTER TABLE factory_merges ADD COLUMN discarded_by TEXT;
+      ALTER TABLE factory_merges ADD COLUMN discarded_reason TEXT;
+      ALTER TABLE factory_merges ADD COLUMN discarded_at TEXT;
+    `,
+  });
   // --- end factory manager ----------------------------------------------------------
 
   const appliedMigrations = database

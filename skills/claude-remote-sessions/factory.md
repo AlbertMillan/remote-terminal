@@ -173,6 +173,18 @@ unticked) and removes a loose item's worktree and branch; a track keeps its
 worktree. Refused (409) while a terminal session holds the unit: `return` it
 first. Refused once its merge is running.
 
+**Discard a parked merge-queue entry** (an `mq-…` id from `factory status`), only when
+the user asks:
+
+```bash
+node "$CLAUDE_REMOTE_CLI" factory drop-merge mq-0123abcd-… --reason "<why>"
+```
+
+The reason is required. The entry keeps its row, marked `discarded` with who, why and when,
+and leaves the board and `factory status`; its branch and worktree stay. Refused (409) unless
+the entry is `parked`, and while a live unit still depends on it (`cancel` that unit instead).
+A started session cannot.
+
 **Settle triage**, only when the user asks:
 
 ```bash

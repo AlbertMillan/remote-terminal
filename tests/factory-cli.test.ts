@@ -303,6 +303,29 @@ describe('factory cancel', () => {
   });
 });
 
+describe('factory drop-merge', () => {
+  it('posts the entry id and the reason to the drop-merge route', async () => {
+    const res = await run(['factory', 'drop-merge', 'mq-0a1b-2c', '--reason', 'stale Land']);
+    expect(res.code).toBe(0);
+    expect(res.fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/factory/drop-merge');
+    expect(bodyOf(res.fetchImpl)).toEqual({ target: 'mq-0a1b-2c', reason: 'stale Land' });
+  });
+
+  it('needs one mq- id and a reason, refused before any request', async () => {
+    for (const argv of [
+      ['factory', 'drop-merge', '--reason', 'x'],
+      ['factory', 'drop-merge', 'mq-0a', 'mq-0b', '--reason', 'x'],
+      ['factory', 'drop-merge', 'f-aaaaaa', '--reason', 'x'],
+      ['factory', 'drop-merge', 'mq-0a'],
+      ['factory', 'drop-merge', 'mq-0a', '--note', 'x', '--reason', 'y'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code).toBe(2);
+      expect(res.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.md)', () => {
   const url = (res: Awaited<ReturnType<typeof run>>) => res.fetchImpl.mock.calls[0][0];
 

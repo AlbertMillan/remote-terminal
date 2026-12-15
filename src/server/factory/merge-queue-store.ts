@@ -15,8 +15,10 @@ import type { MergeEntry } from './merge-queue.js';
  * `queued` waits its turn; `holding` is its turn, waiting for a clean checkout
  * or a free project lock; `running` is being processed; `merged` and `parked`
  * are final (`parked` waits for the user and is never retried by itself).
+ * `discarded` is a parked entry the user or a session dropped: the row stays,
+ * with who, why and when, but nothing lists, retries or requeues it.
  */
-export type MergeStatus = 'queued' | 'holding' | 'running' | 'merged' | 'parked';
+export type MergeStatus = 'queued' | 'holding' | 'running' | 'merged' | 'parked' | 'discarded';
 
 /** Both sides of the conflict a parked entry could not settle. */
 export interface ParkedConflict {
@@ -35,6 +37,10 @@ export interface MergeRecord extends MergeEntry {
   conflict: ParkedConflict | null;
   createdAt: string;
   updatedAt: string;
+  /** Set once discarded. */
+  discardedBy: string | null;
+  discardedReason: string | null;
+  discardedAt: string | null;
 }
 
 interface MergeRow {
@@ -52,6 +58,9 @@ interface MergeRow {
   conflict_json: string | null;
   created_at: string;
   updated_at: string;
+  discarded_by: string | null;
+  discarded_reason: string | null;
+  discarded_at: string | null;
 }
 
 function parseJson<T>(text: string | null, fallback: T): T {
@@ -79,6 +88,9 @@ function toRecord(row: MergeRow): MergeRecord {
     conflict: parseJson<ParkedConflict | null>(row.conflict_json, null),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    discardedBy: row.discarded_by ?? null,
+    discardedReason: row.discarded_reason ?? null,
+    discardedAt: row.discarded_at ?? null,
   };
 }
 
@@ -144,21 +156,46 @@ export function deleteParkedMerge(id: string): boolean {
   return info.changes > 0;
 }
 
-/** The newest factory (not Land) entry for a branch in a project, or null. */
+/**
+ * Discard a parked entry: one conditional UPDATE, so a status that changed since the caller
+ * read it (a Retry) is never overwritten. False when the entry is not parked. Touches no git state.
+ */
+export function discardMerge(id: string, by: string, reason: string, now = Date.now()): boolean {
+  const at = new Date(now).toISOString();
+  const info = getDatabase()
+    .prepare(
+      `UPDATE factory_merges SET status = 'discarded', discarded_by = ?, discarded_reason = ?, discarded_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'parked'`
+    )
+    .run(by, reason, at, at, id);
+  if (info.changes > 0) factoryEvents.emitChange();
+  return info.changes > 0;
+}
+
+/** The ids of a project's discarded entries: their resolver runs' tokens still count. */
+export function discardedMergeIds(projectCwd: string): string[] {
+  const rows = getDatabase()
+    .prepare(`SELECT id FROM factory_merges WHERE project_key = ? AND status = 'discarded'`)
+    .all(pathKey(projectCwd)) as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
+/** The newest factory (not Land) entry for a branch in a project, or null; discarded rows are ignored. */
 export function latestMergeFor(projectCwd: string, branch: string): MergeRecord | null {
   const row = getDatabase()
     .prepare(
-      `SELECT * FROM factory_merges WHERE project_key = ? AND branch = ? AND kind != 'session-land'
+      `SELECT * FROM factory_merges WHERE project_key = ? AND branch = ? AND kind != 'session-land' AND status != 'discarded'
        ORDER BY created_at DESC, rowid DESC LIMIT 1`
     )
     .get(pathKey(projectCwd), branch) as MergeRow | undefined;
   return row ? toRecord(row) : null;
 }
 
-/** A project's entries, oldest first; optionally only those in `statuses`. */
+/** A project's entries, oldest first; optionally only those in `statuses`. Discarded ones only when asked for. */
 export function listMerges(projectCwd: string, statuses?: MergeStatus[]): MergeRecord[] {
   const where = ['project_key = ?'];
   const values: string[] = [pathKey(projectCwd)];
+  if (!statuses?.includes('discarded')) where.push("status != 'discarded'");
   if (statuses?.length) {
     where.push(`status IN (${statuses.map(() => '?').join(', ')})`);
     values.push(...statuses);
