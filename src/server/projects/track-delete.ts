@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { sweepParkedLands } from '../factory/merge-sweep.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { getConfig } from '../config.js';
@@ -594,6 +595,7 @@ export async function executeTrackDelete(
   const cancelled = await cancelFactoryUnits(project.cwd, plan, deps); // 3.
   await restoreAndRevert(project.cwd, chosen, pre); // 4.
   const torn = await tearDown(project.cwd, trackName, plan, sessions, deps); // 5.
+  await sweepParkedLands(project.cwd); // its parked Lands go with it; never throws
   const specsDeleted = applyEdits(project, trackName, plan, chosen.specs); // 6.
   const committed = await commitDelete(project, trackName, chosen.reverts, specsDeleted); // 7.
 

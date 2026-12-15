@@ -5,6 +5,7 @@ import { getPlatform } from './utils/platform.js';
 import { scrubProcessEnv } from './utils/claude-env.js';
 import { installSkillsAtBoot } from './utils/skill-install.js';
 import { leaveEfficiencyMode } from './utils/full-speed.js';
+import { sweepParkedLands } from './factory/merge-sweep.js';
 import { resumeMergeQueues } from './factory/merge-queue.js';
 import { startFactoryAtBoot } from './factory/factory-boot.js';
 
@@ -61,6 +62,7 @@ async function main() {
     resumeMergeQueues()
       .catch((error: Error) => logger.error({ error: error.message }, 'merge queue: resume failed'))
       .finally(() => {
+        void sweepParkedLands();
         try {
           startFactoryAtBoot();
         } catch (error) {
