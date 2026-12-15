@@ -204,6 +204,13 @@ function reportSections(text: string): Map<string, string> {
 
 const isNone = (s: string) => /^(none|n\/a|nothing|-|—)\.?$/i.test(s.trim());
 
+/** Whether a section body says only "nothing", plain or bulleted (`- None.`). */
+const saysNone = (body: string) =>
+  body
+    .split(/\r?\n/)
+    .filter((l) => l.trim())
+    .every((l) => isNone(l) || isNone(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')));
+
 /** `C2` when an item names a criterion of the brief, else null. */
 function criterionOf(text: string, ids: Set<string>): string | null {
   for (const m of text.matchAll(/\bC(\d{1,2})\b/g)) {
@@ -245,7 +252,7 @@ export function parseReport(reply: string, criteria: Criterion[]): ParsedReport 
       .filter((t) => !isNone(t))
       .map((t) => ({ text: t, criterion: criterionOf(t, ids) }));
     // Prose with no bullets is still one item, not nothing.
-    if (items.length === 0 && body && !isNone(body)) items.push({ text: body, criterion: criterionOf(body, ids) });
+    if (items.length === 0 && !saysNone(body)) items.push({ text: body, criterion: criterionOf(body, ids) });
     out[s.key] = items;
     if (!s.status) continue;
     for (const item of items) {
