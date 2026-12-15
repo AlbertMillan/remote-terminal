@@ -354,6 +354,19 @@ blocks the rest instead: Land's preflight, Delete, Update itself and the merge q
 board's button and the merge queue's resolver path (`prepareTrackUpdate`) keep
 abort-and-refuse.
 
+**Abort merge** (`abortTrackMerge()`, `POST /api/projects/track/abort-merge`). A session that
+ends with the merge unfinished leaves Land, Delete, Update and factory merges into the track
+refusing or holding. The board marks a branched track whose worktree has a MERGE_HEAD "merge in
+progress" (read from the files, filled in by `addBehindMain`) with an Abort merge button, which
+asks first and runs `git merge --abort` there, whoever started the merge; the merge queue is
+then kicked. Under the try lock it refuses (409, merge left as it is) while a session runs in
+the worktree (the button is disabled then), while a factory agent runs a step in it, or while
+the lock is busy; 404 for a track with no branch, 409 with no merge in progress. If git cannot
+abort, the error says the worktree is still mid-merge. Queued or holding merge entries and
+unmerged lanes don't refuse it, and `update --continue` passes them for the same reason: they
+wait for that merge. Nothing aborts a merge by itself (not session exit, boot, board load or a
+queue poll): a session a restart parked can be revived mid-resolution.
+
 A Land after an Update is clean: Land resets the branch's PROJECT.md to the new
 merge-base (main's file at the Update), and the specs main gets back from
 `returnSectionToMain` are identical on both sides.

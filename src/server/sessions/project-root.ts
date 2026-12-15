@@ -10,6 +10,8 @@ import { isInternalPath } from '../projects/internal-paths.js';
 
 /** UNC and device paths: touching one offers the user's NTLM hash to that host. */
 const NETWORK_PATH = /^[\\/]{2}/;
+/** Lexical, so it can be asked before anything touches the disk. */
+export const isNetworkPath = (path: string): boolean => NETWORK_PATH.test(path);
 /** Where Claude Code puts the worktrees it makes for its agents. */
 const AGENT_WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/]/i;
 
@@ -42,12 +44,14 @@ export function isLinkedWorktree(dir: string): boolean {
 function mainCheckoutOf(path: string): string | null {
   for (let dir = path; ; dir = dirname(dir)) {
     try {
+      // Most levels have no `.git`: asked not to throw, as building the error is the cost.
+      const git = statSync(join(dir, '.git'), { throwIfNoEntry: false });
       // The nearest `.git` decides: a repository inside a worktree is its own project.
-      if (statSync(join(dir, '.git')).isFile()) return mainCheckoutAt(dir);
-      return null;
+      if (git) return git.isFile() ? mainCheckoutAt(dir) : null;
     } catch {
-      if (dirname(dir) === dir) return null;
+      // Unreadable (access denied, say): the parent decides.
     }
+    if (dirname(dir) === dir) return null;
   }
 }
 
@@ -59,13 +63,19 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** Whether `path` is no longer a folder on disk. A network path is never looked at. */
+export function isDeletedFolder(path: string): boolean {
+  return !NETWORK_PATH.test(path) && !isDirectory(path);
+}
+
 /**
  * The project to suggest for `path`: its main checkout when it is in a linked worktree,
- * else the path itself. Null when there is nothing to suggest: an agent's own folder, or
- * a worktree whose main checkout is gone.
+ * else the path itself. Null when there is nothing to suggest: a network path (the field
+ * refuses it, and a caller would stat it), an agent's own folder, or a worktree whose main
+ * checkout is gone.
  */
 export function projectRoot(path: string): string | null {
-  if (NETWORK_PATH.test(path)) return path;
+  if (isNetworkPath(path)) return null;
   const main = mainCheckoutOf(path);
   if (main !== null) return isDirectory(join(main, '.git')) && !isInternalPath(main) ? main : null;
   // A removed agent worktree leaves nothing to tell it by but where it was.

@@ -3,7 +3,7 @@ import { join } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { getRecentCwds } from '../db/queries.js';
 import { allProjectsDirs } from '../accounts.js';
-import { projectRoot } from './project-root.js';
+import { isDeletedFolder, projectRoot } from './project-root.js';
 
 const logger = createLogger('recent-paths');
 
@@ -118,7 +118,7 @@ function normalize(cwd: string): string {
 /**
  * Recent distinct working directories where Claude Code sessions ran, newest
  * first, as project roots (`projectRoot`: worktrees count as their main checkout, agents'
- * own folders are left out). Merges Claude Code's
+ * own folders and deleted ones are left out). Merges Claude Code's
  * transcript history with this server's own session DB. Results are cached for CACHE_TTL_MS.
  */
 export function getRecentPaths(): RecentPath[] {
@@ -149,11 +149,11 @@ export function getRecentPaths(): RecentPath[] {
     logger.debug({ error }, 'Failed to read recent cwds from DB');
   }
 
-  // Before the cut, or a busy factory's worktrees crowd the real projects out of it.
+  // Before the cut, or worktrees and deleted folders crowd the real projects out of it.
   const roots = new Map<string, RecentPath>();
   for (const { cwd, lastUsed } of merged.values()) {
     const root = projectRoot(cwd);
-    if (root === null) continue;
+    if (root === null || isDeletedFolder(root)) continue;
     const key = normalize(root);
     if (lastUsed > (roots.get(key)?.lastUsed ?? -Infinity)) roots.set(key, { cwd: root, lastUsed });
   }

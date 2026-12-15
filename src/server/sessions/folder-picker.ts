@@ -12,7 +12,7 @@ import { emptyFrontmatter, renderProjectDoc } from '../projects/project-doc-form
 import { loadRegistry } from '../projects/registry.js';
 import { discoverProjects } from '../projects/project-discovery.js';
 import { getRecentPaths } from './recent-paths.js';
-import { isLinkedWorktree, projectRoot } from './project-root.js';
+import { isLinkedWorktree, isNetworkPath, projectRoot } from './project-root.js';
 
 const logger = createLogger('folder-picker');
 const execFileAsync = promisify(execFile);
@@ -273,6 +273,8 @@ async function completePath(q: string, recent: Set<string>, home: string): Promi
 
 /** The registry's folders, re-read at most every few seconds: the field asks per keystroke. */
 const REGISTRY_TTL_MS = 5_000;
+/** The resolved known projects, kept as long: see `knownProjects()`. */
+const KNOWN_TTL_MS = 5_000;
 let registryCache: { cwds: string[]; expiresAt: number } | null = null;
 function registryCwds(): string[] {
   if (registryCache && registryCache.expiresAt > Date.now()) return registryCache.cwds;
@@ -286,8 +288,23 @@ function registryCwds(): string[] {
   return cwds;
 }
 
-/** Every folder a session has run in or the workspace knows, newest use first. */
-function knownProjects(): { path: string; lastUsed: number }[] {
+type KnownProject = { path: string; lastUsed: number };
+let knownCache: { projects: KnownProject[]; expiresAt: number } | null = null;
+
+/** Forget the cached lists, so one test never sees another's. */
+export function resetFolderCaches(): void {
+  registryCache = null;
+  knownCache = null;
+}
+
+/**
+ * Every folder a session has run in or the workspace knows, newest use first. Cached for a
+ * few seconds: the walk is synchronous (`projectRoot()` stats up the tree for every cwd),
+ * and running it per keystroke stalls the server, terminal output included. A folder may
+ * be gone by the time it is read, so the caller still checks `existsSync`.
+ */
+function knownProjects(): KnownProject[] {
+  if (knownCache && knownCache.expiresAt > Date.now()) return knownCache.projects;
   const seen = new Map<string, { path: string; lastUsed: number }>();
   const add = (cwd: string, lastUsed: number) => {
     const path = projectRoot(cwd);
@@ -303,14 +320,33 @@ function knownProjects(): { path: string; lastUsed: number }[] {
   }
   for (const cwd of registryCwds()) add(cwd, 0);
   for (const p of getRecentPaths()) add(p.cwd, p.lastUsed);
-  return [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  const projects = [...seen.values()].sort((a, b) => b.lastUsed - a.lastUsed);
+  knownCache = { projects, expiresAt: Date.now() + KNOWN_TTL_MS };
+  return projects;
 }
 
-/** The folders directly inside the default folder: projects no session has run in yet. */
-async function defaultFolderChildren(home: string): Promise<string[]> {
+/**
+ * The folders directly inside the default folder (projects no session has run in yet): the
+ * first `limit` by name that `wanted` takes. `projectRoot()` reads the disk synchronously and
+ * the field searches per keystroke, so it runs only on folders that can still be shown.
+ */
+async function defaultFolderChildren(
+  home: string,
+  wanted: (path: string) => boolean,
+  limit: number
+): Promise<string[]> {
   const parent = defaultCwd(home);
-  // A worktree kept beside its repository is not another project.
-  return (await listChildFolders(parent, home)).map((n) => join(parent, n)).filter((p) => projectRoot(p) === p);
+  const candidates = (await listChildFolders(parent, home))
+    .map((n) => join(parent, n))
+    .filter(wanted)
+    .sort((a, b) => basename(a).localeCompare(basename(b), undefined, { sensitivity: 'base' }));
+  const found: string[] = [];
+  for (const path of candidates) {
+    if (found.length >= limit) break;
+    // A worktree kept beside its repository is not another project.
+    if (projectRoot(path) === path) found.push(path);
+  }
+  return found;
 }
 
 /**
@@ -324,9 +360,11 @@ async function searchProjects(q: string, recent: Set<string>, home: string): Pro
     .map((p) => p.path)
     .filter((p) => matches(p) && existsSync(p));
   const seen = new Set(known.map(pathKey));
-  const others = (await defaultFolderChildren(home))
-    .filter((p) => matches(p) && !seen.has(pathKey(p)))
-    .sort((a, b) => basename(a).localeCompare(basename(b), undefined, { sensitivity: 'base' }));
+  const others = await defaultFolderChildren(
+    home,
+    (p) => matches(p) && !seen.has(pathKey(p)),
+    MAX_PROJECT_ITEMS - known.length
+  );
   return Promise.all(
     [...known, ...others].slice(0, MAX_PROJECT_ITEMS).map((p) => folderItem(p, recent, home))
   );
@@ -344,7 +382,8 @@ export async function completeFolder(q: string, home: string = homedir()): Promi
     // Recent projects, so an empty field still offers somewhere to go.
     const items = await Promise.all(
       getRecentPaths()
-        .filter((p) => existsSync(p.cwd))
+        // Lexical first: `existsSync` on a UNC path already reaches its host.
+        .filter((p) => !isNetworkPath(p.cwd) && existsSync(p.cwd))
         .slice(0, 8)
         .map((p) => folderItem(p.cwd, recent, home))
     );
