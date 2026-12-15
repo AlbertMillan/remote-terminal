@@ -9,7 +9,7 @@ import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { getDispatcher } from './dispatcher.js';
 import { getRunState, parseUnitId } from './run-state.js';
 import { registerMockupRoutes } from './mockup-routes.js';
-import { MAX_NOTE, releaseUnit, retryMerge, UnitCommandError, type ReleaseOutcome } from './unit-commands.js';
+import { discardParkedMerge, MAX_NOTE, releaseUnit, retryMerge, UnitCommandError, type ReleaseOutcome } from './unit-commands.js';
 import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
@@ -204,6 +204,20 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
     try {
       return { ok: true, position: retryMerge(id, BOARD_ACTOR).position };
+    } catch (error) {
+      if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // Discard a parked merge entry nobody will retry (unit-commands.ts discardParkedMerge): it keeps its
+  // row, with who and why. The reason is required.
+  app.post<{ Params: { id: string }; Body?: { reason?: unknown } }>('/api/factory/merges/:id/discard', async (request, reply) => {
+    const { id } = request.params;
+    if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
+    try {
+      discardParkedMerge(id, BOARD_ACTOR, request.body?.reason);
+      return { ok: true };
     } catch (error) {
       if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
       throw error;
