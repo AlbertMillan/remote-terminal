@@ -211,8 +211,13 @@ status: active
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
-- [ ] `f-g94vel` No test for a spec that has only a Requirements section
+- [x] `f-g94vel` No test for a spec that has only a Requirements section
 - [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
+- [ ] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
+- [ ] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
+- [ ] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
+- [ ] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
+- [ ] `f-6et3xv` Query-count test is tied to the store's SQL text
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
