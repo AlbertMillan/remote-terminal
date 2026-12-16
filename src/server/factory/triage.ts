@@ -25,7 +25,6 @@ import {
 } from './intake-store.js';
 import { findDuplicate, type DupCandidate } from './duplicates.js';
 import { factoryRunSettings } from './run-settings.js';
-import { defaultSizeGuessDeps, guessSizes, type SizeGuessDeps } from './size-guess.js';
 import { effectiveSize, parseSizeOverride, type SizeOverride } from './small-item.js';
 import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
@@ -62,7 +61,7 @@ export interface DiscoveredWork {
   runId?: string;
   /** Filed as this source instead of the filing's (a review step's approve follow-ups). */
   source?: 'review';
-  /** The sender's size (small-item.ts); absent: guessed as it is filed. Never read from an agent's reply. */
+  /** The sender's size (small-item.ts); absent: filed normal. Never read from an agent's reply. */
   size?: ItemSize;
 }
 
@@ -206,17 +205,7 @@ export interface FiledWork {
  * plan write throws (a busy project is a 409): `fileDiscovered` is the
  * never-throwing door for steps.
  */
-export async function fileWork(
-  project: RegistryProject,
-  from: string[],
-  work: DiscoveredWork[],
-  filing: Filing,
-  guess: SizeGuessDeps = defaultSizeGuessDeps
-): Promise<FiledWork[]> {
-  // Read once: a switch flipped mid-filing must not size half the entries one way.
-  const smallItems = factoryRunSettings().smallItems;
-  const guessed = smallItems ? await guessNewSizes(project, work, guess) : new Map<DiscoveredWork, ItemSize>();
-  // Read only now: the guess takes a while, and another filing may have added these titles meanwhile.
+export async function fileWork(project: RegistryProject, from: string[], work: DiscoveredWork[], filing: Filing): Promise<FiledWork[]> {
   const doc = readProjectPlan(project).doc;
   const inbox = doc.tracks.find((t) => t.name === INBOX_TRACK);
   const pool = duplicatePool(project.cwd, new Map(allFeatures(doc).map((f) => [f.id, f.title])));
@@ -258,7 +247,7 @@ export async function fileWork(
           severity: w.severity ?? null,
           file: w.file ?? null,
           line: w.line ?? null,
-          size: effectiveSize({ guess: guessed.get(w) ?? 'normal', override: w.size, mockupFirst: false, enabled: smallItems }),
+          size: effectiveSize({ guess: 'normal', override: w.size, mockupFirst: false, enabled: factoryRunSettings().smallItems }),
         });
         for (const parent of parents) {
           addDependency({ projectCwd: project.cwd, fromFeature: ids[i], toFeature: parent, type: 'discovered-from' });
@@ -270,18 +259,6 @@ export async function fileWork(
     logger.info({ cwd: project.cwd, from, ids, source: filing.source }, 'factory: filed work into triage');
   }
   return results.sort((a, b) => a.index - b.index);
-}
-
-/** One guess run for the entries that will be filed and name no size; none when there are none. */
-async function guessNewSizes(project: RegistryProject, work: DiscoveredWork[], deps: SizeGuessDeps): Promise<Map<DiscoveredWork, ItemSize>> {
-  const inbox = readProjectPlan(project).doc.tracks.find((t) => t.name === INBOX_TRACK);
-  const known = new Set((inbox ? featuresOf(inbox) : []).map((f) => f.title.toLowerCase()));
-  const unsized = work
-    .filter((w) => !known.has(w.title.toLowerCase()))
-    .slice(0, MAX_DISCOVERED_PER_STEP)
-    .filter((w) => w.size === undefined);
-  const sizes = await guessSizes(project.cwd, unsized, deps);
-  return new Map(unsized.map((w, i) => [w, sizes[i]]));
 }
 
 /** A triage item (or a backlogged one) a new filing may repeat, with its group. */
@@ -354,11 +331,10 @@ export async function fileDiscovered(
   project: RegistryProject,
   fromFeature: string,
   work: DiscoveredWork[],
-  origin: Partial<IntakeOrigin> = {},
-  guess: SizeGuessDeps = defaultSizeGuessDeps
+  origin: Partial<IntakeOrigin> = {}
 ): Promise<string[]> {
   try {
-    const results = await fileWork(project, [fromFeature], work, { source: 'discovered', origin }, guess);
+    const results = await fileWork(project, [fromFeature], work, { source: 'discovered', origin });
     return results.filter((r) => r.filed).map((r) => r.featureId);
   } catch (error) {
     logger.warn({ cwd: project.cwd, from: fromFeature, error: (error as Error).message }, 'factory: could not file discovered work');

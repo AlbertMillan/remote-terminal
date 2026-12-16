@@ -267,9 +267,8 @@ marked with the `small-item` note.
 - **Size is decided at filing, re-checked at run start.** Intake's guess, then the
   sender's override (`size: small|normal`; the CLI's `--small`/`--full`), forced normal
   for mockup-first or when Settings → Factory's *Small items* is off. Follow-ups and
-  discovered work are filed without intake, so `fileWork()` guesses theirs with one Haiku
-  run per filing (`size-guess.ts`, intake's rule text; a failed guess is normal), and a
-  triage accept may set it (`size`, stored before the item opens). `initialSkip()`
+  a step's discovered work are filed without intake: normal unless the filer names a size,
+  with no guess. A triage accept may set it (`size`, stored before the item opens). `initialSkip()`
   checks the switch and the mockup flag again when the run state is made, so an item
   filed small before the switch went off runs the full path.
 - **No spec, so the brief is the request.** `implement` passes the intake requirements

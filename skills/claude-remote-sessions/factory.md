@@ -93,8 +93,8 @@ EOF
   `--stage <step>` record which factory unit and step you reviewed.
 - `--severity critical|important|nice`, `--file` (repo-relative) with an
   optional `--line`, `--priority 1|2|3`; the detail goes on stdin (optional).
-- `--small` or `--full` sets its size (as for `add`). With neither, the server guesses
-  small or normal from its title, detail and file.
+- `--small` or `--full` sets its size (as for `add`). With neither it is filed normal;
+  its size can still be set when it is accepted.
 - Several at once: `--json` with a list on stdin,
   `[{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 3, "size": "small"}]`
   (`size`: optional, `small`, `normal` or `auto`).
