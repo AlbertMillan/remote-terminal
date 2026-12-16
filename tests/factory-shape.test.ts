@@ -6,7 +6,7 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 /**
  * The shaping pass (project/code-factory.md, f-wlr5dc): a spec and a tier,
  * a blocking question that parks the item and the answer that resumes the
- * session that asked, the overlap check's inferred edges, and the runner
+ * session that asked, the dependencies shaping finds, and the runner
  * filing discovered work and requeueing an item that now waits. No claude is
  * ever spawned: runClaude is a fake that answers in turn.
  */
@@ -74,7 +74,11 @@ function ctx(run: EngineDeps['runClaude'], featureId = ID, spec: string | null =
     progress: emptyProgress(),
     step: { id: 'shape', handler: 'shape', needs: [] },
     signal: new AbortController().signal,
-    deps: { runClaude: run, stepTimeoutMs: () => 60_000 } as unknown as EngineDeps,
+    deps: {
+      runClaude: run,
+      stepTimeoutMs: () => 60_000,
+      features: (_cwd: string, ids: string[]) => ids.map((id) => ({ id, title: `Title ${id}`, spec: null })),
+    } as unknown as EngineDeps,
     agent: vi.fn(),
     commit: vi.fn(),
     saveProgress: vi.fn(),
@@ -207,35 +211,119 @@ describe('shapeStep', () => {
   });
 });
 
-describe('overlap check', () => {
-  it('makes an item wait for open items already shaped that touch the same files', async () => {
-    item('f-first1');
-    await shape.shapeStep(ctx(claude([specReply(['src/App.ts', 'README.md'])]).run, 'f-first1'));
-    item('f-other1');
-    await shape.shapeStep(ctx(claude([specReply(['docs/x.md'])]).run, 'f-other1'));
-    item('f-done01');
-    await shape.shapeStep(ctx(claude([specReply(['src/app.ts'])]).run, 'f-done01'));
-    // f-done01 shaped after f-first1 and shares its file: it waits for it.
-    store.updateItem(CWD, 'f-done01', { status: 'done' });
+describe('dependencies between items', () => {
+  const depends = (...entries: { id: string; dependsOn: boolean; why: string }[]) =>
+    JSON.stringify({ spec: { goal: 'Make it so', acceptance: ['it is so'], files: ['src/app.ts'], depends: entries } });
+  const blocksOf = (id: string) => store.listDependencies(CWD, id).filter((d) => d.fromFeature === id && d.type === 'blocks');
+  const ready = () => store.readyItems(CWD).map((i) => i.featureId);
 
-    item(ID);
-    const result = await shape.shapeStep(ctx(claude([specReply(['.\\src\\app.ts'])]).run));
-    expect(result).toMatchObject({ outcome: 'done', requeue: expect.stringContaining('waits for f-first1 (src/App.ts)') });
-    const blocks = store.listDependencies(CWD, ID).filter((d) => d.fromFeature === ID);
-    expect(blocks).toMatchObject([{ toFeature: 'f-first1', type: 'blocks', inferred: true }]);
-    expect(store.readyItems(CWD).map((i) => i.featureId)).not.toContain(ID);
-
-    // The blocker merges: the hint goes and the item is ready again.
-    store.updateItem(CWD, 'f-first1', { status: 'done' });
-    expect(store.readyItems(CWD).map((i) => i.featureId)).toContain(ID);
+  it('reads the verdicts, a missing field as none, and drops malformed entries', () => {
+    expect(shape.parseShapeReply(specReply([]))).toMatchObject({ spec: { depends: [] } });
+    const reply = shape.parseShapeReply(
+      JSON.stringify({
+        spec: {
+          goal: 'g',
+          acceptance: ['a'],
+          depends: [{ id: ' f-a1 ', dependsOn: true, why: 'uses its\nroute' }, { id: 'f-a2', dependsOn: 'yes', why: 'x' }, { dependsOn: true, why: 'x' }, { id: 'f-a3', dependsOn: false }, null, 'f-a4'],
+        },
+      })
+    );
+    expect(reply).toMatchObject({ spec: { depends: [{ id: 'f-a1', dependsOn: true, why: 'uses its route' }] } });
+    expect(shape.parseShapeReply('{"spec": {"goal": "g", "acceptance": ["a"], "depends": "f-a1"}}')).toMatchObject({ spec: { depends: [] } });
   });
 
-  it('skips an edge that would close a cycle', () => {
-    item('f-cyc001');
-    item('f-cyc002');
-    intakeStore.updateIntake(CWD, 'f-cyc001', { files: ['a.ts'] });
-    store.addDependency({ projectCwd: CWD, fromFeature: 'f-cyc001', toFeature: 'f-cyc002', type: 'blocks' });
-    expect(shape.inferOverlap(CWD, 'f-cyc002', ['a.ts'])).toEqual([]);
+  it('lists the other open loose items in the prompt, with files and spec once shaped', async () => {
+    item('f-first1');
+    await shape.shapeStep(ctx(claude([specReply(['src/App.ts', 'README.md'])]).run, 'f-first1'));
+    item('f-raw001');
+    item('f-done01');
+    store.updateItem(CWD, 'f-done01', { status: 'done' });
+    store.createItem({ projectCwd: CWD, featureId: 'f-triage', trackName: 'Inbox', workflow: 'item', status: 'triage' });
+    store.createItem({ projectCwd: CWD, featureId: 'f-track1', trackName: 'Big', workflow: 'track' });
+
+    item(ID);
+    const { run, calls } = claude([specReply([])]);
+    await shape.shapeStep(ctx(run));
+    const { prompt, opts } = calls[0];
+    expect(prompt).toContain(`- f-first1: Title f-first1\n  expected files: src/App.ts, README.md\n  spec: ${shape.specPathFor(CWD, 'f-first1')}`);
+    expect(prompt).toContain('- f-raw001: Title f-raw001');
+    expect(prompt).toContain('"dependsOn": false');
+    for (const absent of [ID, 'f-done01', 'f-triage', 'f-track1']) expect(prompt, absent).not.toContain(`- ${absent}:`);
+    expect(opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
+  });
+
+  it('lists them in the prompt that resumes after an answered question too', async () => {
+    item('f-raw001');
+    item();
+    const { run, calls } = claude([QUESTION, specReply([])]);
+    await shape.shapeStep(ctx(run));
+    store.updateItem(CWD, ID, { status: 'parked', step: 'shape' });
+    answerItem({ cwd: CWD }, ID, 'per user');
+    await shape.shapeStep(ctx(run));
+    expect(calls[1].opts.resumeSessionId).toBe('sess-1');
+    expect(calls[1].prompt).toContain('- f-raw001: Title f-raw001');
+  });
+
+  it('lets two items that share a file both start', async () => {
+    item('f-first1');
+    item(ID);
+    expect(await shape.shapeStep(ctx(claude([specReply(['src/app.ts'])]).run, 'f-first1'))).toEqual({ outcome: 'done', discovered: [] });
+    const shared = depends({ id: 'f-first1', dependsOn: false, why: 'both edit the router' });
+    expect(await shape.shapeStep(ctx(claude([shared]).run))).toEqual({ outcome: 'done', discovered: [] });
+    expect(store.listDependencies(CWD).filter((d) => d.type === 'blocks')).toEqual([]);
+    expect(ready()).toEqual(expect.arrayContaining(['f-first1', ID]));
+    const md = readFileSync(intakeStore.getIntake(CWD, ID)?.specPath as string, 'utf-8');
+    expect(md).toContain('## Other open items\n\n- f-first1: only shares files (both edit the router)');
+  });
+
+  it('makes an item wait for an open item whose changes it depends on', async () => {
+    item('f-first1');
+    item(ID);
+    const reply = depends({ id: 'f-first1', dependsOn: true, why: 'calls the route it adds' });
+    expect(await shape.shapeStep(ctx(claude([reply]).run))).toEqual({
+      outcome: 'done',
+      discovered: [],
+      requeue: 'waits for f-first1 (calls the route it adds): it depends on their changes',
+    });
+    expect(blocksOf(ID)).toMatchObject([{ toFeature: 'f-first1', inferred: true }]);
+    expect(ready()).not.toContain(ID);
+    expect(readFileSync(shape.specPathFor(CWD, ID), 'utf-8')).toContain('- f-first1: depends on its changes (calls the route it adds)');
+
+    store.updateItem(CWD, 'f-first1', { status: 'done' });
+    expect(ready()).toContain(ID);
+  });
+
+  it('still waits on re-entry after being cut short, until the blocker is done', async () => {
+    item('f-first1');
+    item(ID);
+    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    const again = claude([]);
+    expect(await shape.shapeStep(ctx(again.run))).toMatchObject({ requeue: expect.stringContaining('waits for f-first1') });
+    store.updateItem(CWD, 'f-first1', { status: 'done' });
+    expect(await shape.shapeStep(ctx(again.run))).toEqual({ outcome: 'done', discovered: [] });
+    expect(again.calls).toEqual([]);
+  });
+
+  it('adds nothing for an unknown id, itself, a closed, triage or track item, or a cycle', async () => {
+    item(ID);
+    item('f-done01');
+    store.updateItem(CWD, 'f-done01', { status: 'done' });
+    store.createItem({ projectCwd: CWD, featureId: 'f-triage', trackName: 'Inbox', workflow: 'item', status: 'triage' });
+    store.createItem({ projectCwd: CWD, featureId: 'f-track1', trackName: 'Big', workflow: 'track' });
+    item('f-cycle1');
+    store.addDependency({ projectCwd: CWD, fromFeature: 'f-cycle1', toFeature: ID, type: 'blocks' });
+    const ids = ['f-nothere', ID, 'f-done01', 'f-triage', 'f-track1', 'f-cycle1'];
+    const reply = depends(...ids.map((id) => ({ id, dependsOn: true, why: 'x' })));
+    expect(await shape.shapeStep(ctx(claude([reply]).run))).toEqual({ outcome: 'done', discovered: [] });
+    expect(blocksOf(ID)).toEqual([]);
+  });
+
+  it('leaves a declared edge declared', async () => {
+    item('f-first1');
+    item(ID);
+    store.addDependency({ projectCwd: CWD, fromFeature: ID, toFeature: 'f-first1', type: 'blocks' });
+    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    expect(blocksOf(ID)).toMatchObject([{ toFeature: 'f-first1', inferred: false }]);
   });
 });
 
@@ -303,9 +391,10 @@ describe('the runner around shaping', () => {
 
   it('gives an item that now waits back to the queue, shaping recorded', async () => {
     item('f-first1');
-    intakeStore.updateIntake(CWD, 'f-first1', { files: ['a.ts'] });
     item();
-    const e = engine({ shape: [specReply(['a.ts'])] });
+    const e = engine({
+      shape: [JSON.stringify({ spec: { goal: 'g', acceptance: ['a'], depends: [{ id: 'f-first1', dependsOn: true, why: 'uses its table' }] } })],
+    });
     const end = await runUnit(claimed(ID), e.deps, { signal: new AbortController().signal });
     expect(end).toEqual({ kind: 'deferred', reason: expect.stringContaining('waits for f-first1') });
     expect(store.getItem(CWD, ID)).toMatchObject({ status: 'open', claimOwner: null, step: 'shape' });

@@ -257,6 +257,25 @@ every criterion by id.
 - Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
   `passingReport(prompt)`, or every engine test parks at merge.
 
+## Shaping's dependencies (`factory/shape-step.ts`, f-q5dwxy)
+
+Two loose items naming the same file do **not** wait for each other: both run, and the
+merge queue merges them one at a time, resolving and re-verifying a conflict. An item
+waits only for code it builds on. (Shaping used to add a `blocks` edge for every shared
+file, which serialised items that had nothing to do with each other but a common file.)
+
+- The shaping prompt, and the prompt that resumes after an answered question, lists the
+  project's other open loose items (id, title; expected files and spec path once shaped)
+  and asks per item: depends on its changes, or only shares files. The spec folder is
+  passed as `--add-dir`, since the specs live outside the worktree.
+- The reply's `spec.depends` carries the verdicts. `dependsOn: true` on an open,
+  non-triage loose item adds an inferred `blocks` edge and requeues the item; an unknown,
+  own or closed id, or an edge that would close a cycle, adds nothing. Both verdicts go
+  into the spec's "Other open items" section and the log.
+- The edges are written **before** the spec path is recorded: a run cut short after it
+  re-enters without the reply and reads its wait back from the edges.
+- Track lane splitting (`lanes.ts`) still links features whose specs name the same file.
+
 ## Small items (`factory/small-item.ts`, f-8tqq2i)
 
 A loose item stored `small` (`factory_intake.size`, migration 047; NULL reads as
