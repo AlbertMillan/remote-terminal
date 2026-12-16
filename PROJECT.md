@@ -239,7 +239,7 @@ status: active
 - [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
 - [ ] `f-frwf5y` Query-count test now catches only getItem per row
 - [ ] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
-- [ ] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
+- [x] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
 - [ ] `f-63wo4y` Send a merge-queue verify-failed item back to the builder with a note
 - [ ] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
 - [ ] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
