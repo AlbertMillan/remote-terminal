@@ -37,6 +37,8 @@ type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
 type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 const { passingReport } = await import('./helpers/build-report.js');
+const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
+const { templateFor } = await import('../src/server/factory/templates.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -177,6 +179,22 @@ describe('verdict parsing', () => {
     expect(review.parseReviewVerdict(noLine)?.findings[0].line).toBeNull();
   });
 
+  it.each([
+    ['plain prose', `I read the diff and ran the tests.\n\n${approve()}`],
+    ['prose on the same line', `Verdict: ${approve()}`],
+    ['braces and a quote in the prose', `The "if (x) {" branch and {y} are fine.\n${approve()}`],
+    ['an earlier JSON object', `The shape is {"verdict": "changes"}.\n${approve()}`],
+    ['a fenced sample before it', `\`\`\`json\n{"verdict": "changes"}\n\`\`\`\nMine:\n${approve()}`],
+  ])('reads a bare verdict that ends the reply after %s', (_label, text) => {
+    expect(review.parseReviewVerdict(text)).toEqual({ verdict: 'approve', findings: [], escalation: NO_FACTS });
+  });
+
+  it('matches the closing object past braces and escaped quotes in its strings', () => {
+    const findings = [{ file: 'a.ts', line: 2, issue: 'the "}" closes early, and { is never matched \\' }];
+    const json = JSON.stringify({ verdict: 'changes', findings, escalation: NO_FACTS }, null, 2);
+    expect(review.parseReviewVerdict(`One problem.\n${json}`)).toMatchObject({ verdict: 'changes', findings });
+  });
+
   it('reads severity and title, and an older reply without them as important, titled from the issue', () => {
     const withBoth = JSON.stringify({
       verdict: 'changes',
@@ -201,6 +219,10 @@ describe('verdict parsing', () => {
     ['no escalation facts', JSON.stringify({ verdict: 'approve', findings: [] })],
     ['mistyped escalation facts', JSON.stringify({ verdict: 'approve', findings: [], escalation: { ...NO_FACTS, sensitivePaths: 'no' } })],
     ['prose after the JSON', `${approve()}\nThanks!`],
+    ['prose, JSON, then more prose', `I read the diff.\n${approve()}\nBut really I have concerns.`],
+    ['prose, JSON, then prose ending in a brace', `I read the diff.\n${approve()}\nExcept for {this}`],
+    ['the JSON nested in a closing object', `Example:\n{"sample": ${approve()}}`],
+    ['prose claiming approval', 'Everything checks out. verdict: approve {}'],
     ['a sample block mid-reply', `\`\`\`json\n${approve()}\n\`\`\`\nBut really I have concerns.`],
   ])('counts %s as no verdict', (_label, text) => {
     expect(review.parseReviewVerdict(text)).toBeNull();
@@ -217,7 +239,7 @@ describe('a shaped spec binds the build and the review (f-rdgw67)', () => {
     getDatabase().exec('DELETE FROM factory_intake');
     const path = specPathFor(ALPHA, ID);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions }, null));
+    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions, depends: [] }, null));
     const unit = looseUnit(ID);
     insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
     updateIntake(ALPHA, ID, { specPath: path, files: [] });
@@ -320,6 +342,8 @@ describe('escalation rules', () => {
     [['No assumptions made']],
     [['No assumptions were made']],
     [['None material']],
+    [['None material assumptions']],
+    [['none material.']],
     [['nothing.']],
     [['NO ASSUMPTIONS WERE MADE']],
   ])('%j is no material assumption', (assumptions) => {
@@ -540,6 +564,70 @@ describe('changes → fix → re-review', () => {
   });
 });
 
+describe('the whole-track review and changes asked for at a review (f-q5xbl4)', () => {
+  const HEADING = '=== CHANGES THE USER ASKED FOR ===';
+
+  function recorded(unitId: string, texts: string[], cwd = ALPHA) {
+    const state = runState.ensureRunState(cwd, unitId);
+    for (const text of texts) review.recordReviewRequest(state.progress, text);
+    runState.saveRunState(cwd, unitId, { progress: state.progress });
+  }
+
+  function trackReviewUnit() {
+    store.createItem({ projectCwd: ALPHA, featureId: 'f-aaa111', trackName: 'Factory', workflow: 'track-review' }, T0);
+    expect(store.claimItem(ALPHA, 'f-aaa111', OWNER, T0).ok).toBe(true);
+    return {
+      ref: { projectCwd: ALPHA, unitId: 'track:Factory', trackName: 'Factory', isTrack: true, featureIds: ['f-aaa111'] },
+      workflow: 'track-review',
+      owner: OWNER.owner,
+      modelTier: null,
+    };
+  }
+
+  it('gives the reviewer the requests of every lane, by lane number, and its own', async () => {
+    recorded('lane:Factory:2', ['Call the flag --dry-run.']);
+    recorded('lane:Factory:1', ['Cap the retries at 3.', 'Log each retry.\nAt warn level.']);
+    recorded('track:Factory', ['Put both under one heading.']);
+    const f = fake();
+    await runUnit(trackReviewUnit(), f.deps, { signal: signal() });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).toContain(`${HEADING}
+The user asked for these changes when sending work back at a review. Work done to satisfy
+them is not a contradiction of the spec.
+- At lane 1's review:
+  Cap the retries at 3.
+- At lane 1's review:
+  Log each retry.
+  At warn level.
+- At lane 2's review:
+  Call the flag --dry-run.
+- At the whole track's review:
+  Put both under one heading.
+=== END CHANGES THE USER ASKED FOR ===`);
+  });
+
+  it('has no section without requests, and takes none from another track or project', async () => {
+    runState.ensureRunState(ALPHA, 'lane:Factory:1');
+    recorded('lane:Other:1', ['From another track.']);
+    recorded('track:Other', ['From another track review.']);
+    recorded('lane:Factory:1', ['From another project.'], 'C:\\projects\\beta');
+    const f = fake();
+    await runUnit(trackReviewUnit(), f.deps, { signal: signal() });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).not.toContain(HEADING);
+    expect(f.reviews()[0].prompt).not.toContain('From another');
+  });
+
+  it("leaves the ordinary review's prompt alone", async () => {
+    recorded('lane:Factory:1', ['Cap the retries at 3.']);
+    recorded('track:Factory', ['Put both under one heading.']);
+    const f = fake();
+    await runUnit(trackUnit(['f-aaa111']), f.deps, { signal: signal() });
+    expect(f.reviews().length).toBeGreaterThan(0);
+    for (const run of f.reviews()) expect(run.prompt).not.toContain(HEADING);
+  });
+});
+
 describe('review granularity', () => {
   const ids = ['f-ttt001', 'f-ttt002'];
 
@@ -621,6 +709,85 @@ describe('review granularity', () => {
     expect(store.getItem(ALPHA, 'f-ggg001')?.reviewGranularity).toBe('feature');
     expect(store.updateItem(ALPHA, 'f-ggg001', { reviewGranularity: null })?.reviewGranularity).toBeNull();
     expect(() => store.updateItem(ALPHA, 'f-ggg001', { reviewGranularity: 'epic' as 'track' })).toThrow(store.FactoryStoreError);
+  });
+});
+
+describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
+  const ID = 'f-aaa111';
+  const BLOCK = 'CHANGES THE USER REQUESTED AT AN EARLIER REVIEW';
+  const NO_VERDICT = 'let me think about it';
+
+  /** Send the parked review back with `note`, as the board does, and walk the unit on. */
+  async function sendBack(f: ReturnType<typeof fake>, unit: ReturnType<typeof looseUnit>, note: string) {
+    const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
+    const first = unit.ref.featureIds[0];
+    releaseUnit(ALPHA, first, { outcome: 'changes', note, by: 'board' });
+    for (const id of unit.ref.featureIds) {
+      if (store.getItem(ALPHA, id)?.status === 'open') expect(store.claimItem(ALPHA, id, OWNER, T0).ok).toBe(true);
+    }
+    return runUnit(unit, f.deps, { signal: signal() });
+  }
+
+  it('no request: the reviewer prompt has no such block', async () => {
+    const f = fake();
+    expect(await runUnit(looseUnit(ID), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).not.toContain(BLOCK);
+  });
+
+  it('one request: every later reviewer sees it, across a reviewer-driven fix round, and it is not the verdict', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : n === 2 ? changes() : approve()) });
+    const unit = looseUnit(ID);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Store it per device after all.')).toEqual({ kind: 'handed-off' });
+
+    const [before, ...after] = f.reviews();
+    expect(before.prompt).not.toContain(BLOCK);
+    expect(after).toHaveLength(2);
+    for (const r of after) {
+      expect(r.prompt).toContain(BLOCK);
+      expect(r.prompt).toContain('Request 1:\nStore it per device after all.');
+      expect(r.prompt).not.toContain('Request 2:');
+      expect(r.prompt).toContain('is not a\ncontradiction. Check that the requested changes were actually made.');
+    }
+    // Used once: the reviewer-driven fix that followed is not told it was asked again.
+    const fixes = f.runs.filter((r) => r.opts.tag?.stage === 'review-fix');
+    expect(fixes).toHaveLength(2);
+    expect(fixes[0].prompt).toContain('Store it per device after all.');
+    expect(fixes[1].prompt).not.toContain('Store it per device after all.');
+    const notes = runState.getRunState(ALPHA, ID)!.progress.notes;
+    expect(notes[review.ASKED_CHANGES_NOTE]).toBeUndefined();
+    expect(notes.review).not.toContain('per device');
+  });
+
+  it('two requests: both in order, and one sent again is listed once, as the latest', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n <= 3 ? NO_VERDICT : approve()) });
+    const unit = looseUnit(ID);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Cap it at 3.')).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Cap it at 5.')).toMatchObject({ kind: 'parked' });
+    expect(f.reviews()[2].prompt).toContain('Request 1:\nCap it at 3.\n\nRequest 2:\nCap it at 5.\n=== END');
+    expect(f.reviews()[2].prompt).toContain('where two conflict, the\nlater one wins');
+
+    // Each Send back counted as a fix loop: give them back, or the third parks at the cap.
+    const { progress } = runState.getRunState(ALPHA, ID)!;
+    progress.loops['review-fix'] = 0;
+    runState.saveRunState(ALPHA, ID, { progress });
+    expect(await sendBack(f, unit, 'Cap it at 3.')).toEqual({ kind: 'handed-off' });
+    expect(f.reviews()[3].prompt).toContain('Request 1:\nCap it at 5.\n\nRequest 2:\nCap it at 3.\n=== END');
+  });
+
+  it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
+    setFactoryReviewConfig({ granularity: 'feature' });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });
+    const unit = trackUnit(['f-ttt001', 'f-ttt002']);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'No modal, use a toast.')).toEqual({ kind: 'handed-off' });
+    const last = f.reviews()[2].prompt;
+    expect(last).toContain('f-ttt002');
+    expect(last).toContain('Request 1:\nNo modal, use a toast.');
   });
 });
 
@@ -838,6 +1005,49 @@ describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
         ],
       },
     ]);
+  });
+
+  it.each(['cancel', 'take over'])('a %s while the filing waits on its size guess is not overwritten by the park', async (how) => {
+    const unit = looseUnit();
+    const template = templateFor(unit.workflow)!;
+    const first = template.steps[0].handler;
+    const real = stepHandler(first)!;
+    registerStepHandler(first, async (ctx) => {
+      await ctx.agent({ prompt: 'look around', access: 'read' });
+      return { park: 'stuck on something' };
+    });
+    const f = fake();
+    f.deps.runClaude = (async () => ({
+      isError: false,
+      result: '```discovered\n[{"title": "Dead export"}]\n```',
+      permissionDenials: 0,
+      sessionId: 'sess-1',
+    })) as unknown as EngineDeps['runClaude'];
+    const ac = new AbortController();
+    let filings = 0;
+    f.deps.fileDiscovered = async () => {
+      // What happens while the guess is pending: the items change hands, then the run is aborted.
+      filings++;
+      if (how === 'cancel') store.updateItem(ALPHA, 'f-aaa111', { status: 'cancelled' }, T0);
+      else {
+        expect(store.releaseClaim(ALPHA, 'f-aaa111', OWNER, T0)).toBeTruthy();
+        expect(store.claimForSession(ALPHA, ['f-aaa111'], 'session:s-1', T0).ok).toBe(true);
+      }
+      await Promise.resolve();
+      ac.abort();
+      return [];
+    };
+    try {
+      expect(await runUnit(unit, f.deps, { signal: ac.signal })).toEqual({ kind: 'stopped' });
+    } finally {
+      registerStepHandler(first, real);
+    }
+    expect(filings).toBe(1);
+    const item = store.getItem(ALPHA, 'f-aaa111');
+    if (how === 'cancel') expect(item?.status).toBe('cancelled');
+    else expect(item).toMatchObject({ status: 'in_progress', claimOwner: 'session:s-1' });
+    expect(parkReason()).toBe('');
+    expect(openParkOf(ALPHA, 'f-aaa111')).toBeNull();
   });
 
   it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {

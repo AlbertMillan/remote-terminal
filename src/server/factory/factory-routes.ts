@@ -14,6 +14,7 @@ import { isTrackError } from '../projects/routes.js';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { getDispatcher, releaseParked, FactoryEngineError, type DispatchStatus } from './dispatcher.js';
 import { AttachmentError, readItemImage } from './attachments.js';
+import type { SizeGuessDeps } from './size-guess.js';
 import { addWork, defaultIntakeDeps, fileReport, IntakeError, type IntakeDeps } from './intake.js';
 import { getIntake, listBacklogged, updateIntake, type ShapeQuestion } from './intake-store.js';
 import { getMerge, listMerges, type MergeRecord, type MergeStatus } from './merge-queue-store.js';
@@ -433,7 +434,7 @@ const STAGE = /^[a-z][a-z0-9-]{0,39}$/;
  * given, record which unit and step it reviewed. Always triage, never `open`:
  * the user accepts each one.
  */
-export async function fileFollowups(project: RegistryProject, body: Body, sessionId: string | null): Promise<FiledWork[]> {
+export async function fileFollowups(project: RegistryProject, body: Body, sessionId: string | null, guess?: SizeGuessDeps): Promise<FiledWork[]> {
   const raw = typeof body.from === 'string' ? [body.from] : body.from;
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every((x) => typeof x === 'string' && FEATURE_ID.test(x))) {
     throw new FactoryRouteError(400, 'from must be one or more feature ids');
@@ -456,7 +457,7 @@ export async function fileFollowups(project: RegistryProject, body: Body, sessio
       unitId: (body.unitId as string | undefined) ?? null,
       stage: (body.stage as string | undefined) ?? null,
     },
-  });
+  }, guess);
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +465,8 @@ export async function fileFollowups(project: RegistryProject, body: Body, sessio
 
 export interface FactoryRouteDeps {
   intake: IntakeDeps;
+  /** The size guess of follow-ups filed with none (size-guess.ts; Haiku by default). */
+  sizeGuess?: SizeGuessDeps;
   send: SendDeps;
   /** The board project for a `cwd` sent by the board; null when it is none. */
   findProject(cwd: string): RegistryProject | null;
@@ -623,7 +626,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
 
   api.post<{ Params: { featureId: string }; Body?: unknown }>('/api/factory/triage/:featureId', async (request) => {
     const body = bodyOf(request.body);
-    const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note);
+    const result = await triageItem(boardProject(deps, body.cwd), request.params.featureId, body.action, body.others, body.note, undefined, null, body.size);
     if (result.action === 'accept') void getDispatcher()?.tick();
     return result;
   });
@@ -649,7 +652,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   // A review's follow-ups from the board's "File follow-up" buttons: into triage.
   api.post<{ Body?: unknown }>('/api/factory/followups', async (request) => {
     const body = bodyOf(request.body);
-    return await fileFollowups(boardProject(deps, body.cwd), body, null);
+    return await fileFollowups(boardProject(deps, body.cwd), body, null, deps.sizeGuess);
   });
 
   // --- Sessions (cr factory …) ------------------------------------------------
@@ -677,7 +680,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
   api.post<{ Body?: unknown }>('/api/agent/factory/followups', async (request) => {
     const body = bodyOf(request.body);
     const { project, id, reason } = actingCaller(deps, request, body);
-    const filed = await fileFollowups(project, body, id);
+    const filed = await fileFollowups(project, body, id, deps.sizeGuess);
     recordDecision({ projectCwd: project.cwd, featureIds: filed.map((f) => f.featureId), action: 'followup', reason, by: id });
     return filed;
   });
@@ -819,7 +822,7 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     // Agents must not close another agent's work (as `factory cancel`).
     if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
     refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
-    const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason);
+    const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason, body.size);
     if (result.action === 'accept') void getDispatcher()?.tick();
     return result;
   });

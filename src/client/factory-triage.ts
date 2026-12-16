@@ -257,8 +257,17 @@ function renderReport(u: FactoryBoardUnit, text: string): SafeHtml {
     ${context.length > 0 && html`<details class="br-ctx" open><summary>Context</summary><dl>${context.map((c) => html`<dt>${c.label}</dt><dd>${c.value}</dd>`)}</dl></details>`}`;
 }
 
+/** The size an accept is sent with; `auto` keeps the one the item was filed with. */
+export type AcceptSize = 'auto' | 'small' | 'normal';
+
+const SIZES: { id: AcceptSize; label: string; title: string }[] = [
+  { id: 'auto', label: 'Auto', title: 'The size it was filed with' },
+  { id: 'small', label: 'Quick', title: 'Skips shaping, self-review and the summary; review still runs' },
+  { id: 'normal', label: 'Full', title: 'Every step' },
+];
+
 /** The drawer's body: the finding, its reports once merged, the other items of its group, the actions. */
-export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[], busy: boolean): SafeHtml {
+export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[], busy: boolean, size: AcceptSize = 'auto'): SafeHtml {
   const filed = u.filed;
   const detail = u.detail.filedDetail ?? '';
   const others = triageIds(u).slice(1);
@@ -282,6 +291,9 @@ export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[],
         </div></div>`}
     <div class="fb-acts">
       <button type="button" class="btn-primary" data-fb="triage" data-action="accept" ${off}>${u.held ? 'Release' : 'Accept'}</button>
+      <div class="fb-seg" role="group" aria-label="Size">${SIZES.map(
+        (s) => html`<button type="button" data-fb="triage-size" data-size="${s.id}" title="${s.title}" aria-pressed="${String(s.id === size)}">${s.label}</button>`
+      )}</div>
       <button type="button" class="btn-secondary" data-fb="triage" data-action="backlog" ${off}>Backlog</button>
       <button type="button" class="btn-secondary" data-fb="view" data-view="resolve">Resolve…</button>
       <span class="fb-grow"></span>
