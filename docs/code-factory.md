@@ -470,10 +470,11 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   reached the fix. Once used, review-fix also clears the `review` note if it still holds
   the "You asked for changes" copy (the board shows that note as the verdict); a `review`
   note the reviewer wrote stays.
-- **A Send back gives the review-fix loops back.** Each review-fix pass counts against
-  `FIX_LOOP_MAX`, the ones a person asked for too, so without the reset a third Send back
-  parked at the cap before its changes were applied. The reviewer gets its full fix loops
-  again after it.
+- **A Send back gives the fix loops back**, `fix`'s and `review-fix`'s. Each review-fix pass
+  counts against `FIX_LOOP_MAX`, the ones a person asked for too, so without the reset a
+  third Send back parked at the cap before its changes were applied. review-fix goes back
+  to verify, so without `fix`'s reset a requested change that breaks verify parked at the
+  cap of loops earlier rounds spent. Both get their full loops again after it.
 - **Later reviewers see those changes.** When review-fix has used the `asked-changes` note
   it appends the text to `asked-changes-kept` (a JSON array, a repeated request moved to
   the end), and every later reviewer prompt of the unit lists them, past `next-feature`
