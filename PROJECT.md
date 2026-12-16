@@ -206,10 +206,10 @@ status: active
 - [x] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
 - [x] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
-- [ ] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
+- [x] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
 - [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [ ] `f-kpz50q` Triage Resolve can close an item dismissed or claimed during its plan tick
-- [ ] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
+- [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-dp5hlu` Re-entry requeue reason says 'still open' instead of the recorded why
 - [ ] `f-06z46u` Declared-edge test does not check the step's requeue
