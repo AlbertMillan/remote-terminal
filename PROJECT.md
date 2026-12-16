@@ -261,7 +261,6 @@ status: active
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 - [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
 - [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
-- [ ] `f-sz59wf` Hand-declared network root does not cover its own subfolders on PUT
 - [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
 - [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 - [ ] `f-jgmu5h` Bug-report work tracker relies on a hand-kept method list
