@@ -221,7 +221,7 @@ status: active
 - [x] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
-- [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
+- [x] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
 - [x] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
 - [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
 - [x] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
