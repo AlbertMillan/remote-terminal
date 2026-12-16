@@ -45,7 +45,7 @@ function item(id: string, f: FactoryFiled | null, filedDetail: string | null = n
     ...over,
     detail: {
       parkReason: null, verdict: null, questions: [], hasSummary: false, worktreePath: null, branch: null, baseBranch: null, lastCommit: null,
-      links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail, filedContext: [], filedImages: [],
+      links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail, filedContext: [], filedImages: [], filedMergedImages: [],
     },
   } as FactoryBoardUnit;
 }
@@ -175,6 +175,26 @@ describe('a bug report (project/bug-reporter.md)', () => {
     ]);
     expect(text(drawer().querySelector('.br-ctx dl'))).toBe('ViewFactory board');
     expect([...drawer().querySelectorAll('.fb-acts button')].map(text)).toEqual(['Accept', 'Auto', 'Quick', 'Full', 'Backlog', 'Resolve…', 'Dismiss']);
+  });
+
+  it('shows the images of a merged duplicate apart from its own, under that duplicate’s id and title', async () => {
+    const u = BUG();
+    u.detail.filedMergedImages = [{ featureId: 'f-dupe', title: 'Input hidden', images: ['2026-c'] }];
+    units = [...ITEMS(), u];
+    await view.showInTriage('f-bug');
+    await flush();
+    const groups = [...drawer().querySelectorAll('.fb-imgs')].map((g) => [...g.querySelectorAll<HTMLElement>('a')].map((a) => a.dataset.image));
+    expect(groups).toEqual([['2026-a', '2026-b'], ['2026-c']]);
+    expect([...drawer().querySelectorAll('.fb-sec-head h4')].map(text)).toContain('Images from merged f-dupe Input hidden');
+  });
+
+  it('shows them on an item that is no bug report and has no detail', async () => {
+    const u = item('f-plain', filed('', { source: 'intake', severity: null, file: null, line: null }));
+    u.detail.filedMergedImages = [{ featureId: 'f-dupe', title: 'Input hidden', images: ['2026-c'] }];
+    units = [u];
+    await view.showInTriage('f-plain');
+    await flush();
+    expect(drawer().querySelector('.fb-imgs a')!.getAttribute('href')).toBe(`/api/factory/items/f-plain/images/2026-c?cwd=${encodeURIComponent(CWD)}`);
   });
 });
 

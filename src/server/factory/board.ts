@@ -612,9 +612,10 @@ function buildUnit(group: UnitGroup, ctx: BuildContext): FactoryBoardUnit {
     reportBlocking: column !== 'done' && !triage && state ? hasBlockingReport(projectCwd, unitId, ids, state.createdAt) : false,
     reportsSince: state?.createdAt ?? null,
     reportGate: status === 'parked' ? reportGateIds(state?.parkReason, progress?.notes) : [],
-    filedDetail: body?.text ?? null,
+    filedDetail: body?.text || null,
     filedContext: body?.context ?? [],
     filedImages: body?.images ?? [],
+    filedMergedImages: body?.mergedImages ?? [],
   };
   return { ...unit, detail };
 }

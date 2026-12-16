@@ -245,15 +245,20 @@ export function renderTriageHead(u: FactoryBoardUnit, units: FactoryBoardUnit[],
     ${when && html`<div class="fb-chips"><span class="fb-chip">${when}</span></div>`}`;
 }
 
+function renderImages(u: FactoryBoardUnit, images: string[]): SafeHtml | '' {
+  if (images.length === 0) return '';
+  const url = (image: string) =>
+    `/api/factory/items/${encodeURIComponent(u.featureIds[0] ?? u.unitId)}/images/${encodeURIComponent(image)}?cwd=${encodeURIComponent(u.projectCwd)}`;
+  return html`<div class="fb-imgs">${images.map(
+    (image, i) => html`<a href="${url(image)}" target="_blank" rel="noopener" data-image="${image}" aria-label="Image ${i + 1} of ${images.length}, full size"><img src="${url(image)}" alt="" loading="lazy"></a>`
+  )}</div>`;
+}
+
 /** A bug report as it was filed: the description as written (no markdown), its images, its context. */
 function renderReport(u: FactoryBoardUnit, text: string): SafeHtml {
   const { filedImages: images, filedContext: context } = u.detail;
-  const url = (image: string) =>
-    `/api/factory/items/${encodeURIComponent(u.featureIds[0] ?? u.unitId)}/images/${encodeURIComponent(image)}?cwd=${encodeURIComponent(u.projectCwd)}`;
   return html`<p class="fb-tri-report">${text}</p>
-    ${images.length > 0 && html`<div class="fb-imgs">${images.map(
-      (image, i) => html`<a href="${url(image)}" target="_blank" rel="noopener" data-image="${image}" aria-label="Image ${i + 1} of ${images.length}, full size"><img src="${url(image)}" alt="" loading="lazy"></a>`
-    )}</div>`}
+    ${renderImages(u, images)}
     ${context.length > 0 && html`<details class="br-ctx" open><summary>Context</summary><dl>${context.map((c) => html`<dt>${c.label}</dt><dd>${c.value}</dd>`)}</dl></details>`}`;
 }
 
@@ -276,6 +281,10 @@ export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[],
     ${(filed?.severity || filed?.file || detail) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
       ${(filed?.severity || filed?.file) && html`<div class="fb-chips">${filed?.severity && severityBadge(u)}${filed?.file && html`<code class="fb-tri-file">${filedPlace(filed)}</code>`}</div>`}
       ${detail && (filed?.source === 'bug' ? renderReport(u, detail) : html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`)}`}
+    ${(u.detail.filedMergedImages ?? []).map(
+      (m) => html`<div class="fb-sec-head"><h4>Images from merged <code>${m.featureId}</code>${m.title && ` ${m.title}`}</h4></div>
+      ${renderImages(u, m.images)}`
+    )}
     ${filed && filed.reporters.length > 1 && html`<div class="fb-sec-head"><h4>${filed.reporters.length} reports</h4></div>
       <ul class="fb-reports">${filed.reporters.map(
         (r) => html`<li><span class="fb-path">${filedWhen(r.at)}</span><span>${reporterLine(r)}</span><span class="fb-path">${r.featureId}</span></li>`

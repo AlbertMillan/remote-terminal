@@ -106,6 +106,7 @@ describe('POST /api/factory/report', () => {
       filedDetail: description,
       filedContext: [{ label: 'View', value: 'Factory board' }, { label: 'Window', value: '1360 × 816' }],
       filedImages: [shot.id.split('/')[0]],
+      filedMergedImages: [],
     });
   });
 

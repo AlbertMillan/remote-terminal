@@ -70,6 +70,8 @@ export interface MergedFinding {
   file: string | null;
   line: number | null;
   detail: string | null;
+  /** The images its merge added to the survivor's attachments; absent when none, and on older rows. */
+  attachments?: string[];
 }
 
 /** A question shaping cannot proceed without: options to pick from and the one it would take. */
@@ -174,6 +176,7 @@ function finding(v: unknown): { finding?: MergedFinding } {
       file: typeof f.file === 'string' ? f.file : null,
       line: typeof f.line === 'number' ? f.line : null,
       detail: typeof f.detail === 'string' ? f.detail : null,
+      ...(strings(f.attachments).length > 0 ? { attachments: strings(f.attachments) } : {}),
     },
   };
 }

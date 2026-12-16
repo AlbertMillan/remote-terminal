@@ -466,7 +466,8 @@ async function settleTriage(
     // Its line stays a plain pending feature, as before.
     // One transaction: a cancelled item without its backlog mark would vanish from the list.
     const kept = getDatabase().transaction(() => {
-      if (!getIntake(project.cwd, featureId)) insertIntake({ projectCwd: project.cwd, featureId, source: 'discovered' });
+      // 'intake', as ownReport reads an item without a row: backlogging must not change who it says filed it.
+      if (!getIntake(project.cwd, featureId)) insertIntake({ projectCwd: project.cwd, featureId, source: 'intake' });
       const next = updateItem(project.cwd, featureId, { status: 'cancelled', step: null });
       setIntakeStatus(project.cwd, featureId, 'backlog');
       return next;
@@ -511,8 +512,9 @@ function leaveDupGroups(cwd: string, ids: string[]): void {
  * The DB side of resolving items, in one transaction: each becomes `done` (its claim
  * and lease cleared, as a merged item's are) with `note` as its resolution, and leaves
  * its duplicate group. Shared by triage's Resolve and shaping's "no change needed"
- * (runner.ts), so the two closes can't drift. `source` is the intake row made for an
- * item that has none. The caller ticks the plan first (a busy project writes nothing).
+ * (runner.ts), so the two closes can't drift. An item with no intake row gets an
+ * `intake` one, as ownReport reads it. The caller ticks the plan first (a busy project
+ * writes nothing).
  *
  * Nothing is written and false is returned unless `still` holds for every item, checked
  * in the same transaction (triage: still waiting in triage; a run: still claimed by it):
@@ -523,7 +525,6 @@ export function closeResolved(
   cwd: string,
   ids: string[],
   note: string,
-  source: IntakeSource,
   still: (item: FactoryItem) => boolean,
   now = Date.now()
 ): boolean {
@@ -534,7 +535,7 @@ export function closeResolved(
     };
     if (!ids.every(holds)) return false;
     for (const id of ids) {
-      if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source }, now);
+      if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source: 'intake' }, now);
       updateItem(cwd, id, { status: 'done', step: null }, now);
       setResolution(cwd, id, note, now);
     }
@@ -572,7 +573,7 @@ async function resolveItems(project: RegistryProject, featureId: string, others:
   }
   const what = ids.length === 1 ? ids[0] : `${ids.length} triage items`;
   const ticked = await tickPlanLines(project, ids, `plan: resolve ${what} (${note.length > 72 ? `${note.slice(0, 71)}…` : note})`);
-  if (!closeResolved(cwd, ids, note, 'discovered', (item) => item.status === 'triage')) {
+  if (!closeResolved(cwd, ids, note, (item) => item.status === 'triage')) {
     // Read before the untick's await, so the message names what refused the close.
     const moved = ids.map((id) => ({ id, status: getItem(cwd, id)?.status })).filter((i) => i.status !== 'triage');
     // An item closed as done by someone else meanwhile keeps its tick.
@@ -633,10 +634,25 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   if (!own) insertIntake({ projectCwd: cwd, featureId: survivorId, source: 'intake' });
   for (const id of ids) {
     const row = rows.get(id);
+    // Which images this merge brings, by report, so the drawer can label them. Only paths
+    // the survivor does not have yet: one it already has stays under whoever brought it.
+    const had = new Set(getIntake(cwd, survivorId)?.attachments ?? []);
+    const added = (row?.attachments ?? []).filter((p) => !had.has(p));
+    const nested = (row?.mergedSources ?? []).map((r) =>
+      r.finding?.attachments ? { ...r, finding: { ...r.finding, attachments: r.finding.attachments.filter((p) => added.includes(p)) } } : r
+    );
+    const theirs = new Set(nested.flatMap((r) => r.finding?.attachments ?? []));
+    const own = added.filter((p) => !theirs.has(p));
     if (row) addMergedRequest(cwd, survivorId, { attachments: row.attachments, requirements: row.requirements, title: titles.get(survivorId) ?? '' });
     const report = reporterOf(cwd, id, row);
-    const finding = { title: titles.get(id) ?? '', file: row?.file ?? null, line: row?.line ?? null, detail: row?.detail ?? null };
-    addMergedSources(cwd, survivorId, [{ ...report, finding }, ...(row?.mergedSources ?? [])]);
+    const finding = {
+      title: titles.get(id) ?? '',
+      file: row?.file ?? null,
+      line: row?.line ?? null,
+      detail: row?.detail ?? null,
+      ...(own.length > 0 ? { attachments: own } : {}),
+    };
+    addMergedSources(cwd, survivorId, [{ ...report, finding }, ...nested]);
     for (const parent of report.fromFeatures) {
       if (parent !== survivorId && getItem(cwd, parent)) {
         addDependency({ projectCwd: cwd, fromFeature: survivorId, toFeature: parent, type: 'discovered-from' });
