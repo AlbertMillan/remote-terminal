@@ -512,15 +512,21 @@ function leaveDupGroups(cwd: string, ids: string[]): void {
  * its duplicate group. Shared by triage's Resolve and shaping's "no change needed"
  * (runner.ts), so the two closes can't drift. `source` is the intake row made for an
  * item that has none. The caller ticks the plan first (a busy project writes nothing).
+ *
+ * With `owner`, nothing is written and false is returned unless every item is still
+ * claimed by it, checked in the same transaction: the tick is awaited, and a cancel
+ * or a Take over that landed meanwhile must not be overwritten with `done`.
  */
-export function closeResolved(cwd: string, ids: string[], note: string, source: IntakeSource, now = Date.now()): void {
-  getDatabase().transaction(() => {
+export function closeResolved(cwd: string, ids: string[], note: string, source: IntakeSource, now = Date.now(), owner?: string): boolean {
+  return getDatabase().transaction(() => {
+    if (owner !== undefined && !ids.every((id) => getItem(cwd, id)?.claimOwner === owner)) return false;
     for (const id of ids) {
       if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source }, now);
       updateItem(cwd, id, { status: 'done', step: null }, now);
       setResolution(cwd, id, note, now);
     }
     leaveDupGroups(cwd, ids);
+    return true;
   })();
 }
 

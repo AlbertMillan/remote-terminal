@@ -89,7 +89,7 @@ function engine(replies: Record<string, (string | (() => string))[]>, over: Part
     },
     tickPlanLines: async (_cwd: string, ids: string[], message: string) => {
       ticks.push({ ids, message });
-      return ids;
+      return ids.map((id) => ({ id, was: 'pending' as const }));
     },
     removeWorktree: async (_cwd: string, featureId: string, o: { path: string; branch: string | null }) => {
       teardowns.push({ featureId, ...o });
@@ -193,7 +193,7 @@ describe('the runner on a resolved shaping', () => {
       {
         tickPlanLines: async () => {
           if (busy) throw new ProjectBusyError('merging');
-          return [ID];
+          return [{ id: ID, was: 'pending' as const }];
         },
       }
     );
@@ -209,6 +209,179 @@ describe('the runner on a resolved shaping', () => {
     expect(e.stages).toEqual(['shape']);
     expect(store.getItem(CWD, ID)?.status).toBe('done');
     expect(intakeStore.getIntake(CWD, ID)?.resolutionNote).toBe(REASON);
+  });
+
+  it('leaves an item cancelled during the plan tick cancelled, and takes the tick back', async () => {
+    item();
+    const ac = new AbortController();
+    const unticks: string[][] = [];
+    const events: unknown[] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        // As cancelUnit does: marked first, then the run is aborted.
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          ac.abort();
+          return [{ id: ID, was: 'pending' as const }];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+        notify: (ev) => void events.push(ev),
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: ac.signal });
+
+    expect(end).toEqual({ kind: 'stopped' });
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'cancelled', claimOwner: null });
+    expect(intakeStore.getIntake(CWD, ID)?.resolutionNote).toBeNull();
+    expect(intakeStore.getIntake(CWD, ID)?.resolvedAt).toBeNull();
+    expect(unticks).toEqual([[ID]]);
+    expect(events).toEqual([]);
+    expect(managerEvents.listManagerEvents({ projectCwd: CWD }).filter((m) => m.kind === 'resolved')).toEqual([]);
+    // The worktree is the cancel's to tear down, once this run has unwound.
+    expect(e.teardowns).toEqual([]);
+  });
+
+  it('does not close an item cancelled before the run was aborted', async () => {
+    item();
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          return [{ id: ID, was: 'pending' as const }];
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(store.getItem(CWD, ID)?.status).toBe('cancelled');
+  });
+
+  it('does not close an item another owner took during the plan tick', async () => {
+    item();
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          expect(store.claimItem(CWD, ID, { owner: 'run:other', kind: 'run' }).ok).toBe(true);
+          return [{ id: ID, was: 'pending' as const }];
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
+  });
+
+  it.each(['during the plan tick', 'after a busy plan tick'])('does not finish the resolution after a Take over %s and a return', async (when) => {
+    const takeover = await import('../src/server/factory/takeover.js');
+    const wt = join(dataDir, 'wt');
+    mkdirSync(wt, { recursive: true });
+    item();
+
+    let running: Promise<unknown> = Promise.resolve();
+    const ac = new AbortController();
+    const takeDeps = {
+      projectAccount: () => 'personal',
+      preflight: () => ({ ok: true }),
+      openShell: async ({ name }: { name: string }) => ({ id: 'shell-1', name, type: () => {} }),
+      deleteSession: async () => true,
+      // As the dispatcher's: abort, then settle once the run has unwound.
+      stopUnit: async () => {
+        ac.abort();
+        await running;
+        return true;
+      },
+      tick: () => {},
+      transcriptExists: () => false,
+      lastSessionOf: () => null,
+      tokensUsed: () => 0,
+      features: (_cwd: string, ids: string[]) => ids.map((id) => ({ id, title: `Title ${id}`, spec: null })),
+      trackWorktree: () => null,
+      headCommit: async () => 'sha',
+      commitAll: async () => true,
+      writePromptFile: () => join(dataDir, 'prompt.md'),
+      claudeSessionOf: () => null,
+      sessionName: () => null,
+      isSessionRunning: () => false,
+      stopSession: async () => {},
+      announce: () => {},
+      now: () => Date.now(),
+    } as unknown as import('../src/server/factory/takeover.js').TakeoverDeps;
+
+    let ticking = () => {};
+    const inTick = new Promise<void>((r) => (ticking = r));
+    let finishTick = () => {};
+    const tickDone = new Promise<void>((r) => (finishTick = r));
+    let calls = 0;
+    const e = engine(
+      // The second shaping, over the session's work, asks something instead.
+      { shape: [resolvedReply(), 'not a shaping reply'] },
+      {
+        prepareWorktree: async () => ({ path: wt, branch: 'factory/x', baseBranch: 'main' }),
+        tickPlanLines: async (_cwd, ids) => {
+          if (++calls === 1) {
+            if (when === 'after a busy plan tick') throw new ProjectBusyError('merging');
+            ticking();
+            await tickDone;
+          }
+          return ids.map((id) => ({ id, was: 'pending' as const }));
+        },
+        untickPlanLines: async (_cwd, lines) => lines.map((l) => l.id),
+      }
+    );
+
+    const first = runUnit(claimed(), e.deps, { signal: ac.signal });
+    running = first;
+    if (when === 'during the plan tick') await inTick;
+    else expect((await first).kind).toBe('deferred');
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBe(REASON);
+
+    const taking = takeover.takeOver({ projectCwd: CWD, featureId: ID }, takeDeps);
+    if (when === 'during the plan tick') {
+      for (let i = 0; i < 400 && !ac.signal.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+      expect(ac.signal.aborted).toBe(true);
+      finishTick();
+    }
+    await taking;
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBeUndefined();
+
+    await takeover.releaseSessionClaim({ projectCwd: CWD, featureId: ID }, 'returned', takeDeps);
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBeUndefined();
+
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end.kind).toBe('parked');
+    expect(e.stages).toEqual(['shape', 'shape']);
+    expect(store.getItem(CWD, ID)?.status).toBe('parked');
+    expect(intakeStore.getIntake(CWD, ID)?.resolvedAt).toBeNull();
+    expect(e.teardowns).toEqual([]);
+  });
+
+  it('unticks nothing when the refused close had ticked nothing', async () => {
+    item();
+    const unticks: string[][] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          return [];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(unticks).toEqual([]);
   });
 
   it('leaves the item done when the worktree teardown fails', async () => {
