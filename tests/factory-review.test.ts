@@ -308,14 +308,33 @@ describe('escalation rules', () => {
     expect(review.escalationReasons(off, facts(), seen)).toEqual([]);
   });
 
-  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']]])('%j is no material assumption', (assumptions) => {
+  it.each([
+    [['']],
+    [['None.']],
+    [['(none)']],
+    [['n/a', '  ']],
+    [['No material assumptions.']],
+    [['Nothing']],
+    [['None made']],
+    [['None were made']],
+    [['No assumptions made']],
+    [['No assumptions were made']],
+    [['None material']],
+    [['nothing.']],
+    [['NO ASSUMPTIONS WERE MADE']],
+  ])('%j is no material assumption', (assumptions) => {
     const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions } }))!;
     expect(review.escalationReasons(all, facts(), seen)).toEqual([]);
   });
 
-  it('keeps an assumption that only starts with "none"', () => {
-    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: ['None of the old sessions need migrating'] } }))!;
-    expect(review.materialAssumptions(seen)).toEqual(['None of the old sessions need migrating']);
+  it.each([
+    ['None of the old sessions need migrating'],
+    ['Nothing is migrated for old sessions'],
+    ['No assumptions about the migration were made'],
+    ['None material to the migration'],
+  ])('keeps an assumption that only starts with a none phrase: %s', (entry) => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: [entry] } }))!;
+    expect(review.materialAssumptions(seen)).toEqual([entry]);
   });
 
   it('the diff rule takes its threshold from the settings', () => {

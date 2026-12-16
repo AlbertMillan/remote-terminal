@@ -192,11 +192,14 @@ export function addedDependencies(before: string | null, after: string | null): 
   return [...names(after)].filter((n) => !had.has(n));
 }
 
-/** The reviewer's material assumptions, without blanks and a "none" written as an entry. */
+/**
+ * The reviewer's material assumptions, without blanks and a "none" written as an entry.
+ * The "none" forms are a closed, anchored set: "None of the old sessions…" is a real entry.
+ */
 export function materialAssumptions(verdict: ReviewVerdict): string[] {
   return verdict.escalation.assumptions
     .map((a) => a.trim())
-    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?)\)?\.?$/i.test(a));
+    .filter((a) => a && !/^\(?(nothing|none(?: material| made| were made)?|n\/a|no(?: material)? assumptions?(?: made| were made)?)\)?\.?$/i.test(a));
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
