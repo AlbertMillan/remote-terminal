@@ -27,7 +27,7 @@ import { findDuplicate, type DupCandidate } from './duplicates.js';
 import { factoryRunSettings } from './run-settings.js';
 import { defaultSizeGuessDeps, guessSizes, type SizeGuessDeps } from './size-guess.js';
 import { effectiveSize, parseSizeOverride, type SizeOverride } from './small-item.js';
-import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP } from './plan-lines.js';
+import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP, untickPlanLines } from './plan-lines.js';
 import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { deleteRunState, getRunState, unitKey } from './run-state.js';
 import { ITEM_TEMPLATE, isTrackWorkflow } from './templates.js';
@@ -513,13 +513,25 @@ function leaveDupGroups(cwd: string, ids: string[]): void {
  * (runner.ts), so the two closes can't drift. `source` is the intake row made for an
  * item that has none. The caller ticks the plan first (a busy project writes nothing).
  *
- * With `owner`, nothing is written and false is returned unless every item is still
- * claimed by it, checked in the same transaction: the tick is awaited, and a cancel
- * or a Take over that landed meanwhile must not be overwritten with `done`.
+ * Nothing is written and false is returned unless `still` holds for every item, checked
+ * in the same transaction (triage: still waiting in triage; a run: still claimed by it):
+ * the tick is awaited, and a dismiss, cancel or Take over that landed meanwhile must not
+ * be overwritten with `done`.
  */
-export function closeResolved(cwd: string, ids: string[], note: string, source: IntakeSource, now = Date.now(), owner?: string): boolean {
+export function closeResolved(
+  cwd: string,
+  ids: string[],
+  note: string,
+  source: IntakeSource,
+  still: (item: FactoryItem) => boolean,
+  now = Date.now()
+): boolean {
   return getDatabase().transaction(() => {
-    if (owner !== undefined && !ids.every((id) => getItem(cwd, id)?.claimOwner === owner)) return false;
+    const holds = (id: string) => {
+      const item = getItem(cwd, id);
+      return item !== null && still(item);
+    };
+    if (!ids.every(holds)) return false;
     for (const id of ids) {
       if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source }, now);
       updateItem(cwd, id, { status: 'done', step: null }, now);
@@ -537,7 +549,8 @@ export function closeResolved(cwd: string, ids: string[], note: string, source: 
  * wherever the plan holds it (a missing line is no error), and the note says
  * how. All or none: every refusal for every id comes before any write, the
  * plan tick before the DB writes (a busy project, 409, writes nothing), and
- * the DB writes in one transaction.
+ * the DB writes in one transaction. An item that left triage during the tick
+ * refuses the whole close (409), and the ticks are taken back.
  */
 async function resolveItems(project: RegistryProject, featureId: string, others: unknown, rawNote: unknown): Promise<TriageResult> {
   const cwd = project.cwd;
@@ -557,8 +570,22 @@ async function resolveItems(project: RegistryProject, featureId: string, others:
     if (item.status !== 'triage') throw new TriageError(409, `${id} is not waiting in triage (it is ${item.status})`);
   }
   const what = ids.length === 1 ? ids[0] : `${ids.length} triage items`;
-  await tickPlanLines(project, ids, `plan: resolve ${what} (${note.length > 72 ? `${note.slice(0, 71)}…` : note})`);
-  closeResolved(cwd, ids, note, 'discovered');
+  const ticked = await tickPlanLines(project, ids, `plan: resolve ${what} (${note.length > 72 ? `${note.slice(0, 71)}…` : note})`);
+  if (!closeResolved(cwd, ids, note, 'discovered', (item) => item.status === 'triage')) {
+    // Read before the untick's await, so the message names what refused the close.
+    const moved = ids.map((id) => ({ id, status: getItem(cwd, id)?.status })).filter((i) => i.status !== 'triage');
+    // An item closed as done by someone else meanwhile keeps its tick.
+    const reopen = ticked.filter((t) => getItem(cwd, t.id)?.status !== 'done');
+    if (reopen.length > 0) {
+      try {
+        await untickPlanLines(project, reopen, `plan: reopen ${what} (no longer in triage when its resolution closed)`);
+      } catch (error) {
+        logger.warn({ cwd, ticked: reopen, error: (error as Error).message }, 'factory: could not untick the plan lines of a refused resolution');
+      }
+    }
+    const why = moved.map((i) => (i.status ? `${i.id} is ${i.status}` : `${i.id} is gone`)).join(', ');
+    throw new TriageError(409, `no longer waiting in triage (${why}); nothing was resolved`);
+  }
   logger.info({ cwd, resolved: ids, note }, 'factory: resolved triage items');
   return { featureId, action: 'resolve', item: getItem(cwd, featureId), resolved: ids };
 }
@@ -599,10 +626,13 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   }
   const rows = listIntake(cwd, ids);
   const titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+  // The reports and findings are kept on the survivor's row, so it needs one.
+  if (!own) insertIntake({ projectCwd: cwd, featureId: survivorId, source: 'discovered' });
   for (const id of ids) {
     const row = rows.get(id);
     const report = reporterOf(cwd, id, row);
-    addMergedSources(cwd, survivorId, [report, ...(row?.mergedSources ?? [])]);
+    const finding = { title: titles.get(id) ?? '', file: row?.file ?? null, line: row?.line ?? null, detail: row?.detail ?? null };
+    addMergedSources(cwd, survivorId, [{ ...report, finding }, ...(row?.mergedSources ?? [])]);
     for (const parent of report.fromFeatures) {
       if (parent !== survivorId && getItem(cwd, parent)) {
         addDependency({ projectCwd: cwd, fromFeature: survivorId, toFeature: parent, type: 'discovered-from' });

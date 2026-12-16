@@ -116,6 +116,58 @@ describe('untickPlanLines (f-ndxcjy)', () => {
   });
 });
 
+describe('a Resolve whose item moves during the plan tick (f-zjwk6g)', () => {
+  const statusOf = (id: string) => store.getItem(project, id)?.status;
+  const lineOf = (id: string) => findFeature(workingDoc(), id)?.feature.status;
+  const file = (id: string) => store.createItem({ projectCwd: project, featureId: id, trackName: 'Alpha', workflow: 'item', status: 'triage' });
+
+  beforeEach(() => {
+    store.updateItem(project, 'f-aaaaaa', { status: 'triage' });
+    file('f-bbbbbb');
+  });
+
+  // Resolve runs synchronously up to its awaited tick, so a write made right
+  // after starting it lands inside that await.
+  it.each(['open', 'cancelled', 'done'] as const)('refuses an item that became %s', async (status) => {
+    const pending = triage.triageItem({ cwd: project }, 'f-aaaaaa', 'resolve', undefined, 'fixed already');
+    store.updateItem(project, 'f-aaaaaa', { status });
+
+    await expect(pending).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`f-aaaaaa is ${status}`) });
+    expect(statusOf('f-aaaaaa')).toBe(status);
+    expect(getIntake(project, 'f-aaaaaa')?.resolution ?? null).toBeNull();
+    // Someone else's `done` keeps the tick; any other move takes it back.
+    expect(lineOf('f-aaaaaa')).toBe(status === 'done' ? 'done' : 'pending');
+  });
+
+  it('closes none of several when one of them moved', async () => {
+    const pending = triage.triageItem({ cwd: project }, 'f-aaaaaa', 'resolve', ['f-bbbbbb'], 'fixed already');
+    store.updateItem(project, 'f-bbbbbb', { status: 'open' });
+
+    await expect(pending).rejects.toMatchObject({ status: 409 });
+    expect(statusOf('f-aaaaaa')).toBe('triage');
+    expect(statusOf('f-bbbbbb')).toBe('open');
+    expect(lineOf('f-aaaaaa')).toBe('pending');
+    expect(lineOf('f-bbbbbb')).toBe('pending');
+  });
+
+  it('leaves a line that was ticked before it ticked', async () => {
+    writeFileSync(join(project, 'PROJECT.md'), DOC.replace('- [ ] `f-bbbbbb`', '- [x] `f-bbbbbb`'));
+    const pending = triage.triageItem({ cwd: project }, 'f-aaaaaa', 'resolve', ['f-bbbbbb'], 'fixed already');
+    store.updateItem(project, 'f-aaaaaa', { status: 'open' });
+
+    await expect(pending).rejects.toMatchObject({ status: 409 });
+    expect(lineOf('f-aaaaaa')).toBe('pending');
+    expect(lineOf('f-bbbbbb')).toBe('done');
+  });
+
+  it('still closes items that stayed in triage', async () => {
+    const result = await triage.triageItem({ cwd: project }, 'f-aaaaaa', 'resolve', ['f-bbbbbb'], 'fixed already');
+    expect(result.resolved).toEqual(['f-aaaaaa', 'f-bbbbbb']);
+    expect([statusOf('f-aaaaaa'), statusOf('f-bbbbbb')]).toEqual(['done', 'done']);
+    expect([lineOf('f-aaaaaa'), lineOf('f-bbbbbb')]).toEqual(['done', 'done']);
+  });
+});
+
 describe('intake source (f-l6g8m4)', () => {
   it("records a step's unit, stage and run, and a finding's severity, file and line", async () => {
     const ids = await triage.fileDiscovered(

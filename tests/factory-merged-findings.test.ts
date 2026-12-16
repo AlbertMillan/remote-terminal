@@ -1,0 +1,159 @@
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
+
+/**
+ * What the duplicates merged into a triage item said reaches the survivor's briefs
+ * (f-ksi4qx): the shaping prompt, a small item's build brief and the reviewer's.
+ * A git-less PROJECT.md, a real item store and fake EngineDeps: nothing is spawned.
+ */
+
+const dataDir = makeTmpDataDir('factory-merged-findings');
+const configPath = join(dataDir, 'config.json');
+writeFileSync(configPath, JSON.stringify({ persistence: { dataDir }, factory: { review: { mode: 'agent' } } }));
+process.env.CLAUDE_REMOTE_CONFIG = configPath;
+
+const { loadConfig, setFactoryConfig } = await import('../src/server/config.js');
+const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
+const store = await import('../src/server/factory/store.js');
+const intakeStore = await import('../src/server/factory/intake-store.js');
+const { triageItem } = await import('../src/server/factory/triage.js');
+const { withMergedFindings } = await import('../src/server/factory/report.js');
+const { runUnit } = await import('../src/server/factory/runner.js');
+const review = await import('../src/server/factory/review-step.js');
+await import('../src/server/factory/shape-step.js');
+const { passingReport } = await import('./helpers/build-report.js');
+type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
+type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
+
+const OWN = 'The footer overlaps the send button.';
+const MERGED = 'On a narrow window the input is hidden.\nSeen at 390px.';
+const NESTED = 'The focus ring is clipped too.';
+
+let project: string;
+
+beforeAll(() => {
+  loadConfig();
+  initDatabase();
+  review.setReviewProbe({ changedFiles: async () => [{ path: 'src/a.ts', lines: 4 }], fileAt: async () => null });
+});
+afterAll(() => {
+  closeDatabase();
+  if (project) rmSync(project, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  setFactoryConfig('runs', { smallItems: true, smallItemLines: 300 });
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_check_results; DELETE FROM factory_build_reports');
+  if (project) rmSync(project, { recursive: true, force: true });
+  project = mkdtempSync(join(tmpdir(), 'cr-factory-merged-findings-'));
+  writeFileSync(
+    join(project, 'PROJECT.md'),
+    '## Track: Inbox\n- [ ] `f-aaaaaa` Footer overlaps\n- [ ] `f-bbbbbb` Input hidden\n- [ ] `f-cccccc` Ring clipped\n'
+  );
+  const file = (featureId: string, detail: string, at: { file?: string; line?: number } = {}) => {
+    store.createItem({ projectCwd: project, featureId, trackName: 'Inbox', workflow: 'item', status: 'triage', step: 'triage' });
+    intakeStore.insertIntake({ projectCwd: project, featureId, source: 'discovered', detail, ...at });
+  };
+  file('f-aaaaaa', OWN);
+  file('f-bbbbbb', MERGED, { file: 'src/client/input.ts', line: 42 });
+  file('f-cccccc', NESTED);
+});
+
+const merge = (survivor: string, others: string[]) => triageItem({ cwd: project }, survivor, 'merge', others);
+
+/** Accept the survivor at `size` and run it, returning each step's prompt. */
+async function promptsOf(size: 'small' | 'normal'): Promise<Map<string, string>> {
+  await triageItem({ cwd: project }, 'f-aaaaaa', 'accept', undefined, undefined, undefined, undefined, size);
+  const owner = { owner: 'run:test', kind: 'run' as const };
+  expect(store.claimItem(project, 'f-aaaaaa', owner).ok).toBe(true);
+  const prompts = new Map<string, string>();
+  const deps: EngineDeps = {
+    runClaude: (async (_cwd: string, prompt: string, _globs: string[], o: RunOptions = {}) => {
+      const step = o.tag?.stage ?? '?';
+      prompts.set(step, prompt);
+      const result =
+        step === 'review'
+          ? '{"verdict": "approve", "findings": [], "escalation": {"sensitivePaths": false, "newDependencies": [], "assumptions": []}}'
+          : `${step} done${step === 'implement' ? passingReport(prompt) : ''}`;
+      return { isError: false, result, permissionDenials: 0, sessionId: 'sess-1' };
+    }) as unknown as EngineDeps['runClaude'],
+    prepareWorktree: async (unit) => ({ path: join(project, 'wt'), branch: `factory/${unit.unitId}`, baseBranch: 'main' }),
+    dirtyFiles: async () => [],
+    commit: async () => true,
+    headCommit: async () => 'sha1',
+    features: (_cwd, ids) => ids.map((id) => ({ id, title: `Title ${id}`, spec: null })),
+    verifyCommands: () => ['npm test'],
+    runCommand: async () => ({ ok: true, output: '' }),
+    tickFeature: async () => {},
+    tokensUsed: () => 0,
+    lastSessionOf: () => null,
+    writeSummary: () => 'summary.md',
+    planUsage: () => null,
+    mergeSink: () => ({ enqueue: () => {} }),
+    notify: () => {},
+    stepTimeoutMs: () => 60_000,
+    now: () => Date.now(),
+  };
+  await runUnit(
+    {
+      ref: { projectCwd: project, unitId: 'f-aaaaaa', trackName: 'Inbox', isTrack: false, featureIds: ['f-aaaaaa'] },
+      workflow: 'item',
+      owner: owner.owner,
+      modelTier: null,
+    },
+    deps,
+    { signal: new AbortController().signal }
+  );
+  return prompts;
+}
+
+function expectBoth(prompt: string | undefined): void {
+  expect(prompt).toContain(OWN);
+  expect(prompt).toContain('Merged in');
+  expect(prompt).toContain('- f-bbbbbb Input hidden (src/client/input.ts:42)\n  On a narrow window the input is hidden.\n  Seen at 390px.');
+}
+
+describe('merged findings in the survivor’s brief (f-ksi4qx)', () => {
+  it('keeps each merged finding, those merged into it earlier included, and leaves its own detail as filed', async () => {
+    await merge('f-bbbbbb', ['f-cccccc']);
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    const row = intakeStore.getIntake(project, 'f-aaaaaa');
+    expect(row?.detail).toBe(OWN);
+    expect(withMergedFindings(row)).toBe(
+      `${OWN}\n\nMerged in (duplicates of this item, part of the same work):
+- f-bbbbbb Input hidden (src/client/input.ts:42)
+  On a narrow window the input is hidden.
+  Seen at 390px.
+- f-cccccc Ring clipped
+  ${NESTED}`
+    );
+  });
+
+  it('keeps them for a survivor that had no intake row', async () => {
+    getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    expect(withMergedFindings(intakeStore.getIntake(project, 'f-aaaaaa'))).toContain('Seen at 390px.');
+  });
+
+  it('shows both details in the shaping prompt', async () => {
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    expectBoth((await promptsOf('normal')).get('shape'));
+  });
+
+  it('shows both details in a small item’s build brief and in the reviewer’s brief', async () => {
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    const prompts = await promptsOf('small');
+    expect(prompts.has('shape')).toBe(false);
+    expectBoth(prompts.get('implement'));
+    expectBoth(prompts.get('review'));
+  });
+
+  it('adds nothing to the reviewer’s brief of an item nothing was merged into', async () => {
+    const prompts = await promptsOf('small');
+    expect(prompts.get('review')).toBeDefined();
+    expect(prompts.get('review')).not.toContain('=== REPORT ===');
+  });
+});
