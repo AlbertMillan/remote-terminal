@@ -46,7 +46,7 @@ import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
 import { sweepParkedLands } from './merge-sweep.js';
-import { isLaneBranch } from './lanes.js';
+import { hasLaneBranchShape } from './lanes.js';
 import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
 import { recordManagerEvent } from '../manager/events.js';
 import { unitIdOf } from './run-state.js';
@@ -542,12 +542,14 @@ interface Done {
 async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0): Promise<MergeOutcome> {
   updateMerge(record.id, { status: 'running', detail: null });
   try {
+    // Read before the merge: nothing that can throw may run between it and the hand-over.
+    const laneMerge = isLaneEntry(record);
     const done =
-      record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
+      record.kind === 'item' ? await mergeItem(lane, record, laneMerge) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
     clearVerifyProgress(record.id);
     const mergedUnit = unitOfEntry(record);
-    if (record.kind === 'item' && isLaneBranch(record.branch)) handLaneToTrackReview(record);
+    if (laneMerge) handLaneToTrackReview(record);
     else setItems(record, 'done');
     recordMergedEvent(record, done.mergeSha, mergedUnit);
     logger.info({ id: record.id, kind: record.kind, mergeSha: done.mergeSha }, 'merge queue: merged');
@@ -584,6 +586,16 @@ async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0):
       land: null,
     };
   }
+}
+
+/**
+ * Whether an entry is a track lane's merge. The branch name alone can't say: a loose
+ * item titled "Lane 2 fix" is on `factory/lane-2-fix-<id>`. Its items can: only a
+ * lane's carry a lane number.
+ */
+function isLaneEntry(record: MergeRecord): boolean {
+  if (record.kind !== 'item' || !hasLaneBranchShape(record.branch)) return false;
+  return record.featureIds.some((id) => getItem(record.projectCwd, id)?.lane != null);
 }
 
 /** The factory unit an entry merges (its park history's key), or null for a Land or work the store doesn't hold. */
@@ -728,7 +740,8 @@ async function withLockRetry<T>(lane: Lane, record: MergeRecord, what: string, f
 
 // --- item --------------------------------------------------------------------
 
-async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
+/** `laneMerge`: `isLaneEntry(record)`, decided once by processEntry, so the merge and the hand-over agree. */
+async function mergeItem(lane: Lane, record: MergeRecord, laneMerge: boolean): Promise<Done> {
   const project = deps.project(record.projectCwd);
   const docRel = docRelOf(project);
   const base = record.baseBranch;
@@ -742,12 +755,12 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
   const clashBranch = track ? undefined : record.branch;
   // A lane merges into a track worktree no agent writes in, but a session open there
   // may: the merge waits for it to close, as a session holding a track holds its siblings.
-  const sessionHold = () => (track && isLaneBranch(record.branch) ? laneSessionHold(track.worktreePath) : null);
+  const sessionHold = () => (track && laneMerge ? laneSessionHold(track.worktreePath) : null);
 
   for (let round = 1; ; round++) {
     await holdUntilClear(lane, record, mergeCwd, base, docRel, clashBranch, sessionHold);
     // A lane's plan edits (a tick a session made in it) go before anything merges.
-    if (track && isLaneBranch(record.branch)) await dropLanePlanEdits(record, docRel);
+    if (track && laneMerge) await dropLanePlanEdits(record, docRel);
     // The item's worktree is its own: no lock while it updates and verifies.
     const updated = await updateItemBranch(record, base);
     const verified = await deps.verify(record.worktreePath, { entryId: record.id, projectCwd: record.projectCwd, base });

@@ -32,7 +32,7 @@ import { LOCKFILES, installDependencies, markInstallStale, needsInstall } from '
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
-import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
+import { hasLaneBranchShape, isLaneBranchOf, laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake, type IntakeOrigin } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
 import { tickPlanLines, untickPlanLines, type TickedLine } from './plan-lines.js';
@@ -207,12 +207,25 @@ const slug = (title: string) =>
  * Which of `branches` an earlier claim of a loose item left behind: the saved one
  * while it exists, else the only one named for the item (the title, and so the slug,
  * may have changed). A lane's branch ends in a feature id too, and is never an
- * item's. Several are never guessed between: the name reported is later merged and
+ * item's. An item titled "Lane 2 fix" has a branch named like one, so such a branch
+ * is the item's only when it is the saved one (a loose item's run state is keyed by
+ * its feature id, so it never holds a lane's branch, whatever the name), or `named`
+ * (what the current title gives) while that is not what a lane of `trackName` is
+ * called. Several are never guessed between: the name reported is later merged and
  * deleted with `branch -D`.
  */
-export function chooseItemBranch(branches: string[], featureId: string, saved: string | null): string | null {
+export function chooseItemBranch(
+  branches: string[],
+  featureId: string,
+  saved: string | null,
+  trackName: string,
+  named: string
+): string | null {
   const own = branches.filter(
-    (b) => b.startsWith('factory/') && b.endsWith(`-${featureId}`) && !/^factory\/lane-\d+-/.test(b)
+    (b) =>
+      b.startsWith('factory/') &&
+      b.endsWith(`-${featureId}`) &&
+      (!hasLaneBranchShape(b) || b === saved || (b === named && !isLaneBranchOf(b, trackName, featureId)))
   );
   if (saved && own.includes(saved)) return saved;
   if (own.length > 1) {
@@ -221,7 +234,13 @@ export function chooseItemBranch(branches: string[], featureId: string, saved: s
   return own[0] ?? null;
 }
 
-async function survivingItemBranch(projectCwd: string, featureId: string, saved: string | null): Promise<string | null> {
+async function survivingItemBranch(
+  projectCwd: string,
+  featureId: string,
+  saved: string | null,
+  trackName: string,
+  named: string
+): Promise<string | null> {
   const listed = await runGit(projectCwd, ['for-each-ref', '--format=%(refname)', 'refs/heads/factory/']);
   if (!listed.ok) {
     // A project with no repository yet has no branches: createWorktree makes it.
@@ -229,7 +248,7 @@ async function survivingItemBranch(projectCwd: string, featureId: string, saved:
     throw new Error(`The branches of ${projectCwd} could not be read: ${listed.stderr}`);
   }
   const branches = listed.stdout.split('\n').map((ref) => ref.trim().slice('refs/heads/'.length));
-  return chooseItemBranch(branches, featureId, saved);
+  return chooseItemBranch(branches, featureId, saved, trackName, named);
 }
 
 const OUTPUT_TAIL = 4000;
@@ -335,19 +354,21 @@ export function defaultEngineDeps(): EngineDeps {
         const trackBranch = getActiveTrackBranch(unit.projectCwd, unit.trackName);
         const path = worktreePathFor(`factory-${featureId}`);
         const folder = existsSync(path);
+        const state = getRunState(unit.projectCwd, unit.unitId);
+        const named = `factory/${slug(title)}-${featureId}`;
         // The branch can outlive its folder, and is then reused like the folder.
         const survivor = folder
           ? null
-          : await survivingItemBranch(unit.projectCwd, featureId, getRunState(unit.projectCwd, unit.unitId)?.branch ?? null);
+          : await survivingItemBranch(unit.projectCwd, featureId, state?.branch ?? null, unit.trackName, named);
         const reused = folder || survivor !== null;
         // A reused item keeps the base of its first claim: the main checkout
         // may be on another branch by now.
         let base = trackBranch?.branch ?? null;
         if (!base && reused) {
-          const saved = getRunState(unit.projectCwd, unit.unitId)?.baseBranch;
+          const saved = state?.baseBranch;
           if (saved && (await branchExists(unit.projectCwd, saved))) base = saved;
         }
-        let branch = survivor ?? `factory/${slug(title)}-${featureId}`;
+        let branch = survivor ?? named;
         // A folder deleted by hand is still registered with the branch checked out
         // in it, and `worktree add` refuses the branch until that is pruned.
         if (survivor) await git(unit.projectCwd, ['worktree', 'prune']);

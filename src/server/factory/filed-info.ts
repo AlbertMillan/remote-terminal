@@ -76,21 +76,22 @@ export interface FiledBody {
   mergedImages: FactoryMergedImages[];
 }
 
-/** What was seen, as filed (a finding's body, a bug report), of those of `featureIds` that have text or merged images, by feature id. */
+/** What was seen, as filed (a finding's body, a bug report), of those of `featureIds` that have text or images, by feature id. */
 export function filedDetails(projectCwd: string, featureIds: string[]): Map<string, FiledBody> {
   const out = new Map<string, FiledBody>();
   for (const [id, row] of listIntake(projectCwd, featureIds)) {
     const mergedImages = row.mergedSources.flatMap((r) =>
       r.finding?.attachments ? [{ featureId: r.featureId, title: r.finding.title, images: attachmentNames(r.finding.attachments) }] : []
     );
-    if (!row.detail && mergedImages.length === 0) continue;
+    const merged = new Set(row.mergedSources.flatMap((r) => r.finding?.attachments ?? []));
+    const images = attachmentNames(row.attachments.filter((p) => !merged.has(p)));
+    if (!row.detail && images.length === 0 && mergedImages.length === 0) continue;
     if (row.source !== 'bug' || !row.detail) {
-      out.set(id, { text: row.detail ?? '', context: [], images: [], mergedImages });
+      out.set(id, { text: row.detail ?? '', context: [], images, mergedImages });
       continue;
     }
     const { description, context } = splitReportDetail(row.detail);
-    const merged = new Set(row.mergedSources.flatMap((r) => r.finding?.attachments ?? []));
-    out.set(id, { text: description, context, images: attachmentNames(row.attachments.filter((p) => !merged.has(p))), mergedImages });
+    out.set(id, { text: description, context, images, mergedImages });
   }
   return out;
 }

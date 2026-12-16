@@ -642,7 +642,7 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
       r.finding?.attachments ? { ...r, finding: { ...r.finding, attachments: r.finding.attachments.filter((p) => added.includes(p)) } } : r
     );
     const theirs = new Set(nested.flatMap((r) => r.finding?.attachments ?? []));
-    const own = added.filter((p) => !theirs.has(p));
+    const broughtImages = added.filter((p) => !theirs.has(p));
     if (row) addMergedRequest(cwd, survivorId, { attachments: row.attachments, requirements: row.requirements, title: titles.get(survivorId) ?? '' });
     const report = reporterOf(cwd, id, row);
     const finding = {
@@ -650,7 +650,7 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
       file: row?.file ?? null,
       line: row?.line ?? null,
       detail: row?.detail ?? null,
-      ...(own.length > 0 ? { attachments: own } : {}),
+      ...(broughtImages.length > 0 ? { attachments: broughtImages } : {}),
     };
     addMergedSources(cwd, survivorId, [{ ...report, finding }, ...nested]);
     for (const parent of report.fromFeatures) {

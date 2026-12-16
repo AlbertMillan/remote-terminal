@@ -9,10 +9,23 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
  * are mocked; the ledger and the project lock are real.
  */
 
-const { installDependencies, needsInstall } = vi.hoisted(() => ({
+const { installDependencies, needsInstall, getRunState, runGit, git } = vi.hoisted(() => ({
   installDependencies: vi.fn(),
   needsInstall: vi.fn(),
+  getRunState: vi.fn(),
+  runGit: vi.fn(),
+  git: vi.fn(),
 }));
+vi.mock('../src/server/factory/run-state.js', async (importActual) => ({
+  ...(await importActual<typeof import('../src/server/factory/run-state.js')>()),
+  getRunState,
+}));
+vi.mock('../src/server/utils/git.js', async (importActual) => {
+  const actual = await importActual<typeof import('../src/server/utils/git.js')>();
+  runGit.mockImplementation(actual.runGit);
+  git.mockImplementation(actual.git);
+  return { ...actual, runGit, git };
+});
 vi.mock('../src/server/projects/project-deps.js', async (importActual) => ({
   ...(await importActual<typeof import('../src/server/projects/project-deps.js')>()),
   installDependencies,
@@ -26,6 +39,8 @@ vi.mock('../src/server/worktrees/worktree.js', async (importActual) => ({
     baseBranch: 'main',
     initialisedRepo: false,
   })),
+  branchExists: vi.fn(async () => true),
+  fastForwardToBase: vi.fn(async () => {}),
 }));
 
 const dataDir = makeTmpDataDir('factory-deps');
@@ -82,6 +97,22 @@ describe('prepareWorktree', () => {
     await defaultEngineDeps().prepareWorktree(unit, 'x', new AbortController().signal);
     expect(installDependencies).not.toHaveBeenCalled();
   });
+
+  it('reads the run state once for both the saved branch and the saved base', async () => {
+    needsInstall.mockReturnValue(false);
+    const branch = 'factory/lane-2-fix-f-aaa111';
+    getRunState.mockClear();
+    getRunState.mockReturnValue({ branch, baseBranch: 'develop' });
+    runGit.mockResolvedValueOnce({ ok: true, stdout: `refs/heads/${branch}\n`, stderr: '' });
+    git.mockResolvedValueOnce('');
+    const { createWorktree } = await import('../src/server/worktrees/worktree.js');
+    const wt = await defaultEngineDeps().prepareWorktree(unit, 'Renamed since', new AbortController().signal);
+    expect(wt.branch).toBe(branch);
+    expect(vi.mocked(createWorktree).mock.lastCall?.[3]).toMatchObject({ branch, base: 'develop' });
+    expect(git).toHaveBeenLastCalledWith(PROJECT, ['worktree', 'prune']);
+    expect(getRunState).toHaveBeenCalledTimes(1);
+    getRunState.mockReset();
+  });
 });
 
 describe('chooseItemBranch (the branch of a loose item whose folder is gone)', () => {
@@ -89,28 +120,47 @@ describe('chooseItemBranch (the branch of a loose item whose folder is gone)', (
   const lane = `factory/lane-1-t-${id}`;
   const x = `factory/x-${id}`;
   const y = `factory/y-${id}`;
+  const choose = (branches: string[], saved: string | null, named = x) => chooseItemBranch(branches, id, saved, 't', named);
 
   it('takes the saved branch while it exists and is the item’s', () => {
-    expect(chooseItemBranch([x, y], id, y)).toBe(y);
-    expect(chooseItemBranch([x], id, y)).toBe(x);
-    expect(chooseItemBranch([x, 'factory/z-f-bbb222'], id, 'factory/z-f-bbb222')).toBe(x);
+    expect(choose([x, y], y)).toBe(y);
+    expect(choose([x], y)).toBe(x);
+    expect(choose([x, 'factory/z-f-bbb222'], 'factory/z-f-bbb222')).toBe(x);
   });
 
   it('takes the only branch named for the item, or none', () => {
-    expect(chooseItemBranch(['main', 'factory/z-f-bbb222', x], id, null)).toBe(x);
-    expect(chooseItemBranch(['main', 'factory/z-f-bbb222'], id, null)).toBeNull();
+    expect(choose(['main', 'factory/z-f-bbb222', x], null)).toBe(x);
+    expect(choose(['main', 'factory/z-f-bbb222'], null)).toBeNull();
   });
 
   it('refuses to guess between several, naming them', () => {
-    expect(() => chooseItemBranch([x, y], id, null)).toThrow(`(${x}, ${y})`);
-    expect(() => chooseItemBranch([x, y], id, 'factory/gone-f-aaa111')).toThrow(`(${x}, ${y})`);
+    expect(() => choose([x, y], null)).toThrow(`(${x}, ${y})`);
+    expect(() => choose([x, y], 'factory/gone-f-aaa111')).toThrow(`(${x}, ${y})`);
   });
 
-  it('never picks a lane’s branch, saved or not', () => {
-    expect(chooseItemBranch([lane], id, lane)).toBeNull();
-    expect(chooseItemBranch([lane, x], id, lane)).toBe(x);
+  it('never picks a lane’s branch that is not the saved one', () => {
+    expect(choose([lane], null)).toBeNull();
+    expect(choose([lane], null, lane)).toBeNull();
+    expect(choose([lane, x], null)).toBe(x);
+    expect(choose([lane, x], x)).toBe(x);
+    // Nor one of a lane whose track has been renamed since.
+    expect(choose([`factory/lane-1-old-name-${id}`], null)).toBeNull();
     // A title that merely starts with "lane" is an ordinary item.
-    expect(chooseItemBranch([`factory/lane-ordering-${id}`], id, null)).toBe(`factory/lane-ordering-${id}`);
+    expect(choose([`factory/lane-ordering-${id}`], null)).toBe(`factory/lane-ordering-${id}`);
+  });
+
+  it('picks the branch of an item titled "Lane 2 fix", by its saved name or its title', () => {
+    const own = `factory/lane-2-fix-${id}`;
+    expect(choose([own], own)).toBe(own);
+    expect(choose([own], null, own)).toBe(own);
+    expect(choose([own, lane], own)).toBe(own);
+  });
+
+  it('picks the saved branch of an item titled "Lane 1 t", named exactly like a lane of its track', () => {
+    expect(choose([lane], lane, lane)).toBe(lane);
+    // The saved name is enough: the title may have changed since.
+    expect(choose([lane], lane)).toBe(lane);
+    expect(choose([lane, x], lane)).toBe(lane);
   });
 });
 
