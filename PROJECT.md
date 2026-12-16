@@ -253,9 +253,9 @@ status: active
 - [ ] `f-w0hr97` Shared-repo tests depend on each finally block restoring state
 - [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [ ] `f-eko0w0` Shared verify-failure queue makes the Send back test order-dependent
-- [ ] `f-zmz939` Show an Add work triage item's own attached images in the drawer
-- [ ] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
-- [ ] `f-buv1it` Bug report with images but no description loses its own images in the drawer
+- [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
+- [x] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
+- [x] `f-buv1it` Bug report with images but no description loses its own images in the drawer
 - [ ] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
 - [ ] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
 - [ ] `f-5oyk05` prepareWorktree reads the run state twice
