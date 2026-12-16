@@ -599,10 +599,13 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   }
   const rows = listIntake(cwd, ids);
   const titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
+  // The reports and findings are kept on the survivor's row, so it needs one.
+  if (!own) insertIntake({ projectCwd: cwd, featureId: survivorId, source: 'discovered' });
   for (const id of ids) {
     const row = rows.get(id);
     const report = reporterOf(cwd, id, row);
-    addMergedSources(cwd, survivorId, [report, ...(row?.mergedSources ?? [])]);
+    const finding = { title: titles.get(id) ?? '', file: row?.file ?? null, line: row?.line ?? null, detail: row?.detail ?? null };
+    addMergedSources(cwd, survivorId, [{ ...report, finding }, ...(row?.mergedSources ?? [])]);
     for (const parent of report.fromFeatures) {
       if (parent !== survivorId && getItem(cwd, parent)) {
         addDependency({ projectCwd: cwd, fromFeature: survivorId, toFeature: parent, type: 'discovered-from' });
