@@ -34,7 +34,8 @@ const project: WorkspaceProject = {
   transcriptCount: 0,
 };
 
-const settle = () => new Promise((r) => setTimeout(r, 0));
+const badgesIn = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLElement>('.pw-track-branchnow')].map((b) => [b.dataset.track, b.textContent?.trim()]);
 
 describe('track badge', () => {
   beforeEach(() => {
@@ -67,13 +68,9 @@ describe('track badge', () => {
     ws.setSelected(CWD);
     const container = document.getElementById('project-features')!;
     ws.renderFeatures(container, CWD);
-    await settle();
-    await settle();
 
-    const badges = [...container.querySelectorAll<HTMLElement>('.pw-track-branchnow')];
-    expect(badges.map((b) => [b.dataset.track, b.textContent?.trim()])).toEqual([
-      ['Dirty work', '⚠ 1 file on main'],
-    ]);
+    // The badges come with the re-render that follows the unbranched-work answer, all at once.
+    await vi.waitFor(() => expect(badgesIn(container)).toEqual([['Dirty work', '⚠ 1 file on main']]));
   });
 
   it('shows Delete as loading while its plan is fetched, then opens the dialog', async () => {
@@ -104,19 +101,19 @@ describe('track badge', () => {
     const container = document.getElementById('project-features')!;
     ws.renderFeatures(container, CWD);
     ws.attach(container);
-    await settle();
+    await vi.waitFor(() => expect(badgesIn(container)).toHaveLength(1));
 
     const button = () =>
       container.querySelector<HTMLButtonElement>('.pw-track-delete[data-track="Dirty work"]')!;
     button().click();
-    await settle();
+    // No wait: the loading state is rendered before the plan is asked for.
     expect(button().textContent).toBe('Loading…');
     expect(button().disabled).toBe(true);
 
     releasePlan();
-    await settle();
-    await settle();
-    expect(button().textContent).toBe('Delete track…');
-    expect(document.querySelector('.td-modal')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(button().textContent).toBe('Delete track…');
+      expect(document.querySelector('.td-modal')).not.toBeNull();
+    });
   });
 });

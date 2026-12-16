@@ -384,13 +384,17 @@ describe('SessionManager', () => {
     await new Promise((r) => setImmediate(r));
     const manager = createSessionManager();
     const session = await manager.createSession({ name: 'Slow exit' });
+    mockPty.kill.mockClear();
     mockPty.kill.mockImplementationOnce(() => {}); // the exit comes later
 
     let resolved = false;
     const done = manager.terminateSession(session.id).then(() => {
       resolved = true;
     });
-    await new Promise((r) => setTimeout(r, 20));
+    // From the kill on, only the exit is left to wait for. One more turn lets a
+    // terminateSession that didn't wait for it resolve.
+    await vi.waitFor(() => expect(mockPty.kill).toHaveBeenCalled());
+    await new Promise((r) => setImmediate(r));
     expect(resolved).toBe(false);
 
     fireExit();
