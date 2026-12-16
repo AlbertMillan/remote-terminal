@@ -219,7 +219,7 @@ status: active
 - [x] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
 - [x] `f-6et3xv` Query-count test is tied to the store's SQL text
 - [x] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
-- [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
+- [x] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [x] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
 - [x] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
 - [x] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
