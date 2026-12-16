@@ -311,7 +311,9 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   is given the run's owner and writes nothing unless every item is still claimed by it
   (checked in its transaction). A refused close unticks the lines that tick made
   (`untickPlanLines`, which gives each line its earlier status back) and the run ends
-  without an event or a teardown (f-ndxcjy).
+  without an event or a teardown (f-ndxcjy). A triage Resolve has the same guard on
+  `status = 'triage'`: an item dismissed or sent during its tick refuses the whole Resolve
+  with a 409, and its ticks are taken back except on an item now `done` (f-zjwk6g).
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
