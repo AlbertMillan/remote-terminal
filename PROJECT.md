@@ -207,9 +207,9 @@ status: active
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
 - [x] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
 - [x] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
-- [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
+- [x] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
-- [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
+- [x] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [x] `f-g94vel` No test for a spec that has only a Requirements section
 - [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
@@ -221,6 +221,11 @@ status: active
 - [ ] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
+- [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
+- [x] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
+- [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
+- [x] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
+- [ ] `f-f9wg8v` Triage merge drops the merged items' attachments and requirements
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
