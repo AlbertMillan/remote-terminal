@@ -204,7 +204,6 @@ status: active
 - [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
 - [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
 - [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
-- [ ] `f-3al0fu` No test keeps a real assumption that starts with 'None material'
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
