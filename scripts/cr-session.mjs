@@ -15,7 +15,7 @@
  *   <free-form work>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
- *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>" [<<'EOF'
+ *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--small|--full] [--unit <unit-id>] [--stage <step>] --title "<one line>" [<<'EOF'
  *   <detail>
  *   EOF]
  *   node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json <<'EOF'
@@ -30,7 +30,8 @@
  *   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "…"
  *   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<text>"
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
- *   node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
+ *   node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full]
+ *   node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
  *   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]
  *   node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]
@@ -107,8 +108,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]  (a conflict is left in progress: resolve, git add, then update --continue)
   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold]  (the work, free-form, on stdin)
   node "$CLAUDE_REMOTE_CLI" factory send [--track "<name>"] [--review track|feature] [--model <feature-id>=<model>]... [--lane <id>,<id>... [--after <id>=<id>]... | --one-agent]
-  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
-  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?} on stdin, at most 5)
+  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--severity critical|important|nice] [--file <path> [--line <n>]] [--priority 1|2|3] [--small|--full] [--unit <unit-id>] [--stage <step>] --title "<one line>"  (optional detail on stdin)
+  node "$CLAUDE_REMOTE_CLI" factory followup --from <feature-id>... [--unit <unit-id>] [--stage <step>] --json  (a JSON list of {title, detail?, severity?, file?, line?, priority?, size?} on stdin, at most 5)
   node "$CLAUDE_REMOTE_CLI" factory status [<feature-id>|<track>]  (a target: that unit in detail)
   node "$CLAUDE_REMOTE_CLI" factory status --all  (the factory manager only: every project with open work)
   node "$CLAUDE_REMOTE_CLI" factory events [--handled <id>...]  (what happened in the factory; only the manager marks them handled)
@@ -123,7 +124,8 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory retry <feature-id>|<track>
   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
-  node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss|reopen <feature-id>
+  node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full]  (the size it runs at; neither keeps the one it has)
+  node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]  (the factory manager only: one question to the user)
   node "$CLAUDE_REMOTE_CLI" factory spend [--from YYYY-MM-DD] [--to YYYY-MM-DD]  (the factory manager's spend per day; default the last 7 days)
@@ -212,7 +214,7 @@ async function factoryRequest(argv, stdin, headers) {
     add: ['track', 'from', 'mockup', 'small', 'full', 'hold'],
     send: ['track', 'review', 'models', 'lanes', 'after', 'oneAgent'],
     status: ['all'],
-    followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'unit', 'stage', 'json'],
+    followup: ['from', 'title', 'severity', 'file', 'line', 'priority', 'small', 'full', 'unit', 'stage', 'json'],
   }[sub];
   if (!allowed) throw new UsageError(sub ? `unknown factory command: ${sub}` : 'factory needs a command (add, send, followup, status, events, escalate, spend, take, return, done, cancel, drop-merge, release, approve, changes, retry, answer, resolve, accept, backlog, dismiss, merge or reopen)');
   const extra = Object.keys(flags).find((f) => !allowed.includes(f));
@@ -273,7 +275,7 @@ const SEVERITIES = ['critical', 'important', 'nice'];
 /**
  * `factory followup`: one follow-up from flags (`--title`, its detail on
  * stdin when stdin is not a terminal), or `--json` with a list of
- * `{title, detail?, severity?, file?, line?, priority?}` on stdin. Checked
+ * `{title, detail?, severity?, file?, line?, priority?, size?}` on stdin. Checked
  * here before any request where it can be; the server checks it all again.
  */
 async function followupBody(flags, stdin) {
@@ -281,7 +283,7 @@ async function followupBody(flags, stdin) {
   const body = { from: flags.from };
   if (flags.unit !== undefined) body.unitId = flags.unit;
   if (flags.stage !== undefined) body.stage = flags.stage;
-  const ITEM_FLAGS = ['title', 'severity', 'file', 'line', 'priority'];
+  const ITEM_FLAGS = ['title', 'severity', 'file', 'line', 'priority', 'small', 'full'];
   if (flags.json) {
     const given = ITEM_FLAGS.find((f) => flags[f] !== undefined);
     if (given) throw new UsageError(`--json takes the follow-ups from stdin; drop --${given}`);
@@ -312,6 +314,8 @@ async function followupBody(flags, stdin) {
     if (!/^[1-3]$/.test(flags.priority)) throw new UsageError('--priority must be 1, 2 or 3');
     item.priority = Number(flags.priority);
   }
+  if (flags.small) item.size = 'small';
+  if (flags.full) item.size = 'normal';
   // The detail is optional: stdin from a terminal has none to give.
   if (!stdin.isTTY) {
     const detail = await readAll(stdin);
@@ -335,7 +339,12 @@ function triageRequest(argv, headers) {
   const ids = [];
   let note;
   let others;
+  const sizes = new Set();
   for (let i = 0; i < rest.length; i++) {
+    if (sub === 'accept' && (rest[i] === '--small' || rest[i] === '--full')) {
+      sizes.add(rest[i] === '--small' ? 'small' : 'normal');
+      continue;
+    }
     const m = /^--(note|others)(?:=(.*))?$/.exec(rest[i]);
     if (m) {
       if (m[1] === 'note' && sub !== 'resolve') throw new UsageError(`factory ${sub} does not take --note`);
@@ -350,6 +359,7 @@ function triageRequest(argv, headers) {
       ids.push(...rest[i].split(',').map((v) => v.trim()).filter(Boolean));
     }
   }
+  if (sizes.size > 1) throw new UsageError('--small and --full do not go together');
   if (ids.length === 0) throw new UsageError(`factory ${sub} needs a feature id`);
   const bad = [...ids, ...(others ?? [])].find((id) => !FEATURE_ID.test(id));
   if (bad) throw new UsageError(`not a feature id: ${bad}`);
@@ -358,6 +368,7 @@ function triageRequest(argv, headers) {
   }
   const reopen = sub === 'reopen';
   const body = reopen ? {} : { action: sub };
+  if (sizes.size > 0) body.size = [...sizes][0];
   if (sub === 'resolve') {
     if (note === undefined || !note.trim()) throw new UsageError('factory resolve needs --note "<how it was resolved>" (e.g. "fixed in 61d487e")');
     body.note = note;

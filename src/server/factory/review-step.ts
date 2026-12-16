@@ -138,9 +138,36 @@ function checkVerdict(raw: unknown): ReviewVerdict | null {
 }
 
 /**
- * The reviewer's verdict, or null. Strict: the reply must be the JSON object
- * alone, or end with it as its last fenced ```json block. Every field must
- * have its type; a `changes` must name a finding. Never guessed from prose.
+ * Where the balanced `{…}` that closes `text` starts, or -1. Scanned backwards from
+ * the final brace, outside any string there, so braces and quotes in the prose
+ * before the object don't affect it and braces inside its strings don't count.
+ */
+function closingObjectStart(text: string): number {
+  if (!text.endsWith('}')) return -1;
+  let depth = 0;
+  let inString = false;
+  for (let i = text.length - 1; i >= 0; i--) {
+    const c = text[i];
+    if (c === '"') {
+      let slashes = 0;
+      while (text[i - 1 - slashes] === '\\') slashes++;
+      if (slashes % 2 === 0) inString = !inString;
+    } else if (inString) {
+      continue;
+    } else if (c === '}') {
+      depth++;
+    } else if (c === '{' && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The reviewer's verdict, or null. Strict: the reply must end with the JSON object,
+ * bare (alone or after prose) or as its last fenced ```json block; an object with
+ * anything after it is not the answer. Every field must have its type; a `changes`
+ * must name a finding. Never guessed from prose.
  */
 export function parseReviewVerdict(text: string): ReviewVerdict | null {
   const tryParse = (s: string): ReviewVerdict | null => {
@@ -151,7 +178,8 @@ export function parseReviewVerdict(text: string): ReviewVerdict | null {
     }
   };
   const trimmed = text.trim();
-  if (trimmed.startsWith('{')) return tryParse(trimmed);
+  const start = closingObjectStart(trimmed);
+  if (start !== -1) return tryParse(trimmed.slice(start));
   const fences = [...trimmed.matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
   const last = fences[fences.length - 1];
   // Only a fence that closes the reply: a sample shape quoted mid-reply is not the answer.
@@ -197,7 +225,7 @@ export function addedDependencies(before: string | null, after: string | null): 
 export function materialAssumptions(verdict: ReviewVerdict): string[] {
   return verdict.escalation.assumptions
     .map((a) => a.trim())
-    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?)\)?\.?$/i.test(a));
+    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?|none material( assumptions?)?)\)?\.?$/i.test(a));
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
@@ -341,8 +369,9 @@ const VERDICT_SHAPE = `{
 
 /**
  * `progress.notes` key: every set of changes a person asked for at this unit's reviews, in
- * order, as a JSON array. Unlike ASKED_CHANGES_NOTE, review-fix never clears it: the
- * whole-track review reads it from each lane long after that lane's fix ran.
+ * order, as a JSON array, recorded when the unit is sent back (unit-commands.ts). Unlike
+ * ASKED_CHANGES_NOTE, review-fix never clears it: the whole-track review reads it from each
+ * lane long after that lane's fix ran.
  */
 const REVIEW_REQUESTS_NOTE = 'review-requests';
 
@@ -350,6 +379,24 @@ function reviewRequests(progress: Progress): string[] {
   try {
     const parsed: unknown = JSON.parse(progress.notes[REVIEW_REQUESTS_NOTE] ?? '[]');
     return isStrings(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * `progress.notes` key: every change a person asked for at a review of this unit and
+ * review-fix used, oldest first, as a JSON array. Kept for the unit's later reviewers
+ * (`next-feature` included), which would otherwise send the departure back as a
+ * contradiction. Apart from ASKED_CHANGES_NOTE, which must go once used, or the next
+ * review-fix takes it for a new request.
+ */
+const KEPT_CHANGES_NOTE = 'asked-changes-kept';
+
+function keptChanges(ctx: StepContext): string[] {
+  try {
+    const kept: unknown = JSON.parse(ctx.progress.notes[KEPT_CHANGES_NOTE] ?? '[]');
+    return isStrings(kept) ? kept : [];
   } catch {
     return [];
   }
@@ -381,6 +428,24 @@ ${labelled.join('\n')}
 `;
 }
 
+function keepChanges(ctx: StepContext, asked: string): void {
+  // The same request again moves to the end: listed once, and it is the latest word.
+  ctx.progress.notes[KEPT_CHANGES_NOTE] = JSON.stringify([...keptChanges(ctx).filter((t) => t !== asked), asked]);
+}
+
+function requestedChanges(ctx: StepContext): string {
+  const kept = keptChanges(ctx);
+  if (kept.length === 0) return '';
+  return `
+=== CHANGES THE USER REQUESTED AT AN EARLIER REVIEW ===
+The user sent this work back with the requests below, oldest first; where two conflict, the
+later one wins. A departure from the spec or its design decisions that they call for is not a
+contradiction. Check that the requested changes were actually made.
+${kept.map((text, i) => `Request ${i + 1}:\n${text}`).join('\n\n')}
+=== END REQUESTED CHANGES ===
+`;
+}
+
 function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[], requested: string): string {
   const { criteria } = loadReviewCriteria(join(commandsDir(projectAccount(ctx.unit.projectCwd)), 'code-review.md'));
   const specs = reviewed
@@ -402,7 +467,7 @@ branch: \`git diff ${from}...HEAD\` (run it; read the files it touches as needed
 
 Under review:
 ${specs}
-${decisions}
+${decisions}${requestedChanges(ctx)}
 ${summary}${mockup ? `\n${mockup}\nA departure from the approved mockup that the summary page does not justify is a finding.` : ''}
 The project's checks (verify): ${checks}
 ${self}${requested}
@@ -427,7 +492,8 @@ a contradiction.
 Ask for changes only for real defects worth another fix pass, never style nits. Do not edit
 any file: this run is read-only and every edit is reverted.
 
-Reply with ONLY this JSON object (no prose around it):
+Reply with ONLY this JSON object, alone: your whole reply starts with { and ends with },
+with no prose, summary of your checks or sign-off before or after it:
 ${VERDICT_SHAPE}
 
 "approve" may still list minor findings: each is filed as a follow-up for the user to
@@ -533,6 +599,7 @@ async function reviewFix(ctx: StepContext): Promise<StepResult> {
       [`You were asked for these changes before this can merge:\n${asked}`, ...(stored ? [`The reviewer's last review also found:\n${stored}`] : [])],
       title
     );
+    keepChanges(ctx, asked);
     delete ctx.progress.notes[ASKED_CHANGES_NOTE];
     // releaseUnit's copy in the `review` note is used too; the board would show it as the
     // verdict until the next review. A `review` note the reviewer wrote stays.

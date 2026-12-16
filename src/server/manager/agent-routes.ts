@@ -72,6 +72,7 @@ export function eventNeeds(event: ManagerEvent): string {
   const featureId = event.featureIds[0];
   if (event.kind === 'merged') return 'nothing: note it (a merged item may unblock others)';
   if (event.kind === 'answered') return 'the user answered your escalation: act on their answer';
+  if (event.kind === 'resolved') return 'check the reason against the code: escalate if the change is in fact needed';
   if (!featureId) return 'look at factory status for the project';
   try {
     if (event.kind === 'triage') {

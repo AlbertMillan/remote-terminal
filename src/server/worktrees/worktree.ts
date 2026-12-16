@@ -3,7 +3,7 @@ import { lstat, readdir, rm, unlink } from 'fs/promises';
 import { dirname, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
-import { currentBranch, git, isGitRepo, runGit } from '../utils/git.js';
+import { currentBranch, git, gitStatusEntries, isGitRepo, runGit } from '../utils/git.js';
 import { detectVcs } from '../projects/vcs.js';
 
 const logger = createLogger('worktree');
@@ -170,8 +170,45 @@ export async function createWorktree(
   return { path, branch, baseBranch: base, initialisedRepo: initialised };
 }
 
-async function branchExists(cwd: string, branch: string): Promise<boolean> {
+export async function branchExists(cwd: string, branch: string): Promise<boolean> {
   return (await git(cwd, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`])) !== null;
+}
+
+/**
+ * Fast-forward a reused worktree to `base`'s tip, when it is clean and its branch
+ * has no commits of its own. Anything else is left exactly as it is: a dirty
+ * tree (or one whose status could not be read), a diverged branch, a detached
+ * HEAD, a missing base. Returns whether it moved.
+ *
+ * `beforeTouching` is awaited before git moves anything, and only when the
+ * fast-forward changes one of `paths` (or that could not be told).
+ */
+export async function fastForwardToBase(
+  path: string,
+  base: string,
+  paths: string[],
+  beforeTouching: () => void
+): Promise<boolean> {
+  const refs = await git(path, ['rev-parse', 'HEAD', `refs/heads/${base}^{commit}`]);
+  if (refs === null) return false;
+  const [head, tip] = refs.trim().split(/\s+/);
+  if (head === tip) return false;
+  if ((await git(path, ['merge-base', '--is-ancestor', head, tip])) === null) return false;
+  if ((await currentBranch(path)) === null) return false;
+  const status = await gitStatusEntries(path);
+  if (status === null || status.length > 0) {
+    logger.info({ path, base, unreadable: status === null }, 'worktree: not clean, left behind its base');
+    return false;
+  }
+  const changed = await git(path, ['diff', '--name-only', head, tip, '--', ...paths]);
+  if (changed === null || changed.trim()) beforeTouching();
+  const merged = await runGit(path, ['-c', 'core.longpaths=true', 'merge', '--ff-only', '--no-autostash', tip]);
+  if (!merged.ok) {
+    logger.warn({ path, base, stderr: merged.stderr }, 'worktree: fast-forward to base failed');
+    return false;
+  }
+  logger.info({ path, base, from: head, to: tip }, 'worktree: fast-forwarded to base');
+  return true;
 }
 
 /**

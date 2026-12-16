@@ -13,19 +13,29 @@ import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
 import { projectAccount } from '../accounts.js';
 import { getSnapshot, type PlanUsageSnapshot } from '../usage/plan-limits.js';
-import { commitAll, createWorktree, worktreePathFor } from '../worktrees/worktree.js';
+import {
+  branchExists,
+  commitAll,
+  createWorktree,
+  fastForwardToBase,
+  removeWorktree,
+  worktreePathFor,
+  type TeardownResult,
+} from '../worktrees/worktree.js';
+import { getRunState } from './run-state.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { readProjectPlan, worktreeProject } from '../projects/project-plan.js';
 import { mutateProjectDoc, readProjectDoc } from '../projects/project-store.js';
 import { featuresOf, findFeature, updateFeature } from '../projects/project-doc-format.js';
 import { withProjectLock } from '../projects/project-lock.js';
-import { installDependencies, needsInstall } from '../projects/project-deps.js';
+import { LOCKFILES, installDependencies, markInstallStale, needsInstall } from '../projects/project-deps.js';
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
 import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake, type IntakeOrigin } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
+import { tickPlanLines, untickPlanLines, type TickedLine } from './plan-lines.js';
 
 const logger = createLogger('factory');
 
@@ -63,7 +73,9 @@ export interface UnitRef {
 export type FactoryEvent =
   | { kind: 'parked'; projectCwd: string; unitId: string; reason: string }
   | { kind: 'runaway'; projectCwd: string; unitId: string; tokens: number }
-  | { kind: 'handed-off'; projectCwd: string; unitId: string };
+  | { kind: 'handed-off'; projectCwd: string; unitId: string }
+  /** Shaping closed the unit's items with no change needed (runner.ts resolve); `reason` is its note. */
+  | { kind: 'resolved'; projectCwd: string; unitId: string; reason: string };
 
 export interface EngineDeps {
   runClaude: typeof runClaude;
@@ -128,6 +140,24 @@ export interface EngineDeps {
    * work is dropped (the engine's tests run without a plan to write to).
    */
   fileDiscovered?(projectCwd: string, fromFeature: string, work: DiscoveredWork[], origin?: Partial<IntakeOrigin>): Promise<string[]>;
+  /**
+   * Tick these features' PROJECT.md lines wherever the plan holds them (plan-lines.ts
+   * tickPlanLines; a missing line is no error). Throws ProjectBusyError, never waits.
+   * Optional: without it a resolved item's line is left as it is (the engine's tests).
+   */
+  tickPlanLines?(projectCwd: string, featureIds: string[], message: string): Promise<TickedLine[]>;
+  /**
+   * Take back the ticks `tickPlanLines` returned (each line gets its earlier status),
+   * when the close that followed them was refused (a cancel landed during the tick).
+   * Throws ProjectBusyError, never waits.
+   */
+  untickPlanLines?(projectCwd: string, ticked: TickedLine[], message: string): Promise<string[]>;
+  /**
+   * Remove a loose item's `factory-<id>` worktree and branch (removeWorktree), once
+   * the item closed without a merge (a shaping resolution). Optional: without it the
+   * folder stays.
+   */
+  removeWorktree?(projectCwd: string, featureId: string, opts: { path: string; branch: string | null }): Promise<TeardownResult>;
   notify(event: FactoryEvent): void;
   stepTimeoutMs(): number;
   now(): number;
@@ -274,12 +304,23 @@ export function defaultEngineDeps(): EngineDeps {
         // branch, where its line lives: the merge queue ticks it there. Others
         // (the Inbox) start from the project's current branch.
         const trackBranch = getActiveTrackBranch(unit.projectCwd, unit.trackName);
+        const path = worktreePathFor(`factory-${featureId}`);
+        const reused = existsSync(path);
+        // A reused worktree keeps the base of its first claim: the main checkout
+        // may be on another branch by now.
+        let base = trackBranch?.branch ?? null;
+        if (!base && reused) {
+          const saved = getRunState(unit.projectCwd, unit.unitId)?.baseBranch;
+          if (saved && (await branchExists(unit.projectCwd, saved))) base = saved;
+        }
         const created = await createWorktree(unit.projectCwd, featureId, title, {
-          path: worktreePathFor(`factory-${featureId}`),
+          path,
           branch: `factory/${slug(title)}-${featureId}`,
-          ...(trackBranch ? { base: trackBranch.branch } : {}),
+          ...(base ? { base } : {}),
         });
         worktree = { path: created.path, branch: created.branch, baseBranch: created.baseBranch };
+        // An item requeued behind a blocker was branched before the blocker merged.
+        if (reused) await fastForwardToBase(worktree.path, worktree.baseBranch, LOCKFILES, () => markInstallStale(worktree.path));
       }
       // The worktree's own dependencies, from its lockfile, so verify can run the
       // tests. Never a link to the main checkout's: `git worktree remove` deletes
@@ -393,6 +434,12 @@ export function defaultEngineDeps(): EngineDeps {
     mergeSink: getMergeSink,
 
     fileDiscovered: (projectCwd, fromFeature, work, origin) => fileDiscovered(registryProject(projectCwd), fromFeature, work, origin),
+
+    tickPlanLines: (projectCwd, featureIds, message) => tickPlanLines(registryProject(projectCwd), featureIds, message),
+    untickPlanLines: (projectCwd, ticked, message) => untickPlanLines(registryProject(projectCwd), ticked, message),
+
+    removeWorktree: (projectCwd, featureId, { path, branch }) =>
+      removeWorktree(projectCwd, `factory-${featureId}`, { path, deleteBranch: branch }),
 
     notify(event) {
       logger.info({ ...event }, `factory: ${event.kind}`);
