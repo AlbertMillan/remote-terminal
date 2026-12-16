@@ -247,7 +247,6 @@ status: active
 - [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
 - [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
 - [ ] `f-gtb4p2` Handed ticks are lost on a server restart
-- [ ] `f-w0hr97` Shared-repo tests depend on each finally block restoring state
 - [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [ ] `f-eko0w0` Shared verify-failure queue makes the Send back test order-dependent
 - [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
