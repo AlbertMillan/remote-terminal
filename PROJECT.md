@@ -210,7 +210,6 @@ status: active
 - [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
-- [ ] `f-dp5hlu` Re-entry requeue reason says 'still open' instead of the recorded why
 - [ ] `f-06z46u` Declared-edge test does not check the step's requeue
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [ ] `f-cxxb4i` Worktree folder recreated from a surviving branch is not refreshed
