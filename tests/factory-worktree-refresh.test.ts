@@ -29,7 +29,7 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const { defaultEngineDeps } = await import('../src/server/factory/deps.js');
 const { ensureRunState, saveRunState } = await import('../src/server/factory/run-state.js');
-const { fastForwardToBase } = await import('../src/server/worktrees/worktree.js');
+const { createWorktree, fastForwardToBase } = await import('../src/server/worktrees/worktree.js');
 const { markInstallStale } = await import('../src/server/projects/project-deps.js');
 const { pathKey } = await import('../src/server/utils/paths.js');
 
@@ -65,8 +65,8 @@ function claimed(files: Record<string, string> = { 'a.txt': 'a\n' }, base = 'mai
   ensureRunState(cwd, id);
   saveRunState(cwd, id, { worktreePath: path, branch: `factory/x-${id}`, baseBranch: base });
   const unit = { projectCwd: cwd, unitId: id, trackName: 'Inbox', isTrack: false, featureIds: [id] };
-  const prepare = () => defaultEngineDeps().prepareWorktree(unit, 'x', new AbortController().signal);
-  return { cwd, path, prepare };
+  const prepare = (title = 'x') => defaultEngineDeps().prepareWorktree(unit, title, new AbortController().signal);
+  return { id, cwd, path, prepare };
 }
 
 /** A repository's or worktree's git dir, read from disk. */
@@ -101,6 +101,28 @@ function behind(): ReturnType<typeof claimed> {
 }
 
 describe('prepareWorktree on a requeued item', () => {
+  it('reports a reused worktree’s own branch, whatever the title, and refuses any other', async () => {
+    const t = claimed();
+    const wt = await t.prepare('Renamed since the first claim');
+    expect(wt.branch).toBe(`factory/x-${t.id}`);
+
+    // HEAD written directly: a checkout per case would put this file over the process limit.
+    const gitDir = readFileSync(join(t.path, '.git'), 'utf-8').replace(/^gitdir:\s*/, '').trim();
+    const sha = head(t.cwd);
+    for (const other of ['main', 'factory/x-f-someoneelse']) {
+      if (other !== 'main') writeFileSync(join(t.cwd, '.git', 'refs', 'heads', ...other.split('/')), `${sha}\n`);
+      writeFileSync(join(gitDir, 'HEAD'), `ref: refs/heads/${other}\n`);
+      await expect(t.prepare()).rejects.toThrow(`is on "${other}", not this item's`);
+    }
+
+    // Lane and track callers go to createWorktree directly, and get what they asked for.
+    const created = await createWorktree(t.cwd, t.id, 'x', { path: t.path, branch: 'track/t', base: 'main' });
+    expect(created.branch).toBe('track/t');
+
+    writeFileSync(join(gitDir, 'HEAD'), `${sha}\n`);
+    await expect(t.prepare()).rejects.toThrow(/is on no readable branch/);
+  });
+
   it('fast-forwards to the saved base once the blocker merged, whatever main has checked out', async () => {
     const t = claimed();
     commitFile(t.cwd, 'blocker.txt', 'done\n');

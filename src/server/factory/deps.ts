@@ -7,7 +7,7 @@ import { factoryColdResumeMs, factoryStepTimeoutMs } from './limits.js';
 import { factoryRunSettings } from './run-settings.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
-import { git, gitStatusEntries, requireStatus } from '../utils/git.js';
+import { currentBranch, git, gitStatusEntries, requireStatus } from '../utils/git.js';
 import { pathKey } from '../utils/paths.js';
 import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
@@ -313,9 +313,21 @@ export function defaultEngineDeps(): EngineDeps {
           const saved = getRunState(unit.projectCwd, unit.unitId)?.baseBranch;
           if (saved && (await branchExists(unit.projectCwd, saved))) base = saved;
         }
+        let branch = `factory/${slug(title)}-${featureId}`;
+        if (reused) {
+          // The title may have changed since the first claim, so the name comes from
+          // the checkout. Only this item's own branch: the name reported here is later
+          // merged and deleted with `branch -D`.
+          const checkedOut = await currentBranch(path);
+          if (!checkedOut?.startsWith('factory/') || !checkedOut.endsWith(`-${featureId}`)) {
+            const on = checkedOut ? `is on "${checkedOut}"` : 'is on no readable branch';
+            throw new Error(`The worktree ${path} ${on}, not this item's factory/*-${featureId} branch; check that branch out there and retry`);
+          }
+          branch = checkedOut;
+        }
         const created = await createWorktree(unit.projectCwd, featureId, title, {
           path,
-          branch: `factory/${slug(title)}-${featureId}`,
+          branch,
           ...(base ? { base } : {}),
         });
         worktree = { path: created.path, branch: created.branch, baseBranch: created.baseBranch };
