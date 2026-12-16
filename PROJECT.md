@@ -197,7 +197,7 @@ status: active
 - [x] `f-1xazt5` Let shaping resolve an item that needs no change
 - [x] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
 - [x] `f-q5dwxy` Stop shared-file overlap from blocking an item's start
-- [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
+- [x] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
 - [ ] `f-ia9mlp` Shaping's planned summary context in the park text was not built
 - [x] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
 - [ ] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
