@@ -315,6 +315,11 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   without an event or a teardown (f-ndxcjy). A triage Resolve has the same guard on
   `status = 'triage'`: an item dismissed or sent during its tick refuses the whole Resolve
   with a 409, and its ticks are taken back except on an item now `done` (f-zjwk6g).
+- A tick is not taken back while another run holds the item **and** that run's unit still
+  carries `RESOLVED_NOTE`: it will resolve too, and its own tick finds the line `[x]`. A
+  holder without the note builds, so the line is reopened. The skipped tick is handed to
+  the holder (runner.ts `handedTicks`), which takes it back if it ends without closing
+  the item, or nothing would: its tick returned no line (f-rv19qt).
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
@@ -470,10 +475,11 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   reached the fix. Once used, review-fix also clears the `review` note if it still holds
   the "You asked for changes" copy (the board shows that note as the verdict); a `review`
   note the reviewer wrote stays.
-- **A Send back gives the review-fix loops back.** Each review-fix pass counts against
-  `FIX_LOOP_MAX`, the ones a person asked for too, so without the reset a third Send back
-  parked at the cap before its changes were applied. The reviewer gets its full fix loops
-  again after it.
+- **A Send back gives the fix loops back**, `fix`'s and `review-fix`'s. Each review-fix pass
+  counts against `FIX_LOOP_MAX`, the ones a person asked for too, so without the reset a
+  third Send back parked at the cap before its changes were applied. review-fix goes back
+  to verify, so without `fix`'s reset a requested change that breaks verify parked at the
+  cap of loops earlier rounds spent. Both get their full loops again after it.
 - **Later reviewers see those changes.** When review-fix has used the `asked-changes` note
   it appends the text to `asked-changes-kept` (a JSON array, a repeated request moved to
   the end), and every later reviewer prompt of the unit lists them, past `next-feature`
