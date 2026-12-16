@@ -279,6 +279,54 @@ describe('the runner on a resolved shaping', () => {
     expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
   });
 
+  it.each(['still holds the item', 'has already closed it'])('takes no tick back when a newer run %s', async (state) => {
+    item();
+    const unticks: string[][] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        // The lease expired during the tick: the item was reclaimed and claimed again.
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          expect(store.claimItem(CWD, ID, { owner: 'run:other', kind: 'run' }).ok).toBe(true);
+          if (state === 'has already closed it') store.updateItem(CWD, ID, { status: 'done', step: null });
+          return [{ id: ID, was: 'pending' as const }];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(unticks).toEqual([]);
+  });
+
+  it('takes the tick back when a session took the item over during it', async () => {
+    item();
+    const unticks: string[][] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          expect(store.claimForSession(CWD, [ID], 'sess-1').ok).toBe(true);
+          return [{ id: ID, was: 'pending' as const }];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(unticks).toEqual([[ID]]);
+    expect(store.getItem(CWD, ID)).toMatchObject({ claimOwner: 'sess-1', claimKind: 'session' });
+  });
+
   it.each(['during the plan tick', 'after a busy plan tick'])('does not finish the resolution after a Take over %s and a return', async (when) => {
     const takeover = await import('../src/server/factory/takeover.js');
     const wt = join(dataDir, 'wt');

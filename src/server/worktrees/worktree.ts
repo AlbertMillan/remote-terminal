@@ -181,13 +181,14 @@ export async function branchExists(cwd: string, branch: string): Promise<boolean
  * HEAD, a missing base. Returns whether it moved.
  *
  * `beforeTouching` is awaited before git moves anything, and only when the
- * fast-forward changes one of `paths` (or that could not be told).
+ * fast-forward changes one of `paths` (or that could not be told). If it throws
+ * or rejects, nothing is moved and the result is false.
  */
 export async function fastForwardToBase(
   path: string,
   base: string,
   paths: string[],
-  beforeTouching: () => void
+  beforeTouching: () => void | Promise<void>
 ): Promise<boolean> {
   const refs = await git(path, ['rev-parse', 'HEAD', `refs/heads/${base}^{commit}`]);
   if (refs === null) return false;
@@ -201,7 +202,14 @@ export async function fastForwardToBase(
     return false;
   }
   const changed = await git(path, ['diff', '--name-only', head, tip, '--', ...paths]);
-  if (changed === null || changed.trim()) beforeTouching();
+  if (changed === null || changed.trim()) {
+    try {
+      await beforeTouching();
+    } catch (error) {
+      logger.warn({ path, base, err: error }, 'worktree: could not prepare the fast-forward, left behind its base');
+      return false;
+    }
+  }
   const merged = await runGit(path, ['-c', 'core.longpaths=true', 'merge', '--ff-only', '--no-autostash', tip]);
   if (!merged.ok) {
     logger.warn({ path, base, stderr: merged.stderr }, 'worktree: fast-forward to base failed');

@@ -5,7 +5,7 @@ import { RunAbortedError, type ClaudeRunResult } from '../agent/claude-run.js';
 import { createLogger } from '../utils/logger.js';
 import { projectHash, unitJobId } from './deps.js';
 import { attachmentLines, attachmentsBlock } from './attachments.js';
-import { detailBlock } from './report.js';
+import { detailBlock, withMergedFindings } from './report.js';
 import { getIntake, insertIntake, listIntake, updateIntake, type IntakeRecord, type ShapeQuestion } from './intake-store.js';
 import { isObject, jsonReply } from './json-reply.js';
 import { registerStepHandler, type StepContext, type StepResult } from './steps.js';
@@ -195,7 +195,7 @@ resolved later). Leave out items unrelated to this one.
 function shapePrompt(ctx: StepContext, intake: IntakeRecord | null, open: OpenItems): string {
   const f = ctx.features[0];
   const reqs = intake?.requirements.length ? `\nRequirements from the request:\n${intake.requirements.map((r) => `- ${r}`).join('\n')}\n` : '';
-  const detail = detailBlock(intake?.detail);
+  const detail = detailBlock(withMergedFindings(intake));
   const images = attachmentsBlock(intake?.attachments ?? [], 'Images attached to the request (part of the brief: Read each one before you shape it)');
   // The mockup step builds and shows it (mockup-step.ts); a spec that plans one would put it in the repo.
   const mockup = intake?.mockupFirst
@@ -283,11 +283,17 @@ function addShapedDependencies(projectCwd: string, featureId: string, depends: S
   return added;
 }
 
-/** The open items an inferred `blocks` edge holds this one on: what a shaping cut short had recorded. */
-function openInferredBlockers(projectCwd: string, featureId: string): ShapeDependency[] {
+/** The open items an inferred `blocks` edge holds this one on: what a shaping cut short had recorded, or intake's stated order. */
+function openInferredBlockers(projectCwd: string, featureId: string): string[] {
   return listDependencies(projectCwd, featureId)
     .filter((d) => d.fromFeature === featureId && d.type === 'blocks' && d.inferred && isOpenLoose(getItem(projectCwd, d.toFeature)))
-    .map((d) => ({ id: d.toFeature, dependsOn: true, why: 'still open' }));
+    .map((d) => d.toFeature);
+}
+
+/** A re-entry without shaping's reply. An edge doesn't say who inferred it, so the reason claims no cause. */
+function reenter(blockers: string[]): StepResult {
+  if (blockers.length === 0) return { outcome: DONE, discovered: [] };
+  return { outcome: DONE, discovered: [], requeue: `waits for ${blockers.join('; ')}` };
 }
 
 function proceed(blockers: ShapeDependency[], discovered: DiscoveredWork[] = []): StepResult {
@@ -337,7 +343,7 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
   const resolved = ctx.progress.notes[RESOLVED_NOTE];
   if (resolved) return { resolved };
   // Shaped already (a run cut short after writing its spec): don't pay for it twice.
-  if (intake.specPath && intake.files) return proceed(openInferredBlockers(cwd, f.id));
+  if (intake.specPath && intake.files) return reenter(openInferredBlockers(cwd, f.id));
   // A line that links a spec was planned: the spec is the input.
   if (f.spec) return { outcome: DONE };
 
