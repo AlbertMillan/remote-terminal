@@ -358,6 +358,36 @@ describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.m
     }
   });
 
+  it('sends --small and --full as the size of an accept, and of a follow-up (f-ms3dlb)', async () => {
+    expect(bodyOf((await run(['factory', 'accept', 'f-aaaaaa', '--small'])).fetchImpl)).toEqual({ action: 'accept', size: 'small' });
+    expect(bodyOf((await run(['factory', 'accept', '--full', 'f-aaaaaa'])).fetchImpl)).toEqual({ action: 'accept', size: 'normal' });
+    const tty = () => Object.assign(Readable.from([]), { isTTY: true });
+    for (const [flag, size] of [['--small', 'small'], ['--full', 'normal']]) {
+      const res = await run(['factory', 'followup', '--from', 'f-aaaaaa', '--title', 'T', flag], { stdin: tty() });
+      expect(bodyOf(res.fetchImpl)).toEqual({ from: ['f-aaaaaa'], items: [{ title: 'T', size }] });
+    }
+    const add = await run(['factory', 'add', '--from', 'f-aaaaaa', '--small']);
+    expect(bodyOf(add.fetchImpl)).toEqual({ text: WORK, discoveredFrom: ['f-aaaaaa'], size: 'small' });
+  });
+
+  it('refuses both sizes together, and a size on what takes none (f-ms3dlb)', async () => {
+    for (const argv of [
+      ['factory', 'accept', 'f-aaaaaa', '--small', '--full'],
+      ['factory', 'followup', '--from', 'f-aaaaaa', '--title', 'T', '--small', '--full'],
+      ['factory', 'followup', '--from', 'f-aaaaaa', '--json', '--small'],
+      ...['backlog', 'dismiss', 'merge', 'reopen'].flatMap((sub) => [
+        ['factory', sub, 'f-aaaaaa', '--small'],
+        ['factory', sub, 'f-aaaaaa', '--full'],
+      ]),
+      ['factory', 'resolve', 'f-aaaaaa', '--note', 'fixed', '--small'],
+      ['factory', 'resolve', 'f-aaaaaa', '--note', 'fixed', '--full'],
+    ]) {
+      const res = await run(argv);
+      expect(res.code, argv.join(' ')).toBe(2);
+      expect(res.fetchImpl, argv.join(' ')).not.toHaveBeenCalled();
+    }
+  });
+
   it('merges into a survivor, with --others or its whole group', async () => {
     const res = await run(['factory', 'merge', 'f-aaaaaa', '--others', 'f-bbbbbb,f-cccccc']);
     expect(url(res)).toBe('http://127.0.0.1:4399/api/agent/factory/triage/f-aaaaaa');

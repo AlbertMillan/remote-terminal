@@ -13,7 +13,11 @@ const { installDependencies, needsInstall } = vi.hoisted(() => ({
   installDependencies: vi.fn(),
   needsInstall: vi.fn(),
 }));
-vi.mock('../src/server/projects/project-deps.js', () => ({ installDependencies, needsInstall }));
+vi.mock('../src/server/projects/project-deps.js', async (importActual) => ({
+  ...(await importActual<typeof import('../src/server/projects/project-deps.js')>()),
+  installDependencies,
+  needsInstall,
+}));
 vi.mock('../src/server/worktrees/worktree.js', async (importActual) => ({
   ...(await importActual<typeof import('../src/server/worktrees/worktree.js')>()),
   createWorktree: vi.fn(async (_cwd: string, _id: string, _title: string, target: { path: string; branch: string }) => ({

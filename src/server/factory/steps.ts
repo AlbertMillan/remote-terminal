@@ -118,7 +118,7 @@ export type StepResult =
       discovered?: DiscoveredWork[];
       /**
        * Record the outcome, then give the unit back to the queue instead of
-       * taking the next step: it now waits on something (shaping's overlap
+       * taking the next step: it now waits on something (shaping's dependency
        * check) and is claimed again once that is done.
        */
       requeue?: string;
@@ -126,7 +126,13 @@ export type StepResult =
   /** Stop for the user; the step is taken again once they release the unit. */
   | { park: string }
   /** Hand the unit to the merge sink and let go of it. */
-  | { handoff: MergeEntry };
+  | { handoff: MergeEntry }
+  /**
+   * Terminal: nothing needs changing (shaping, shape-step.ts). The runner closes
+   * the unit's items as done with `resolved` as their note, takes no further
+   * step and queues no merge.
+   */
+  | { resolved: string; discovered?: DiscoveredWork[] };
 
 export type StepHandler = (ctx: StepContext) => Promise<StepResult>;
 
