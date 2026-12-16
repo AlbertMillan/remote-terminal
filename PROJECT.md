@@ -223,6 +223,8 @@ status: active
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
 - [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
 - [ ] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
+- [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
+- [ ] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
