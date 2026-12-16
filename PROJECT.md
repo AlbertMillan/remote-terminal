@@ -211,7 +211,6 @@ status: active
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
-- [ ] `f-cxxb4i` Worktree folder recreated from a surviving branch is not refreshed
 - [ ] `f-cotoue` Doc says beforeTouching is awaited, but it is synchronous
 - [ ] `f-8y4g9f` A failed write in markInstallStale throws out of prepareWorktree
 - [ ] `f-g94vel` No test for a spec that has only a Requirements section
