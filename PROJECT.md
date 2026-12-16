@@ -241,6 +241,8 @@ status: active
 - [ ] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
 - [ ] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
 - [ ] `f-63wo4y` Send a merge-queue verify-failed item back to the builder with a note
+- [ ] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
+- [ ] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
