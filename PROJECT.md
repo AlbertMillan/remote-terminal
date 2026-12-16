@@ -251,7 +251,7 @@ status: active
 - [ ] `f-gtb4p2` Handed ticks are lost on a server restart
 - [ ] `f-3rr697` Test head() reader assumes loose refs
 - [ ] `f-w0hr97` Shared-repo tests depend on each finally block restoring state
-- [ ] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
+- [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [ ] `f-eko0w0` Shared verify-failure queue makes the Send back test order-dependent
 - [ ] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [ ] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
