@@ -64,13 +64,6 @@ beforeEach(() => {
   review.setReviewProbe({
     changedFiles: async () => git.files,
     fileAt: async (_wt, _from, side) => (side === 'base' ? git.pkgBefore : git.pkgAfter),
-    readText: (path) => {
-      try {
-        return readFileSync(path, 'utf-8');
-      } catch {
-        return null;
-      }
-    },
   });
 });
 
@@ -288,7 +281,6 @@ describe('escalation rules', () => {
     sensitiveFiles: [],
     changedLines: 10,
     addedDependencies: [],
-    assumptions: [],
     fixLoops: 0,
     ...over,
   });
@@ -302,12 +294,28 @@ describe('escalation rules', () => {
     ['sensitivePaths', facts({ sensitiveFiles: ['src/server/auth/access-gate.ts'] }), /auth, the access gate/],
     ['largeDiff', facts({ changedLines: 601 }), /601 changed lines \(over 600/],
     ['fixLoops', facts({ fixLoops: 2 }), /2 fix loops/],
-    ['assumptions', facts({ assumptions: ['used UTC'] }), /assumptions instead of asking: used UTC/],
     ['newDependency', facts({ addedDependencies: ['left-pad'] }), /adds a dependency \(left-pad\)/],
   ] as const)('%s matches, and is silent when switched off', (rule, f, reason) => {
     expect(review.escalationReasons(all, f, verdict)).toEqual([expect.stringMatching(reason)]);
     const off = { ...all, rules: { ...all.rules, [rule]: false } };
     expect(review.escalationReasons(off, f, verdict)).toEqual([]);
+  });
+
+  it("assumptions matches on the reviewer's material ones, and is silent when switched off", () => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: ['used UTC'] } }))!;
+    expect(review.escalationReasons(all, facts(), seen)).toEqual(['it made material assumptions instead of asking: used UTC']);
+    const off = { ...all, rules: { ...all.rules, assumptions: false } };
+    expect(review.escalationReasons(off, facts(), seen)).toEqual([]);
+  });
+
+  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']]])('%j is no material assumption', (assumptions) => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions } }))!;
+    expect(review.escalationReasons(all, facts(), seen)).toEqual([]);
+  });
+
+  it('keeps an assumption that only starts with "none"', () => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: ['None of the old sessions need migrating'] } }))!;
+    expect(review.materialAssumptions(seen)).toEqual(['None of the old sessions need migrating']);
   });
 
   it('the diff rule takes its threshold from the settings', () => {
@@ -325,7 +333,7 @@ describe('escalation rules', () => {
     expect(settings.rules).toEqual({ sensitivePaths: true, largeDiff: true, fixLoops: true, assumptions: true, newDependency: false });
   });
 
-  it('knows sensitive paths, what counts toward the diff, added dependencies and summary assumptions', () => {
+  it('knows sensitive paths, what counts toward the diff and added dependencies', () => {
     for (const p of ['src/server/auth/tailscale.ts', 'src/server/auth/access-gate.ts', 'src/server/accounts.ts', 'src/server/db/schema.ts', 'db/migrations/001.sql']) {
       expect(review.isSensitivePath(p)).toBe(true);
     }
@@ -340,14 +348,6 @@ describe('escalation rules', () => {
     expect(review.addedDependencies('{"dependencies":{"a":"1"}}', '{"dependencies":{"a":"2"},"devDependencies":{"b":"1"}}')).toEqual(['b']);
     expect(review.addedDependencies(null, '{"dependencies":{"a":"1"}}')).toEqual(['a']);
     expect(review.addedDependencies('{"dependencies":{"a":"1"}}', '{}')).toEqual([]);
-
-    expect(review.summaryAssumptions('## What changed\nx\n## Assumptions\n- used UTC\n- kept the old route\n## Other\ny')).toEqual([
-      'used UTC',
-      'kept the old route',
-    ]);
-    expect(review.summaryAssumptions('## Assumptions\nNone.')).toEqual([]);
-    expect(review.summaryAssumptions('## Assumptions (decisions you made instead of asking)\n- (none)\n')).toEqual([]);
-    expect(review.summaryAssumptions('no section')).toEqual([]);
   });
 });
 
@@ -400,9 +400,12 @@ describe('the review step, by mode', () => {
       { path: 'tests/big.test.ts', lines: 5000 },
     ];
     const f = fake({
-      summary: '## What changed\nx\n## Assumptions\n- chose UTC',
       review: () =>
-        JSON.stringify({ verdict: 'approve', findings: [{ file: 'src/big.ts', line: null, issue: 'consider splitting' }], escalation: NO_FACTS }),
+        JSON.stringify({
+          verdict: 'approve',
+          findings: [{ file: 'src/big.ts', line: null, issue: 'consider splitting' }],
+          escalation: { ...NO_FACTS, assumptions: ['chose UTC'] },
+        }),
     });
     const end = await runUnit(looseUnit(), f.deps, { signal: signal() });
     expect(end.kind).toBe('parked');
@@ -414,6 +417,13 @@ describe('the review step, by mode', () => {
     expect(reason).toContain('chose UTC');
     expect(reason).toContain('Reviewer: approve\n- [important] src/big.ts: consider splitting');
     expect(f.enqueued).toHaveLength(0);
+  });
+
+  it("assumptions the summary lists don't escalate an approval the reviewer found none material in", async () => {
+    const f = fake({ summary: '## What changed\nx\n## Assumptions\n- named the helper parseRow' });
+    expect(await runUnit(looseUnit(), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    expect(f.enqueued).toHaveLength(1);
+    expect(f.reviews()[0].prompt).toMatch(/list only the\nmaterial ones/);
   });
 
   it('a new dependency escalates only once its rule is switched on', async () => {
