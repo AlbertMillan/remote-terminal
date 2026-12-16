@@ -156,15 +156,24 @@ function isOpenLoose(item: FactoryItem | null): item is FactoryItem {
   return item !== null && !CLOSED_STATUSES.includes(item.status) && item.status !== 'triage' && !isTrackWorkflow(item.workflow);
 }
 
-/** The project's other open loose items, for the prompt, with the question asked about them. */
-function openItemsBlock(ctx: StepContext): string {
+/** The project's other open loose items and their intake rows: what the prompt lists and --add-dir depends on. */
+interface OpenItems {
+  ids: string[];
+  rows: Map<string, IntakeRecord>;
+}
+
+function openItems(ctx: StepContext): OpenItems {
   const cwd = ctx.unit.projectCwd;
   const ids = listItems({ projectCwd: cwd })
     .filter((i) => isOpenLoose(i) && i.featureId !== ctx.features[0].id)
     .map((i) => i.featureId);
+  return { ids, rows: listIntake(cwd, ids) };
+}
+
+/** The other open items, for the prompt, with the question asked about them. */
+function openItemsBlock(ctx: StepContext, { ids, rows }: OpenItems): string {
   if (ids.length === 0) return '';
-  const titles = new Map(ctx.deps.features(cwd, ids).map((f) => [f.id, f.title]));
-  const rows = listIntake(cwd, ids);
+  const titles = new Map(ctx.deps.features(ctx.unit.projectCwd, ids).map((f) => [f.id, f.title]));
   const lines = ids.map((id) => {
     const row = rows.get(id);
     const files = row?.files?.length ? `\n  expected files: ${row.files.join(', ')}` : '';
@@ -183,7 +192,7 @@ resolved later). Leave out items unrelated to this one.
 `;
 }
 
-function shapePrompt(ctx: StepContext, intake: IntakeRecord | null): string {
+function shapePrompt(ctx: StepContext, intake: IntakeRecord | null, open: OpenItems): string {
   const f = ctx.features[0];
   const reqs = intake?.requirements.length ? `\nRequirements from the request:\n${intake.requirements.map((r) => `- ${r}`).join('\n')}\n` : '';
   const detail = detailBlock(withMergedFindings(intake));
@@ -204,15 +213,15 @@ ${reqs}${detail}${images}${mockup}${answered}
 Write a short spec for it. Ask a question ONLY when you are truly blocked: two reasonable
 readings lead to different work and neither the request nor the code settles it. Otherwise
 choose, and record the choice as an assumption.
-${openItemsBlock(ctx)}
+${openItemsBlock(ctx, open)}
 ${SHAPE_REPLY}`;
 }
 
-function answerPrompt(ctx: StepContext, intake: IntakeRecord): string {
+function answerPrompt(ctx: StepContext, intake: IntakeRecord, open: OpenItems): string {
   return `The user answered your question.
 Question: ${intake.question?.question ?? ''}
 Answer: ${intake.answer ?? ''}
-${openItemsBlock(ctx)}
+${openItemsBlock(ctx, open)}
 Now write the spec (or, if the answer means nothing needs changing, resolve the item). ${SHAPE_REPLY}`;
 }
 
@@ -274,11 +283,17 @@ function addShapedDependencies(projectCwd: string, featureId: string, depends: S
   return added;
 }
 
-/** The open items an inferred `blocks` edge holds this one on: what a shaping cut short had recorded. */
-function openInferredBlockers(projectCwd: string, featureId: string): ShapeDependency[] {
+/** The open items an inferred `blocks` edge holds this one on: what a shaping cut short had recorded, or intake's stated order. */
+function openInferredBlockers(projectCwd: string, featureId: string): string[] {
   return listDependencies(projectCwd, featureId)
     .filter((d) => d.fromFeature === featureId && d.type === 'blocks' && d.inferred && isOpenLoose(getItem(projectCwd, d.toFeature)))
-    .map((d) => ({ id: d.toFeature, dependsOn: true, why: 'still open' }));
+    .map((d) => d.toFeature);
+}
+
+/** A re-entry without shaping's reply. An edge doesn't say who inferred it, so the reason claims no cause. */
+function reenter(blockers: string[]): StepResult {
+  if (blockers.length === 0) return { outcome: DONE, discovered: [] };
+  return { outcome: DONE, discovered: [], requeue: `waits for ${blockers.join('; ')}` };
 }
 
 function proceed(blockers: ShapeDependency[], discovered: DiscoveredWork[] = []): StepResult {
@@ -288,14 +303,12 @@ function proceed(blockers: ShapeDependency[], discovered: DiscoveredWork[] = [])
 }
 
 /** The folder holding the other items' shaped specs, outside the worktree: the run can't read them without it. */
-function specDirs(ctx: StepContext): string[] {
-  const cwd = ctx.unit.projectCwd;
-  const rows = [...listIntake(cwd).values()];
-  const listed = rows.some((r) => r.specPath && r.featureId !== ctx.features[0].id && isOpenLoose(getItem(cwd, r.featureId)));
-  return listed ? [dirname(dirname(specPathFor(cwd, ctx.features[0].id)))] : [];
+function specDirs(ctx: StepContext, { rows }: OpenItems): string[] {
+  const listed = [...rows.values()].some((r) => r.specPath);
+  return listed ? [dirname(dirname(specPathFor(ctx.unit.projectCwd, ctx.features[0].id)))] : [];
 }
 
-async function run(ctx: StepContext, prompt: string, resume: string | null): Promise<ClaudeRunResult> {
+async function run(ctx: StepContext, open: OpenItems, prompt: string, resume: string | null): Promise<ClaudeRunResult> {
   const cwd = ctx.unit.projectCwd;
   const opts = {
     allowedTools: SHAPE_TOOLS,
@@ -304,7 +317,7 @@ async function run(ctx: StepContext, prompt: string, resume: string | null): Pro
     failOnDenial: false,
     tag: { projectCwd: cwd, kind: 'factory' as const, jobId: unitJobId(cwd, ctx.unit.unitId), stage: ctx.step.id },
     model: SHAPE_MODEL,
-    addDirs: specDirs(ctx),
+    addDirs: specDirs(ctx, open),
   };
   if (resume) {
     try {
@@ -313,7 +326,7 @@ async function run(ctx: StepContext, prompt: string, resume: string | null): Pro
       if (error instanceof RunAbortedError || ctx.signal.aborted) throw error;
       logger.warn({ cwd, error: (error as Error).message }, 'factory shape: resume failed, asking afresh');
       // The answer is in the fresh prompt too, so nothing the user said is lost.
-      return ctx.deps.runClaude(ctx.worktree.path, shapePrompt(ctx, getIntake(cwd, ctx.features[0].id)), [], opts);
+      return ctx.deps.runClaude(ctx.worktree.path, shapePrompt(ctx, getIntake(cwd, ctx.features[0].id), open), [], opts);
     }
   }
   return ctx.deps.runClaude(ctx.worktree.path, prompt, [], opts);
@@ -330,14 +343,15 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
   const resolved = ctx.progress.notes[RESOLVED_NOTE];
   if (resolved) return { resolved };
   // Shaped already (a run cut short after writing its spec): don't pay for it twice.
-  if (intake.specPath && intake.files) return proceed(openInferredBlockers(cwd, f.id));
+  if (intake.specPath && intake.files) return reenter(openInferredBlockers(cwd, f.id));
   // A line that links a spec was planned: the spec is the input.
   if (f.spec) return { outcome: DONE };
 
+  const open = openItems(ctx);
   const answering = Boolean(intake.question && intake.answer && intake.shapeSessionId);
   const result = answering
-    ? await run(ctx, answerPrompt(ctx, intake), intake.shapeSessionId)
-    : await run(ctx, shapePrompt(ctx, intake), null);
+    ? await run(ctx, open, answerPrompt(ctx, intake, open), intake.shapeSessionId)
+    : await run(ctx, open, shapePrompt(ctx, intake, open), null);
 
   const reply = parseShapeReply(result.result);
   if (!reply) {
