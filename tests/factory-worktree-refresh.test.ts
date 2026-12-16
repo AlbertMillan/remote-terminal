@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 import { testRepo } from './helpers/test-repo.js';
@@ -86,6 +86,12 @@ const head = (cwd: string): string => {
   return readFileSync(join(common, value.slice(5)), 'utf-8').trim();
 };
 
+/** Put a repository's HEAD on a new branch at `sha`, without `git checkout`; its files stay as they are. */
+function pointAt(cwd: string, branch: string, sha: string): void {
+  writeFileSync(join(cwd, '.git', 'refs', 'heads', branch), `${sha}\n`);
+  writeFileSync(join(cwd, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`);
+}
+
 let shared: ReturnType<typeof claimed> | undefined;
 
 /**
@@ -123,13 +129,17 @@ describe('prepareWorktree on a requeued item', () => {
     await expect(t.prepare()).rejects.toThrow(/is on no readable branch/);
   });
 
-  it('fast-forwards to the saved base once the blocker merged, whatever main has checked out', async () => {
+  it('recreates a folder deleted by hand on its branch, fast-forwarded to the saved base once the blocker merged', async () => {
     const t = claimed();
+    // Deleted by hand: git still has the worktree registered, with the branch checked out in it.
+    rmSync(t.path, { recursive: true });
+    const start = head(t.cwd);
     commitFile(t.cwd, 'blocker.txt', 'done\n');
     const tip = head(t.cwd);
-    git(t.cwd, 'checkout', '-q', '-b', 'elsewhere', 'HEAD~1');
+    // The main checkout on another branch, written directly: every process counts.
+    pointAt(t.cwd, 'elsewhere', start);
     const wt = await t.prepare();
-    expect(wt.baseBranch).toBe('main');
+    expect(wt).toEqual({ path: t.path, branch: `factory/x-${t.id}`, baseBranch: 'main' });
     expect(head(t.path)).toBe(tip);
     expect(existsSync(join(t.path, 'blocker.txt'))).toBe(true);
     expect(installDependencies).not.toHaveBeenCalled();
@@ -163,14 +173,18 @@ describe('prepareWorktree on a requeued item', () => {
     }
   });
 
-  it('leaves a branch with its own commits exactly as it is', async () => {
+  it('checks out the old branch after a rename, its own commits unmoved by a diverged base', async () => {
     const t = behind();
     const start = head(t.path);
     commitFile(t.path, 'mine.txt', 'mine\n');
     try {
       const before = head(t.path);
-      await t.prepare();
+      rmSync(t.path, { recursive: true });
+      const wt = await t.prepare('Renamed since the first claim');
+      expect(wt.branch).toBe(`factory/x-${t.id}`);
+      expect(readdirSync(join(t.cwd, '.git', 'refs', 'heads', 'factory'))).toEqual([`x-${t.id}`]);
       expect(head(t.path)).toBe(before);
+      expect(readFileSync(join(t.path, 'mine.txt'), 'utf-8')).toBe('mine\n');
       expect(readFileSync(join(t.path, 'package-lock.json'), 'utf-8')).toBe('{}\n');
     } finally {
       git(t.path, 'reset', '-q', '--hard', start);
@@ -231,9 +245,12 @@ describe('prepareWorktree on a requeued item', () => {
     const t = claimed({ 'package-lock.json': '{}\n' });
     mkdirSync(join(t.path, 'node_modules'));
     commitFile(t.cwd, 'package-lock.json', '{ "changed": true }\n');
+    // With the folder present too, the target is the saved base, whatever main has checked out.
+    const tip = head(t.cwd);
+    pointAt(t.cwd, 'elsewhere', head(t.path));
     installDependencies.mockResolvedValue({ ran: true, ok: false, detail: 'ERESOLVE' });
     await expect(t.prepare()).rejects.toThrow(/Installing dependencies failed: ERESOLVE/);
-    expect(head(t.path)).toBe(head(t.cwd));
+    expect(head(t.path)).toBe(tip);
 
     // Nothing left to fast-forward: the retry comes from the recorded marker.
     mkdirSync(join(t.path, 'node_modules'), { recursive: true });

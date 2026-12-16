@@ -35,7 +35,7 @@ process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
 const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
-const { defaultEngineDeps, unitTokens } = await import('../src/server/factory/deps.js');
+const { chooseItemBranch, defaultEngineDeps, unitTokens } = await import('../src/server/factory/deps.js');
 const { ProjectBusyError, withProjectLock } = await import('../src/server/projects/project-lock.js');
 
 const PROJECT = 'C:\\projects\\alpha';
@@ -81,6 +81,36 @@ describe('prepareWorktree', () => {
     needsInstall.mockReturnValue(false);
     await defaultEngineDeps().prepareWorktree(unit, 'x', new AbortController().signal);
     expect(installDependencies).not.toHaveBeenCalled();
+  });
+});
+
+describe('chooseItemBranch (the branch of a loose item whose folder is gone)', () => {
+  const id = 'f-aaa111';
+  const lane = `factory/lane-1-t-${id}`;
+  const x = `factory/x-${id}`;
+  const y = `factory/y-${id}`;
+
+  it('takes the saved branch while it exists and is the item’s', () => {
+    expect(chooseItemBranch([x, y], id, y)).toBe(y);
+    expect(chooseItemBranch([x], id, y)).toBe(x);
+    expect(chooseItemBranch([x, 'factory/z-f-bbb222'], id, 'factory/z-f-bbb222')).toBe(x);
+  });
+
+  it('takes the only branch named for the item, or none', () => {
+    expect(chooseItemBranch(['main', 'factory/z-f-bbb222', x], id, null)).toBe(x);
+    expect(chooseItemBranch(['main', 'factory/z-f-bbb222'], id, null)).toBeNull();
+  });
+
+  it('refuses to guess between several, naming them', () => {
+    expect(() => chooseItemBranch([x, y], id, null)).toThrow(`(${x}, ${y})`);
+    expect(() => chooseItemBranch([x, y], id, 'factory/gone-f-aaa111')).toThrow(`(${x}, ${y})`);
+  });
+
+  it('never picks a lane’s branch, saved or not', () => {
+    expect(chooseItemBranch([lane], id, lane)).toBeNull();
+    expect(chooseItemBranch([lane, x], id, lane)).toBe(x);
+    // A title that merely starts with "lane" is an ordinary item.
+    expect(chooseItemBranch([`factory/lane-ordering-${id}`], id, null)).toBe(`factory/lane-ordering-${id}`);
   });
 });
 
