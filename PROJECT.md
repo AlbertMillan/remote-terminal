@@ -260,7 +260,7 @@ status: active
 - [x] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 - [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
-- [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
+- [x] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
 - [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
