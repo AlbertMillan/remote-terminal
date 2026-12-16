@@ -6,6 +6,7 @@ import { pathKey } from '../utils/paths.js';
 import { resolveCwdInput } from '../sessions/folder-picker.js';
 import {
   RegistryUnreadableError,
+  addedNetworkPath,
   loadRegistry,
   normalizeRegistry,
   saveRegistry,
@@ -159,6 +160,12 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   // UI edits it as a document rather than patching individual entries.
   app.put<{ Body?: unknown }>('/api/projects/registry', async (request, reply) => {
     const registry = normalizeRegistry(request.body);
+    const network = addedNetworkPath(registry, loadRegistry());
+    if (network !== null) {
+      return reply.status(400).send({
+        error: `${network} is a network path, which cannot be added here. Add it to projects.json by hand if you trust that host.`,
+      });
+    }
     try {
       saveRegistry(registry);
       return { registry, projects: getWorkspaceBoard() };

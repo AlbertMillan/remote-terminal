@@ -3,6 +3,7 @@ import { dirname, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
+import { isNetworkPath } from '../sessions/project-root.js';
 
 const logger = createLogger('project-registry');
 
@@ -95,6 +96,22 @@ export function normalizeRegistry(raw: unknown): Registry {
     Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [];
 
   return { projects, splitChildren: paths(obj.splitChildren), favorites: paths(obj.favorites) };
+}
+
+/**
+ * The first network path `next` would declare that `current` does not already, or null.
+ * Discovery reads a UNC folder only because projects.json declares it, so a save through
+ * the API must not add one: the board would then offer the user's NTLM hash to that host.
+ * One written into the file by hand stays, so the document still saves whole. Only stored
+ * *network* paths count as already there: pathKey() collapses `\\host\x` to `\host\x`.
+ */
+export function addedNetworkPath(next: Registry, current: Registry): string | null {
+  const added = (paths: string[], stored: string[]): string | undefined => {
+    const known = new Set(stored.filter(isNetworkPath).map(pathKey));
+    return paths.find((p) => isNetworkPath(p) && !known.has(pathKey(p)));
+  };
+  const cwds = (r: Registry): string[] => r.projects.map((p) => p.cwd);
+  return added(cwds(next), cwds(current)) ?? added(next.splitChildren, current.splitChildren) ?? null;
 }
 
 export function saveRegistry(registry: Registry): void {
