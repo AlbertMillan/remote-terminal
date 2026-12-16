@@ -211,7 +211,7 @@ status: active
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
-- [ ] `f-g94vel` No test for a spec that has only a Requirements section
+- [x] `f-g94vel` No test for a spec that has only a Requirements section
 - [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
 - [ ] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
 
