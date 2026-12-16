@@ -819,6 +819,38 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
     expect(runState.getRunState(ALPHA, ID)!.progress.loops.fix).toBe(1);
   });
 
+  // Default rules: the fix-loop escalation reads `fix` + `review-fix`, so the reset reaches it too.
+  it.each([
+    { title: 'merges on approval: the two verify-fail fixes before it no longer count', breaksVerify: false, fix: 0 },
+    { title: 'escalates on approval once its own review-fix and verify-fail fix make two', breaksVerify: true, fix: 1 },
+  ])('with the fix-loop rule on, a Send back after two verify-fail fixes $title (f-nzr4pm)', async ({ breaksVerify, fix }) => {
+    expect(settingsMod.factoryReviewSettings()).toMatchObject({ mode: 'agent-escalate', rules: { fixLoops: true } });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });
+    const failures = ['type error in a.ts', 'snapshot of b.ts is stale'];
+    f.deps.runCommand = async () => {
+      const output = failures.shift();
+      return output ? { ok: false, output } : { ok: true, output: '' };
+    };
+    const unit = looseUnit(ID);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(f.reviews()).toHaveLength(1);
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops.fix).toBe(2);
+
+    if (breaksVerify) failures.push('the renamed flag is still imported');
+    const end = await sendBack(f, unit, 'Rename the flag.');
+    // The reviewer judged the result in both cases; the rule only decides what its approval does.
+    expect(f.reviews()).toHaveLength(2);
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops).toMatchObject({ fix, 'review-fix': 1 });
+    if (breaksVerify) {
+      expect(end).toMatchObject({ kind: 'parked' });
+      expect(parkReason(ID)).toMatch(/^review: escalated: it took 2 fix loops before the reviewer approved/);
+      expect(f.enqueued).toHaveLength(0);
+    } else {
+      expect(end).toEqual({ kind: 'handed-off' });
+      expect(f.enqueued).toHaveLength(1);
+    }
+  });
+
   it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
     setFactoryReviewConfig({ granularity: 'feature' });
     const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });
