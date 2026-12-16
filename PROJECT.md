@@ -223,7 +223,7 @@ status: active
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
 - [x] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
 - [x] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
-- [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
+- [x] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
 - [x] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
 - [ ] `f-f9wg8v` Triage merge drops the merged items' attachments and requirements
 - [ ] `f-htrh5z` Triage merge relabels a row-less survivor as filed by an agent
