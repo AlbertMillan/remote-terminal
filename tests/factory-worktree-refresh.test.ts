@@ -30,6 +30,7 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../src/server
 const { defaultEngineDeps } = await import('../src/server/factory/deps.js');
 const { ensureRunState, saveRunState } = await import('../src/server/factory/run-state.js');
 const { fastForwardToBase } = await import('../src/server/worktrees/worktree.js');
+const { markInstallStale } = await import('../src/server/projects/project-deps.js');
 const { pathKey } = await import('../src/server/utils/paths.js');
 
 beforeAll(() => {
@@ -128,6 +129,28 @@ describe('prepareWorktree on a requeued item', () => {
     expect(await fastForwardToBase(t.path, 'main', ['blocker.txt'], touched)).toBe(false);
     expect(touched).not.toHaveBeenCalled();
     expect(head(t.path)).toBe(before);
+  });
+
+  it('skips the fast-forward when the stale marker cannot be written, and awaits an async beforeTouching', async () => {
+    const t = claimed({ 'package-lock.json': '{}\n' });
+    const before = head(t.path);
+    commitFile(t.cwd, 'package-lock.json', '{ "changed": true }\n');
+    // A directory where the marker file belongs makes the real write fail.
+    const gitDir = readFileSync(join(t.path, '.git'), 'utf-8').replace(/^gitdir:\s*/, '').trim();
+    const marker = join(gitDir, 'claude-remote-install-incomplete');
+    mkdirSync(marker);
+    const paths = ['package-lock.json'];
+    expect(await fastForwardToBase(t.path, 'main', paths, () => markInstallStale(t.path))).toBe(false);
+    expect(head(t.path)).toBe(before);
+
+    let headWhenDone = '';
+    const slow = async (): Promise<void> => {
+      await new Promise((r) => setImmediate(r));
+      headWhenDone = head(t.path);
+    };
+    expect(await fastForwardToBase(t.path, 'main', paths, slow)).toBe(true);
+    expect(headWhenDone).toBe(before);
+    expect(head(t.path)).toBe(head(t.cwd));
   });
 
   it('reinstalls over an existing node_modules when the lockfile moved, and retries after a failure', async () => {

@@ -65,6 +65,8 @@ function incompleteMarker(cwd: string): string | null {
  * Record that `cwd`'s `node_modules` is about to stop matching its lockfile, so
  * needsInstall() is true until an install succeeds. Written before the lockfile
  * changes: a run that dies between the change and the install still reinstalls.
+ * Throws when the marker can't be written, unlike runInstall()'s own write: the
+ * caller must then leave the lockfile as it is (fastForwardToBase() does).
  */
 export function markInstallStale(cwd: string): void {
   const marker = incompleteMarker(cwd);
