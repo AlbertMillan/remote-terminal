@@ -232,12 +232,13 @@ the brief and the merge gate. A requirement that exactly repeats (ignoring case 
 spacing) a kept criterion, another requirement or a design decision takes no slot. The
 spec's design decisions follow as criteria of their own (`designDecisions()`:
 *Assumptions (made while shaping)*, *Decided*, a planned spec's *Design decisions*),
-outside both caps, so a build that leaves one unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
-departure back as `changes`; that half is prompt only, the verdict parser does not look for
-it. A shaped spec lives under `<dataDir>/factory/`: `readFeatureSpec()` reads that one
-absolute path (the intake's `specPath`) and no other. The run must answer with a report under six fixed
-headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
-every criterion by id.
+outside both caps, so a build that leaves one unanswered parks at the merge. The
+reviewer's prompt carries the same decisions and sends a departure back as `changes`; that
+half is prompt only, the verdict parser does not look for it. A shaped spec lives under
+`<dataDir>/factory/`: `readFeatureSpec()` reads that one absolute path (the intake's
+`specPath`) and no other. The run must answer with a report under six fixed headings
+(Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing every
+criterion by id.
 
 - **Parsed, never trusted as prose.** Headings match by their letters only
   (`Open · Blocking:` is `Open·blocking`), and the last copy of a heading wins, so a reply
