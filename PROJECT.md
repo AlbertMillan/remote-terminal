@@ -232,6 +232,7 @@ status: active
 - [ ] `f-6jzont` factory-worktree-refresh tests time out at 5s under npm run verify
 - [ ] `f-rc29hd` Send back resets review-fix loops but not the verify-fail fix loops
 - [ ] `f-iqkcif` First test in the asked-changes describe block runs close to the 5 s timeout
+- [ ] `f-rv19qt` Skipped untick can leave a done line on an item still being built
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
