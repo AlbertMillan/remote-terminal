@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { join, resolve } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 import { testRepo } from './helpers/test-repo.js';
 
@@ -69,7 +69,36 @@ function claimed(files: Record<string, string> = { 'a.txt': 'a\n' }, base = 'mai
   return { cwd, path, prepare };
 }
 
-const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
+/** A repository's or worktree's git dir, read from disk. */
+function gitDirOf(dir: string): string {
+  const dotGit = join(dir, '.git');
+  if (statSync(dotGit).isDirectory()) return dotGit;
+  return resolve(dir, readFileSync(dotGit, 'utf-8').replace(/^gitdir:\s*/, '').trim());
+}
+
+/** The checked-out commit, without `git rev-parse`: these repos' refs are loose, and every process counts. */
+const head = (cwd: string): string => {
+  const gitDir = gitDirOf(cwd);
+  const value = readFileSync(join(gitDir, 'HEAD'), 'utf-8').trim();
+  if (!value.startsWith('ref: ')) return value;
+  const commondir = join(gitDir, 'commondir');
+  const common = existsSync(commondir) ? resolve(gitDir, readFileSync(commondir, 'utf-8').trim()) : gitDir;
+  return readFileSync(join(common, value.slice(5)), 'utf-8').trim();
+};
+
+let shared: ReturnType<typeof claimed> | undefined;
+
+/**
+ * One claimed item whose base has since moved its lockfile, shared by the tests that
+ * assert its worktree is left where it is. A test that changes anything in it puts that back.
+ */
+function behind(): ReturnType<typeof claimed> {
+  if (!shared) {
+    shared = claimed({ 'package-lock.json': '{}\n' });
+    commitFile(shared.cwd, 'package-lock.json', '{ "changed": true }\n');
+  }
+  return shared;
+}
 
 describe('prepareWorktree on a requeued item', () => {
   it('fast-forwards to the saved base once the blocker merged, whatever main has checked out', async () => {
@@ -99,58 +128,81 @@ describe('prepareWorktree on a requeued item', () => {
   });
 
   it('leaves a dirty worktree exactly as it is', async () => {
-    const t = claimed();
+    const t = behind();
     const before = head(t.path);
-    commitFile(t.cwd, 'blocker.txt', 'done\n');
-    writeFileSync(join(t.path, 'wip.txt'), 'half\n');
-    await t.prepare();
-    expect(head(t.path)).toBe(before);
-    expect(readFileSync(join(t.path, 'wip.txt'), 'utf-8')).toBe('half\n');
+    const wip = join(t.path, 'wip.txt');
+    writeFileSync(wip, 'half\n');
+    try {
+      await t.prepare();
+      expect(head(t.path)).toBe(before);
+      expect(readFileSync(wip, 'utf-8')).toBe('half\n');
+    } finally {
+      rmSync(wip);
+    }
   });
 
   it('leaves a branch with its own commits exactly as it is', async () => {
-    const t = claimed();
+    const t = behind();
+    const start = head(t.path);
     commitFile(t.path, 'mine.txt', 'mine\n');
-    const before = head(t.path);
-    commitFile(t.cwd, 'blocker.txt', 'done\n');
-    await t.prepare();
-    expect(head(t.path)).toBe(before);
-    expect(existsSync(join(t.path, 'blocker.txt'))).toBe(false);
+    try {
+      const before = head(t.path);
+      await t.prepare();
+      expect(head(t.path)).toBe(before);
+      expect(readFileSync(join(t.path, 'package-lock.json'), 'utf-8')).toBe('{}\n');
+    } finally {
+      git(t.path, 'reset', '-q', '--hard', start);
+    }
   });
 
   it('moves nothing when git status cannot be read', async () => {
-    const t = claimed();
+    const t = behind();
     const before = head(t.path);
-    commitFile(t.cwd, 'blocker.txt', 'done\n');
     // A corrupt index fails `git status` while refs stay readable.
-    const gitDir = readFileSync(join(t.path, '.git'), 'utf-8').replace(/^gitdir:\s*/, '').trim();
-    writeFileSync(join(gitDir, 'index'), 'not an index');
-    const touched = vi.fn();
-    expect(await fastForwardToBase(t.path, 'main', ['blocker.txt'], touched)).toBe(false);
-    expect(touched).not.toHaveBeenCalled();
-    expect(head(t.path)).toBe(before);
+    const index = join(gitDirOf(t.path), 'index');
+    const intact = readFileSync(index);
+    writeFileSync(index, 'not an index');
+    try {
+      const touched = vi.fn();
+      expect(await fastForwardToBase(t.path, 'main', ['package-lock.json'], touched)).toBe(false);
+      expect(touched).not.toHaveBeenCalled();
+      expect(head(t.path)).toBe(before);
+    } finally {
+      writeFileSync(index, intact);
+    }
   });
 
-  it('skips the fast-forward when the stale marker cannot be written, and awaits an async beforeTouching', async () => {
-    const t = claimed({ 'package-lock.json': '{}\n' });
+  it('skips the fast-forward when the stale marker cannot be written', async () => {
+    const t = behind();
     const before = head(t.path);
-    commitFile(t.cwd, 'package-lock.json', '{ "changed": true }\n');
     // A directory where the marker file belongs makes the real write fail.
-    const gitDir = readFileSync(join(t.path, '.git'), 'utf-8').replace(/^gitdir:\s*/, '').trim();
-    const marker = join(gitDir, 'claude-remote-install-incomplete');
+    const marker = join(gitDirOf(t.path), 'claude-remote-install-incomplete');
     mkdirSync(marker);
-    const paths = ['package-lock.json'];
-    expect(await fastForwardToBase(t.path, 'main', paths, () => markInstallStale(t.path))).toBe(false);
-    expect(head(t.path)).toBe(before);
+    try {
+      const mark = vi.fn(() => markInstallStale(t.path));
+      expect(await fastForwardToBase(t.path, 'main', ['package-lock.json'], mark)).toBe(false);
+      expect(mark).toHaveBeenCalledTimes(1);
+      expect(head(t.path)).toBe(before);
+    } finally {
+      rmSync(marker, { recursive: true });
+    }
+  });
 
+  it('awaits an async beforeTouching before it fast-forwards', async () => {
+    const t = behind();
+    const before = head(t.path);
     let headWhenDone = '';
     const slow = async (): Promise<void> => {
       await new Promise((r) => setImmediate(r));
       headWhenDone = head(t.path);
     };
-    expect(await fastForwardToBase(t.path, 'main', paths, slow)).toBe(true);
-    expect(headWhenDone).toBe(before);
-    expect(head(t.path)).toBe(head(t.cwd));
+    try {
+      expect(await fastForwardToBase(t.path, 'main', ['package-lock.json'], slow)).toBe(true);
+      expect(headWhenDone).toBe(before);
+      expect(head(t.path)).toBe(head(t.cwd));
+    } finally {
+      git(t.path, 'reset', '-q', '--hard', before);
+    }
   });
 
   it('reinstalls over an existing node_modules when the lockfile moved, and retries after a failure', async () => {
