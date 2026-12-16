@@ -20,8 +20,9 @@ import {
 } from './steps.js';
 import { getItem } from './store.js';
 import { REVIEWER_MODEL } from './run-settings.js';
+import { laneRunStates, parseUnitId } from './run-state.js';
 import { mockupReference } from './mockup-files.js';
-import { DONE, FIX_LOOP_MAX } from './templates.js';
+import { DONE, FIX_LOOP_MAX, type Progress } from './templates.js';
 import { normaliseFinding, titleFrom, type FactoryCheckFinding, type FactoryCheckSeverity } from './check-results.js';
 import type { ReviewGranularity } from './types.js';
 import { MAX_DISCOVERED_PER_STEP, type DiscoveredWork } from './triage.js';
@@ -338,7 +339,49 @@ const VERDICT_SHAPE = `{
   }
 }`;
 
-function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[]): string {
+/**
+ * `progress.notes` key: every set of changes a person asked for at this unit's reviews, in
+ * order, as a JSON array. Unlike ASKED_CHANGES_NOTE, review-fix never clears it: the
+ * whole-track review reads it from each lane long after that lane's fix ran.
+ */
+const REVIEW_REQUESTS_NOTE = 'review-requests';
+
+function reviewRequests(progress: Progress): string[] {
+  try {
+    const parsed: unknown = JSON.parse(progress.notes[REVIEW_REQUESTS_NOTE] ?? '[]');
+    return isStrings(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordReviewRequest(progress: Progress, text: string): void {
+  progress.notes[REVIEW_REQUESTS_NOTE] = JSON.stringify([...reviewRequests(progress), text]);
+}
+
+/** The track reviewer's section on what the user asked for at earlier reviews; '' when nothing. */
+function requestedChangesSection(ctx: StepContext): string {
+  const lanes = laneRunStates(ctx.unit.projectCwd, ctx.unit.trackName)
+    .flatMap((s) => {
+      const parsed = parseUnitId(s.unitId);
+      return parsed?.kind === 'lane' ? [{ lane: parsed.lane, progress: s.progress }] : [];
+    })
+    .sort((a, b) => a.lane - b.lane);
+  const labelled = [
+    ...lanes.map((l) => ({ label: `At lane ${l.lane}'s review`, progress: l.progress })),
+    { label: "At the whole track's review", progress: ctx.progress },
+  ].flatMap(({ label, progress }) => reviewRequests(progress).map((text) => `- ${label}:\n  ${text.replace(/\n/g, '\n  ')}`));
+  if (labelled.length === 0) return '';
+  return `
+=== CHANGES THE USER ASKED FOR ===
+The user asked for these changes when sending work back at a review. Work done to satisfy
+them is not a contradiction of the spec.
+${labelled.join('\n')}
+=== END CHANGES THE USER ASKED FOR ===
+`;
+}
+
+function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[], requested: string): string {
   const { criteria } = loadReviewCriteria(join(commandsDir(projectAccount(ctx.unit.projectCwd)), 'code-review.md'));
   const specs = reviewed
     .map((f) => `- ${f.id} ${f.title}: ${f.spec ? `spec ${f.spec} (read it; it is approved)` : 'no spec; the title is the brief'}`)
@@ -362,7 +405,7 @@ ${specs}
 ${decisions}
 ${summary}${mockup ? `\n${mockup}\nA departure from the approved mockup that the summary page does not justify is a finding.` : ''}
 The project's checks (verify): ${checks}
-${self}
+${self}${requested}
 Judge it on:
 1. The spec and its acceptance criteria: is each met, and nothing outside its scope done?
 2. Fit with the codebase: reuses what exists rather than duplicating it, follows the
@@ -404,7 +447,7 @@ async function head(ctx: StepContext): Promise<string | null> {
   return ctx.deps.headCommit(ctx.worktree.path);
 }
 
-async function review(ctx: StepContext): Promise<StepResult> {
+async function review(ctx: StepContext, requested = ''): Promise<StepResult> {
   const settings = factoryReviewSettings();
   if (settings.mode === 'me') {
     return { park: 'review: waiting for you (Settings → Factory: review by me)' };
@@ -414,7 +457,7 @@ async function review(ctx: StepContext): Promise<StepResult> {
   const round = ctx.progress.notes[REVIEW_FEATURE];
   const reviewed = perFeature ? ctx.features.filter((f) => f.id === round) : ctx.features;
 
-  const result = await ctx.deps.runClaude(ctx.worktree.path, reviewerPrompt(ctx, from, reviewed.length ? reviewed : ctx.features), [], {
+  const result = await ctx.deps.runClaude(ctx.worktree.path, reviewerPrompt(ctx, from, reviewed.length ? reviewed : ctx.features, requested), [], {
     allowedTools: REVIEWER_TOOLS,
     timeoutMs: ctx.deps.stepTimeoutMs(),
     signal: ctx.signal,
@@ -556,10 +599,10 @@ async function trackReview(ctx: StepContext): Promise<StepResult> {
   const mode = factoryLaneSettings().trackReview;
   if (mode === 'skip') return { outcome: 'approved' };
   if (mode === 'me') return { park: 'review: the whole track, now that its lanes have merged, waits for you (Settings → Factory)' };
-  return review(ctx);
+  return review(ctx, requestedChangesSection(ctx));
 }
 
-registerStepHandler('review', review);
+registerStepHandler('review', (ctx) => review(ctx));
 registerStepHandler('track-review', trackReview);
 registerStepHandler('review-fix', reviewFix);
 registerStepHandler('track-features-reviewed', trackFeaturesReviewed);

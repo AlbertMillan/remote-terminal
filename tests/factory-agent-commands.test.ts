@@ -506,6 +506,21 @@ describe('a release note reaches the next agent run', () => {
     expect(notes('f-loose1')[RELEASE_NOTE]).toMatch(/Mind the Windows paths\.$/);
   });
 
+  it('every changes note stays recorded, in order, past the review-fix that used it', async () => {
+    atReview('f-loose1', 'review-waiting');
+    expect((await agent('changes', { target: 'f-loose1', note: 'Cap it at 3.' })).statusCode).toBe(200);
+    expect(notes('f-loose1')['review-requests']).toBe(JSON.stringify(['Cap it at 3.']));
+    await run('f-loose1');
+    expect(notes('f-loose1')[ASKED_CHANGES_NOTE]).toBeUndefined();
+    expect(notes('f-loose1')['review-requests']).toBe(JSON.stringify(['Cap it at 3.']));
+
+    // Review by me: the unit parked at its review again after the fix.
+    expect(store.getItem(project, 'f-loose1')?.status).toBe('parked');
+    expect((await agent('changes', { target: 'f-loose1', note: 'Log each retry.' })).statusCode).toBe(200);
+    await run('f-loose1');
+    expect(notes('f-loose1')['review-requests']).toBe(JSON.stringify(['Cap it at 3.', 'Log each retry.']));
+  });
+
   it("a changes note is trimmed, and review-fix clears its copy in the review note, never the reviewer's", async () => {
     atReview('f-loose1', 'review-waiting');
     expect((await agent('changes', { target: 'f-loose1', note: '  Cap it at 3.  \n' })).statusCode).toBe(200);
