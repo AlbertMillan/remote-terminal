@@ -128,12 +128,12 @@ describe('openTrackDeleteDialog', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  const settle = () => new Promise((r) => setTimeout(r, 0));
+  /** The dialog opens once its plan has been fetched and read. */
+  const opened = () => vi.waitFor(() => expect(document.querySelector('.td-modal')).not.toBeNull());
 
   it('sends only what is ticked, with the plan’s token', async () => {
     const done = openTrackDeleteDialog('C:\\p', 'Alpha', () => {});
-    await settle();
-    await settle();
+    await opened();
 
     const second = document.querySelector<HTMLInputElement>('input.td-revert[value="bbbbbbbb2222"]')!;
     second.checked = false;
@@ -163,14 +163,11 @@ describe('openTrackDeleteDialog', () => {
           })
     );
     void openTrackDeleteDialog('C:\\p', 'Alpha', () => {});
-    await settle();
-    await settle();
+    await opened();
 
     document.querySelector<HTMLButtonElement>('.td-confirm')!.click();
-    await settle();
-    await settle();
 
-    expect(document.querySelector('.td-error')?.textContent).toContain('Conflicting: shared.ts');
+    await vi.waitFor(() => expect(document.querySelector('.td-error')?.textContent).toContain('Conflicting: shared.ts'));
     expect(document.querySelector('.td-modal')).not.toBeNull();
   });
 });
