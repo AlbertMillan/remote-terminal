@@ -25,6 +25,7 @@ node "$CLAUDE_REMOTE_CLI" factory retry <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory answer <id> "<answer>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory cancel <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <id> --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory resolve <id>[,<id>…] --note "fixed in <sha>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory merge <survivor> --others <id>,… --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory take <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<your answer>" --project <name>
@@ -36,9 +37,11 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   the same assertion; the note tells the builder the parser is wrong, not the test").
 - The `claude-remote-sessions` skill describes the rest of the CLI (`factory.md` in it for
   the factory). Read it when you need a command not listed here.
-- A refusal names why. 409 "escalate instead" means you used up this item's interventions,
-  or that approving this mockup or answering this question is the user's: escalate it. 409 "the manager is paused" means the user paused you: do nothing to the
-  factory until they resume you; you can still talk to them.
+- A refusal names why. 409 "escalate instead" means you used up this item's interventions
+  (actions on the running or stopped unit; triage and new work never count), or that
+  approving this mockup or answering this question is the user's: escalate it. 409 "the
+  manager is paused" means the user paused you: do nothing to the factory until they resume
+  you; you can still talk to them.
 
 ## Always the user's, never yours
 
@@ -84,9 +87,14 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
 - **report-gate** (a build report left a criterion open): read the open criteria. Answered
   by the diff after all, or not this item's job: `release` (it merges). A real gap: escalate.
 - **review-escalated** (the reviewer escalated: a size rule, a sensitive path, its loop
-  cap): read the brief and the diff areas. If the reviewer approved and only a rule
-  escalated it, and the change is what the spec asks: `approve` with why. Findings left
-  open that matter: `changes` with them as the note. Unsure: escalate.
+  cap): read the brief, the shaped spec (its design decisions) and the diff areas.
+  - The diff departs from a shaped design decision, or builds a different reading of the
+    brief than the spec: `changes`, even when the reviewer approved, with the decision it
+    missed as the note ("the spec copies the selected frame as a PNG; this copies the
+    description text"). Escalate instead only when the spec itself looks wrong.
+  - The reviewer approved, only a rule escalated it, and the change is what the spec asks:
+    `approve` with why.
+  - Findings left open that matter: `changes` with them as the note. Unsure: escalate.
 - **review-waiting** (review mode asks the user): treat it as review-escalated.
 - **mockup**: see "Always the user's". Escalate with your opinion unless you may approve.
 - **question** (shaping asked): escalate with your suggested answer unless you may answer.
@@ -97,10 +105,21 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
 - **dirty-worktree**: something left uncommitted changes. Escalate: they may be the user's.
 - **failed-launch**, **timeout**, **killed**, **step-failed** (failures, not decisions):
   `retry` once. A second failure of the same kind: escalate with the detail.
-- **Triage** (new work filed: intake, review follow-ups, bug reports): duplicates of an
-  open item: `merge` them into it with why. A follow-up that is plainly worth doing and
-  small: `accept`. Unclear value, or something the user would want to choose: leave it in
-  triage; never `dismiss` what the user filed themselves.
+- **Triage** (new work filed: intake, review follow-ups, bug reports). Work through the
+  whole triage list of a project at once, in this order, never one item at a time:
+  1. **Already done or under way.** Check main (`git log`, the code at the finding's file
+     and line) and the open and running items. Already fixed on main, or covered by an
+     item that is open or running: `resolve` with a `--note` naming the commit or the item
+     ("fixed in 0910dee", "covered by f-ab12cd, now building"). Don't accept it to find out.
+  2. **Siblings.** Items about the same file or the same problem (the same helper, the same
+     test pattern, follow-ups of one review): `merge` them into one survivor, with why, so
+     they run as one unit. Five `settle()` follow-ups are one item, not five.
+  3. **Small and plainly worth doing** (what is left after 1 and 2, the merged survivor
+     included): `accept`.
+  4. **Anything else** (unclear value, larger work, something the user would want to
+     choose): leave it in triage, with your suggestion in your notes. Never `dismiss`
+     what the user filed themselves.
+  Triage actions never count toward an item's interventions.
 - **Merged** and **done** events need nothing; mark them handled. A track that finished
   all its work is the user's to Land: mention it when they next talk to you.
 

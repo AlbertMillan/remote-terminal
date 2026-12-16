@@ -98,7 +98,10 @@ can't settle, as one question with its suggested answer. Spec and approved desig
 ## Limits and escalation (`limits.ts`)
 
 - **Interventions per item** (Settings, default 2): its `decided` actions on a unit since the
-  user's newest decision on it; add, send and followup are new work and don't count. Past the
+  user's newest decision on it; add, send and followup are new work and don't count, and
+  neither does triage (accept, backlog, dismiss, merge, separate, resolve, reopen, `backlog-*`):
+  it happens before the unit runs, and counting it spent the cap of 2 on an accept and one later
+  release, so an item the manager could settle went to the user. Past the
   cap every acting agent route refuses it with 409 "escalate instead", before acting
   (`refuseOverCap()`). Any action of the user's on the item starts the count again.
 - **`factory escalate <id> "<question>" [--suggest "<answer>"]`**: an `asked` decision on the
