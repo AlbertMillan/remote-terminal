@@ -202,7 +202,7 @@ status: active
 - [x] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
 - [x] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
 - [x] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
-- [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
+- [x] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
 - [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
 - [x] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
