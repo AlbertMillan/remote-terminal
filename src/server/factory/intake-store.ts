@@ -61,6 +61,15 @@ export interface IntakeReporter {
   /** The features it was found on (its `discovered-from` edges when it was filed). */
   fromFeatures: string[];
   at: string;
+  /** What a merged duplicate said, for the survivor's briefs (report.ts `withMergedFindings`); absent on an own report and on older rows. */
+  finding?: MergedFinding;
+}
+
+export interface MergedFinding {
+  title: string;
+  file: string | null;
+  line: number | null;
+  detail: string | null;
 }
 
 /** A question shaping cannot proceed without: options to pick from and the one it would take. */
@@ -156,6 +165,19 @@ function json<T>(text: string | null, fallback: T): T {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
+function finding(v: unknown): { finding?: MergedFinding } {
+  if (v === null || typeof v !== 'object') return {};
+  const f = v as Record<string, unknown>;
+  return {
+    finding: {
+      title: typeof f.title === 'string' ? f.title : '',
+      file: typeof f.file === 'string' ? f.file : null,
+      line: typeof f.line === 'number' ? f.line : null,
+      detail: typeof f.detail === 'string' ? f.detail : null,
+    },
+  };
+}
+
 function reporters(v: unknown): IntakeReporter[] {
   if (!Array.isArray(v)) return [];
   return v.filter(
@@ -167,6 +189,7 @@ function reporters(v: unknown): IntakeReporter[] {
     origin: { ...NO_ORIGIN, ...(r.origin && typeof r.origin === 'object' ? r.origin : {}) },
     fromFeatures: strings(r.fromFeatures),
     at: r.at,
+    ...finding(r.finding),
   }));
 }
 
