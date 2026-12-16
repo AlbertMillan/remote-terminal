@@ -197,6 +197,7 @@ status: active
 - [ ] `f-1xazt5` Let shaping resolve an item that needs no change
 - [ ] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
 - [ ] `f-q5dwxy` Stop shared-file overlap from blocking an item's start
+- [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
