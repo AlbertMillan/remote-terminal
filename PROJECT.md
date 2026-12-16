@@ -257,7 +257,7 @@ status: active
 - [x] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
 - [x] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
 - [x] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
-- [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
+- [x] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 - [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
 - [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
