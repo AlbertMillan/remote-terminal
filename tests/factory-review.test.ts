@@ -39,6 +39,9 @@ const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.j
 const { passingReport } = await import('./helpers/build-report.js');
 const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
 const { templateFor } = await import('../src/server/factory/templates.js');
+// Loaded here, not in the test that first uses it: a cold transform can outlast a test's
+// timeout, and the timed-out test keeps running into the tests after it.
+const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -719,7 +722,6 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
 
   /** Send the parked review back with `note`, as the board does, and walk the unit on. */
   async function sendBack(f: ReturnType<typeof fake>, unit: ReturnType<typeof looseUnit>, note: string) {
-    const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
     const first = unit.ref.featureIds[0];
     releaseUnit(ALPHA, first, { outcome: 'changes', note, by: 'board' });
     for (const id of unit.ref.featureIds) {
