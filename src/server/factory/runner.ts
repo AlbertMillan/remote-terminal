@@ -16,7 +16,9 @@ import { factoryRunSettings } from './run-settings.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import { changedFilesSince } from './review-step.js';
 // Registers the shaping pass (shape).
-import './shape-step.js';
+import { RESOLVED_NOTE } from './shape-step.js';
+import { getIntake, insertIntake, setResolution } from './intake-store.js';
+import { getDatabase } from '../db/schema.js';
 // Registers the mockup-first step (mockup).
 import './mockup-step.js';
 import { nextStep, recordOutcome, templateFor, type Progress, type WorkflowTemplate } from './templates.js';
@@ -58,6 +60,8 @@ export type RunEnd =
   | { kind: 'deferred'; reason: string }
   /** The factory was paused (pause.ts): the step it was in finished, claim given back. */
   | { kind: 'paused' }
+  /** Shaping found nothing to change: the items are closed as done with the reason (no merge). */
+  | { kind: 'resolved'; reason: string }
   | { kind: 'finished' };
 
 /**
@@ -231,6 +235,42 @@ export async function runUnit(
     releaseNote = null;
     delete progress.notes[RELEASE_NOTE];
   };
+  /**
+   * Shaping found nothing to change (shape-step.ts): close the items as done with the
+   * reason as their note, the way a triage Resolve does, with no further step and no
+   * merge. The reason is on `progress` first (RESOLVED_NOTE), so a busy plan tick
+   * (ProjectBusyError: deferred, below) or a lost run finishes this on the next claim
+   * without shaping again. The worktree goes last; a failed teardown leaves it done.
+   */
+  const resolve = async (reason: string, worktree: UnitWorktree): Promise<RunEnd> => {
+    dropReleaseNote();
+    progress.notes[RESOLVED_NOTE] = reason;
+    progress.current = null;
+    save();
+    const what = ref.featureIds.length === 1 ? ref.featureIds[0] : `${ref.featureIds.length} items`;
+    await deps.tickPlanLines?.(cwd, ref.featureIds, `plan: resolve ${what} (${reason.length > 72 ? `${reason.slice(0, 71)}…` : reason})`);
+    getDatabase().transaction(() => {
+      for (const id of ref.featureIds) {
+        if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source: 'intake' });
+        // Closing clears the claim and lease (store.ts), as a merged item's does.
+        updateItem(cwd, id, { status: 'done', step: null }, deps.now());
+        setResolution(cwd, id, reason, deps.now());
+      }
+    })();
+    releaseAll(cwd, ref.featureIds, claimant, deps.now());
+    logger.info({ cwd, unit: ref.unitId, reason }, 'factory: resolved with no change needed');
+    // Only a loose item's own worktree: a track's (or a lane's) is never closed here.
+    if (!ref.isTrack && deps.removeWorktree) {
+      try {
+        const torn = await deps.removeWorktree(cwd, ref.featureIds[0], { path: worktree.path, branch: worktree.branch });
+        if (torn.linksLeft.length > 0) logger.warn({ cwd, unit: ref.unitId, linksLeft: torn.linksLeft }, 'factory: resolved item\'s worktree kept: links left in it');
+      } catch (error) {
+        logger.warn({ cwd, unit: ref.unitId, error: (error as Error).message }, 'factory: could not remove the resolved item\'s worktree');
+      }
+    }
+    return { kind: 'resolved', reason };
+  };
+
   // A reopened item (triage.ts reopenItem) or a track sent again: the ledger keeps every
   // token its earlier runs spent, and the runaway guard must not count them again.
   if (startsOver && deps.lastSessionOf(jobId, workSteps) !== null) progress.tokenBase = deps.tokensUsed(jobId);
@@ -503,7 +543,7 @@ export async function runUnit(
       progress.current = null;
 
       // Filed whatever the step ended in: work seen before a park is still worth triaging.
-      const own = 'outcome' in result ? (result.discovered ?? []) : [];
+      const own = 'outcome' in result || 'resolved' in result ? (result.discovered ?? []) : [];
       const found = [...discovered, ...own.map((w) => (lastRunId && !w.runId ? { ...w, runId: lastRunId } : w))];
       if (found.length > 0 && deps.fileDiscovered) {
         const from = ref.featureIds.find((id) => !progress.featuresDone.includes(id)) ?? ref.featureIds[ref.featureIds.length - 1];
@@ -562,6 +602,7 @@ export async function runUnit(
         continue;
       }
       if ('park' in result) return park(result.park, step.id);
+      if ('resolved' in result) return await resolve(result.resolved, worktree);
 
       // Handed to the merge queue: the unit stays open at step `merge`, unclaimed,
       // and dispatch leaves it alone until the queue closes its items. Enqueued

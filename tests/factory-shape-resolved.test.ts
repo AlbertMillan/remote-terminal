@@ -1,0 +1,235 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
+
+/**
+ * Shaping resolves an item that needs no change (f-1xazt5): the reply's
+ * `resolved` outcome closes the item as done with its reason, with no build,
+ * no merge entry and no spec. No claude, git or plan is touched: runClaude,
+ * the plan tick and the worktree teardown are fakes.
+ */
+
+const dataDir = makeTmpDataDir('factory-shape-resolved');
+const configPath = join(dataDir, 'config.json');
+writeFileSync(configPath, JSON.stringify({ persistence: { dataDir }, factory: { review: { mode: 'me' } } }));
+process.env.CLAUDE_REMOTE_CONFIG = configPath;
+
+const { loadConfig } = await import('../src/server/config.js');
+const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
+const store = await import('../src/server/factory/store.js');
+const intakeStore = await import('../src/server/factory/intake-store.js');
+const shape = await import('../src/server/factory/shape-step.js');
+const runState = await import('../src/server/factory/run-state.js');
+const board = await import('../src/server/factory/board.js');
+const { MAX_RESOLUTION_NOTE } = await import('../src/server/factory/triage.js');
+const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
+const { runUnit } = await import('../src/server/factory/runner.js');
+type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
+type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
+type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
+type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
+
+const CWD = join(dataDir, 'proj');
+mkdirSync(CWD, { recursive: true });
+writeFileSync(join(CWD, 'PROJECT.md'), '## Track: Inbox\n- [ ] `f-res001` Already done\n');
+const ID = 'f-res001';
+const REASON = 'src/server/foo.ts already trims the title (since 61d487e)';
+const resolvedReply = (reason = REASON, extra: Record<string, unknown> = {}) => JSON.stringify({ resolved: { reason }, discovered: [], ...extra });
+
+beforeAll(() => {
+  loadConfig();
+  initDatabase();
+});
+afterAll(() => closeDatabase());
+
+beforeEach(() => {
+  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges');
+  board.clearPlanTitles();
+});
+
+function item(featureId = ID, opts: { mockupFirst?: boolean } = {}) {
+  store.createItem({ projectCwd: CWD, featureId, trackName: 'Inbox', workflow: 'item' });
+  intakeStore.insertIntake({ projectCwd: CWD, featureId, source: 'intake', ...(opts.mockupFirst ? { mockupFirst: true } : {}) });
+}
+
+function engine(replies: Record<string, (string | (() => string))[]>, over: Partial<EngineDeps> = {}) {
+  const stages: string[] = [];
+  const enqueued: MergeEntry[] = [];
+  const ticks: { ids: string[]; message: string }[] = [];
+  const teardowns: { featureId: string; path: string; branch: string | null }[] = [];
+  const filed: DiscoveredWork[][] = [];
+  const deps = {
+    runClaude: (async (_cwd: string, _prompt: string, _globs: string[], o: RunOptions = {}) => {
+      const stage = o.tag?.stage ?? '?';
+      stages.push(stage);
+      const next = replies[stage]?.shift();
+      const result = typeof next === 'function' ? next() : (next ?? `${stage} done`);
+      return { isError: false, result, permissionDenials: 0, sessionId: 'sess-x' };
+    }) as unknown as EngineDeps['runClaude'],
+    prepareWorktree: async (unit: { unitId: string }) => ({ path: `C:\\wt\\factory-${unit.unitId}`, branch: `factory/x-${unit.unitId}`, baseBranch: 'main' }),
+    dirtyFiles: async () => [],
+    commit: async () => true,
+    headCommit: async () => 'sha',
+    features: (_cwd: string, ids: string[]) => ids.map((id) => ({ id, title: `Title ${id}`, spec: null })),
+    verifyCommands: () => [],
+    runCommand: async () => ({ ok: true, output: '' }),
+    tickFeature: async () => {},
+    tokensUsed: () => 0,
+    lastSessionOf: () => null,
+    writeSummary: () => 'summary.md',
+    planUsage: () => null,
+    mergeSink: () => ({ enqueue: (entry: MergeEntry) => void enqueued.push(entry) }),
+    fileDiscovered: async (_cwd: string, _from: string, work: DiscoveredWork[]) => {
+      filed.push(work);
+      return [];
+    },
+    tickPlanLines: async (_cwd: string, ids: string[], message: string) => {
+      ticks.push({ ids, message });
+      return ids;
+    },
+    removeWorktree: async (_cwd: string, featureId: string, o: { path: string; branch: string | null }) => {
+      teardowns.push({ featureId, ...o });
+      return { removed: true, branchDeleted: true, linksLeft: [] };
+    },
+    notify: () => {},
+    stepTimeoutMs: () => 60_000,
+    now: () => Date.now(),
+    ...over,
+  } satisfies EngineDeps;
+  return { deps, stages, enqueued, ticks, teardowns, filed };
+}
+
+const claimed = (featureId = ID) => {
+  expect(store.claimItem(CWD, featureId, { owner: 'run:t', kind: 'run' }).ok).toBe(true);
+  return {
+    ref: { projectCwd: CWD, unitId: featureId, trackName: 'Inbox', isTrack: false, featureIds: [featureId] },
+    workflow: 'item',
+    owner: 'run:t',
+    modelTier: null,
+  };
+};
+
+const signal = () => new AbortController().signal;
+const progressOf = (unitId = ID) => runState.getRunState(CWD, unitId)?.progress;
+
+describe('parseShapeReply: the resolved outcome', () => {
+  it('accepts a reason, trimmed to one line', () => {
+    expect(shape.parseShapeReply(resolvedReply(`  ${REASON}\n  see the test  `, { discovered: [{ title: 'Later' }] }))).toEqual({
+      kind: 'resolved',
+      reason: `${REASON} see the test`,
+      discovered: [{ title: 'Later', detail: null }],
+    });
+  });
+
+  it('truncates a long reason to the note limit', () => {
+    const reply = shape.parseShapeReply(resolvedReply('x'.repeat(MAX_RESOLUTION_NOTE + 50)));
+    expect(reply?.kind).toBe('resolved');
+    const reason = (reply as { reason: string }).reason;
+    expect(reason.length).toBe(MAX_RESOLUTION_NOTE);
+    expect(reason.endsWith('…')).toBe(true);
+  });
+
+  it('refuses a missing, non-string or blank reason, and a reply mixing outcomes', () => {
+    expect(shape.parseShapeReply(JSON.stringify({ resolved: {} }))).toBeNull();
+    expect(shape.parseShapeReply(JSON.stringify({ resolved: { reason: 42 } }))).toBeNull();
+    expect(shape.parseShapeReply(JSON.stringify({ resolved: { reason: '   ' } }))).toBeNull();
+    expect(shape.parseShapeReply(JSON.stringify({ resolved: 'done already' }))).toBeNull();
+    const spec = { goal: 'g', acceptance: ['a'] };
+    expect(shape.parseShapeReply(resolvedReply(REASON, { spec }))).toBeNull();
+    expect(shape.parseShapeReply(resolvedReply(REASON, { question: 'q?', options: ['a', 'b'], default: 'a' }))).toBeNull();
+  });
+});
+
+describe('the runner on a resolved shaping', () => {
+  it('ends the unit done with the reason, one agent run, no implement and no merge entry', async () => {
+    item();
+    const e = engine({ shape: [resolvedReply()] });
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+
+    expect(end).toEqual({ kind: 'resolved', reason: REASON });
+    expect(e.stages).toEqual(['shape']);
+    expect(e.enqueued).toEqual([]);
+    expect(getDatabase().prepare('SELECT COUNT(*) AS n FROM factory_merges').get()).toEqual({ n: 0 });
+
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'done', step: null, claimOwner: null });
+    const intake = intakeStore.getIntake(CWD, ID);
+    expect(intake).toMatchObject({ resolutionNote: REASON, specPath: null, files: null });
+    expect(intake?.resolvedAt).toBeTruthy();
+    expect(existsSync(shape.specPathFor(CWD, ID))).toBe(false);
+
+    expect(e.ticks).toEqual([{ ids: [ID], message: expect.stringContaining(`plan: resolve ${ID}`) }]);
+    expect(e.teardowns).toEqual([{ featureId: ID, path: `C:\\wt\\factory-${ID}`, branch: `factory/x-${ID}` }]);
+
+    const unit = board.buildFactoryBoard().units.find((u) => u.unitId === ID);
+    expect(unit).toMatchObject({ column: 'done', resolution: REASON });
+  });
+
+  it('resolves an item flagged mockup-first without a mockup', async () => {
+    item(ID, { mockupFirst: true });
+    const e = engine({ shape: [resolvedReply()] });
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'resolved', reason: REASON });
+    expect(e.stages).toEqual(['shape']);
+    expect(e.enqueued).toEqual([]);
+    expect(store.getItem(CWD, ID)?.status).toBe('done');
+  });
+
+  it('files the reply\'s discovered work', async () => {
+    item();
+    const e = engine({ shape: [resolvedReply(REASON, { discovered: [{ title: 'Elsewhere', detail: 'b.ts' }] })] });
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(e.filed).toEqual([[{ title: 'Elsewhere', detail: 'b.ts', runId: 'sess-x' }]]);
+  });
+
+  it('finishes the resolution on the next claim, without shaping again, after a busy plan tick', async () => {
+    item();
+    let busy = true;
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          if (busy) throw new ProjectBusyError('merging');
+          return [ID];
+        },
+      }
+    );
+    const first = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(first.kind).toBe('deferred');
+    expect(store.getItem(CWD, ID)?.status).toBe('open');
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBe(REASON);
+    expect(e.teardowns).toEqual([]);
+
+    busy = false;
+    const second = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(second).toEqual({ kind: 'resolved', reason: REASON });
+    expect(e.stages).toEqual(['shape']);
+    expect(store.getItem(CWD, ID)?.status).toBe('done');
+    expect(intakeStore.getIntake(CWD, ID)?.resolutionNote).toBe(REASON);
+  });
+
+  it('leaves the item done when the worktree teardown fails', async () => {
+    item();
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        removeWorktree: async () => {
+          throw new Error('EBUSY');
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end.kind).toBe('resolved');
+    expect(store.getItem(CWD, ID)?.status).toBe('done');
+  });
+
+  it('releases an item blocked on the resolved one', async () => {
+    item();
+    item('f-res002');
+    store.addDependency({ projectCwd: CWD, fromFeature: 'f-res002', toFeature: ID, type: 'blocks' });
+    expect(store.readyItems(CWD).map((i) => i.featureId)).not.toContain('f-res002');
+    const e = engine({ shape: [resolvedReply()] });
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(store.readyItems(CWD).map((i) => i.featureId)).toContain('f-res002');
+  });
+});

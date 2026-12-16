@@ -257,6 +257,23 @@ every criterion by id.
 - Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
   `passingReport(prompt)`, or every engine test parks at merge.
 
+## Shaping resolves an item with no change (`factory/shape-step.ts`, f-1xazt5)
+
+Shaping may reply `{"resolved": {"reason": "…"}, "discovered": […]}` when the code
+already does what the item asks. A blank reason or a reply that also carries `spec` or
+`question` is invalid (it parks like any unparseable reply); the reason is collapsed to
+one line and cut to `MAX_RESOLUTION_NOTE`.
+
+- The step returns the terminal `{ resolved }` StepResult (a mockup-first item too):
+  no spec file, no overlap edges. The runner takes no further step and never enqueues a
+  merge; it closes the items as a triage Resolve does: `tickPlanLines`, `done` (claim
+  cleared), `setResolution`, so the drawer shows `Resolved: <reason>`. RunEnd `resolved`.
+- The reason goes on `progress.notes.resolved` (`RESOLVED_NOTE`) **before** the plan
+  tick. A busy tick (ProjectBusyError → deferred) or a lost run re-enters the shape step,
+  which finishes from the note without running shaping again.
+- The `factory-<id>` worktree and branch go last, through `deps.removeWorktree`; a
+  failed teardown is logged and the item stays done.
+
 ## Small items (`factory/small-item.ts`, f-8tqq2i)
 
 A loose item stored `small` (`factory_intake.size`, migration 047; NULL reads as

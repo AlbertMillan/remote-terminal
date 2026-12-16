@@ -13,7 +13,7 @@ import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
 import { projectAccount } from '../accounts.js';
 import { getSnapshot, type PlanUsageSnapshot } from '../usage/plan-limits.js';
-import { commitAll, createWorktree, worktreePathFor } from '../worktrees/worktree.js';
+import { commitAll, createWorktree, removeWorktree, worktreePathFor, type TeardownResult } from '../worktrees/worktree.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { readProjectPlan, worktreeProject } from '../projects/project-plan.js';
 import { mutateProjectDoc, readProjectDoc } from '../projects/project-store.js';
@@ -26,6 +26,7 @@ import { getMergeSink, type MergeSink } from './merge-sink.js';
 import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake, type IntakeOrigin } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
+import { tickPlanLines } from './plan-lines.js';
 
 const logger = createLogger('factory');
 
@@ -128,6 +129,18 @@ export interface EngineDeps {
    * work is dropped (the engine's tests run without a plan to write to).
    */
   fileDiscovered?(projectCwd: string, fromFeature: string, work: DiscoveredWork[], origin?: Partial<IntakeOrigin>): Promise<string[]>;
+  /**
+   * Tick these features' PROJECT.md lines wherever the plan holds them (plan-lines.ts
+   * tickPlanLines; a missing line is no error). Throws ProjectBusyError, never waits.
+   * Optional: without it a resolved item's line is left as it is (the engine's tests).
+   */
+  tickPlanLines?(projectCwd: string, featureIds: string[], message: string): Promise<string[]>;
+  /**
+   * Remove a loose item's `factory-<id>` worktree and branch (removeWorktree), once
+   * the item closed without a merge (a shaping resolution). Optional: without it the
+   * folder stays.
+   */
+  removeWorktree?(projectCwd: string, featureId: string, opts: { path: string; branch: string | null }): Promise<TeardownResult>;
   notify(event: FactoryEvent): void;
   stepTimeoutMs(): number;
   now(): number;
@@ -393,6 +406,11 @@ export function defaultEngineDeps(): EngineDeps {
     mergeSink: getMergeSink,
 
     fileDiscovered: (projectCwd, fromFeature, work, origin) => fileDiscovered(registryProject(projectCwd), fromFeature, work, origin),
+
+    tickPlanLines: (projectCwd, featureIds, message) => tickPlanLines(registryProject(projectCwd), featureIds, message),
+
+    removeWorktree: (projectCwd, featureId, { path, branch }) =>
+      removeWorktree(projectCwd, `factory-${featureId}`, { path, deleteBranch: branch }),
 
     notify(event) {
       logger.info({ ...event }, `factory: ${event.kind}`);
