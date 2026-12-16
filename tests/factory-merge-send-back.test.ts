@@ -26,6 +26,7 @@ const parks = await import('../src/server/factory/parks.js');
 const runState = await import('../src/server/factory/run-state.js');
 const mergeStore = await import('../src/server/factory/merge-queue-store.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
+const { registerTemplate } = await import('../src/server/factory/templates.js');
 const { ASKED_CHANGES_NOTE, MERGE_VERIFY_NOTE } = await import('../src/server/factory/review-step.js');
 const { sendBackMerge, UnitCommandError } = await import('../src/server/factory/unit-commands.js');
 const { unitActions, unitStop } = await import('../src/server/factory/unit-actions.js');
@@ -284,6 +285,38 @@ describe('refusals, before any write', () => {
     expect(() => sendBackMerge(project, 'f-loose1', { note: NOTE, by: 'sess-main', stop })).toThrow('That merge entry is no longer parked');
     expect(snapshot(ITEM)).toBe(before);
   });
+
+  it('a lead item that is not parked refuses it before the entry is discarded', () => {
+    parkedMerge(TRACK);
+    store.updateItem(project, 'f-trk001', { status: 'open' });
+    // Another item of the unit still is, so the unit itself reads as parked.
+    const stop = unitStop(project, 'f-trk001')!;
+    expect(stop.parked).toBe(true);
+    const before = snapshot(TRACK);
+    expect(() => sendBackMerge(project, 'f-trk001', { note: NOTE, by: 'sess-main', stop })).toThrow('f-trk001 is not parked');
+    expect(snapshot(TRACK)).toBe(before);
+  });
+
+  for (const [name, steps] of [
+    ['neither review nor review-fix', ['verify', 'merge']],
+    ['a review but no review-fix', ['verify', 'review', 'merge']],
+  ] as const) {
+    it(`a workflow with ${name} is offered no send-back, on any door`, async () => {
+      const workflow = `custom-${steps.join('-')}`;
+      registerTemplate({ name: workflow, steps: steps.map((id) => ({ id, handler: id, needs: [] })) });
+      const u: UnitSpec = { ...ITEM, workflow };
+      const entry = parkedMerge(u, 'verify-failed', 'item');
+      expect(unitActions(unitStop(project, 'f-loose1')!)).toEqual(['retry']);
+      expect(buildFactoryBoard({ projectCwd: project, dispatch: null }).merges.find((m) => m.id === entry.id)?.sendBack).toBe(false);
+      const before = snapshot(u);
+      for (const verb of ['release', 'changes']) {
+        const res = await agent(verb, { target: 'f-loose1', note: NOTE });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error).toBe('f-loose1 is parked in the merge queue: retry it');
+      }
+      expect(snapshot(u)).toBe(before);
+    });
+  }
 });
 
 describe('the send-back', () => {
