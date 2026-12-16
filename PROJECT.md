@@ -213,6 +213,9 @@ status: active
 - [ ] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-dp5hlu` Re-entry requeue reason says 'still open' instead of the recorded why
 - [ ] `f-06z46u` Declared-edge test does not check the step's requeue
+- [ ] `f-ugbdeq` Missing space before handbackNote assignment
+- [ ] `f-ieybxg` Untick after a refused close can reopen a successor run's tick
+- [ ] `f-j3joer` Triage resolveItems still has the tick/close race
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
