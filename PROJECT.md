@@ -210,7 +210,7 @@ status: active
 - [x] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [x] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
-- [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
+- [x] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [x] `f-g94vel` No test for a spec that has only a Requirements section
 - [x] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
 - [x] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
