@@ -213,7 +213,7 @@ describe('the size of filed work and of an accept (f-ms3dlb)', () => {
   it('makes the intake row when the item has none', async () => {
     store.createItem({ projectCwd: project, featureId: 'f-norow0', trackName: 'Inbox', workflow: 'item', status: 'triage', step: 'triage' });
     expect((await call('/api/agent/factory/triage/f-norow0', { action: 'accept', size: 'small' })).statusCode).toBe(200);
-    expect(getIntake(project, 'f-norow0')?.size).toBe('small');
+    expect(getIntake(project, 'f-norow0')).toMatchObject({ source: 'intake', size: 'small' });
   });
 
   it('is a 400 for an invalid accept size, with nothing written', async () => {

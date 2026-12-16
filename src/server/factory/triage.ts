@@ -487,7 +487,7 @@ function storeAcceptedSize(cwd: string, featureId: string, override: SizeOverrid
   const row = getIntake(cwd, featureId);
   const size = effectiveSize({ guess: row?.size ?? 'normal', override, mockupFirst: row?.mockupFirst ?? false, enabled: factoryRunSettings().smallItems });
   if (row) setIntakeSize(cwd, featureId, size);
-  else insertIntake({ projectCwd: cwd, featureId, source: 'discovered', size });
+  else insertIntake({ projectCwd: cwd, featureId, source: 'intake', size });
 }
 
 /**
