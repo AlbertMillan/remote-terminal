@@ -202,6 +202,8 @@ status: active
 - [ ] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
 - [ ] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
 - [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
+- [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
+- [ ] `f-rmg23n` Tell later reviewer-driven fixes what the user asked for at review
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
