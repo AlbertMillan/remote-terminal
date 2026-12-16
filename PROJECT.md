@@ -218,7 +218,7 @@ status: active
 - [x] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
 - [x] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
 - [ ] `f-6et3xv` Query-count test is tied to the store's SQL text
-- [ ] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
+- [x] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
 - [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
