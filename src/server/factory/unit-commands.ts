@@ -102,8 +102,10 @@ export function releaseUnit(
   // Writes, every refusal above.
   const text = note?.trim() || null;
   if (state && outcome === 'changes') {
-    // A person asked for this pass, so it gets the reviewer's fix loops back: with them
-    // spent (earlier Send backs count), review-fix would park at its cap without running.
+    // A person asked for this pass, so it gets both fix steps' loops back: with them spent,
+    // review-fix (earlier Send backs count) would park at its cap without running, and so
+    // would `fix` if the requested change breaks the verify that follows it.
+    state.progress.loops.fix = 0;
     state.progress.loops['review-fix'] = 0;
     if (!text) saveRunState(projectCwd, unitId, { progress: state.progress });
   }

@@ -6,7 +6,8 @@ import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
-import { getRunState, saveRunState } from './run-state.js';
+import { getRunState, saveRunState, unitIdOf } from './run-state.js';
+import type { TickedLine } from './plan-lines.js';
 import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
 import { closeResolved, parseDiscovered, type DiscoveredWork } from './triage.js';
@@ -139,6 +140,27 @@ export function workStepIds(template: WorkflowTemplate): string[] {
   return template.steps.filter((s) => WORK_HANDLERS.has(s.handler)).map((s) => s.id);
 }
 
+/**
+ * Ticks whose untick a refused resolution skipped, because a newer run held the item and
+ * will finish the same resolution. That run's own tick finds the line `[x]` and returns
+ * nothing for it, so the tick is kept here for it to take back if it ends without closing
+ * the item. In memory: the two runs overlap, so they are in one process.
+ */
+const handedTicks = new Map<string, { owner: string; line: TickedLine }>();
+const tickKey = (cwd: string, id: string) => `${pathKey(cwd)}|${id}`;
+
+/**
+ * The owner of the other run that holds the item and will finish a resolution: only while
+ * its unit's run state still carries RESOLVED_NOTE. Without the note (dropped, or another
+ * unit's state) that run builds, and the line must not stay ticked for it.
+ */
+function resolvingRun(cwd: string, id: string, owner: string): string | null {
+  const item = getItem(cwd, id);
+  if (item?.claimKind !== 'run' || !item.claimOwner || item.claimOwner === owner) return null;
+  const notes = getRunState(cwd, unitIdOf(item))?.progress.notes;
+  return notes && RESOLVED_NOTE in notes ? item.claimOwner : null;
+}
+
 export async function runUnit(
   unit: ClaimedUnit,
   deps: EngineDeps,
@@ -252,13 +274,16 @@ export async function runUnit(
     // while this run still holds the items: a cancel or a Take over may have landed during
     // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
     if (!closeResolved(cwd, ref.featureIds, reason, 'intake', (item) => item.claimOwner === unit.owner, deps.now())) {
-      // Not the lines of an item a newer run holds (this lease expired during the tick) or
-      // has already closed: that run's tick found them `[x]`, so reopening one would leave a
-      // done item with an open line. Read with no await before the untick queues its write,
-      // so a run that claims later ticks after it.
-      const reopen = ticked.filter(({ id }) => {
-        const item = getItem(cwd, id);
-        return item?.status !== 'done' && !(item?.claimKind === 'run' && item.claimOwner !== unit.owner);
+      // Not the lines of an item already closed as done, nor of one a newer run holds (this
+      // lease expired during the tick) and will resolve too: its tick finds them `[x]`, so
+      // reopening one would leave a done item with an open line. A newer run that builds
+      // instead gets the line back open. Read with no await before the untick queues its
+      // write, so a run that claims later ticks after it.
+      const reopen = ticked.filter((line) => {
+        if (getItem(cwd, line.id)?.status === 'done') return false;
+        const heir = resolvingRun(cwd, line.id, unit.owner);
+        if (heir) handedTicks.set(tickKey(cwd, line.id), { owner: heir, line });
+        return !heir;
       });
       if (reopen.length > 0) {
         try {
@@ -286,6 +311,30 @@ export async function runUnit(
       }
     }
     return { kind: 'resolved', reason };
+  };
+
+  /**
+   * As this run ends, however it ends: the ticks an earlier run left to it (handedTicks) go
+   * back for every item it did not close, or to the next run that will resolve the item.
+   */
+  const settleHandedTicks = async (): Promise<void> => {
+    const reopen: TickedLine[] = [];
+    for (const id of ref.featureIds) {
+      const key = tickKey(cwd, id);
+      const handed = handedTicks.get(key);
+      if (handed?.owner !== unit.owner) continue;
+      handedTicks.delete(key);
+      if (getItem(cwd, id)?.status === 'done') continue;
+      const heir = resolvingRun(cwd, id, unit.owner);
+      if (heir) handedTicks.set(key, { owner: heir, line: handed.line });
+      else reopen.push(handed.line);
+    }
+    if (reopen.length === 0) return;
+    try {
+      await deps.untickPlanLines?.(cwd, reopen, `plan: reopen ${reopen.map((t) => t.id).join(', ')} (its resolution did not close)`);
+    } catch (error) {
+      logger.warn({ cwd, unit: ref.unitId, ticked: reopen, error: (error as Error).message }, 'factory: could not untick the plan lines of an unfinished resolution');
+    }
   };
 
   // A reopened item (triage.ts reopenItem) or a track sent again: the ledger keeps every
@@ -695,6 +744,7 @@ export async function runUnit(
     });
   } finally {
     clearInterval(beat);
+    await settleHandedTicks();
   }
 }
 

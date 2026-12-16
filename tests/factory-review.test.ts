@@ -794,6 +794,31 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
     expect(runState.getRunState(ALPHA, ID)!.progress.loops['review-fix']).toBe(1);
   });
 
+  it('a Send back that breaks verify gets its fix run, with the verify-fail loops given back (f-rc29hd)', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });
+    const failures: string[] = [];
+    f.deps.runCommand = async () => {
+      const output = failures.shift();
+      return output ? { ok: false, output } : { ok: true, output: '' };
+    };
+    const unit = looseUnit(ID);
+    const fixes = () => f.runs.filter((r) => r.opts.tag?.stage === 'fix');
+    // The first build spends both verify-fail fix loops before it reaches the review.
+    failures.push('type error in a.ts', 'snapshot of b.ts is stale');
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(f.reviews()).toHaveLength(1);
+    expect(fixes()).toHaveLength(2);
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops.fix).toBe(2);
+
+    failures.push('the renamed flag is still imported');
+    expect(await sendBack(f, unit, 'Rename the flag.')).toEqual({ kind: 'handed-off' });
+    expect(fixes()).toHaveLength(3);
+    expect(fixes()[2].prompt).toContain('the renamed flag is still imported');
+    // Counted from the Send back: only the pass its change needed.
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops.fix).toBe(1);
+  });
+
   it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
     setFactoryReviewConfig({ granularity: 'feature' });
     const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });

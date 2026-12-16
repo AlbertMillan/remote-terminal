@@ -304,6 +304,80 @@ describe('the runner on a resolved shaping', () => {
     expect(unticks).toEqual([]);
   });
 
+  it.each(['has no saved resolution', 'is of another unit'])('takes the tick back when the newer run that holds the item %s', async (state) => {
+    item();
+    const unticks: string[][] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          if (state === 'is of another unit') getDatabase().prepare("UPDATE factory_items SET workflow = 'track' WHERE feature_id = ?").run(ID);
+          else {
+            const progress = progressOf()!;
+            delete progress.notes[shape.RESOLVED_NOTE];
+            runState.saveRunState(CWD, ID, { progress });
+          }
+          expect(store.claimItem(CWD, ID, { owner: 'run:other', kind: 'run' }).ok).toBe(true);
+          return [{ id: ID, was: 'pending' as const }];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(unticks).toEqual([[ID]]);
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
+  });
+
+  it.each([
+    ['is refused its own close', [[{ id: ID, was: 'blocked' }]]],
+    ['steps aside on a busy plan tick', [[{ id: ID, was: 'blocked' }]]],
+    ['closes the item', []],
+  ])('a newer run that was left the tick and %s', async (how, expected) => {
+    item();
+    const owner = `run:newer:${how}`;
+    const unticks: unknown[] = [];
+    const untickPlanLines: EngineDeps['untickPlanLines'] = async (_cwd, lines) => {
+      unticks.push(lines);
+      return lines.map((l) => l.id);
+    };
+    const older = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          expect(store.claimItem(CWD, ID, { owner, kind: 'run' }).ok).toBe(true);
+          return [{ id: ID, was: 'blocked' as const }];
+        },
+        untickPlanLines,
+      }
+    );
+    const unit = claimed();
+    expect(await runUnit(unit, older.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+    expect(unticks).toEqual([]);
+
+    // Its tick finds the line `[x]` already, so it gets nothing back.
+    const newer = engine(
+      {},
+      {
+        tickPlanLines: async () => {
+          if (how === 'is refused its own close') store.updateItem(CWD, ID, { status: 'cancelled' });
+          if (how === 'steps aside on a busy plan tick') throw new ProjectBusyError('merging');
+          return [];
+        },
+        untickPlanLines,
+      }
+    );
+    await runUnit({ ...unit, owner }, newer.deps, { signal: signal() });
+    expect(newer.stages).toEqual([]);
+    expect(unticks).toEqual(expected);
+  });
+
   it('takes the tick back when a session took the item over during it', async () => {
     item();
     const unticks: string[][] = [];
