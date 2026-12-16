@@ -262,6 +262,8 @@ status: active
 - [x] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
 - [ ] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
 - [ ] `f-w5o7kx` Images from older merges now show as the item's own
+- [ ] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
+- [ ] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
