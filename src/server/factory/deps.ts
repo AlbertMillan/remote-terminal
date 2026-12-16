@@ -208,9 +208,11 @@ const slug = (title: string) =>
  * while it exists, else the only one named for the item (the title, and so the slug,
  * may have changed). A lane's branch ends in a feature id too, and is never an
  * item's. An item titled "Lane 2 fix" has a branch named like one, so such a branch
- * is the item's only when it is the saved one or `named` (what the current title
- * gives), and not what a lane of `trackName` is called. Several are never guessed
- * between: the name reported is later merged and deleted with `branch -D`.
+ * is the item's only when it is the saved one (a loose item's run state is keyed by
+ * its feature id, so it never holds a lane's branch, whatever the name), or `named`
+ * (what the current title gives) while that is not what a lane of `trackName` is
+ * called. Several are never guessed between: the name reported is later merged and
+ * deleted with `branch -D`.
  */
 export function chooseItemBranch(
   branches: string[],
@@ -223,7 +225,7 @@ export function chooseItemBranch(
     (b) =>
       b.startsWith('factory/') &&
       b.endsWith(`-${featureId}`) &&
-      (!hasLaneBranchShape(b) || ((b === saved || b === named) && !isLaneBranchOf(b, trackName, featureId)))
+      (!hasLaneBranchShape(b) || b === saved || (b === named && !isLaneBranchOf(b, trackName, featureId)))
   );
   if (saved && own.includes(saved)) return saved;
   if (own.length > 1) {
