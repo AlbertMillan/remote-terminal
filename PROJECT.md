@@ -241,11 +241,11 @@ status: active
 - [x] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
 - [x] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
 - [ ] `f-63wo4y` Send a merge-queue verify-failed item back to the builder with a note
-- [ ] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
-- [ ] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
+- [x] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
+- [x] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
 - [ ] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
-- [ ] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
-- [ ] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
+- [x] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
+- [x] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
 - [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
 - [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
 - [ ] `f-gtb4p2` Handed ticks are lost on a server restart
