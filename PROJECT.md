@@ -205,7 +205,6 @@ status: active
 - [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
 - [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
-- [ ] `f-uranm8` Reviewer prompt wording changed beyond the parser fix
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
