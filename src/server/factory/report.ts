@@ -67,14 +67,16 @@ export function splitReportDetail(detail: string): { description: string; contex
 /**
  * An item's detail as its briefs show it: its own, then what each duplicate merged into
  * it in triage said. Added when read, so the stored detail stays the item's own (the
- * drawer shows it, and `splitReportDetail` needs a report's context to end it).
+ * drawer shows it, and `splitReportDetail` needs a report's context to end it). A merged
+ * bug report gives its description only: its context is a page dump about that filing.
  */
 export function withMergedFindings(intake: { detail: string | null; mergedSources: IntakeReporter[] } | null | undefined): string | null {
   if (!intake) return null;
-  const entries = intake.mergedSources.flatMap(({ featureId, finding: f }) => {
+  const entries = intake.mergedSources.flatMap(({ featureId, source, finding: f }) => {
     if (!f) return [];
     const place = f.file ? ` (${f.file}${f.line !== null ? `:${f.line}` : ''})` : '';
-    const body = f.detail ? `\n  ${f.detail.replace(/\n/g, '\n  ')}` : '';
+    const said = f.detail && source === 'bug' ? splitReportDetail(f.detail).description : f.detail;
+    const body = said ? `\n  ${said.replace(/\n/g, '\n  ')}` : '';
     return [`- ${featureId}${f.title ? ` ${f.title}` : ''}${place}${body}`];
   });
   if (entries.length === 0) return intake.detail;
