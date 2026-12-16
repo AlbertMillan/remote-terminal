@@ -235,7 +235,7 @@ status: active
 - [x] `f-rv19qt` Skipped untick can leave a done line on an item still being built
 - [ ] `f-8rwflh` plan-usage route test times out at the default 5 s under load
 - [x] `f-da4rte` New worktree-refresh test adds load to a file already near its timeout
-- [ ] `f-8mexz7` Missing space in the edited test import
+- [x] `f-8mexz7` Missing space in the edited test import
 - [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
 - [ ] `f-frwf5y` Query-count test now catches only getItem per row
 - [x] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
