@@ -664,12 +664,23 @@ export interface FactoryReportContext {
   value: string;
 }
 
+/** The images one duplicate brought when it was merged into a triage item. */
+export interface FactoryMergedImages {
+  /** The item the duplicate was filed as, and its title then. */
+  featureId: string;
+  title: string;
+  /** Read as `filedImages` are, under the survivor's feature id. */
+  images: string[];
+}
+
 // eslint-disable-next-line no-redeclare -- declaration merging: adds this block's fields to the interface above
 export interface FactoryUnitDetail {
   /** A bug report's context; empty for any other item (its `filedDetail` is then the description as written). */
   filedContext: FactoryReportContext[];
-  /** A bug report's images, each read at GET /api/factory/items/:featureId/images/:image?cwd=. */
+  /** A bug report's own images, each read at GET /api/factory/items/:featureId/images/:image?cwd=. */
   filedImages: string[];
+  /** Images of the duplicates merged into the item, whatever its source, by duplicate. */
+  filedMergedImages: FactoryMergedImages[];
 }
 
 // --- end bug reports -------------------------------------------------------------------

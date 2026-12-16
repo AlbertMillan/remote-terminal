@@ -383,7 +383,7 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
 
     const filed = { source: 'bug', severity: null, file: null, line: null, reporters: [], duplicates: [] };
     const bug = unit('f-bug', { column: 'intake', status: 'open', step: 'triage', triage: true, needsYou: true, filed } as never);
-    Object.assign(bug.detail, { links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail: 'It jumps.', filedContext: [], filedImages: [] });
+    Object.assign(bug.detail, { links: [], reportBlocking: false, reportGate: [], reportsSince: null, filedDetail: 'It jumps.', filedContext: [], filedImages: [], filedMergedImages: [] });
     reportAnswer = { unitKey: 'f-bug', title: 'Unit f-bug', status: 'triage' };
     await pressF2();
     (document.getElementById('br-text') as HTMLTextAreaElement).value = 'It jumps.';

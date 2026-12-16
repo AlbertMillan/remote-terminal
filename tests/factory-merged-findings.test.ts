@@ -21,7 +21,7 @@ const store = await import('../src/server/factory/store.js');
 const intakeStore = await import('../src/server/factory/intake-store.js');
 const { triageItem } = await import('../src/server/factory/triage.js');
 const { reportDetail, withMergedFindings } = await import('../src/server/factory/report.js');
-const { filedInfo } = await import('../src/server/factory/filed-info.js');
+const { filedDetails, filedInfo } = await import('../src/server/factory/filed-info.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const review = await import('../src/server/factory/review-step.js');
 await import('../src/server/factory/shape-step.js');
@@ -146,6 +146,16 @@ describe('merged findings in the survivor’s brief (f-ksi4qx)', () => {
     expect(filedInfo(project, ['f-aaaaaa']).get('f-aaaaaa')?.source).toBe('intake');
   });
 
+  it.each([
+    ['backlogged', () => triageItem({ cwd: project }, 'f-aaaaaa', 'backlog')],
+    ['resolved', () => triageItem({ cwd: project }, 'f-aaaaaa', 'resolve', undefined, 'fixed in 61d487e')],
+  ])('keeps an item that had no intake row filed by you when it is %s', async (_how, settle) => {
+    getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
+    await settle();
+    expect(intakeStore.getIntake(project, 'f-aaaaaa')?.source).toBe('intake');
+    expect(filedInfo(project, ['f-aaaaaa']).get('f-aaaaaa')?.source).toBe('intake');
+  });
+
   it('gives only the description of a merged bug report, without its context', async () => {
     getDatabase()
       .prepare("UPDATE factory_intake SET source = 'bug', detail = ? WHERE feature_id = 'f-bbbbbb'")
@@ -194,6 +204,60 @@ describe('merged findings in the survivor’s brief (f-ksi4qx)', () => {
       await merge('f-aaaaaa', ['f-bbbbbb']);
       const later = Date.now() + intakeStore.CLOSED_ATTACHMENT_KEEP_MS + 60_000;
       expect(intakeStore.referencedAttachments(later)).toEqual([shot('b')]);
+    });
+
+    describe('in the drawer', () => {
+      const drawn = () => filedDetails(project, ['f-aaaaaa']).get('f-aaaaaa');
+      const sorted = () => drawn()?.mergedImages.sort((x, y) => x.featureId.localeCompare(y.featureId));
+      const bug = (featureId: string, detail: string) =>
+        getDatabase().prepare("UPDATE factory_intake SET source = 'bug', detail = ? WHERE feature_id = ?").run(detail, featureId);
+
+      it('keeps a bug report’s own images apart from those of each duplicate, those merged earlier included', async () => {
+        bug('f-aaaaaa', OWN);
+        give('f-aaaaaa', [shot('a')], []);
+        give('f-bbbbbb', [shot('b')], []);
+        give('f-cccccc', [shot('c')], []);
+        await merge('f-bbbbbb', ['f-cccccc']);
+        await merge('f-aaaaaa', ['f-bbbbbb']);
+        expect(drawn()?.images).toEqual(['a']);
+        expect(sorted()).toEqual([
+          { featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] },
+          { featureId: 'f-cccccc', title: 'Ring clipped', images: ['c'] },
+        ]);
+      });
+
+      it('leaves an image the survivor already had under the survivor', async () => {
+        bug('f-aaaaaa', OWN);
+        give('f-aaaaaa', [shot('a')], []);
+        give('f-bbbbbb', [shot('a'), shot('b')], []);
+        give('f-cccccc', [shot('a'), shot('b'), shot('c')], []);
+        await merge('f-aaaaaa', ['f-bbbbbb', 'f-cccccc']);
+        expect(drawn()?.images).toEqual(['a']);
+        expect(sorted()).toEqual([
+          { featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] },
+          { featureId: 'f-cccccc', title: 'Ring clipped', images: ['c'] },
+        ]);
+      });
+
+      it('shows a merged bug report’s images on a discovered item', async () => {
+        bug('f-bbbbbb', MERGED);
+        give('f-bbbbbb', [shot('b')], []);
+        await merge('f-aaaaaa', ['f-bbbbbb']);
+        expect(drawn()).toEqual({ text: OWN, context: [], images: [], mergedImages: [{ featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] }] });
+      });
+
+      it('shows them on an item with no detail of its own', async () => {
+        getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
+        give('f-bbbbbb', [shot('b')], []);
+        await merge('f-aaaaaa', ['f-bbbbbb']);
+        expect(drawn()).toEqual({ text: '', context: [], images: [], mergedImages: [{ featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] }] });
+      });
+    });
+
+    it('puts them in the shaping prompt', async () => {
+      give('f-bbbbbb', [shot('b')], []);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      expect((await promptsOf('normal')).get('shape')).toContain(shot('b'));
     });
 
     it('puts them in a small item’s build brief', async () => {
