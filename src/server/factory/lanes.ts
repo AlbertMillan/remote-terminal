@@ -25,10 +25,7 @@ export function parseSplitNote(raw: string | undefined): { reason: string; lanes
   }
 }
 
-/**
- * Every lane's branch starts with this (`factory/lane-<n>-<track slug>`), which is
- * how the merge queue tells a lane's merge into its track from a loose item's.
- */
+/** Every lane's branch starts with this and its number (`factory/lane-<n>-<track slug>-<key feature>`). */
 export const LANE_BRANCH_PREFIX = 'factory/lane-';
 
 const slug = (text: string) =>
@@ -59,8 +56,19 @@ export function laneFolderName(lane: number, keyFeature: string): string {
   return `factory-lane-${lane}-${keyFeature}`;
 }
 
-export function isLaneBranch(branch: string): boolean {
-  return branch.startsWith(LANE_BRANCH_PREFIX);
+/**
+ * Whether `branch` is named like a lane's. Necessary, not sufficient: a loose item
+ * titled "Lane 2 fix" gets `factory/lane-2-fix-<id>`. Ask the item's stored `lane`
+ * (merge-queue.ts) or compare with `laneBranchName` (deps.ts) as well.
+ */
+export function hasLaneBranchShape(branch: string): boolean {
+  return /^factory\/lane-\d+-/.test(branch);
+}
+
+/** Whether `branch` is exactly what some lane of `trackName` keyed by `keyFeature` is called. */
+export function isLaneBranchOf(branch: string, trackName: string, keyFeature: string): boolean {
+  const lane = /^factory\/lane-(\d+)-/.exec(branch);
+  return lane !== null && branch === laneBranchName(trackName, Number(lane[1]), keyFeature);
 }
 
 /** How strong a model is, by its family; an unknown name ranks lowest. */

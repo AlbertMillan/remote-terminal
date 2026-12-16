@@ -482,6 +482,28 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
     expect(factory.getItem(repo, 'f-aaaaaa')).toMatchObject({ status: 'open', lane: null, workflow: 'track-review' });
   });
 
+  it.each(['factory/lane-ordering-fix-f-aaaaaa', 'factory/lane-2-fix-f-aaaaaa'])(
+    'does not take a loose item on %s for a lane: no session hold, and it closes done',
+    async (branch) => {
+      const track = await branchedTrack({ cwd: repo }, 'Alpha');
+      factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'quick' });
+      const worktreePath = join(scratch, 'loose');
+      git(repo, 'worktree', 'add', '-q', '-b', branch, worktreePath, track.branch);
+      commitFile(worktreePath, 'loose.ts', 'loose\n', 'loose work');
+      const asked: string[] = [];
+      queue.configureMergeQueue({
+        sessionsIn: (path) => {
+          asked.push(path);
+          return [];
+        },
+      });
+      const outcome = await queue.enqueueMerge({ ...entry({ branch, worktreePath }, ['f-aaaaaa']), baseBranch: track.branch }).done;
+      expect(outcome.status, outcome.detail).toBe('merged');
+      expect(asked).toEqual([]);
+      expect(factory.getItem(repo, 'f-aaaaaa')).toMatchObject({ status: 'done', workflow: 'quick' });
+    }
+  );
+
   it('drops the ticks two lanes made in their own plans, so both merge and the track ticks both', async () => {
     const track = await branchedTrack({ cwd: repo }, 'Alpha');
     queue.configureMergeQueue({ sessionsIn: () => [] });
