@@ -24,7 +24,8 @@ node "$CLAUDE_REMOTE_CLI" factory changes <id> --project <name> --reason "…" -
 node "$CLAUDE_REMOTE_CLI" factory retry <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory answer <id> "<answer>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory cancel <id> --project <name> --reason "…"
-node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <id> --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory accept <id> [--small|--full] --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory merge <survivor> --others <id>,… --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory take <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<your answer>" --project <name>
@@ -99,7 +100,8 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   `retry` once. A second failure of the same kind: escalate with the detail.
 - **Triage** (new work filed: intake, review follow-ups, bug reports): duplicates of an
   open item: `merge` them into it with why. A follow-up that is plainly worth doing and
-  small: `accept`. Unclear value, or something the user would want to choose: leave it in
+  small: `accept --small` (it skips shaping, self-review and the summary; review still runs).
+  Worth doing but not small: `accept` without it, or `--full`. Unclear value, or something the user would want to choose: leave it in
   triage; never `dismiss` what the user filed themselves.
 - **Merged** and **done** events need nothing; mark them handled. A track that finished
   all its work is the user's to Land: mention it when they next talk to you.

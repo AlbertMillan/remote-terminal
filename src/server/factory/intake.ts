@@ -12,7 +12,8 @@ import { getDispatcher } from './dispatcher.js';
 import { insertIntake, type IntakeSource, type ItemSize } from './intake-store.js';
 import { readContext, reportDetail } from './report.js';
 import { factoryRunSettings } from './run-settings.js';
-import { effectiveSize, type SizeOverride } from './small-item.js';
+import { effectiveSize, parseSizeOverride, type SizeOverride } from './small-item.js';
+import { SMALL_RULE } from './size-guess.js';
 import { groupFiledDuplicates } from './triage.js';
 import { isObject, jsonReply } from './json-reply.js';
 import { addPlanLines, INBOX_TRACK, TRIAGE_STEP } from './plan-lines.js';
@@ -145,10 +146,7 @@ ${bugReport ? REPORT_RULES : SPLIT_RULES}
 - Keep the user's meaning; do not invent work the text does not ask for.
 - "mockupFirst" is true only when the text asks to see a mockup or design first.
 - "after" only when the text itself orders the asks ("then", "once X is done").
-${bugReport ? '' : '- If the text asks for no change at all (a question, chatter, nonsense), reply {"features": []}.\n'}- "size" is "small" ONLY when every one of these clearly holds: it is one change; the files it
-  touches are clear from the text; it needs no new dependency; it needs no mockup; and it touches
-  nothing in auth, the access gate, accounts or database migrations. Otherwise, and whenever you
-  are unsure, "normal".
+${bugReport ? '' : '- If the text asks for no change at all (a question, chatter, nonsense), reply {"features": []}.\n'}- ${SMALL_RULE}
 
 Reply with ONLY this JSON object (no prose around it):
 ${INTAKE_SHAPE}`;
@@ -247,9 +245,9 @@ export interface AddInput {
 
 /** A size override as sent: undefined (none, or `auto`), else `small` or `normal`. */
 export function checkSizeOverride(size: unknown): SizeOverride {
-  if (size === undefined || size === null || size === 'auto') return undefined;
-  if (size === 'small' || size === 'normal') return size;
-  throw new IntakeError(400, 'size must be small, normal or auto');
+  const parsed = parseSizeOverride(size);
+  if (parsed === null) throw new IntakeError(400, 'size must be small, normal or auto');
+  return parsed.size;
 }
 
 /** A bug report's title when intake gave none: its first line, short enough for a card. */

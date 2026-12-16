@@ -68,7 +68,8 @@ EOF
 - **Size**: intake marks a clearly small, low-risk change `small`, which skips
   shaping, self-review and the summary (review still runs). `--small` or
   `--full` overrides its guess for every feature filed; not both. A mockup-first
-  item is never small, and Settings → Factory can turn small items off.
+  item is never small, and Settings → Factory can turn small items off. Work found
+  with `--from` takes the same two flags.
 - **Hold**: `--hold` files the work without starting it. It waits in triage, marked
   held, until the user releases it on the board (or asks you to: `factory accept`).
 - Text with no work in it is refused (422) and nothing is written.
@@ -92,8 +93,11 @@ EOF
   `--stage <step>` record which factory unit and step you reviewed.
 - `--severity critical|important|nice`, `--file` (repo-relative) with an
   optional `--line`, `--priority 1|2|3`; the detail goes on stdin (optional).
+- `--small` or `--full` sets its size (as for `add`). With neither, the server guesses
+  small or normal from its title, detail and file.
 - Several at once: `--json` with a list on stdin,
-  `[{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 3}]`.
+  `[{"title": "…", "detail": "…", "severity": "nice", "file": "a.ts", "line": 3, "size": "small"}]`
+  (`size`: optional, `small`, `normal` or `auto`).
   At most 5 per call; a bad entry refuses the whole call (400, naming it).
 - The reply lists each entry's `featureId`. `filed: false` means the Inbox
   already had that title (`duplicateOf` names it); nothing was written for it.
@@ -190,6 +194,7 @@ A started session cannot.
 ```bash
 node "$CLAUDE_REMOTE_CLI" factory resolve f-ab12cd f-cd34ef --note "fixed in 61d487e"
 node "$CLAUDE_REMOTE_CLI" factory accept f-ab12cd       # or backlog / dismiss
+node "$CLAUDE_REMOTE_CLI" factory accept f-ab12cd --small   # or --full: the size it runs at
 node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
 ```
 
@@ -198,7 +203,8 @@ node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
   and ticked. `--note` is required (one line: the commit, or the feature that
   fixed it). Several ids go in one call: one id that is not in triage refuses
   the whole call, nothing changed.
-- `accept` sends it into the factory; `backlog` keeps it for later, its line
+- `accept` sends it into the factory, at the size it was filed with unless `--small` or
+  `--full` says otherwise (only `accept` takes them); `backlog` keeps it for later, its line
   pending; `dismiss` **deletes** its PROJECT.md line (use `resolve` for done work,
   or the tick is lost); `merge` keeps the survivor and dismisses its duplicates
   (`--others` omitted: its whole duplicate group).
