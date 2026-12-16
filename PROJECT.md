@@ -268,7 +268,7 @@ status: active
 - [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [ ] `f-n7d9gu` canSendBack offers what sendBackMerge can still refuse
 - [ ] `f-8o4vk1` Send-back writes are not rolled back if releaseParked throws
-- [ ] `f-ttu52a` Credit every criterion named in a closed build-report entry
+- [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
