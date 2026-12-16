@@ -237,6 +237,7 @@ status: active
 - [ ] `f-da4rte` New worktree-refresh test adds load to a file already near its timeout
 - [ ] `f-8mexz7` Missing space in the edited test import
 - [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
+- [ ] `f-frwf5y` Query-count test now catches only getItem per row
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
