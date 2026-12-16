@@ -252,11 +252,19 @@ export async function runUnit(
     // while this run still holds the items: a cancel or a Take over may have landed during
     // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
     if (!closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now(), unit.owner)) {
-      if (ticked.length > 0) {
+      // Not the lines of an item a newer run holds (this lease expired during the tick) or
+      // has already closed: that run's tick found them `[x]`, so reopening one would leave a
+      // done item with an open line. Read with no await before the untick queues its write,
+      // so a run that claims later ticks after it.
+      const reopen = ticked.filter(({ id }) => {
+        const item = getItem(cwd, id);
+        return item?.status !== 'done' && !(item?.claimKind === 'run' && item.claimOwner !== unit.owner);
+      });
+      if (reopen.length > 0) {
         try {
-          await deps.untickPlanLines?.(cwd, ticked, `plan: reopen ${what} (no longer held when its resolution closed)`);
+          await deps.untickPlanLines?.(cwd, reopen, `plan: reopen ${what} (no longer held when its resolution closed)`);
         } catch (error) {
-          logger.warn({ cwd, unit: ref.unitId, ticked, error: (error as Error).message }, 'factory: could not untick the plan lines of a refused resolution');
+          logger.warn({ cwd, unit: ref.unitId, ticked: reopen, error: (error as Error).message }, 'factory: could not untick the plan lines of a refused resolution');
         }
       }
       stop('lost');
