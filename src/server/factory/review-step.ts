@@ -411,6 +411,27 @@ export function recordReviewRequest(progress: Progress, text: string): void {
   progress.notes[REVIEW_REQUESTS_NOTE] = JSON.stringify([...reviewRequests(progress), text]);
 }
 
+/**
+ * A person sent the unit back for changes, at its review or from a parked merge
+ * (unit-commands.ts releaseUnit `changes`, sendBackMerge): what both write into its progress.
+ * The caller saves it. A release may come without a note; it still gets its loops back.
+ */
+export function recordAskedChanges(progress: Progress, text: string | null): void {
+  // A person asked for this pass, so it gets both fix steps' loops back: with them spent,
+  // review-fix (earlier Send backs count) would park at its cap without running, and so
+  // would `fix` if the requested change breaks the verify that follows it.
+  progress.loops.fix = 0;
+  progress.loops['review-fix'] = 0;
+  if (!text) return;
+  // review-fix reads the findings from the `review` note when the reviewer stored none, and
+  // the person's own (ASKED_CHANGES_NOTE) always, beside whatever the reviewer found.
+  // review-fix clears that `review` text once it used the note (it is not the reviewer's verdict).
+  progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
+  progress.notes[ASKED_CHANGES_NOTE] = text;
+  // Kept past review-fix, for the whole-track review of a laned track.
+  recordReviewRequest(progress, text);
+}
+
 /** The track reviewer's section on what the user asked for at earlier reviews; '' when nothing. */
 function requestedChangesSection(ctx: StepContext): string {
   const lanes = laneRunStates(ctx.unit.projectCwd, ctx.unit.trackName)

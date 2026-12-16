@@ -94,10 +94,14 @@ const RELEASED: ReadonlySet<FactoryParkKind> = new Set(['stuck', 'loop-cap', 'ru
  * (unit-commands.ts sendBackMerge): the queue's verify failed on it. Judged on the
  * park's typed kind and step only, never the reason text, and whether or not that run
  * merged the base in (a retried entry may already hold it). A conflict or any other
- * merge park, and an entry not parked, is not.
+ * merge park, and an entry not parked, is not; nor is a unit whose workflow has no
+ * review and review-fix to send it back to.
  */
 export function canSendBack(stop: UnitStop): boolean {
+  const steps = stop.unit.template?.steps ?? [];
   return (
+    steps.some((s) => s.id === 'review') &&
+    steps.some((s) => s.id === 'review-fix') &&
     stop.parked &&
     !stop.holder &&
     stop.handedOff &&

@@ -5,6 +5,7 @@ import { BugReporter } from '../src/client/bug-report.js';
 import { bindGlobalShortcuts, type GlobalShortcutActions } from '../src/client/global-shortcuts.js';
 import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
 import { decode, encode, fakeServer, FakeCapture, flat } from './helpers/fake-capture.js';
+import { trackBugReportWork } from './helpers/bug-report-work.js';
 
 /**
  * The bug reporter's window (project/bug-reporter.md): opened by F2 or the button once
@@ -26,9 +27,8 @@ const listeners: [EventTarget, string, unknown, unknown][] = [];
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const text = (sel: string) => ($(sel)?.textContent ?? '').replace(/\s+/g, ' ').trim();
 const shown = () => !!$('#bug-modal') && !$('#bug-modal')!.classList.contains('hidden');
-const settle = async () => {
-  for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-};
+let work: ReturnType<typeof trackBugReportWork>;
+const settle = () => work.settle();
 const click = async (sel: string) => {
   const el = $(sel);
   if (!el) throw new Error(`no ${sel}`);
@@ -66,6 +66,7 @@ beforeEach(() => {
   document.body.innerHTML = `<button id="bug-btn"></button><main id="main-content"></main><textarea id="elsewhere"></textarea>`;
   capture = new FakeCapture();
   server = fakeServer();
+  work = trackBugReportWork(server);
   vi.stubGlobal('fetch', server.fetch);
   logged = vi.fn();
   console.error = logged;
@@ -79,6 +80,7 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
+  work.restore();
   vi.restoreAllMocks();
   for (const [target, type, fn, o] of listeners.splice(0)) target.removeEventListener(type, fn as never, o as never);
   capture.uninstall();
@@ -557,9 +559,15 @@ describe('Highlight and Hide', () => {
     await reporter.trigger();
     await tool('hide');
     await drag([0, 0], [50, 30]);
-    await click('[data-br="record"]');
-    await new Promise((r) => setTimeout(r, 1100));
-    await click('[data-br-rec="stop"]');
+    // Long enough for two ticks of the recorder, on a clock the test moves.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    try {
+      await click('[data-br="record"]');
+      await vi.advanceTimersByTimeAsync(1100);
+      await click('[data-br-rec="stop"]');
+    } finally {
+      vi.useRealTimers();
+    }
     // The first frame is on the stage; the others were never seen covered.
     expect(thumbs()[0]).toBe('Screenshot');
     expect(thumbs()[1]).toContain('Start');
@@ -668,8 +676,7 @@ describe('filing', () => {
     await click('[data-br="file"]');
     expect(shown()).toBe(false);
     expect(text('#br-toast')).toBe('Filing the bug…');
-    server.release();
-    await settle();
+    await work.release();
     expect(server.reports).toMatchObject([{ description: 'The list jumps.', attachments: ['folder-1/screenshot-1.jpg', 'folder-2/mine.jpg'], startNow: false }]);
     expect(text('#br-toast')).toContain('Filed to Triage · A title');
     expect(capture.heldUrls).toBe(0);
@@ -719,8 +726,7 @@ describe('filing', () => {
     await click('[data-br="file"]');
     await reporter.trigger();
     write('second');
-    server.release();
-    await settle();
+    await work.release();
     expect($<HTMLTextAreaElement>('#br-text')!.value).toBe('second');
     await key('Escape');
     expect(shown()).toBe(true);

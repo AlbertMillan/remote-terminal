@@ -189,7 +189,7 @@ status: active
 - [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
-- [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
+- [x] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 - [x] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
 - [x] `f-iuunse` Copy the selected image or frame to the clipboard from the feedback panel
 - [x] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
@@ -257,8 +257,20 @@ status: active
 - [x] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
 - [x] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
 - [x] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
-- [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
+- [x] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
+- [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
+- [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
+- [ ] `f-lrctbw` Send-back still offered when the lead item is not parked
+- [ ] `f-sz59wf` Hand-declared network root does not cover its own subfolders on PUT
+- [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
+- [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
+- [ ] `f-jgmu5h` Bug-report work tracker relies on a hand-kept method list
+- [ ] `f-osxmfw` Workspace polish test reads a private field through a cast
+- [ ] `f-fr1xne` Slow-exit negative assertion waits one event-loop turn
+- [ ] `f-u1qgbc` Helper uses the global expect without importing it
+- [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
+- [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

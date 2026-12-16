@@ -6,6 +6,7 @@ import { SHORTCUT_GROUPS } from '../src/client/shortcuts.js';
 import type { FactoryBoard, FactoryBoardUnit } from '../src/shared/protocol.js';
 import type { SessionInfo } from '../src/client/session-types.js';
 import { FakeCapture } from './helpers/fake-capture.js';
+import { trackBugReportWork } from './helpers/bug-report-work.js';
 
 /**
  * Alt+F and the header's Factory button (project/factory-board-shortcut.md), through the
@@ -314,9 +315,8 @@ describe('the header button', () => {
 describe('beside the bug reporter (project/bug-reporter.md)', () => {
   const capture = new FakeCapture();
   const open = () => !!document.getElementById('bug-modal') && shown('bug-modal');
-  const settle = async () => {
-    for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r));
-  };
+  let work: ReturnType<typeof trackBugReportWork>;
+  const settle = () => work.settle();
   async function pressF2(): Promise<void> {
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
     await settle();
@@ -325,9 +325,13 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
     document.querySelector<HTMLElement>(selector)!.click();
     await settle();
   };
-  beforeEach(() => capture.install());
+  beforeEach(() => {
+    capture.install();
+    work = trackBugReportWork();
+  });
   afterEach(async () => {
     if (open()) await click('[data-br="cancel"]');
+    work.restore();
     capture.uninstall();
   });
 
@@ -379,6 +383,7 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
     await altF();
     dropFocus();
     await click('#factory-board-view [data-fb="add"]');
+    await vi.waitFor(() => expect(document.querySelector('#factory-drawer [data-draft="add:text"]')).not.toBeNull());
     await altF();
 
     const filed = { source: 'bug', severity: null, file: null, line: null, reporters: [], duplicates: [] };
@@ -397,7 +402,8 @@ describe('beside the bug reporter (project/bug-reporter.md)', () => {
       expect($('factory-drawer').textContent).toContain('It jumps.');
       expect(document.querySelector('.fb-tl')).not.toBeNull();
     };
-    isOnIt();
+    // Opening the item is the board's work, which fetches: wait for what it shows.
+    await vi.waitFor(isOnIt);
 
     dropFocus();
     await altF();

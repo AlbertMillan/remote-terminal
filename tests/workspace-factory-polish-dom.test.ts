@@ -96,7 +96,6 @@ function summary(units: FactoryUnitSummary[]): FactorySummary {
   return { units } as unknown as FactorySummary;
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 0));
 let calls: { url: string; init?: RequestInit }[] = [];
 
 async function mount(opened: (string | undefined)[] = []) {
@@ -106,7 +105,10 @@ async function mount(opened: (string | undefined)[] = []) {
   const container = document.getElementById('project-features')!;
   ws.renderFeatures(container, CWD);
   ws.attach(container);
-  await settle();
+  // The first render asks for the unbranched work. Its answer (no tracks) draws nothing, so
+  // there is nothing on screen to wait for.
+  const { unbranched } = ws as unknown as { unbranched: Map<string, unknown> };
+  await vi.waitFor(() => expect(unbranched.get(CWD)).toEqual({}));
   return { ws, container };
 }
 
@@ -201,8 +203,11 @@ describe('workspace factory polish', () => {
     it('sets the picked status, with the revision of the file the feature lives in', async () => {
       const { container } = await mount();
       container.querySelector<HTMLElement>('[data-feature="f-333333"] .pw-set-status[data-status="done"]')!.click();
-      await settle();
-      const patch = calls.find((c) => c.url === '/api/projects/feature' && c.init?.method === 'PATCH');
+      const patch = await vi.waitFor(() => {
+        const call = calls.find((c) => c.url === '/api/projects/feature' && c.init?.method === 'PATCH');
+        expect(call).toBeDefined();
+        return call;
+      });
       expect(JSON.parse(String(patch?.init?.body))).toEqual({ cwd: CWD, revision: 'r1', id: 'f-333333', status: 'done' });
     });
 
