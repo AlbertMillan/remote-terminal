@@ -251,7 +251,7 @@ export async function runUnit(
     // The same close as a triage Resolve (triage.ts), duplicate groups included, and only
     // while this run still holds the items: a cancel or a Take over may have landed during
     // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
-    if (!closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now(), unit.owner)) {
+    if (!closeResolved(cwd, ref.featureIds, reason, 'intake', (item) => item.claimOwner === unit.owner, deps.now())) {
       if (ticked.length > 0) {
         try {
           await deps.untickPlanLines?.(cwd, ticked, `plan: reopen ${what} (no longer held when its resolution closed)`);
