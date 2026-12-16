@@ -604,7 +604,7 @@ export async function runUnit(
         delete progress.notes[SHUTDOWN_NOTE];
         save();
         if (result.requeue) {
-          // It waits on something now (an overlapping item): back to the queue,
+          // It waits on something now (an item it depends on): back to the queue,
           // which claims it again once nothing blocks it. The wait is in the park
           // history, closed when it is claimed again.
           openPark(cwd, ref.unitId, { kind: 'blocker', step: step.id, reason: result.requeue }, deps.now());

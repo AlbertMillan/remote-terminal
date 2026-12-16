@@ -118,7 +118,7 @@ export type StepResult =
       discovered?: DiscoveredWork[];
       /**
        * Record the outcome, then give the unit back to the queue instead of
-       * taking the next step: it now waits on something (shaping's overlap
+       * taking the next step: it now waits on something (shaping's dependency
        * check) and is claimed again once that is done.
        */
       requeue?: string;
