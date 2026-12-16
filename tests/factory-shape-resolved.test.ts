@@ -334,6 +334,59 @@ describe('the runner on a resolved shaping', () => {
     expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
   });
 
+  it('takes the tick back from a newer run already going: the refused run\'s own saved note is not its', async () => {
+    item();
+    const owner = 'run:newer:going';
+    const unticks: string[][] = [];
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    let shaping = () => {};
+    const inShape = new Promise<void>((r) => (shaping = r));
+    // The newer run read the unit's state before the older one saved its resolution, and shapes again.
+    const newer = engine(
+      {},
+      {
+        runClaude: (async () => {
+          shaping();
+          await released;
+          return { isError: false, result: 'not a shaping reply', permissionDenials: 0, sessionId: 'sess-n' };
+        }) as unknown as EngineDeps['runClaude'],
+      }
+    );
+    let newerRun: Promise<unknown> = Promise.resolve();
+    const unit = claimed();
+    const older = engine(
+      {
+        // The lease expired while this shaping ran: the item was reclaimed and a newer run started.
+        shape: [
+          () => {
+            store.updateItem(CWD, ID, { status: 'open' });
+            expect(store.claimItem(CWD, ID, { owner, kind: 'run' }).ok).toBe(true);
+            newerRun = runUnit({ ...unit, owner }, newer.deps, { signal: signal() });
+            return resolvedReply();
+          },
+        ],
+      },
+      {
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    expect(await runUnit(unit, older.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+    // Its own save put the note in the unit's state; the newer run never read it.
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBe(REASON);
+    expect(unticks).toEqual([[ID]]);
+
+    await inShape;
+    release();
+    expect((await newerRun as { kind: string }).kind).toBe('parked');
+    // Nothing was left to it, so it takes nothing back again.
+    expect(unticks).toEqual([[ID]]);
+  });
+
   it.each([
     ['is refused its own close', [[{ id: ID, was: 'blocked' }]]],
     ['steps aside on a busy plan tick', [[{ id: ID, was: 'blocked' }]]],

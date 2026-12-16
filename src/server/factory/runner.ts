@@ -150,14 +150,24 @@ const handedTicks = new Map<string, { owner: string; line: TickedLine }>();
 const tickKey = (cwd: string, id: string) => `${pathKey(cwd)}|${id}`;
 
 /**
+ * The progress each runUnit in this process works from, by claim owner (a fresh id per run),
+ * from the read of its run state to its end. A run reads its state once, at its start: what
+ * is saved afterwards (a refused run's RESOLVED_NOTE) never reaches it.
+ */
+const liveProgress = new Map<string, Progress>();
+
+/**
  * The owner of the other run that holds the item and will finish a resolution: only while
- * its unit's run state still carries RESOLVED_NOTE. Without the note (dropped, or another
- * unit's state) that run builds, and the line must not stay ticked for it.
+ * that run's progress carries RESOLVED_NOTE. Without the note (dropped, or another unit's
+ * state) that run builds, and the line must not stay ticked for it. A run already going
+ * is judged by its own progress, never the saved state: the refused run saves its note just
+ * before asking, and a run that read its state earlier never sees it. One not started yet
+ * reads the saved state at its start, so the saved note is the one it will act on.
  */
 function resolvingRun(cwd: string, id: string, owner: string): string | null {
   const item = getItem(cwd, id);
   if (item?.claimKind !== 'run' || !item.claimOwner || item.claimOwner === owner) return null;
-  const notes = getRunState(cwd, unitIdOf(item))?.progress.notes;
+  const notes = (liveProgress.get(item.claimOwner) ?? getRunState(cwd, unitIdOf(item))?.progress)?.notes;
   return notes && RESOLVED_NOTE in notes ? item.claimOwner : null;
 }
 
@@ -364,6 +374,8 @@ export async function runUnit(
   let sessionId: string | null = deps.lastSessionOf(jobId, workSteps, state.createdAt) ?? state.sessionId;
   let currentStep: string | null = null;
 
+  // No await since startRunState read `progress`: no other run's save came in between.
+  liveProgress.set(unit.owner, progress);
   try {
     // A lane is worked in its own order (its `blocks` edges, as the dispatcher claimed
     // it), which may differ from the plan's; a whole track and an item in plan order.
@@ -744,6 +756,7 @@ export async function runUnit(
     });
   } finally {
     clearInterval(beat);
+    liveProgress.delete(unit.owner);
     await settleHandedTicks();
   }
 }
