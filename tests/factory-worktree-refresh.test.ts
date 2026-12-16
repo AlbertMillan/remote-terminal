@@ -121,10 +121,6 @@ describe('prepareWorktree on a requeued item', () => {
       await expect(t.prepare()).rejects.toThrow(`is on "${other}", not this item's`);
     }
 
-    // Lane and track callers go to createWorktree directly, and get what they asked for.
-    const created = await createWorktree(t.cwd, t.id, 'x', { path: t.path, branch: 'track/t', base: 'main' });
-    expect(created.branch).toBe('track/t');
-
     writeFileSync(join(gitDir, 'HEAD'), `${sha}\n`);
     await expect(t.prepare()).rejects.toThrow(/is on no readable branch/);
   });
@@ -257,5 +253,14 @@ describe('prepareWorktree on a requeued item', () => {
     installDependencies.mockClear();
     await expect(t.prepare()).rejects.toThrow(/Installing dependencies failed/);
     expect(installDependencies).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createWorktree on an existing folder', () => {
+  // Lane and track callers go to createWorktree directly, past prepareWorktree's branch check.
+  it('reports the branch the caller asked for, whatever the folder has checked out', async () => {
+    const t = behind();
+    const created = await createWorktree(t.cwd, t.id, 'x', { path: t.path, branch: 'track/t', base: 'main' });
+    expect(created).toMatchObject({ path: t.path, branch: 'track/t', baseBranch: 'main' });
   });
 });
