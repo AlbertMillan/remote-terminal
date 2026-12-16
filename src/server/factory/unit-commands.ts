@@ -5,7 +5,7 @@ import { discardMerge, getMerge, latestMergeFor } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState, writeMockupState } from './mockup-files.js';
 import type { ParkEndedBy } from './parks.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
-import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX } from './review-step.js';
+import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX, recordReviewRequest } from './review-step.js';
 import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
 import { CLOSED_STATUSES } from './types.js';
@@ -107,6 +107,8 @@ export function releaseUnit(
     // review-fix clears that `review` text once it used the note (it is not the reviewer's verdict).
     state.progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
     state.progress.notes[ASKED_CHANGES_NOTE] = text;
+    // Kept past review-fix, for the whole-track review of a laned track.
+    recordReviewRequest(state.progress, text);
     saveRunState(projectCwd, unitId, { progress: state.progress });
   } else if (state && outcome === undefined && text) {
     // The caller's facts when it has them (runUnitCommand read them to check the action).

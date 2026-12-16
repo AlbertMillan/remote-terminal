@@ -543,6 +543,70 @@ describe('changes → fix → re-review', () => {
   });
 });
 
+describe('the whole-track review and changes asked for at a review (f-q5xbl4)', () => {
+  const HEADING = '=== CHANGES THE USER ASKED FOR ===';
+
+  function recorded(unitId: string, texts: string[], cwd = ALPHA) {
+    const state = runState.ensureRunState(cwd, unitId);
+    for (const text of texts) review.recordReviewRequest(state.progress, text);
+    runState.saveRunState(cwd, unitId, { progress: state.progress });
+  }
+
+  function trackReviewUnit() {
+    store.createItem({ projectCwd: ALPHA, featureId: 'f-aaa111', trackName: 'Factory', workflow: 'track-review' }, T0);
+    expect(store.claimItem(ALPHA, 'f-aaa111', OWNER, T0).ok).toBe(true);
+    return {
+      ref: { projectCwd: ALPHA, unitId: 'track:Factory', trackName: 'Factory', isTrack: true, featureIds: ['f-aaa111'] },
+      workflow: 'track-review',
+      owner: OWNER.owner,
+      modelTier: null,
+    };
+  }
+
+  it('gives the reviewer the requests of every lane, by lane number, and its own', async () => {
+    recorded('lane:Factory:2', ['Call the flag --dry-run.']);
+    recorded('lane:Factory:1', ['Cap the retries at 3.', 'Log each retry.\nAt warn level.']);
+    recorded('track:Factory', ['Put both under one heading.']);
+    const f = fake();
+    await runUnit(trackReviewUnit(), f.deps, { signal: signal() });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).toContain(`${HEADING}
+The user asked for these changes when sending work back at a review. Work done to satisfy
+them is not a contradiction of the spec.
+- At lane 1's review:
+  Cap the retries at 3.
+- At lane 1's review:
+  Log each retry.
+  At warn level.
+- At lane 2's review:
+  Call the flag --dry-run.
+- At the whole track's review:
+  Put both under one heading.
+=== END CHANGES THE USER ASKED FOR ===`);
+  });
+
+  it('has no section without requests, and takes none from another track or project', async () => {
+    runState.ensureRunState(ALPHA, 'lane:Factory:1');
+    recorded('lane:Other:1', ['From another track.']);
+    recorded('track:Other', ['From another track review.']);
+    recorded('lane:Factory:1', ['From another project.'], 'C:\\projects\\beta');
+    const f = fake();
+    await runUnit(trackReviewUnit(), f.deps, { signal: signal() });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).not.toContain(HEADING);
+    expect(f.reviews()[0].prompt).not.toContain('From another');
+  });
+
+  it("leaves the ordinary review's prompt alone", async () => {
+    recorded('lane:Factory:1', ['Cap the retries at 3.']);
+    recorded('track:Factory', ['Put both under one heading.']);
+    const f = fake();
+    await runUnit(trackUnit(['f-aaa111']), f.deps, { signal: signal() });
+    expect(f.reviews().length).toBeGreaterThan(0);
+    for (const run of f.reviews()) expect(run.prompt).not.toContain(HEADING);
+  });
+});
+
 describe('review granularity', () => {
   const ids = ['f-ttt001', 'f-ttt002'];
 
