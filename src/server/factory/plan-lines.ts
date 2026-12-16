@@ -15,6 +15,7 @@ import {
   removeFeature,
   renderProjectDoc,
   usedIds,
+  type FeatureStatus,
   type ProjectDoc,
 } from '../projects/project-doc-format.js';
 
@@ -155,27 +156,52 @@ export function removePlanLine(project: RegistryProject, featureId: string, titl
   });
 }
 
+/** A line `tickPlanLines` ticked, with the status it had before. */
+export interface TickedLine {
+  id: string;
+  was: FeatureStatus;
+}
+
 /**
  * Tick features' lines (`[x]`, resolved triage items) wherever the plan holds
  * them, one commit per plan file. A line already ticked, or missing, is left
  * as it is. Under the project lock when any is in a worktree's copy (try-only:
  * a busy project throws ProjectBusyError, a 409, before anything is written).
- * Returns the ids whose line it ticked.
+ * Returns the lines it ticked.
  */
-export function tickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<string[]> {
-  return setPlanLinesDone(project, featureIds, message, true);
+export function tickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<TickedLine[]> {
+  return editPlanLines(project, featureIds, `resolving ${featureIds.join(', ')}`, message, (feature) => {
+    if (feature.status === 'done') return false;
+    feature.status = 'done';
+    return true;
+  });
 }
 
 /**
- * Take back ticks `tickPlanLines` just made (`[ ]` again), for a close that was
- * refused after them: a cancelled item's line stays unticked. Pass only the ids
- * it returned, or a line someone else ticked is reopened.
+ * Take back ticks `tickPlanLines` just made, for a close that was refused after
+ * them: each line gets back the status it had (`[ ]`, `[~]` or `[!]`). Pass only
+ * the lines it returned, or a line someone else ticked is reopened.
  */
-export function untickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<string[]> {
-  return setPlanLinesDone(project, featureIds, message, false);
+export async function untickPlanLines(project: RegistryProject, ticked: TickedLine[], message: string): Promise<string[]> {
+  const was = new Map(ticked.map((t) => [t.id, t.was]));
+  const ids = ticked.map((t) => t.id);
+  const reopened = await editPlanLines(project, ids, `reopening ${ids.join(', ')}`, message, (feature, id) => {
+    const status = was.get(id);
+    if (feature.status !== 'done' || !status) return false;
+    feature.status = status;
+    return true;
+  });
+  return reopened.map((t) => t.id);
 }
 
-function setPlanLinesDone(project: RegistryProject, featureIds: string[], message: string, done: boolean): Promise<string[]> {
+/** Apply `change` to each feature's line (true when it changed it); returns the changed ids with their earlier status (HEAD's, when both copies changed). */
+function editPlanLines(
+  project: RegistryProject,
+  featureIds: string[],
+  lockLabel: string,
+  message: string,
+  change: (feature: { status: FeatureStatus }, id: string) => boolean
+): Promise<TickedLine[]> {
   return serialized(project.cwd, async () => {
     const plan = readProjectPlan(project);
     const docRel = docRelOf(project);
@@ -187,25 +213,28 @@ function setPlanLinesDone(project: RegistryProject, featureIds: string[], messag
       entry.ids.push(id);
       byFile.set(key, entry);
     }
-    const write = async (): Promise<string[]> => {
-      const ticked = new Set<string>();
+    const write = async (): Promise<TickedLine[]> => {
+      const changedLines = new Map<string, FeatureStatus>();
       for (const { cwd, ids } of byFile.values()) {
         await editPlanFile(cwd, docRel, message, (doc) => {
           let changed = false;
           for (const id of ids) {
             const found = findFeature(doc, id);
-            if (found && (found.feature.status === 'done') !== done) {
-              found.feature.status = done ? 'done' : 'pending';
-              ticked.add(id);
-              changed = true;
-            }
+            if (!found) continue;
+            const before = found.feature.status;
+            if (!change(found.feature, id)) continue;
+            if (!changedLines.has(id)) changedLines.set(id, before);
+            changed = true;
           }
           return changed;
         });
       }
-      return featureIds.filter((id) => ticked.has(id));
+      return featureIds.flatMap((id) => {
+        const was = changedLines.get(id);
+        return was ? [{ id, was }] : [];
+      });
     };
     const anyCopy = [...byFile.values()].some((f) => f.copy);
-    return anyCopy ? withProjectLock(project.cwd, `${done ? 'resolving' : 'reopening'} ${featureIds.join(', ')}`, write) : write();
+    return anyCopy ? withProjectLock(project.cwd, lockLabel, write) : write();
   });
 }

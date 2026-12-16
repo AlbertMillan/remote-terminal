@@ -286,7 +286,11 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
 - The tick is awaited, so a cancel or a Take over can land inside it: `closeResolved`
   is given the run's owner and writes nothing unless every item is still claimed by it
   (checked in its transaction). A refused close unticks the lines that tick made
-  (`untickPlanLines`) and the run ends without an event or a teardown (f-ndxcjy).
+  (`untickPlanLines`, which gives each line its earlier status back) and the run ends
+  without an event or a teardown (f-ndxcjy).
+- A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
+  the displaced run unwound, or it saves over that): finished under a later claim, the
+  old resolution would remove the worktree and branch with the session's commits.
 - The `factory-<id>` worktree and branch go last, through `deps.removeWorktree`; a
   failed teardown is logged and the item stays done.
 
