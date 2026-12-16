@@ -205,7 +205,7 @@ status: active
 - [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
 - [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
-- [ ] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
+- [x] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
 - [ ] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
 - [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [ ] `f-kpz50q` Triage Resolve can close an item dismissed or claimed during its plan tick
