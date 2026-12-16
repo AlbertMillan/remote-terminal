@@ -260,7 +260,6 @@ status: active
 - [x] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
 - [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [ ] `f-n7d9gu` canSendBack offers what sendBackMerge can still refuse
-- [ ] `f-8o4vk1` Send-back writes are not rolled back if releaseParked throws
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 
 ## Track: Factory page redesign
