@@ -507,6 +507,24 @@ function leaveDupGroups(cwd: string, ids: string[]): void {
 }
 
 /**
+ * The DB side of resolving items, in one transaction: each becomes `done` (its claim
+ * and lease cleared, as a merged item's are) with `note` as its resolution, and leaves
+ * its duplicate group. Shared by triage's Resolve and shaping's "no change needed"
+ * (runner.ts), so the two closes can't drift. `source` is the intake row made for an
+ * item that has none. The caller ticks the plan first (a busy project writes nothing).
+ */
+export function closeResolved(cwd: string, ids: string[], note: string, source: IntakeSource, now = Date.now()): void {
+  getDatabase().transaction(() => {
+    for (const id of ids) {
+      if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source }, now);
+      updateItem(cwd, id, { status: 'done', step: null }, now);
+      setResolution(cwd, id, note, now);
+    }
+    leaveDupGroups(cwd, ids);
+  })();
+}
+
+/**
  * Resolve triage items whose work was already done outside the factory (a
  * session's own commit, earlier work): each becomes `done` (its claim and
  * lease cleared, as a merged item is), its PROJECT.md line is kept and ticked
@@ -534,14 +552,7 @@ async function resolveItems(project: RegistryProject, featureId: string, others:
   }
   const what = ids.length === 1 ? ids[0] : `${ids.length} triage items`;
   await tickPlanLines(project, ids, `plan: resolve ${what} (${note.length > 72 ? `${note.slice(0, 71)}…` : note})`);
-  getDatabase().transaction(() => {
-    for (const id of ids) {
-      if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source: 'discovered' });
-      updateItem(cwd, id, { status: 'done', step: null });
-      setResolution(cwd, id, note);
-    }
-    leaveDupGroups(cwd, ids);
-  })();
+  closeResolved(cwd, ids, note, 'discovered');
   logger.info({ cwd, resolved: ids, note }, 'factory: resolved triage items');
   return { featureId, action: 'resolve', item: getItem(cwd, featureId), resolved: ids };
 }
