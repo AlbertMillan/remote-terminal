@@ -217,6 +217,10 @@ status: active
 - [ ] `f-ieybxg` Untick after a refused close can reopen a successor run's tick
 - [ ] `f-j3joer` Triage resolveItems still has the tick/close race
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
+- [ ] `f-cxxb4i` Worktree folder recreated from a surviving branch is not refreshed
+- [ ] `f-cotoue` Doc says beforeTouching is awaited, but it is synchronous
+- [ ] `f-8y4g9f` A failed write in markInstallStale throws out of prepareWorktree
+- [ ] `f-5gyjxj` Reused item worktree reports a branch name from the current title
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
