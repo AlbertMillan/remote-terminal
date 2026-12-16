@@ -5,7 +5,7 @@ import { getConfig } from '../config.js';
 import { createLogger, logDir } from '../utils/logger.js';
 import { readLogTail, TAIL_BYTES, unitLogLines } from './unit-log.js';
 import { git } from '../utils/git.js';
-import { sweepParkedLands } from './merge-sweep.js';
+import { kickBoardSweep } from './merge-sweep.js';
 import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { getDispatcher } from './dispatcher.js';
 import { getRunState, parseUnitId } from './run-state.js';
@@ -61,7 +61,8 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { cwd?: string } }>('/api/factory/board', async (request, reply) => {
     const cwd = request.query.cwd;
     if (cwd !== undefined && !isText(cwd)) return reply.status(400).send({ error: 'cwd must be a folder path' });
-    await sweepParkedLands(cwd);
+    // In the background and throttled: a dropped entry reloads the board by itself.
+    void kickBoardSweep(cwd);
     return buildFactoryBoard({ projectCwd: cwd, dispatch: getDispatcher()?.status() ?? null });
   });
 

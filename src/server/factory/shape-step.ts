@@ -11,7 +11,7 @@ import { isObject, jsonReply } from './json-reply.js';
 import { registerStepHandler, type StepContext, type StepResult } from './steps.js';
 import { addDependency, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { DONE, isTrackWorkflow, MOCKUP_OUTCOME } from './templates.js';
-import { checkDiscovered, type DiscoveredWork } from './triage.js';
+import { checkDiscovered, MAX_RESOLUTION_NOTE, type DiscoveredWork } from './triage.js';
 import { CLOSED_STATUSES, type FactoryItem } from './types.js';
 
 const logger = createLogger('factory-shape');
@@ -26,7 +26,9 @@ const logger = createLogger('factory-shape');
  * The spec is a file the later steps read as the item's spec (deps.features).
  * It asks only when truly blocked: a structured {question, options, default}
  * parks the item, and the answer resumes the session that asked. Otherwise it
- * proceeds and records its assumptions, which the summary page lists.
+ * proceeds and records its assumptions, which the summary page lists. When the
+ * code already does what the item asks, it may instead resolve it with a reason
+ * naming the evidence: the runner then closes the item as done, with no build.
  *
  * Dependencies: the prompt lists the project's other open loose items and the
  * reply says, per item, whether this one depends on its changes or only shares
@@ -60,7 +62,16 @@ export interface ShapeDependency {
 
 export type ShapeReply =
   | { kind: 'question'; question: ShapeQuestion }
-  | { kind: 'spec'; spec: ShapedSpec; tier: ModelTier | null; discovered: DiscoveredWork[] };
+  | { kind: 'spec'; spec: ShapedSpec; tier: ModelTier | null; discovered: DiscoveredWork[] }
+  /** Nothing needs changing: the item closes as resolved, with `reason` as its note. */
+  | { kind: 'resolved'; reason: string; discovered: DiscoveredWork[] };
+
+/**
+ * progress.notes key: the reason a shaping run gave for resolving the item with no
+ * change. Saved before the item is closed, so a run that dies (or a busy plan tick)
+ * finishes the resolution on the next claim without shaping again.
+ */
+export const RESOLVED_NOTE = 'resolved';
 
 const strings = (v: unknown, max: number): string[] | null => {
   if (!Array.isArray(v) || v.length > max || !v.every((x) => typeof x === 'string')) return null;
@@ -77,10 +88,23 @@ function dependencies(v: unknown): ShapeDependency[] {
   });
 }
 
-/** Shaping's answer, or null for anything that is not exactly one of its two shapes. */
+/** A resolution reason as the note stores it: one line, within MAX_RESOLUTION_NOTE. */
+export function resolutionReason(reason: string): string {
+  const line = reason.replace(/\s+/g, ' ').trim();
+  return line.length > MAX_RESOLUTION_NOTE ? `${line.slice(0, MAX_RESOLUTION_NOTE - 1)}…` : line;
+}
+
+/** Shaping's answer, or null for anything that is not exactly one of its three shapes. */
 export function parseShapeReply(text: string): ShapeReply | null {
   const raw = jsonReply(text);
   if (!isObject(raw)) return null;
+  if ('resolved' in raw) {
+    // Exactly one outcome: a reply that also plans or asks is not a resolution.
+    if ('spec' in raw || 'question' in raw) return null;
+    const r = raw.resolved;
+    if (!isObject(r) || typeof r.reason !== 'string' || !r.reason.trim()) return null;
+    return { kind: 'resolved', reason: resolutionReason(r.reason), discovered: checkDiscovered(raw.discovered ?? []) };
+  }
   if ('question' in raw) {
     const q = raw.question;
     const options = strings(raw.options, 6);
@@ -119,7 +143,13 @@ const SHAPE_REPLY = `Reply with ONLY one JSON object, no prose around it. Normal
 "opus" for subtle or cross-cutting changes. "discovered" may be empty.
 
 ONLY if you are truly blocked, instead:
-{"question": "<one question>", "options": ["<choice>", "<choice>", ...], "default": "<the option you would pick>"}`;
+{"question": "<one question>", "options": ["<choice>", "<choice>", ...], "default": "<the option you would pick>"}
+
+ONLY if you have checked the code and nothing needs changing (the request is already met,
+or already fixed), instead:
+{"resolved": {"reason": "<why no change is needed, naming the evidence: the file, commit or existing behaviour that already does it>"}, "discovered": [...]}
+The factory then closes the item as done with your reason and builds nothing, so never use it
+for work that is merely hard, unclear or partly done.`;
 
 /** An item shaping may make another wait for: loose, out of triage and not closed. */
 function isOpenLoose(item: FactoryItem | null): item is FactoryItem {
@@ -183,7 +213,7 @@ function answerPrompt(ctx: StepContext, intake: IntakeRecord): string {
 Question: ${intake.question?.question ?? ''}
 Answer: ${intake.answer ?? ''}
 ${openItemsBlock(ctx)}
-Now write the spec. ${SHAPE_REPLY}`;
+Now write the spec (or, if the answer means nothing needs changing, resolve the item). ${SHAPE_REPLY}`;
 }
 
 export function specMarkdown(id: string, title: string, intake: IntakeRecord | null, spec: ShapedSpec, tier: string | null): string {
@@ -296,6 +326,9 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
   // the spec path all live there.
   const intake = getIntake(cwd, f.id) ?? insertIntake({ projectCwd: cwd, featureId: f.id, source: 'intake' });
 
+  // Resolved already (the item's close was cut short or the project was busy): finish it, unshaped again.
+  const resolved = ctx.progress.notes[RESOLVED_NOTE];
+  if (resolved) return { resolved };
   // Shaped already (a run cut short after writing its spec): don't pay for it twice.
   if (intake.specPath && intake.files) return proceed(openInferredBlockers(cwd, f.id));
   // A line that links a spec was planned: the spec is the input.
@@ -317,6 +350,16 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
     ctx.progress.notes[QUESTIONS_NOTE] = JSON.stringify([reply.question]);
     const q = reply.question;
     return { park: `shape: question: ${q.question}\nOptions: ${q.options.join(' | ')}\nDefault: ${q.default}` };
+  }
+  // Already done: no spec, no dependency edges; the runner closes the item (runner.ts).
+  // Saved before the runner ticks the plan, so a lost run finishes it on the next claim.
+  if (reply.kind === 'resolved') {
+    updateIntake(cwd, f.id, { question: null });
+    delete ctx.progress.notes[QUESTIONS_NOTE];
+    ctx.progress.notes[RESOLVED_NOTE] = reply.reason;
+    ctx.saveProgress();
+    const runId = result.sessionId;
+    return { resolved: reply.reason, discovered: runId ? reply.discovered.map((w) => ({ ...w, runId })) : reply.discovered };
   }
 
   const { spec, tier } = reply;
@@ -344,7 +387,8 @@ export async function shapeStep(ctx: StepContext): Promise<StepResult> {
  * done, which is what the template's `mockup` step waits on (mockup-step.ts).
  * Every way shaping finishes counts: a planned spec, a resumed run, and a
  * requeue behind work it depends on (its mockup runs once it is claimed again).
- * A park is left as it is.
+ * A park is left as it is, and so is a resolution: an item that needs no change
+ * gets no mockup either.
  */
 export async function shapeWithMockupFlag(ctx: StepContext): Promise<StepResult> {
   const result = await shapeStep(ctx);

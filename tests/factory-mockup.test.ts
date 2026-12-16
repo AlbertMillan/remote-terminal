@@ -65,7 +65,7 @@ beforeEach(() => {
   getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items');
   rmSync(join(dataDir, 'factory'), { recursive: true, force: true });
   worktree = mkdtempSync(join(tmpdir(), 'cr-mockup-wt-'));
-  review.setReviewProbe({ changedFiles: async () => [{ path: 'src/a.ts', lines: 10 }], fileAt: async () => null, readText: () => null });
+  review.setReviewProbe({ changedFiles: async () => [{ path: 'src/a.ts', lines: 10 }], fileAt: async () => null });
 });
 afterEach(() => rmSync(worktree, { recursive: true, force: true }));
 
