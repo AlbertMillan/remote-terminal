@@ -285,6 +285,11 @@ export interface FactoryMergeSummary {
   updatedAt: string;
   /** Its verify commands, live while they run; kept after a park. Null before any ran in this server. */
   verify: FactoryVerifyProgress | null;
+  /**
+   * Parked on a failed verify, its unit can go back to the builder with a note
+   * (POST /api/factory/merges/:id/send-back). Absent or false: it cannot.
+   */
+  sendBack?: boolean;
 }
 
 // --- Factory verify retries (project/factory-verify-retries.md) ------------------

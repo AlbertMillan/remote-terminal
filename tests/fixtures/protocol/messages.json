@@ -162,7 +162,8 @@
           { "command": "npm test -- tests/sidecar.test.ts", "rerunFiles": ["tests/sidecar.test.ts"], "status": "pending", "passed": null, "failed": null, "startedAt": null, "durationMs": null }
         ],
         "flaky": [{ "file": "tests/sidecar.test.ts", "count": 5 }]
-      }
+      },
+      "sendBack": false
     }
   },
   "client": [

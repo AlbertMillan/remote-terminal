@@ -5,12 +5,21 @@ import { discardMerge, getMerge, latestMergeFor } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState, writeMockupState } from './mockup-files.js';
 import type { ParkEndedBy } from './parks.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
-import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX, recordReviewRequest } from './review-step.js';
+import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX, MERGE_VERIFY_NOTE, recordReviewRequest } from './review-step.js';
 import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
 import { CLOSED_STATUSES } from './types.js';
-import { isTrackWorkflow } from './templates.js';
-import { actionRefusal, takesOutcome, unitActions, unitStop, type UnitAction, type UnitStop } from './unit-actions.js';
+import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import {
+  actionRefusal,
+  canSendBack,
+  SEND_BACK_CHOICES,
+  takesOutcome,
+  unitActions,
+  unitStop,
+  type UnitAction,
+  type UnitStop,
+} from './unit-actions.js';
 import { pathKey } from '../utils/paths.js';
 import { MAX_REASON } from '../manager/caller.js';
 import { recordDecision } from '../manager/decisions.js';
@@ -85,7 +94,15 @@ export function releaseUnit(
   const unitId = unitIdFor(item, isTrackWorkflow(item.workflow));
   const state = getRunState(projectCwd, unitId);
   // Parked by the merge queue: its items reopened would sit handed off, never claimed again.
-  if (state?.handedOffAt) throw new UnitCommandError(409, 'This unit is in the merge queue; retry its merge instead');
+  // A verify-failed park alone goes back to its builder, with a note (sendBackMerge).
+  if (state?.handedOffAt) {
+    const stop = opts.stop ?? unitStop(projectCwd, featureId);
+    if (outcome !== 'approved' && stop && canSendBack(stop)) {
+      sendBackMerge(projectCwd, featureId, { note, by: opts.by, stop, reason: opts.reason });
+      return;
+    }
+    throw new UnitCommandError(409, 'This unit is in the merge queue; retry its merge instead');
+  }
   // releaseParked records the outcome against whichever step parked it: an "approved" on a
   // runaway park at implement would skip the step. Outcomes belong to a parked review, and
   // "approved" to a mockup too (a comment, not "changes", revises one: commentOnMockup).
@@ -207,6 +224,85 @@ export function retryMerge(id: string, by: ParkEndedBy['actor'], reason?: string
   return { position: ticket.position };
 }
 
+/**
+ * Send a unit whose merge entry parked on a failed verify back to its builder, with a note
+ * (f-63wo4y): `cr factory release|changes --note`, the board's release route and its
+ * "Send back to the builder" button all come here. The parked entry is discarded (kept as a
+ * row, with who and the note), the unit leaves the merge queue, and the review is recorded
+ * as `changes`: review-fix runs next with the note and the entry's failing output, then
+ * verify and review again as the template says, and the merge step queues a new entry.
+ *
+ * Every refusal comes before the first write, which is the discard itself: conditional on
+ * the entry still being parked, so a concurrent Retry leaves the unit as it was.
+ */
+export function sendBackMerge(
+  projectCwd: string,
+  featureId: string,
+  opts: { note?: string; by: ParkEndedBy['actor']; stop?: UnitStop; reason?: string | null }
+): void {
+  const stop = opts.stop ?? unitStop(projectCwd, featureId);
+  if (!stop) throw new UnitCommandError(404, `${featureId} is not a factory item of this project`);
+  if (!canSendBack(stop) || !stop.merge || !stop.state) throw new UnitCommandError(409, actionRefusal(stop, featureId));
+  const text = opts.note?.trim() ?? '';
+  if (!text) throw new UnitCommandError(409, `${featureId} is parked in the merge queue with the project's checks failing: ${SEND_BACK_CHOICES}`);
+  if (text.length > MAX_NOTE) throw new UnitCommandError(400, `note must be at most ${MAX_NOTE} characters`);
+  const lead = getItem(projectCwd, stop.unit.lead.featureId) ?? getItem(projectCwd, featureId);
+  const template = lead ? templateFor(lead.workflow) : null;
+  const hasFix = !!template?.steps.some((s) => s.id === 'review-fix') && !!template?.steps.some((s) => s.id === 'review');
+  if (!template || !hasFix) throw new UnitCommandError(409, `${featureId}'s workflow has no review fix to send it back to: retry its merge`);
+  const { unitId } = stop.unit;
+  const merge = stop.merge;
+  // What failed: what the parked entry already holds (no new capture of verify logs).
+  const failed = merge.detail?.trim() || stop.park?.reason?.trim() || "The project's checks failed (the merge queue kept no output).";
+
+  // Writes, every refusal above. The first is the conditional discard.
+  if (!discardMerge(merge.id, opts.by, text)) throw new UnitCommandError(409, 'That merge entry is no longer parked');
+  const progress = stop.state.progress;
+  // The person's note is their requested change, as a review's Send back records it
+  // (releaseUnit `changes`); the failing output goes to the fix turn only.
+  recordOutcome(template, progress, 'review', 'changes');
+  // An approved review had review-fix skipped; it runs now.
+  progress.skipped = progress.skipped.filter((s) => s !== 'review-fix');
+  delete progress.outcomes['review-fix'];
+  delete progress.outcomes.merge;
+  progress.loops.fix = 0;
+  progress.loops['review-fix'] = 0;
+  progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
+  progress.notes[ASKED_CHANGES_NOTE] = text;
+  progress.notes[MERGE_VERIFY_NOTE] = failed;
+  recordReviewRequest(progress, text);
+  progress.parked = null;
+  saveRunState(projectCwd, unitId, { progress, handedOffAt: null, parkReason: null });
+  try {
+    // Closes the merge park as released, by whom and with the note, and opens the items.
+    releaseParked(projectCwd, stop.unit.lead.featureId, { by: { actor: opts.by, note: text } });
+  } catch (error) {
+    if (error instanceof FactoryEngineError) throw new UnitCommandError(409, error.message);
+    throw error;
+  }
+  recordDecision({
+    projectCwd,
+    unitId,
+    featureIds: unitFeatureIds(projectCwd, unitId),
+    // "you sent it back" (decisions.ts PAST), whichever verb asked for it.
+    action: 'changes',
+    reason: opts.reason,
+    note: text,
+    by: opts.by,
+  });
+  void getDispatcher()?.tick();
+}
+
+/** The board's "Send back to the builder" on a parked merge entry: the unit it is the current entry of. */
+export function sendBackMergeEntry(id: string, note: unknown, by: ParkEndedBy['actor']): void {
+  if (note !== undefined && typeof note !== 'string') throw new UnitCommandError(400, 'note must be text');
+  const entry = getMerge(id);
+  if (!entry) throw new UnitCommandError(404, 'No such merge entry');
+  const live = liveUnitOfMerge(entry);
+  if (!live) throw new UnitCommandError(409, 'No factory unit waits on that merge entry');
+  sendBackMerge(entry.projectCwd, live.featureId, { note: note as string | undefined, by });
+}
+
 /** Longest reason a discard keeps: the agent route's limit, so the board and the CLI agree. */
 export const MAX_DISCARD_REASON = MAX_REASON;
 
@@ -284,6 +380,11 @@ export function runUnitCommand(
     featureIds: stop.unit.items.map((i) => i.featureId),
     action,
   };
+  // A verify-failed merge park: `release` and `changes` are both the send-back.
+  if ((action === 'release' || action === 'changes') && canSendBack(stop)) {
+    sendBackMerge(projectCwd, featureId, { note: opts.note, by: opts.by, stop, reason: opts.reason });
+    return done;
+  }
   switch (action) {
     case 'release':
       releaseUnit(projectCwd, featureId, { note: opts.note, by: opts.by, stop, reason: opts.reason });

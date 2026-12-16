@@ -144,6 +144,12 @@ node "$CLAUDE_REMOTE_CLI" factory answer f-ab12cd "b, and keep a as the default"
   or a mockup is revised with it as the comment. The note is required.
 - `retry`: a failed step (`failed-launch`, `timeout`, `killed`, `step-failed`) runs
   again, or a merge the queue parked goes back in it.
+- A merge the queue parked because the project's checks failed (`verify-failed` at
+  `merge`) also lists `release` and `changes`: either one, with a `--note`, sends it back
+  to the builder (the board's "Send back to the builder"). The parked entry is discarded;
+  the builder gets a fix turn with your note and the failing output, then checks and
+  review run again and it re-enters the merge queue. Without a note it is refused: retry
+  it, or send it back with a note. `approve` is refused there.
 - `answer`: a shaping question. The answer is the user's, never yours: ask them.
 - A unit a terminal session holds is refused all of these (409): it must `return` it.
 - Who did it and the note are kept in the unit's park history (`factory status <id>`).

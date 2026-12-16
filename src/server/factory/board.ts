@@ -49,6 +49,7 @@ import { SMALL_ITEM_MODEL, smallItemView } from './small-item.js';
 import { liveStatusOf } from './live-status.js';
 import { managerInfo } from '../manager/state.js';
 import { openEscalations } from '../manager/decisions.js';
+import { canSendBack, unitStop } from './unit-actions.js';
 
 const logger = createLogger('factory-board');
 
@@ -306,7 +307,26 @@ function toMergeSummary(r: MergeRecord, projectName: string, titles: Map<string,
     mergeSha: r.mergeSha,
     updatedAt: r.updatedAt,
     verify: verifyProgress(r.id),
+    sendBack: mergeSendBack(r),
   };
+}
+
+/**
+ * Whether the parked entry's unit can be sent back to its builder (unit-actions.ts
+ * canSendBack, the rule the send-back route itself checks): the entry is that unit's current
+ * one and its park is a failed verify. Only parked factory entries are looked at.
+ */
+function mergeSendBack(r: MergeRecord): boolean {
+  if (r.status !== 'parked' || r.kind === 'session-land') return false;
+  try {
+    for (const featureId of r.featureIds) {
+      const stop = unitStop(r.projectCwd, featureId);
+      if (stop?.merge?.id === r.id) return canSendBack(stop);
+    }
+  } catch {
+    // An unreadable unit offers nothing; the route would say why.
+  }
+  return false;
 }
 
 /** Projects with merge entries worth showing: unfinished, parked, or merged since `since`. */

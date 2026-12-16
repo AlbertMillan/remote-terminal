@@ -1062,6 +1062,21 @@ export class FactoryBoardView {
         if (!id) return;
         return this.act('Merge queued again', () => this.post(`/api/factory/merges/${encodeURIComponent(id)}/retry`));
       }
+      case 'send-back-merge': {
+        // Its unit leaves the merge queue for a fix turn with the note (server unit-commands.ts sendBackMerge).
+        const id = el.dataset.mergeId;
+        if (!id) return;
+        this.captureDrafts();
+        const note = (this.drafts.get(`send-back:${id}`) ?? '').trim();
+        if (!note) {
+          this.notice = { text: 'Say what the builder should fix first.', error: true };
+          return this.render();
+        }
+        return this.act('Sent back to the builder', () => this.post(`/api/factory/merges/${encodeURIComponent(id)}/send-back`, { note }), () => {
+          this.clearDraft(`send-back:${id}`);
+          if (this.drawer?.kind === 'merge') this.drawer = null;
+        });
+      }
       case 'submit-add': {
         this.captureDrafts();
         const cwd = this.drafts.get('add:cwd') || this.projects[0]?.cwd;
@@ -1756,6 +1771,10 @@ export class FactoryBoardView {
       ${m.detail && html`<div class="fb-verdict">${m.status === 'parked' ? html`<b>Parked</b>: ` : ''}${m.detail}</div>`}
       ${m.conflictPaths.length > 0 && html`<h4>Conflicts the resolver could not settle</h4><ul>${m.conflictPaths.map((p) => html`<li class="fb-mono">${p}</li>`)}</ul>`}
       ${m.status === 'parked' && html`<div class="fb-acts"><button type="button" class="btn-primary" data-fb="retry-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Retry merge</button>${this.canDiscard(m) && this.discarding !== m.id && html`<button type="button" data-fb="discard-merge-ask" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Discard</button>`}</div>`}
+      ${m.status === 'parked' && m.sendBack && html`<h4>Send back to the builder</h4>
+        <p>The builder gets a fix turn with your note and the failing output, then checks and review again, and a new merge entry.</p>
+        <textarea class="fb-input" rows="2" data-draft="send-back:${m.id}" placeholder="What should the builder fix? (required)">${this.drafts.get(`send-back:${m.id}`) ?? ''}</textarea>
+        <div class="fb-acts"><button type="button" class="btn-primary" data-fb="send-back-merge" data-merge-id="${m.id}" ${this.busy ? 'disabled' : ''}>Send back to the builder</button></div>`}
       ${m.status === 'parked' && this.canDiscard(m) && this.discarding === m.id && html`<h4>Discard this merge entry?</h4>
         <p>It leaves the board for good. The branch and worktree stay as they are, and Retry merge is gone with it.</p>
         <textarea class="fb-input" rows="2" data-draft="discard:${m.id}" placeholder="Why is it discarded?">${this.drafts.get(`discard:${m.id}`) ?? ''}</textarea>

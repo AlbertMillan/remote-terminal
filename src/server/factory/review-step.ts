@@ -603,21 +603,39 @@ export const ASKED_CHANGES_NOTE = 'asked-changes';
 /** How releaseUnit's copy of a person's changes in the `review` note starts (what the board shows as the verdict until review-fix used it). */
 export const ASKED_CHANGES_PREFIX = 'You asked for changes:\n';
 
+/**
+ * `progress.notes` key: the failing verify output of a merge-queue entry whose unit was sent
+ * back to its builder (unit-commands.ts sendBackMerge), the entry's own `detail`. Read once by
+ * the next review-fix beside the person's note, then dropped: it is what failed, not something
+ * the person asked for, so it never joins the requests later reviewers read.
+ */
+export const MERGE_VERIFY_NOTE = 'merge-verify-failed';
+
 async function reviewFix(ctx: StepContext): Promise<StepResult> {
   const title = `fix review: ${ctx.unit.isTrack ? ctx.unit.trackName : ctx.features[0].title}`;
+  const failed = ctx.progress.notes[MERGE_VERIFY_NOTE];
+  const mergeFailure = failed
+    ? [`The merge queue ran the project's checks on this branch and they failed, so it was not merged. Make them pass. The failing output:\n${failed}`]
+    : [];
   // Changes a person asked for (the board's Send back, `cr factory changes`): theirs first,
   // then whatever the reviewer's last result found. Read from the stored result alone, the
   // note was lost whenever the reviewer had stored a `changes` verdict (an escalation at the cap).
   const asked = ctx.progress.notes[ASKED_CHANGES_NOTE];
   if (asked) {
-    const stored = checkFindings(ctx, 'review', undefined);
+    // A send-back from the merge queue: the reviewer had approved, so its findings are no ask.
+    const stored = failed ? null : checkFindings(ctx, 'review', undefined);
     await runFix(
       ctx,
-      [`You were asked for these changes before this can merge:\n${asked}`, ...(stored ? [`The reviewer's last review also found:\n${stored}`] : [])],
+      [
+        `You were asked for these changes before this can merge:\n${asked}`,
+        ...mergeFailure,
+        ...(stored ? [`The reviewer's last review also found:\n${stored}`] : []),
+      ],
       title
     );
     keepChanges(ctx, asked);
     delete ctx.progress.notes[ASKED_CHANGES_NOTE];
+    delete ctx.progress.notes[MERGE_VERIFY_NOTE];
     // releaseUnit's copy in the `review` note is used too; the board would show it as the
     // verdict until the next review. A `review` note the reviewer wrote stays.
     if (ctx.progress.notes[REVIEW_NOTE] === `${ASKED_CHANGES_PREFIX}${asked}`) delete ctx.progress.notes[REVIEW_NOTE];
@@ -626,7 +644,11 @@ async function reviewFix(ctx: StepContext): Promise<StepResult> {
   }
   // The reviewer's stored findings (its step is `review` in both templates), else its note.
   const findings = checkFindings(ctx, 'review', ctx.progress.notes[REVIEW_NOTE]) ?? '(the reviewer gave no detail)';
-  await runFix(ctx, [`The reviewer asked for changes before this can merge:\n${findings}`], title);
+  await runFix(ctx, [`The reviewer asked for changes before this can merge:\n${findings}`, ...mergeFailure], title);
+  if (failed) {
+    delete ctx.progress.notes[MERGE_VERIFY_NOTE];
+    ctx.saveProgress();
+  }
   return { outcome: DONE };
 }
 
