@@ -153,6 +153,48 @@ describe('design decisions (f-rdgw67)', () => {
     ]);
   });
 
+  const lines = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
+  const numbered = (name: string, n: number) => Array.from({ length: n }, (_, i) => `${name} ${i + 1}`);
+  const specWith = (acceptance: string[], requirements: string[], assumed: string[] = []) =>
+    `## Acceptance criteria\n\n${lines(acceptance)}\n\n## Requirements (from the request)\n\n${lines(requirements)}\n\n## Assumptions (made while shaping)\n\n${lines(assumed)}`;
+
+  it('keeps every requirement after a full acceptance list, decisions last (f-5az5it)', () => {
+    for (const n of [1, 5, 12]) {
+      const expected = [...numbered('criterion', 12), ...numbered('requirement', n), 'Design decision: first'];
+      expect(criteriaFor(feature, specWith(numbered('criterion', 12), numbered('requirement', n), ['first']))).toEqual(
+        expected.map((text, i) => ({ id: `C${i + 1}`, text }))
+      );
+    }
+  });
+
+  it('keeps acceptance criteria and planned changes under their shared cap, with or without requirements', () => {
+    const acceptance = numbered('criterion', 15);
+    expect(criteriaFor(feature, `## Acceptance criteria\n\n${lines(acceptance)}`).map((c) => c.text)).toEqual(acceptance.slice(0, 12));
+    expect(criteriaFor(feature, specWith(acceptance, ['offline'])).map((c) => c.text)).toEqual([...acceptance.slice(0, 12), 'offline']);
+    const planned = `## Planned changes\n\n- ${feature.id}: add it\n\n${specWith(acceptance, [])}`;
+    expect(criteriaFor(feature, planned).map((c) => c.text)).toEqual([`${feature.id}: add it`, ...acceptance.slice(0, 11)]);
+  });
+
+  it('caps requirements on their own, a duplicate taking no slot (f-5az5it)', () => {
+    const requirements = ['Criterion  1', 'First', 'requirement 1', 'REQUIREMENT 1', ...numbered('requirement', 14).slice(1)];
+    expect(criteriaFor(feature, specWith(['criterion 1'], requirements, ['first'])).map((c) => c.text)).toEqual([
+      'Criterion  1',
+      'REQUIREMENT 1',
+      ...numbered('requirement', 12).slice(1),
+      'Design decision: first',
+    ]);
+  });
+
+  it('keeps a requirement that repeats only a criterion the cap dropped', () => {
+    const acceptance = numbered('criterion', 13);
+    expect(criteriaFor(feature, specWith(acceptance, ['criterion 13'])).map((c) => c.text)).toEqual(acceptance);
+  });
+
+  it("falls back to the request's requirements when the spec has no criteria sections", () => {
+    expect(criteriaFor(feature, '## Goal\n\nFast.', numbered('asked', 14)).map((c) => c.text)).toEqual(numbered('asked', 12));
+    expect(criteriaFor(feature, null, ['offline']).map((c) => c.text)).toEqual(['offline']);
+  });
+
   it('a report that places all but one decision criterion is blocking and names it', () => {
     const all = criteriaFor(feature, shaped);
     const parsed = parseReport(
