@@ -163,7 +163,7 @@ describe('unitActions()', () => {
     expect(actionsOf('f-legacy2')).toEqual(['release']);
   });
 
-  it('a unit handed to the merge queue: retry once its entry parked, nothing while it merges', () => {
+  it('a unit handed to the merge queue: retry once its entry parked (and a send-back on a failed verify), nothing while it merges', () => {
     store.createItem({ projectCwd: project, featureId: 'f-merge01', trackName: 'Inbox', workflow: 'item' });
     runState.ensureRunState(project, 'f-merge01');
     runState.saveRunState(project, 'f-merge01', { handedOffAt: new Date().toISOString(), branch: 'factory/m', worktreePath: 'C:\\wt\\m', baseBranch: 'main' });
@@ -172,8 +172,11 @@ describe('unitActions()', () => {
 
     store.updateItem(project, 'f-merge01', { status: 'parked' });
     updateMerge(entry.id, { status: 'parked', detail: 'npm test failed' });
-    parks.openPark(project, 'f-merge01', { kind: 'verify-failed', step: 'merge', reason: 'npm test failed' });
+    parks.openPark(project, 'f-merge01', { kind: 'other', step: 'merge', reason: 'conflict in a.ts' });
     expect(actionsOf('f-merge01')).toEqual(['retry']);
+    parks.closePark(project, 'f-merge01', 'released');
+    parks.openPark(project, 'f-merge01', { kind: 'verify-failed', step: 'merge', reason: 'npm test failed' });
+    expect(actionsOf('f-merge01')).toEqual(['release', 'changes', 'retry']);
   });
 
   it('a unit a session holds, and an open one, take nothing', () => {
@@ -219,7 +222,8 @@ describe('factory status, the list', () => {
     updateMerge(entry.id, { status: 'parked', detail: 'npm test failed: 2 tests' });
     parks.openPark(project, 'f-merge01', { kind: 'verify-failed', step: 'merge', reason: 'npm test failed: 2 tests' });
     const [p] = (await get('/api/agent/factory/status')).json().parked;
-    expect(p).toMatchObject({ unitId: 'f-merge01', step: 'merge', reason: 'npm test failed: 2 tests', kind: 'verify-failed', actions: ['retry'] });
+    // A failed verify can also go back to the builder with a note (f-63wo4y).
+    expect(p).toMatchObject({ unitId: 'f-merge01', step: 'merge', reason: 'npm test failed: 2 tests', kind: 'verify-failed', actions: ['release', 'changes', 'retry'] });
   });
 });
 

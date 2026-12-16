@@ -89,12 +89,35 @@ export function takesOutcome(parkedAt: string | null | undefined, outcome: strin
 /** Kinds released for another round (or, for `report-gate`, to merge anyway). */
 const RELEASED: ReadonlySet<FactoryParkKind> = new Set(['stuck', 'loop-cap', 'runaway', 'report-gate', 'verify-failed', 'dirty-worktree', 'other']);
 
+/**
+ * Whether the unit's parked merge entry can go back to its builder with a note
+ * (unit-commands.ts sendBackMerge): the queue's verify failed on it. Judged on the
+ * park's typed kind and step only, never the reason text, and whether or not that run
+ * merged the base in (a retried entry may already hold it). A conflict or any other
+ * merge park, and an entry not parked, is not.
+ */
+export function canSendBack(stop: UnitStop): boolean {
+  return (
+    stop.parked &&
+    !stop.holder &&
+    stop.handedOff &&
+    stop.merge?.status === 'parked' &&
+    stop.merge.kind !== 'session-land' &&
+    stop.park?.kind === 'verify-failed' &&
+    stop.park.step === 'merge'
+  );
+}
+
 /** The commands that would be accepted now, in a fixed order; empty when none would. */
 export function unitActions(stop: UnitStop): UnitAction[] {
   if (!stop.parked || stop.holder) return [];
   const { kind, step } = stop;
-  // Parked by the merge queue: the unit is handed off, so it runs again only as a merge.
-  if (stop.handedOff) return stop.merge?.status === 'parked' ? ['retry'] : [];
+  // Parked by the merge queue: the unit is handed off, so it runs again only as a merge,
+  // or, when the queue's verify failed, back at its builder with a note (both verbs).
+  if (stop.handedOff) {
+    if (stop.merge?.status !== 'parked') return [];
+    return canSendBack(stop) ? ['release', 'changes', 'retry'] : ['retry'];
+  }
   if (kind && isFailureKind(kind)) return ['retry'];
   const out = new Set<UnitAction>();
   if (step === 'review' && (kind === null || kind === 'review-escalated' || kind === 'review-waiting' || kind === 'stuck')) {
@@ -127,10 +150,14 @@ const ACTION_WORDS: Record<UnitAction, string> = {
   answer: 'answer it',
 };
 
+/** A verify-failed merge park's two ways on (canSendBack): `release` and `changes` are one send-back. */
+export const SEND_BACK_CHOICES = 'retry it, or send it back to the builder with a note (release or changes --note "…")';
+
 /** What the unit waits on, in a few words: "waits on a mockup". */
 function waitsOn(stop: UnitStop): string {
   if (stop.holder) return `is held by the terminal session ${stop.holder}; it must return it to the factory first`;
   if (stop.handedOff) {
+    if (canSendBack(stop)) return "is parked in the merge queue with the project's checks failing";
     return stop.merge?.status === 'parked' ? 'is parked in the merge queue' : `is in the merge queue (${stop.merge?.status ?? 'handed off'})`;
   }
   if (!stop.parked) {
@@ -177,6 +204,8 @@ export function actionRefusal(stop: UnitStop, featureId: string): string {
   const next =
     actions.length === 0
       ? 'nothing can be done about it from here'
-      : orList(actions.map((a) => ACTION_WORDS[a]));
+      : canSendBack(stop)
+        ? SEND_BACK_CHOICES
+        : orList(actions.map((a) => ACTION_WORDS[a]));
   return `${name} ${waitsOn(stop)}: ${next}`;
 }
