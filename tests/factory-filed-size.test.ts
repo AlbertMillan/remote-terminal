@@ -9,7 +9,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
- * The size of work filed without intake and of a triage accept
+ * The size of work filed without intake (factory/size-guess.ts) and of a triage accept
  * (f-ms3dlb). Set up as factory-followups.test.ts is: a real PROJECT.md in a git-less folder.
  */
 
@@ -19,6 +19,8 @@ writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
 process.env.CLAUDE_REMOTE_CONFIG = configPath;
 
 const { loadConfig, setFactoryConfig } = await import('../src/server/config.js');
+const { SMALL_RULE } = await import('../src/server/factory/size-guess.js');
+const { intakePrompt } = await import('../src/server/factory/intake.js');
 const { startRunState, SMALL_ITEM_NOTE } = await import('../src/server/factory/small-item.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const store = await import('../src/server/factory/store.js');
@@ -86,7 +88,11 @@ afterEach(async () => {
 });
 
 describe('the size of filed work and of an accept (f-ms3dlb)', () => {
-  const call = (url: string, payload: object) => app.inject({ method: 'POST', url, payload, headers: bearer('tok-main') });
+  let prompts: string[];
+  let reply: () => Promise<string>;
+  let sized: FastifyInstance;
+
+  const call = (url: string, payload: object) => sized.inject({ method: 'POST', url, payload, headers: bearer('tok-main') });
   const file = (items: unknown[]) => call('/api/agent/factory/followups', { from: ['f-aaaaaa'], items });
   const fileOne = async (extra: Record<string, unknown> = {}) => {
     const res = await file([{ title: 'Name the retry limit', ...extra }]);
@@ -96,28 +102,78 @@ describe('the size of filed work and of an accept (f-ms3dlb)', () => {
 
   beforeEach(async () => {
     setFactoryConfig('runs', { smallItems: true });
+    prompts = [];
+    reply = async () => '{"sizes": ["small"]}';
+    sized = Fastify();
+    registerFactoryRoutes(sized, {
+      ...deps(),
+      sizeGuess: {
+        ask: (_cwd, prompt) => {
+          prompts.push(prompt);
+          return reply();
+        },
+      },
+    });
+    await sized.ready();
   });
 
   afterEach(async () => {
     setFactoryConfig('runs', { smallItems: true });
+    await sized.close();
   });
 
-  it('files a follow-up with no size, or auto, as normal', async () => {
-    const res = await file([{ title: 'First thing', file: 'src/retry.ts' }, { title: 'Second sized', size: 'small' }, { title: 'Third other', size: 'auto' }]);
-    expect(res.statusCode).toBe(200);
-    expect(res.json().map((r: { featureId: string }) => getIntake(project, r.featureId)?.size)).toEqual(['normal', 'small', 'normal']);
+  it('guesses a follow-up filed with no size, from its title, detail and file', async () => {
+    const id = await fileOne({ detail: 'the 3 is MAX_RETRIES', file: 'src/retry.ts', line: 42 });
+    expect(getIntake(project, id)?.size).toBe('small');
+    expect(prompts).toHaveLength(1);
+    for (const part of ['Name the retry limit', 'the 3 is MAX_RETRIES', 'src/retry.ts:42', SMALL_RULE]) {
+      expect(prompts[0]).toContain(part);
+    }
   });
 
-  it('files discovered work from a step as normal, ignoring a size in an agent reply', async () => {
+  it("shares the small rule with intake's prompt", () => {
+    expect(intakePrompt('anything')).toContain(SMALL_RULE);
+  });
+
+  it('guesses discovered work from a step too, and ignores a size in an agent reply', async () => {
     const work = triage.parseDiscovered('```discovered\n[{"title": "Dead export", "size": "small"}]\n```');
     expect(work).toEqual([{ title: 'Dead export', detail: null }]);
-    const [id] = await triage.fileDiscovered({ cwd: project }, 'f-aaaaaa', work);
-    expect(getIntake(project, id)?.size).toBe('normal');
+    const [id] = await triage.fileDiscovered({ cwd: project }, 'f-aaaaaa', work, {}, {
+      ask: async (_cwd, prompt) => {
+        prompts.push(prompt);
+        return '{"sizes": ["small"]}';
+      },
+    });
+    expect(getIntake(project, id)?.size).toBe('small');
+    expect(prompts).toHaveLength(1);
   });
 
-  it('files as normal when the small-items switch is off', async () => {
+  it('makes one run for the unsized new entries of a filing, and keeps the sizes given', async () => {
+    reply = async () => '{"sizes": ["normal", "small"]}';
+    const res = await file([{ title: 'First thing' }, { title: 'Second sized', size: 'small' }, { title: 'Third other', size: 'auto' }]);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().map((r: { featureId: string }) => getIntake(project, r.featureId)?.size)).toEqual(['normal', 'small', 'small']);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain('Second sized');
+  });
+
+  it('makes no run when every entry has a size, nothing new is filed, or the switch is off', async () => {
+    const id = await fileOne({ size: 'normal' });
+    expect(getIntake(project, id)?.size).toBe('normal');
+    expect((await file([{ title: 'name the retry limit' }])).json()).toMatchObject([{ filed: false }]);
     setFactoryConfig('runs', { smallItems: false });
-    expect(getIntake(project, await fileOne({ size: 'small' }))?.size).toBe('normal');
+    const off = (await file([{ title: 'Off thing' }, { title: 'Off small', size: 'small' }])).json();
+    expect(off.map((r: { featureId: string }) => getIntake(project, r.featureId)?.size)).toEqual(['normal', 'normal']);
+    expect(prompts).toEqual([]);
+  });
+
+  it.each([
+    ['fails or times out', () => Promise.reject(new Error('timed out'))],
+    ['is not JSON', async () => 'probably small'],
+    ['has the wrong count', async () => '{"sizes": ["small", "small"]}'],
+  ])('files as normal when the guess %s', async (_name, answer) => {
+    reply = answer;
+    expect(getIntake(project, await fileOne())?.size).toBe('normal');
   });
 
   it('refuses a size that is none, naming the entry, and files nothing', async () => {
@@ -125,6 +181,7 @@ describe('the size of filed work and of an accept (f-ms3dlb)', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toContain('items[1]');
     expect(store.listItems({ projectCwd: project, status: ['triage'] })).toEqual([]);
+    expect(prompts).toEqual([]);
   });
 
   it.each(['small', 'normal'])('files cr factory add --from at the size given: %s', async (size) => {
