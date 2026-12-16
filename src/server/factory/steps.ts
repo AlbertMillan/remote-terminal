@@ -8,7 +8,7 @@ import { formatFinding, latestCheckResult, normaliseFinding, type FactoryCheckFi
 import { factoryRunSettings } from './run-settings.js';
 import { getIntake } from './intake-store.js';
 import { attachmentsBlock } from './attachments.js';
-import { detailBlock } from './report.js';
+import { detailBlock, withMergedFindings } from './report.js';
 import { isSmallRun } from './small-item.js';
 import { getRunState } from './run-state.js';
 import { isShutdownCode, ShutdownKillError } from './parks.js';
@@ -197,7 +197,7 @@ registerStepHandler('implement', async (ctx) => {
     const intake = getIntake(ctx.unit.projectCwd, f.id);
     requirements = intake?.requirements ?? [];
     images = attachmentsBlock(intake?.attachments ?? [], 'The request attaches these images');
-    reported = detailBlock(intake?.detail);
+    reported = detailBlock(withMergedFindings(intake));
   }
   const brief = implementPrompt(ctx, f, [mockup, reported, images].filter((s) => s.trim()).join('\n'), requirements);
   const result = await ctx.agent({ prompt: brief.prompt, work: true, access: 'write', featureId: f.id });

@@ -39,6 +39,9 @@ const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.j
 const { passingReport } = await import('./helpers/build-report.js');
 const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
 const { templateFor } = await import('../src/server/factory/templates.js');
+// Loaded here, not in the test that first uses it: a cold transform can outlast a test's
+// timeout, and the timed-out test keeps running into the tests after it.
+const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -719,7 +722,6 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
 
   /** Send the parked review back with `note`, as the board does, and walk the unit on. */
   async function sendBack(f: ReturnType<typeof fake>, unit: ReturnType<typeof looseUnit>, note: string) {
-    const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
     const first = unit.ref.featureIds[0];
     releaseUnit(ALPHA, first, { outcome: 'changes', note, by: 'board' });
     for (const id of unit.ref.featureIds) {
@@ -771,12 +773,25 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
     expect(f.reviews()[2].prompt).toContain('Request 1:\nCap it at 3.\n\nRequest 2:\nCap it at 5.\n=== END');
     expect(f.reviews()[2].prompt).toContain('where two conflict, the\nlater one wins');
 
-    // Each Send back counted as a fix loop: give them back, or the third parks at the cap.
-    const { progress } = runState.getRunState(ALPHA, ID)!;
-    progress.loops['review-fix'] = 0;
-    runState.saveRunState(ALPHA, ID, { progress });
     expect(await sendBack(f, unit, 'Cap it at 3.')).toEqual({ kind: 'handed-off' });
     expect(f.reviews()[3].prompt).toContain('Request 1:\nCap it at 5.\n\nRequest 2:\nCap it at 3.\n=== END');
+  });
+
+  it('a third Send back gets its fix run, with the fix loops given back (f-bohjig)', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n <= 3 ? NO_VERDICT : approve()) });
+    const unit = looseUnit(ID);
+    const fixes = () => f.runs.filter((r) => r.opts.tag?.stage === 'review-fix');
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Rename the flag.')).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Default it to off.')).toMatchObject({ kind: 'parked' });
+    expect(fixes()).toHaveLength(2);
+
+    expect(await sendBack(f, unit, 'Hide it on mobile.')).toEqual({ kind: 'handed-off' });
+    expect(fixes()).toHaveLength(3);
+    expect(fixes()[2].prompt).toContain('Hide it on mobile.');
+    // Counted from the Send back: only the pass it asked for.
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops['review-fix']).toBe(1);
   });
 
   it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
