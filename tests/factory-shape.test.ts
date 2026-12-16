@@ -298,10 +298,21 @@ describe('dependencies between items', () => {
     item(ID);
     await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
     const again = claude([]);
-    expect(await shape.shapeStep(ctx(again.run))).toMatchObject({ requeue: expect.stringContaining('waits for f-first1') });
+    expect(await shape.shapeStep(ctx(again.run))).toEqual({ outcome: 'done', discovered: [], requeue: 'waits for f-first1' });
     store.updateItem(CWD, 'f-first1', { status: 'done' });
     expect(await shape.shapeStep(ctx(again.run))).toEqual({ outcome: 'done', discovered: [] });
     expect(again.calls).toEqual([]);
+  });
+
+  it("names every open inferred blocker on re-entry, intake's order edges too, without claiming a cause", async () => {
+    item('f-first1');
+    item('f-order1');
+    item(ID);
+    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    // As intake records a request's stated order.
+    store.addDependency({ projectCwd: CWD, fromFeature: ID, toFeature: 'f-order1', type: 'blocks', inferred: true });
+    const result = await shape.shapeStep(ctx(claude([]).run));
+    expect(result).toEqual({ outcome: 'done', discovered: [], requeue: expect.stringMatching(/^waits for f-(first1; f-order1|order1; f-first1)$/) });
   });
 
   it('adds nothing for an unknown id, itself, a closed, triage or track item, or a cycle', async () => {
@@ -322,7 +333,12 @@ describe('dependencies between items', () => {
     item('f-first1');
     item(ID);
     store.addDependency({ projectCwd: CWD, fromFeature: ID, toFeature: 'f-first1', type: 'blocks' });
-    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    // The upsert doesn't throw, so the verdict counts as a blocker: the item is requeued.
+    expect(await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run))).toEqual({
+      outcome: 'done',
+      discovered: [],
+      requeue: 'waits for f-first1 (x): it depends on their changes',
+    });
     expect(blocksOf(ID)).toMatchObject([{ toFeature: 'f-first1', inferred: false }]);
   });
 });
