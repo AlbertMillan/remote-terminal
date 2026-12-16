@@ -89,6 +89,20 @@ afterEach(async () => {
   rmSync(other, { recursive: true, force: true });
 });
 
+describe('untickPlanLines (f-ndxcjy)', () => {
+  it('takes back exactly the ticks it is given, and leaves other lines alone', async () => {
+    const { tickPlanLines, untickPlanLines } = await import('../src/server/factory/plan-lines.js');
+    writeFileSync(join(project, 'PROJECT.md'), DOC.replace('- [ ] `f-bbbbbb`', '- [x] `f-bbbbbb`'));
+    const ticked = await tickPlanLines({ cwd: project }, ['f-aaaaaa', 'f-bbbbbb'], 'plan: resolve');
+    expect(ticked).toEqual(['f-aaaaaa']);
+    expect(findFeature(workingDoc(), 'f-aaaaaa')?.feature.status).toBe('done');
+
+    expect(await untickPlanLines({ cwd: project }, ticked, 'plan: reopen')).toEqual(['f-aaaaaa']);
+    expect(findFeature(workingDoc(), 'f-aaaaaa')?.feature.status).toBe('pending');
+    expect(findFeature(workingDoc(), 'f-bbbbbb')?.feature.status).toBe('done');
+  });
+});
+
 describe('intake source (f-l6g8m4)', () => {
   it("records a step's unit, stage and run, and a finding's severity, file and line", async () => {
     const ids = await triage.fileDiscovered(

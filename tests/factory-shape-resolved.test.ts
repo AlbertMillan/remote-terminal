@@ -211,6 +211,93 @@ describe('the runner on a resolved shaping', () => {
     expect(intakeStore.getIntake(CWD, ID)?.resolutionNote).toBe(REASON);
   });
 
+  it('leaves an item cancelled during the plan tick cancelled, and takes the tick back', async () => {
+    item();
+    const ac = new AbortController();
+    const unticks: string[][] = [];
+    const events: unknown[] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        // As cancelUnit does: marked first, then the run is aborted.
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          ac.abort();
+          return [ID];
+        },
+        untickPlanLines: async (_cwd, ids) => {
+          unticks.push(ids);
+          return ids;
+        },
+        notify: (ev) => void events.push(ev),
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: ac.signal });
+
+    expect(end).toEqual({ kind: 'stopped' });
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'cancelled', claimOwner: null });
+    expect(intakeStore.getIntake(CWD, ID)?.resolutionNote).toBeNull();
+    expect(intakeStore.getIntake(CWD, ID)?.resolvedAt).toBeNull();
+    expect(unticks).toEqual([[ID]]);
+    expect(events).toEqual([]);
+    expect(managerEvents.listManagerEvents({ projectCwd: CWD }).filter((m) => m.kind === 'resolved')).toEqual([]);
+    // The worktree is the cancel's to tear down, once this run has unwound.
+    expect(e.teardowns).toEqual([]);
+  });
+
+  it('does not close an item cancelled before the run was aborted', async () => {
+    item();
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          return [ID];
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(store.getItem(CWD, ID)?.status).toBe('cancelled');
+  });
+
+  it('does not close an item another owner took during the plan tick', async () => {
+    item();
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          expect(store.claimItem(CWD, ID, { owner: 'run:other', kind: 'run' }).ok).toBe(true);
+          return [ID];
+        },
+      }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(end).toEqual({ kind: 'lost' });
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
+  });
+
+  it('unticks nothing when the refused close had ticked nothing', async () => {
+    item();
+    const unticks: string[][] = [];
+    const e = engine(
+      { shape: [resolvedReply()] },
+      {
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'cancelled' });
+          return [];
+        },
+        untickPlanLines: async (_cwd, ids) => {
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(unticks).toEqual([]);
+  });
+
   it('leaves the item done when the worktree teardown fails', async () => {
     item();
     const e = engine(

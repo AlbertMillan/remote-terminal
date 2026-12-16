@@ -163,6 +163,19 @@ export function removePlanLine(project: RegistryProject, featureId: string, titl
  * Returns the ids whose line it ticked.
  */
 export function tickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<string[]> {
+  return setPlanLinesDone(project, featureIds, message, true);
+}
+
+/**
+ * Take back ticks `tickPlanLines` just made (`[ ]` again), for a close that was
+ * refused after them: a cancelled item's line stays unticked. Pass only the ids
+ * it returned, or a line someone else ticked is reopened.
+ */
+export function untickPlanLines(project: RegistryProject, featureIds: string[], message: string): Promise<string[]> {
+  return setPlanLinesDone(project, featureIds, message, false);
+}
+
+function setPlanLinesDone(project: RegistryProject, featureIds: string[], message: string, done: boolean): Promise<string[]> {
   return serialized(project.cwd, async () => {
     const plan = readProjectPlan(project);
     const docRel = docRelOf(project);
@@ -181,8 +194,8 @@ export function tickPlanLines(project: RegistryProject, featureIds: string[], me
           let changed = false;
           for (const id of ids) {
             const found = findFeature(doc, id);
-            if (found && found.feature.status !== 'done') {
-              found.feature.status = 'done';
+            if (found && (found.feature.status === 'done') !== done) {
+              found.feature.status = done ? 'done' : 'pending';
               ticked.add(id);
               changed = true;
             }
@@ -193,6 +206,6 @@ export function tickPlanLines(project: RegistryProject, featureIds: string[], me
       return featureIds.filter((id) => ticked.has(id));
     };
     const anyCopy = [...byFile.values()].some((f) => f.copy);
-    return anyCopy ? withProjectLock(project.cwd, `resolving ${featureIds.join(', ')}`, write) : write();
+    return anyCopy ? withProjectLock(project.cwd, `${done ? 'resolving' : 'reopening'} ${featureIds.join(', ')}`, write) : write();
   });
 }
