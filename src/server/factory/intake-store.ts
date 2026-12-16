@@ -372,6 +372,33 @@ export function addMergedSources(projectCwd: string, featureId: string, added: I
     .run(JSON.stringify(next), new Date(now).toISOString(), pathKey(projectCwd), featureId);
 }
 
+/**
+ * Add a merged duplicate's attachments and requirements to the item's own, so its briefs
+ * have them and the sweep keeps the images while it is open. `title` becomes the first
+ * requirement of an item that had none: requirements are an unshaped item's criteria
+ * (build-report.ts `criteriaFor`), and the duplicate's alone would leave out its own ask.
+ */
+export function addMergedRequest(
+  projectCwd: string,
+  featureId: string,
+  added: { attachments: string[]; requirements: string[]; title: string },
+  now = Date.now()
+): void {
+  if (added.attachments.length === 0 && added.requirements.length === 0) return;
+  const current = getIntake(projectCwd, featureId);
+  if (!current) return;
+  const own = current.requirements.length === 0 && added.requirements.length > 0 && added.title ? [added.title] : current.requirements;
+  getDatabase()
+    .prepare('UPDATE factory_intake SET attachments = ?, requirements = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(
+      JSON.stringify([...new Set([...current.attachments, ...added.attachments])]),
+      JSON.stringify([...new Set([...own, ...added.requirements])]),
+      new Date(now).toISOString(),
+      pathKey(projectCwd),
+      featureId
+    );
+}
+
 /** How long a finished (done or cancelled) item keeps its attachments: its spec still names them. */
 export const CLOSED_ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 

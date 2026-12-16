@@ -20,7 +20,8 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../src/server
 const store = await import('../src/server/factory/store.js');
 const intakeStore = await import('../src/server/factory/intake-store.js');
 const { triageItem } = await import('../src/server/factory/triage.js');
-const { withMergedFindings } = await import('../src/server/factory/report.js');
+const { reportDetail, withMergedFindings } = await import('../src/server/factory/report.js');
+const { filedInfo } = await import('../src/server/factory/filed-info.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
 const review = await import('../src/server/factory/review-step.js');
 await import('../src/server/factory/shape-step.js');
@@ -136,6 +137,72 @@ describe('merged findings in the survivor’s brief (f-ksi4qx)', () => {
     getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
     await merge('f-aaaaaa', ['f-bbbbbb']);
     expect(withMergedFindings(intakeStore.getIntake(project, 'f-aaaaaa'))).toContain('Seen at 390px.');
+  });
+
+  it('keeps a survivor that had no intake row filed by you', async () => {
+    getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    expect(intakeStore.getIntake(project, 'f-aaaaaa')?.source).toBe('intake');
+    expect(filedInfo(project, ['f-aaaaaa']).get('f-aaaaaa')?.source).toBe('intake');
+  });
+
+  it('gives only the description of a merged bug report, without its context', async () => {
+    getDatabase()
+      .prepare("UPDATE factory_intake SET source = 'bug', detail = ? WHERE feature_id = 'f-bbbbbb'")
+      .run(reportDetail(MERGED, [{ label: 'URL', value: 'http://localhost/board' }, { label: 'Viewport', value: '390x800' }]));
+    await merge('f-aaaaaa', ['f-bbbbbb']);
+    expect(withMergedFindings(intakeStore.getIntake(project, 'f-aaaaaa'))).toBe(
+      `${OWN}\n\nMerged in (duplicates of this item, part of the same work):
+- f-bbbbbb Input hidden (src/client/input.ts:42)
+  On a narrow window the input is hidden.
+  Seen at 390px.`
+    );
+  });
+
+  describe('attachments and requirements (f-tv6zuj)', () => {
+    const shot = (name: string) => join(dataDir, 'factory', 'attachments', name, 'shot.png');
+    const give = (featureId: string, attachments: string[], requirements: string[]) =>
+      getDatabase()
+        .prepare('UPDATE factory_intake SET attachments = ?, requirements = ? WHERE feature_id = ?')
+        .run(JSON.stringify(attachments), JSON.stringify(requirements), featureId);
+
+    it('adds them to the survivor’s own, once each, those merged earlier included', async () => {
+      give('f-aaaaaa', [shot('a')], ['Keep the footer visible']);
+      give('f-bbbbbb', [shot('a'), shot('b')], ['Show the input']);
+      give('f-cccccc', [shot('c')], ['Show the ring', 'Show the input']);
+      await merge('f-bbbbbb', ['f-cccccc']);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      const row = intakeStore.getIntake(project, 'f-aaaaaa');
+      expect(row?.attachments).toEqual([shot('a'), shot('b'), shot('c')]);
+      expect(row?.requirements).toEqual(['Keep the footer visible', 'Show the input', 'Show the ring']);
+    });
+
+    it('keeps the survivor’s title as a requirement when it had none of its own', async () => {
+      give('f-bbbbbb', [], ['Show the input']);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      expect(intakeStore.getIntake(project, 'f-aaaaaa')?.requirements).toEqual(['Footer overlaps', 'Show the input']);
+    });
+
+    it('leaves the requirements empty when no duplicate brings any', async () => {
+      give('f-bbbbbb', [shot('b')], []);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      expect(intakeStore.getIntake(project, 'f-aaaaaa')?.requirements).toEqual([]);
+    });
+
+    it('keeps the images from the sweep after the duplicate’s own keep time is over', async () => {
+      give('f-bbbbbb', [shot('b')], []);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      const later = Date.now() + intakeStore.CLOSED_ATTACHMENT_KEEP_MS + 60_000;
+      expect(intakeStore.referencedAttachments(later)).toEqual([shot('b')]);
+    });
+
+    it('puts them in a small item’s build brief', async () => {
+      give('f-bbbbbb', [shot('b')], ['Show the input']);
+      await merge('f-aaaaaa', ['f-bbbbbb']);
+      const implement = (await promptsOf('small')).get('implement');
+      expect(implement).toContain(shot('b'));
+      expect(implement).toContain('Show the input');
+    });
   });
 
   it('shows both details in the shaping prompt', async () => {
