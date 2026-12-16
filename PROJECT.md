@@ -263,7 +263,6 @@ status: active
 - [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
 - [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
-- [ ] `f-fr1xne` Slow-exit negative assertion waits one event-loop turn
 - [ ] `f-u1qgbc` Helper uses the global expect without importing it
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
