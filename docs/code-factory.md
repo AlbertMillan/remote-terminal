@@ -224,10 +224,15 @@ run is briefed under fixed headings (What and why, Context, Criteria, Out of sco
 to test, Constraints). Criteria `C1..Cn` are read from the spec in code: the feature's
 own *Planned changes* line (the one naming its id), then the *Verification* (or
 *Acceptance criteria*) bullets and a shaped spec's *Requirements (from the request)*; a
-feature with no spec gets its title. The spec's design decisions follow as criteria of
-their own (`designDecisions()`: *Assumptions (made while shaping)*, *Decided*, a planned
-spec's *Design decisions*), outside the 12-criterion cap, so a build that leaves one
-unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
+feature with no spec gets its request's requirements, or else its title. There are two
+caps of 12: the planned-changes and Verification/Acceptance bullets share one, and the
+spec's requirements have their own, because acceptance criteria usually restate the
+requirements in other words and under a shared cap would push later requirements out of
+the brief and the merge gate. A requirement that exactly repeats (ignoring case and
+spacing) a kept criterion, another requirement or a design decision takes no slot. The
+spec's design decisions follow as criteria of their own (`designDecisions()`:
+*Assumptions (made while shaping)*, *Decided*, a planned spec's *Design decisions*),
+outside both caps, so a build that leaves one unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
 departure back as `changes`; that half is prompt only, the verdict parser does not look for
 it. A shaped spec lives under `<dataDir>/factory/`: `readFeatureSpec()` reads that one
 absolute path (the intake's `specPath`) and no other. The run must answer with a report under six fixed

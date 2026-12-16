@@ -112,28 +112,39 @@ const textKey = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase()
  * The feature's criteria: its own "Planned changes" line (the one naming its id),
  * the spec's "Verification" (or "Criteria") bullets, then a shaped spec's requirements.
  * A feature with no spec, or a spec with none of those, gets its request's requirements
- * (an unshaped small item, small-item.ts), or else one criterion: its title. The spec's
- * design decisions come last and are outside MAX_CRITERIA: the cap never drops one, or
- * a build could depart from it with a report that passes the merge gate.
+ * (an unshaped small item, small-item.ts), or else one criterion: its title.
+ *
+ * Two caps of MAX_CRITERIA each: one for everything above except the spec's requirements,
+ * and one for those requirements, or acceptance criteria that restate them in other words
+ * would push later requirements out of the brief and the merge gate. A requirement that
+ * repeats a kept criterion, another requirement or a decision takes no slot. The spec's
+ * design decisions come last and are outside both caps: no cap drops one, or a build
+ * could depart from it with a report that passes the merge gate.
  */
 export function criteriaFor(feature: UnitFeature, specText: string | null, requirements: string[] = []): Criterion[] {
   const texts: string[] = [];
+  let asked: string[] = [];
   if (specText) {
     const planned = bullets(extractSection(specText, 'Planned changes')).filter((b) => b.includes(feature.id));
     texts.push(...planned);
     const verification =
       extractSection(specText, 'Verification') ?? extractSection(specText, 'Criteria') ?? extractSection(specText, 'Acceptance criteria');
-    const asked = bullets(extractSection(specText, 'Requirements (from the request)'));
-    texts.push(...[...bullets(verification), ...asked].filter((b) => !onlyOthers(b, feature.id)));
+    texts.push(...bullets(verification).filter((b) => !onlyOthers(b, feature.id)));
+    asked = bullets(extractSection(specText, 'Requirements (from the request)')).filter((b) => !onlyOthers(b, feature.id));
   }
-  if (texts.length === 0) texts.push(...requirements);
-  if (texts.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
+  if (texts.length === 0 && asked.length === 0) texts.push(...requirements);
+  if (texts.length === 0 && asked.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
   const decisions = designDecisions(specText, feature.id);
   // A text that is also a decision is listed once, as the decision.
   const seen = new Set(decisions.map(textKey));
   const unique = (xs: string[]) => [...new Map(xs.map((x) => [textKey(x), x])).values()];
-  const plain = unique(texts).filter((t) => !seen.has(textKey(t))).slice(0, MAX_CRITERIA);
-  const all = [...plain, ...unique(decisions).map((d) => `Design decision: ${d}`)];
+  const capped = (xs: string[]) => unique(xs).filter((t) => !seen.has(textKey(t))).slice(0, MAX_CRITERIA);
+  // A criterion a requirement repeats keeps its place and takes the requirement's text.
+  const askedAs = new Map(asked.map((t) => [textKey(t), t]));
+  const plain = capped(texts).map((t) => askedAs.get(textKey(t)) ?? t);
+  // Only the kept criteria: a requirement equal to one the cap dropped still needs its place.
+  for (const t of plain) seen.add(textKey(t));
+  const all = [...plain, ...capped(asked), ...unique(decisions).map((d) => `Design decision: ${d}`)];
   return all.map((text, i) => ({ id: `C${i + 1}`, text }));
 }
 
