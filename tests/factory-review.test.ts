@@ -310,7 +310,7 @@ describe('escalation rules', () => {
     expect(review.escalationReasons(off, facts(), seen)).toEqual([]);
   });
 
-  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']]])('%j is no material assumption', (assumptions) => {
+  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']], [['None material']], [['None material assumptions']], [['none material.']]])('%j is no material assumption', (assumptions) => {
     const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions } }))!;
     expect(review.escalationReasons(all, facts(), seen)).toEqual([]);
   });

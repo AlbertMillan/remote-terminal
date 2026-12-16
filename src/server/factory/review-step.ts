@@ -196,7 +196,7 @@ export function addedDependencies(before: string | null, after: string | null): 
 export function materialAssumptions(verdict: ReviewVerdict): string[] {
   return verdict.escalation.assumptions
     .map((a) => a.trim())
-    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?)\)?\.?$/i.test(a));
+    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?|none material( assumptions?)?)\)?\.?$/i.test(a));
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
