@@ -275,12 +275,15 @@ const SIZES: { id: AcceptSize; label: string; title: string }[] = [
 export function renderTriageItem(u: FactoryBoardUnit, units: FactoryBoardUnit[], busy: boolean, size: AcceptSize = 'auto'): SafeHtml {
   const filed = u.filed;
   const detail = u.detail.filedDetail ?? '';
+  const images = u.detail.filedImages ?? [];
   const others = triageIds(u).slice(1);
   const off = busy ? 'disabled' : '';
   return html`${u.held && html`<p>Nothing runs until you release it.</p>`}
-    ${(filed?.severity || filed?.file || detail) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
+    ${(filed?.severity || filed?.file || detail || images.length > 0) && html`<div class="fb-sec-head"><h4>The issue</h4></div>
       ${(filed?.severity || filed?.file) && html`<div class="fb-chips">${filed?.severity && severityBadge(u)}${filed?.file && html`<code class="fb-tri-file">${filedPlace(filed)}</code>`}</div>`}
-      ${detail && (filed?.source === 'bug' ? renderReport(u, detail) : html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`)}`}
+      ${detail && filed?.source === 'bug'
+        ? renderReport(u, detail)
+        : html`${detail && html`<div class="fb-md fb-tri-body">${renderMarkdown(detail)}</div>`}${renderImages(u, images)}`}`}
     ${(u.detail.filedMergedImages ?? []).map(
       (m) => html`<div class="fb-sec-head"><h4>Images from merged <code>${m.featureId}</code>${m.title && ` ${m.title}`}</h4></div>
       ${renderImages(u, m.images)}`
