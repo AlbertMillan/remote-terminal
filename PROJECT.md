@@ -199,7 +199,7 @@ status: active
 - [ ] `f-q5dwxy` Stop shared-file overlap from blocking an item's start
 - [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
 - [ ] `f-ia9mlp` Shaping's planned summary context in the park text was not built
-- [ ] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
+- [x] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
 - [ ] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
 - [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
 - [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
