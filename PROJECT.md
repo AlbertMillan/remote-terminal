@@ -216,6 +216,7 @@ status: active
 - [ ] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
 - [ ] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
 - [ ] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
+- [ ] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
