@@ -217,7 +217,7 @@ status: active
 - [x] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
 - [x] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
 - [x] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
-- [ ] `f-6et3xv` Query-count test is tied to the store's SQL text
+- [x] `f-6et3xv` Query-count test is tied to the store's SQL text
 - [x] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [x] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
