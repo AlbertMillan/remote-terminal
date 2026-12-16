@@ -26,7 +26,7 @@ const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const { defaultEngineDeps } = await import('../src/server/factory/deps.js');
 const { ensureRunState, saveRunState } = await import('../src/server/factory/run-state.js');
-const { fastForwardToBase } = await import('../src/server/worktrees/worktree.js');
+const { createWorktree, fastForwardToBase } =await import('../src/server/worktrees/worktree.js');
 const { pathKey } = await import('../src/server/utils/paths.js');
 
 beforeAll(() => {
@@ -68,11 +68,26 @@ function claimed(files: Record<string, string> = { 'a.txt': 'a\n' }, base = 'mai
 const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
 
 describe('prepareWorktree on a requeued item', () => {
-  it('reports the branch the worktree is on, not one named from the current title', async () => {
+  it('reports a reused worktree’s own branch, whatever the title, and refuses any other', async () => {
     const t = claimed();
     const wt = await t.prepare('Renamed since the first claim');
     expect(wt.branch).toBe(`factory/x-${t.id}`);
-    expect(git(t.path, 'branch', '--show-current')).toBe(wt.branch);
+
+    // HEAD written directly: a checkout per case would put this file over the process limit.
+    const gitDir = readFileSync(join(t.path, '.git'), 'utf-8').replace(/^gitdir:\s*/, '').trim();
+    const sha = head(t.cwd);
+    for (const other of ['main', 'factory/x-f-someoneelse']) {
+      if (other !== 'main') writeFileSync(join(t.cwd, '.git', 'refs', 'heads', ...other.split('/')), `${sha}\n`);
+      writeFileSync(join(gitDir, 'HEAD'), `ref: refs/heads/${other}\n`);
+      await expect(t.prepare()).rejects.toThrow(`is on "${other}", not this item's`);
+    }
+
+    // Lane and track callers go to createWorktree directly, and get what they asked for.
+    const created = await createWorktree(t.cwd, t.id, 'x', { path: t.path, branch: 'track/t', base: 'main' });
+    expect(created.branch).toBe('track/t');
+
+    writeFileSync(join(gitDir, 'HEAD'), `${sha}\n`);
+    await expect(t.prepare()).rejects.toThrow(/is on no readable branch/);
   });
 
   it('fast-forwards to the saved base once the blocker merged, whatever main has checked out', async () => {

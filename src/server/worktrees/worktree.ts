@@ -135,9 +135,7 @@ export async function createWorktree(
 
   if (existsSync(path)) {
     logger.info({ jobId, path }, 'worktree: reusing existing worktree');
-    // The branch it is on, not the computed name: the title may have changed
-    // since it was created, and callers merge and delete by this name.
-    return { path, branch: (await currentBranch(path)) ?? branch, baseBranch: base, initialisedRepo: initialised };
+    return { path, branch, baseBranch: base, initialisedRepo: initialised };
   }
 
   mkdirSync(dirname(path), { recursive: true });
