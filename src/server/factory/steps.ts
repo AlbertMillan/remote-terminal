@@ -23,7 +23,7 @@ import {
   mergeFixReport,
   openCriteria,
   parseReport,
-  readSpec,
+  readFeatureSpec,
   splitFeatureReports,
   recordBuildReport,
   reportInstruction,
@@ -151,7 +151,7 @@ const NO_COMMIT = 'Do not commit; the factory commits your work.';
 function implementPrompt(ctx: StepContext, f: UnitFeature, context = '', requirements: string[] = []): { prompt: string; criteria: Criterion[] } {
   const { text, criteria } = buildBrief({
     feature: f,
-    specText: readSpec(ctx.worktree.path, f.spec),
+    specText: readFeatureSpec(ctx.unit.projectCwd, ctx.worktree.path, f),
     verifyCommands: ctx.deps.verifyCommands(ctx.worktree.path),
     context,
     requirements,

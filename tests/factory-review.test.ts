@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import Fastify from 'fastify';
-import { readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 /**
@@ -211,6 +211,73 @@ describe('verdict parsing', () => {
     ['a sample block mid-reply', `\`\`\`json\n${approve()}\n\`\`\`\nBut really I have concerns.`],
   ])('counts %s as no verdict', (_label, text) => {
     expect(review.parseReviewVerdict(text)).toBeNull();
+  });
+});
+
+describe('a shaped spec binds the build and the review (f-rdgw67)', () => {
+  const ID = 'f-aaa111';
+  const DECISION = 'Store the setting per user, not per device';
+
+  async function run(assumptions: string[]) {
+    const { insertIntake, updateIntake } = await import('../src/server/factory/intake-store.js');
+    const { specMarkdown, specPathFor } = await import('../src/server/factory/shape-step.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    const path = specPathFor(ALPHA, ID);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions }, null));
+    const unit = looseUnit(ID);
+    insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
+    updateIntake(ALPHA, ID, { specPath: path, files: [] });
+    const f = fake();
+    f.deps.features = (_cwd, ids) => ids.map((id) => ({ id, title: 'Setting', spec: path }));
+    await runUnit(unit, f.deps, { signal: signal() });
+    return f;
+  }
+
+  it('briefs implement from the shaped spec outside the worktree, decisions as criteria', async () => {
+    const f = await run([DECISION]);
+    const brief = f.runs.find((r) => r.opts.tag?.stage === 'implement')?.prompt ?? '';
+    expect(brief).toContain('- C1: The toggle persists');
+    expect(brief).toContain(`- C2: Design decision: ${DECISION}`);
+  });
+
+  it("shows the reviewer the spec's decisions and the departure rule", async () => {
+    const f = await run([DECISION]);
+    const prompt = f.reviews()[0].prompt;
+    expect(prompt).toContain(`${ID}:\n- ${DECISION}`);
+    expect(prompt).toContain('contradicts a shaped design decision');
+    expect(prompt).toContain('different reading of\nthe brief than the spec does, is verdict "changes" with a critical or important finding');
+    expect(prompt).toContain('Never "approve" it with a nice or minor note');
+  });
+
+  it('adds no decisions section for a spec with none', async () => {
+    const f = await run([]);
+    expect(f.reviews()[0].prompt).not.toContain('Design decisions of the approved specs');
+  });
+
+  it("reads no absolute path but the item's own shaped spec under the factory folder", async () => {
+    const { readFeatureSpec } = await import('../src/server/factory/build-report.js');
+    const { insertIntake, updateIntake } = await import('../src/server/factory/intake-store.js');
+    const { specPathFor } = await import('../src/server/factory/shape-step.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    const own = specPathFor(ALPHA, ID);
+    const other = specPathFor(ALPHA, 'f-bbb222');
+    const outside = join(dataDir, 'outside.md');
+    for (const p of [own, other, outside]) {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, 'text');
+    }
+    const read = (spec: string) => readFeatureSpec(ALPHA, 'C:\\wt\\x', { id: ID, title: 't', spec });
+    expect(read(own)).toBeNull();
+    looseUnit(ID);
+    insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
+    updateIntake(ALPHA, ID, { specPath: own });
+    expect(read(own)).toBe('text');
+    expect(read(other)).toBeNull();
+    expect(read(outside)).toBeNull();
+    // Even the recorded path is refused outside <dataDir>/factory/.
+    updateIntake(ALPHA, ID, { specPath: outside });
+    expect(read(outside)).toBeNull();
   });
 });
 
