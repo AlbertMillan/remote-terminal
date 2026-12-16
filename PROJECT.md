@@ -218,6 +218,7 @@ status: active
 - [ ] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
 - [ ] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
 - [ ] `f-6et3xv` Query-count test is tied to the store's SQL text
+- [ ] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
