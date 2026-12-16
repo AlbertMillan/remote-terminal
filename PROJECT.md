@@ -262,8 +262,8 @@ status: active
 - [x] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
 - [ ] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
 - [ ] `f-w5o7kx` Images from older merges now show as the item's own
-- [ ] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
-- [ ] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
+- [x] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
+- [x] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
 - [ ] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
 
 ## Track: Factory page redesign
