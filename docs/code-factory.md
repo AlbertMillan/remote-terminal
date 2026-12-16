@@ -659,6 +659,13 @@ work). Cancel never deletes ledger rows; writes outside `usage/` call
 - A loose item runs in `factory-<featureId>` under `~/.claude-remote/worktrees/`, branch
   `factory/<slug>-<featureId>`; an item of a branched track starts from and merges into
   that track's branch. A track runs in its track worktree.
+- A loose item's **reused** worktree is fast-forwarded to its base before its first step
+  (`fastForwardToBase`), or an item requeued behind a blocker shapes its mockup and builds
+  against code without the blocker. Only a clean tree (an unreadable status is not clean)
+  whose branch has no commits of its own moves; anything else is left as it is, and the
+  merge queue updates it. The base is the track's branch, else the one saved at the first
+  claim. A lockfile change marks the install stale **before** the move, or a run that dies
+  before reinstalling verifies against the old `node_modules`.
 - A track **lane** (`project/factory-track-lanes.md`) runs in its own worktree,
   `factory-lane-<n>-<smallest feature id>`, branch `factory/lane-<n>-<track slug>-<that id>` (never reused: the queue is idempotent per branch), made from the
   track branch, and merges back as an `item` entry into the track worktree. Nothing
