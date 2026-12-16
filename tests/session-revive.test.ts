@@ -266,10 +266,16 @@ describe('reviveSession — the conversation', () => {
   it('injects nothing for a plain shell row, which just gets its shell back', async () => {
     rows.set(STALE_ID, staleRow({ claudeSessionId: null }));
 
-    manager.reviveSession({ id: STALE_ID });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      manager.reviveSession({ id: STALE_ID });
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(writeToPty).not.toHaveBeenCalled();
+      // Past the shell's output, the debounce behind it and injectCommand's 5s fallback.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(writeToPty).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -428,9 +434,12 @@ describe('reviveSession — a shell that exited while the server ran', () => {
   beforeEach(() => {
     findTranscript.mockReturnValue({ path: `/t/${CLAUDE_ID}.jsonl`, account: 'personal' });
   });
-  // Each revive here types `claude --resume` ~100ms later (injectCommand's debounce); let it
-  // land now, or it shows up as the next test's first writeToPty call.
-  afterEach(() => new Promise((resolve) => setTimeout(resolve, 250)));
+  // Each revive of the conversation types `claude --resume` once its debounce has passed; wait
+  // for every one of them, or it shows up as the next test's first writeToPty call.
+  afterEach(async () => {
+    const resumes = rows.get(STALE_ID)?.claudeSessionId ? ptys.length : 0;
+    await vi.waitFor(() => expect(writeToPty).toHaveBeenCalledTimes(resumes), { timeout: 2000 });
+  });
 
   function exitedSession() {
     rows.set(STALE_ID, staleRow({ claudeSessionId: CLAUDE_ID }));
@@ -458,8 +467,8 @@ describe('reviveSession — a shell that exited while the server ran', () => {
     // Output written through the first PTY's onData before it exited.
     const onData = (pty as unknown as { onData: ReturnType<typeof vi.fn> }).onData;
     onData.mock.calls[0][0]('line from before exit\r\n');
-    // Let the mirror apply it: revive reads the exited screen synchronously.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Wait for the mirror to apply it: revive reads the exited screen synchronously.
+    await scrollbackOf(STALE_ID);
 
     manager.reviveSession({ id: STALE_ID });
 

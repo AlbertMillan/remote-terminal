@@ -189,7 +189,7 @@ status: active
 - [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
-- [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
+- [x] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 - [x] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
 - [x] `f-iuunse` Copy the selected image or frame to the clipboard from the feedback panel
 - [x] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
@@ -244,7 +244,7 @@ status: active
 - [x] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
 - [x] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
 - [x] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
-- [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
+- [x] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
 - [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [x] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
@@ -263,6 +263,14 @@ status: active
 - [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [ ] `f-lrctbw` Send-back still offered when the lead item is not parked
 - [ ] `f-sz59wf` Hand-declared network root does not cover its own subfolders on PUT
+- [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
+- [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
+- [ ] `f-jgmu5h` Bug-report work tracker relies on a hand-kept method list
+- [ ] `f-osxmfw` Workspace polish test reads a private field through a cast
+- [ ] `f-fr1xne` Slow-exit negative assertion waits one event-loop turn
+- [ ] `f-u1qgbc` Helper uses the global expect without importing it
+- [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
+- [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

@@ -321,7 +321,15 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   carries `RESOLVED_NOTE`: it will resolve too, and its own tick finds the line `[x]`. A
   holder without the note builds, so the line is reopened. The skipped tick is handed to
   the holder (runner.ts `handedTicks`), which takes it back if it ends without closing
-  the item, or nothing would: its tick returned no line (f-rv19qt).
+  the item, or nothing would: its tick returned no line (f-rv19qt). The hand-over is in
+  memory only; losing it to a restart is accepted (f-gtb4p2): it takes a lease expiry
+  during the tick plus a restart during the holder's run, the holder's saved note makes
+  the next claim resolve again, and its own progress saves would overwrite a hand-over
+  stored on its run state. The holder is judged by its own in-memory progress while it
+  runs, never the saved state (f-nxt0n0).
+- A run never saves its progress once another run claims its items (runner.ts `save`),
+  and one that finds them held when shaping resolves ticks nothing and ends as lost: its
+  progress, RESOLVED_NOTE included, would replace the holder's saved state.
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
