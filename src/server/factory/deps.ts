@@ -13,13 +13,14 @@ import { onFinished } from '../utils/child-exit.js';
 import { killTree, runClaude } from '../agent/claude-run.js';
 import { projectAccount } from '../accounts.js';
 import { getSnapshot, type PlanUsageSnapshot } from '../usage/plan-limits.js';
-import { commitAll, createWorktree, worktreePathFor } from '../worktrees/worktree.js';
+import { branchExists, commitAll, createWorktree, fastForwardToBase, worktreePathFor } from '../worktrees/worktree.js';
+import { getRunState } from './run-state.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { readProjectPlan, worktreeProject } from '../projects/project-plan.js';
 import { mutateProjectDoc, readProjectDoc } from '../projects/project-store.js';
 import { featuresOf, findFeature, updateFeature } from '../projects/project-doc-format.js';
 import { withProjectLock } from '../projects/project-lock.js';
-import { installDependencies, needsInstall } from '../projects/project-deps.js';
+import { LOCKFILES, installDependencies, markInstallStale, needsInstall } from '../projects/project-deps.js';
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
@@ -274,12 +275,23 @@ export function defaultEngineDeps(): EngineDeps {
         // branch, where its line lives: the merge queue ticks it there. Others
         // (the Inbox) start from the project's current branch.
         const trackBranch = getActiveTrackBranch(unit.projectCwd, unit.trackName);
+        const path = worktreePathFor(`factory-${featureId}`);
+        const reused = existsSync(path);
+        // A reused worktree keeps the base of its first claim: the main checkout
+        // may be on another branch by now.
+        let base = trackBranch?.branch ?? null;
+        if (!base && reused) {
+          const saved = getRunState(unit.projectCwd, unit.unitId)?.baseBranch;
+          if (saved && (await branchExists(unit.projectCwd, saved))) base = saved;
+        }
         const created = await createWorktree(unit.projectCwd, featureId, title, {
-          path: worktreePathFor(`factory-${featureId}`),
+          path,
           branch: `factory/${slug(title)}-${featureId}`,
-          ...(trackBranch ? { base: trackBranch.branch } : {}),
+          ...(base ? { base } : {}),
         });
         worktree = { path: created.path, branch: created.branch, baseBranch: created.baseBranch };
+        // An item requeued behind a blocker was branched before the blocker merged.
+        if (reused) await fastForwardToBase(worktree.path, worktree.baseBranch, LOCKFILES, () => markInstallStale(worktree.path));
       }
       // The worktree's own dependencies, from its lockfile, so verify can run the
       // tests. Never a link to the main checkout's: `git worktree remove` deletes
