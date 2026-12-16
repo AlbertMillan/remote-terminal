@@ -243,7 +243,7 @@ status: active
 - [x] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
 - [x] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
 - [x] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
-- [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
+- [x] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
 - [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
 - [ ] `f-gtb4p2` Handed ticks are lost on a server restart
 - [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
