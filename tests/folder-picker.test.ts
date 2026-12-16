@@ -96,7 +96,7 @@ vi.mock('fs', async (orig) => {
   };
 });
 
-const { loadConfig } = await import('../src/server/config.js');
+const { loadConfig, getConfig } = await import('../src/server/config.js');
 const picker = await import('../src/server/sessions/folder-picker.js');
 const discovery = await import('../src/server/projects/project-discovery.js');
 const workspace = await import('../src/server/projects/workspace.js');
@@ -579,5 +579,17 @@ describe('defaultCwd', () => {
   it('falls back to the home folder when the configured one is missing', () => {
     rmSync(projects, { recursive: true, force: true });
     expect(picker.defaultCwd(home)).toBe(home);
+  });
+
+  it.each(['\\\\host\\share\\projects', '//host/share/projects'])('falls back to the home folder for a network path %s, touching nothing', (unc) => {
+    const sessions = getConfig().sessions as { defaultCwd?: string };
+    const before = sessions.defaultCwd;
+    sessions.defaultCwd = unc;
+    try {
+      expect(picker.defaultCwd(home)).toBe(home);
+      expect(touchedSync.filter((p) => p.startsWith('\\\\') || p.startsWith('//'))).toEqual([]);
+    } finally {
+      sessions.defaultCwd = before;
+    }
   });
 });

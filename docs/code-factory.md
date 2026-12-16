@@ -222,8 +222,15 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 Spec `project/factory-context-controls.md` (f-8odgyi). Every implement and track-feature
 run is briefed under fixed headings (What and why, Context, Criteria, Out of scope, How
 to test, Constraints). Criteria `C1..Cn` are read from the spec in code: the feature's
-own *Planned changes* line (the one naming its id), then the *Verification* bullets; a
-feature with no spec gets its title. The run must answer with a report under six fixed
+own *Planned changes* line (the one naming its id), then the *Verification* (or
+*Acceptance criteria*) bullets and a shaped spec's *Requirements (from the request)*; a
+feature with no spec gets its title. The spec's design decisions follow as criteria of
+their own (`designDecisions()`: *Assumptions (made while shaping)*, *Decided*, a planned
+spec's *Design decisions*), outside the 12-criterion cap, so a build that leaves one
+unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
+departure back as `changes`; that half is prompt only, the verdict parser does not look for
+it. A shaped spec lives under `<dataDir>/factory/`: `readFeatureSpec()` reads that one
+absolute path (the intake's `specPath`) and no other. The run must answer with a report under six fixed
 headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
 every criterion by id.
 
@@ -483,6 +490,10 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   non-critical findings of an outright approve go to triage as `review` work (important
   first, capped at 5), since after the merge nobody reads the verdict note. Only an
   outright approve: an escalated one parks with its verdict in front of the user.
+- **Only the reviewer's material assumptions escalate** (`materialAssumptions()` in
+  `review-step.ts`). Every build and summary is asked to list its assumptions, so reading
+  the summary's `## Assumptions` would park nearly every approval. The reviewer reads that
+  list and returns the ones the user would want to decide; there is no fallback to the page.
 - **An escalated review opens on a brief, built with no agent run**
   (`project/factory-escalation-brief.md`). The Decision tab leads with the escalation
   rules and the wait (`escalationReasons()`, the unit's `updatedAt`), the reviewer's
