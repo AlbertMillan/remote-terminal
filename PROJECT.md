@@ -251,6 +251,7 @@ status: active
 - [ ] `f-gtb4p2` Handed ticks are lost on a server restart
 - [ ] `f-3rr697` Test head() reader assumes loose refs
 - [ ] `f-w0hr97` Shared-repo tests depend on each finally block restoring state
+- [ ] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
