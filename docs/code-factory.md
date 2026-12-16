@@ -315,6 +315,11 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   without an event or a teardown (f-ndxcjy). A triage Resolve has the same guard on
   `status = 'triage'`: an item dismissed or sent during its tick refuses the whole Resolve
   with a 409, and its ticks are taken back except on an item now `done` (f-zjwk6g).
+- A tick is not taken back while another run holds the item **and** that run's unit still
+  carries `RESOLVED_NOTE`: it will resolve too, and its own tick finds the line `[x]`. A
+  holder without the note builds, so the line is reopened. The skipped tick is handed to
+  the holder (runner.ts `handedTicks`), which takes it back if it ends without closing
+  the item, or nothing would: its tick returned no line (f-rv19qt).
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
