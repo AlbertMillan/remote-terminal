@@ -204,7 +204,7 @@ status: active
 - [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
 - [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
 - [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
-- [ ] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
+- [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
 - [ ] `f-uranm8` Reviewer prompt wording changed beyond the parser fix
 
 ## Track: Factory page redesign
