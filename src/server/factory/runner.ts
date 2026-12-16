@@ -247,9 +247,21 @@ export async function runUnit(
     progress.current = null;
     save();
     const what = ref.featureIds.length === 1 ? ref.featureIds[0] : `${ref.featureIds.length} items`;
-    await deps.tickPlanLines?.(cwd, ref.featureIds, `plan: resolve ${what} (${reason.length > 72 ? `${reason.slice(0, 71)}…` : reason})`);
-    // The same close as a triage Resolve (triage.ts), duplicate groups included.
-    closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now());
+    const ticked = (await deps.tickPlanLines?.(cwd, ref.featureIds, `plan: resolve ${what} (${reason.length > 72 ? `${reason.slice(0, 71)}…` : reason})`)) ?? [];
+    // The same close as a triage Resolve (triage.ts), duplicate groups included, and only
+    // while this run still holds the items: a cancel or a Take over may have landed during
+    // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
+    if (!closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now(), unit.owner)) {
+      if (ticked.length > 0) {
+        try {
+          await deps.untickPlanLines?.(cwd, ticked, `plan: reopen ${what} (no longer held when its resolution closed)`);
+        } catch (error) {
+          logger.warn({ cwd, unit: ref.unitId, ticked, error: (error as Error).message }, 'factory: could not untick the plan lines of a refused resolution');
+        }
+      }
+      stop('lost');
+      throw new RunAbortedError();
+    }
     releaseAll(cwd, ref.featureIds, claimant, deps.now());
     logger.info({ cwd, unit: ref.unitId, reason }, 'factory: resolved with no change needed');
     // Auto-closed work is an event, as a park is: the manager and the user see it and

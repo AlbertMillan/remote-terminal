@@ -26,7 +26,7 @@ import { getMergeSink, type MergeSink } from './merge-sink.js';
 import { laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake, type IntakeOrigin } from './intake-store.js';
 import { fileDiscovered, type DiscoveredWork } from './triage.js';
-import { tickPlanLines } from './plan-lines.js';
+import { tickPlanLines, untickPlanLines, type TickedLine } from './plan-lines.js';
 
 const logger = createLogger('factory');
 
@@ -136,7 +136,13 @@ export interface EngineDeps {
    * tickPlanLines; a missing line is no error). Throws ProjectBusyError, never waits.
    * Optional: without it a resolved item's line is left as it is (the engine's tests).
    */
-  tickPlanLines?(projectCwd: string, featureIds: string[], message: string): Promise<string[]>;
+  tickPlanLines?(projectCwd: string, featureIds: string[], message: string): Promise<TickedLine[]>;
+  /**
+   * Take back the ticks `tickPlanLines` returned (each line gets its earlier status),
+   * when the close that followed them was refused (a cancel landed during the tick).
+   * Throws ProjectBusyError, never waits.
+   */
+  untickPlanLines?(projectCwd: string, ticked: TickedLine[], message: string): Promise<string[]>;
   /**
    * Remove a loose item's `factory-<id>` worktree and branch (removeWorktree), once
    * the item closed without a merge (a shaping resolution). Optional: without it the
@@ -410,6 +416,7 @@ export function defaultEngineDeps(): EngineDeps {
     fileDiscovered: (projectCwd, fromFeature, work, origin) => fileDiscovered(registryProject(projectCwd), fromFeature, work, origin),
 
     tickPlanLines: (projectCwd, featureIds, message) => tickPlanLines(registryProject(projectCwd), featureIds, message),
+    untickPlanLines: (projectCwd, ticked, message) => untickPlanLines(registryProject(projectCwd), ticked, message),
 
     removeWorktree: (projectCwd, featureId, { path, branch }) =>
       removeWorktree(projectCwd, `factory-${featureId}`, { path, deleteBranch: branch }),
