@@ -273,7 +273,7 @@ export async function runUnit(
     // The same close as a triage Resolve (triage.ts), duplicate groups included, and only
     // while this run still holds the items: a cancel or a Take over may have landed during
     // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
-    if (!closeResolved(cwd, ref.featureIds, reason, 'intake', (item) => item.claimOwner === unit.owner, deps.now())) {
+    if (!closeResolved(cwd, ref.featureIds, reason, (item) => item.claimOwner === unit.owner, deps.now())) {
       // Not the lines of an item already closed as done, nor of one a newer run holds (this
       // lease expired during the tick) and will resolve too: its tick finds them `[x]`, so
       // reopening one would leave a done item with an open line. A newer run that builds
