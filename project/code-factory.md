@@ -77,7 +77,8 @@ and mockup-first items are never small; the Settings switch turns it off.
 **The review gate is an agent by default, configurable.** Settings → Factory:
 *reviewer agent decides* / *agent, escalate to me when risky* (default) / *me*.
 Escalation rules: auth/access-gate/accounts/migrations touched, diff over N
-lines, two failed fix loops, assumptions made instead of asking, new dependency.
+lines, two failed fix loops, assumptions made instead of asking that the reviewer
+judges material, new dependency.
 Review granularity: per track (default) or per feature; a session or track spec
 overrides it. The reviewer checks spec, fit with the codebase (reuse, no new
 deps) and QA, not only tests.

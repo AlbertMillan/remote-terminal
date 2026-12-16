@@ -42,7 +42,7 @@ export interface EscalationRules {
   largeDiff: boolean;
   /** The unit needed the full fix-loop count before the reviewer approved it. */
   fixLoops: boolean;
-  /** The summary lists assumptions the unit made instead of asking. */
+  /** The reviewer lists a material assumption the unit made instead of asking. */
   assumptions: boolean;
   /** A package.json gains a dependency. */
   newDependency: boolean;
