@@ -480,6 +480,10 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   non-critical findings of an outright approve go to triage as `review` work (important
   first, capped at 5), since after the merge nobody reads the verdict note. Only an
   outright approve: an escalated one parks with its verdict in front of the user.
+- **Only the reviewer's material assumptions escalate** (`materialAssumptions()` in
+  `review-step.ts`). Every build and summary is asked to list its assumptions, so reading
+  the summary's `## Assumptions` would park nearly every approval. The reviewer reads that
+  list and returns the ones the user would want to decide; there is no fallback to the page.
 - **An escalated review opens on a brief, built with no agent run**
   (`project/factory-escalation-brief.md`). The Decision tab leads with the escalation
   rules and the wait (`escalationReasons()`, the unit's `updatedAt`), the reviewer's

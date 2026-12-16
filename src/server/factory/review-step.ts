@@ -1,4 +1,3 @@
-import { readFileSync } from 'fs';
 import { join, posix } from 'path';
 import { commandsDir, projectAccount } from '../accounts.js';
 import { git } from '../utils/git.js';
@@ -40,8 +39,9 @@ const logger = createLogger('factory-review');
  * An approval moves on to merge unless the mode is `agent-escalate` and an
  * escalation rule matches, which parks the unit with the reasons and verdict.
  *
- * The rules are judged on facts read from git and the summary page, not on the
- * reviewer's say-so; the reviewer's own escalation facts only add to them.
+ * The rules are judged on facts read from git, which the reviewer's own escalation
+ * facts only add to. The assumptions rule is the exception: every summary page lists
+ * assumptions, most of them routine, so only the ones the reviewer calls material count.
  */
 
 // ---------------------------------------------------------------------------
@@ -191,22 +191,11 @@ export function addedDependencies(before: string | null, after: string | null): 
   return [...names(after)].filter((n) => !had.has(n));
 }
 
-/**
- * The "## Assumptions" section of a summary page, one entry per non-empty
- * line, bullets stripped; a section saying only "none" is empty.
- */
-export function summaryAssumptions(markdown: string): string[] {
-  const lines = markdown.split(/\r?\n/);
-  const start = lines.findIndex((l) => /^#{1,6}\s*Assumptions\b/i.test(l.trim()));
-  if (start < 0) return [];
-  const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^#{1,6}\s/.test(line.trim())) break;
-    const text = line.trim().replace(/^([-*+]|\d+[.)])\s+/, '').trim();
-    if (text) out.push(text);
-  }
-  if (out.length === 1 && /^\(?(none|n\/a|no assumptions?)\b/i.test(out[0])) return [];
-  return out;
+/** The reviewer's material assumptions, without blanks and a "none" written as an entry. */
+export function materialAssumptions(verdict: ReviewVerdict): string[] {
+  return verdict.escalation.assumptions
+    .map((a) => a.trim())
+    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?)\)?\.?$/i.test(a));
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
@@ -215,7 +204,6 @@ export interface ReviewProbe {
   changedFiles(worktreePath: string, from: string): Promise<ChangedFile[]>;
   /** A file's content at the merge-base of `from` and HEAD (`side: 'base'`) or at HEAD; null when absent. */
   fileAt(worktreePath: string, from: string, side: 'base' | 'head', path: string): Promise<string | null>;
-  readText(path: string): string | null;
 }
 
 async function mergeBase(worktreePath: string, from: string): Promise<string | null> {
@@ -242,13 +230,6 @@ export const gitReviewProbe: ReviewProbe = {
     const ref = side === 'head' ? 'HEAD' : await mergeBase(worktreePath, from);
     return ref ? git(worktreePath, ['show', `${ref}:${path}`]) : null;
   },
-  readText(path) {
-    try {
-      return readFileSync(path, 'utf-8');
-    } catch {
-      return null;
-    }
-  },
 };
 
 let probe: ReviewProbe = gitReviewProbe;
@@ -269,7 +250,6 @@ export interface ReviewFacts {
   sensitiveFiles: string[];
   changedLines: number;
   addedDependencies: string[];
-  assumptions: string[];
   /** Fix loops the unit has run since its features were built (self-review's and the reviewer's). */
   fixLoops: number;
 }
@@ -282,13 +262,10 @@ export async function gatherFacts(ctx: StepContext, from: string): Promise<Revie
     const after = await probe.fileAt(ctx.worktree.path, from, 'head', f.path);
     added.push(...addedDependencies(before, after));
   }
-  const summaryPath = ctx.progress.notes.summary;
-  const summary = summaryPath ? probe.readText(summaryPath) : null;
   return {
     sensitiveFiles: files.map((f) => f.path).filter(isSensitivePath),
     changedLines: countChangedLines(files),
     addedDependencies: [...new Set(added)],
-    assumptions: summary ? summaryAssumptions(summary) : [],
     fixLoops: (ctx.progress.loops.fix ?? 0) + (ctx.progress.loops['review-fix'] ?? 0),
   };
 }
@@ -311,9 +288,9 @@ export function escalationReasons(settings: FactoryReviewSettings, facts: Review
   if (rules.fixLoops && facts.fixLoops >= FIX_LOOP_MAX) {
     reasons.push(`it took ${facts.fixLoops} fix loops before the reviewer approved`);
   }
-  const assumptions = facts.assumptions.length > 0 ? facts.assumptions : verdict.escalation.assumptions;
+  const assumptions = materialAssumptions(verdict);
   if (rules.assumptions && assumptions.length > 0) {
-    reasons.push(`it made assumptions instead of asking: ${short(assumptions)}`);
+    reasons.push(`it made material assumptions instead of asking: ${short(assumptions)}`);
   }
   const deps = [...new Set([...facts.addedDependencies, ...verdict.escalation.newDependencies])];
   if (rules.newDependency && deps.length > 0) {
@@ -356,7 +333,7 @@ const VERDICT_SHAPE = `{
   "escalation": {
     "sensitivePaths": <true if it touches auth, the access gate, accounts or DB migrations>,
     "newDependencies": ["<package added to a package.json>", …],
-    "assumptions": ["<a decision the unit made instead of asking>", …]
+    "assumptions": ["<a MATERIAL decision the unit made instead of asking>", …]
   }
 }`;
 
@@ -400,7 +377,14 @@ ${VERDICT_SHAPE}
 "approve" may still list minor findings: each is filed as a follow-up for the user to
 triage, so give it a title that stands alone. "changes" must list at least one critical or
 important finding ("nice" ones never send the work back). Use null for "line" when there
-is none.`;
+is none.
+
+"escalation.assumptions" can hold an approved change back for the user, so list only the
+material ones, from the summary page or the diff: a decision the spec left open that the user
+could well have made differently and would want to make before this merges (what they see or
+how it behaves, their data, security or cost, the scope, anything hard to undo). Leave out
+implementation details, naming, following an existing convention, and anything the spec
+already decides. Use [] when none is material.`;
 }
 
 async function head(ctx: StepContext): Promise<string | null> {
