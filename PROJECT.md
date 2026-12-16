@@ -208,6 +208,8 @@ status: active
 - [ ] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
 - [ ] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
 - [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
+- [ ] `f-kpz50q` Triage Resolve can close an item dismissed or claimed during its plan tick
+- [ ] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
