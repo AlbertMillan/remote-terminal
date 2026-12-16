@@ -222,6 +222,7 @@ status: active
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
 - [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
+- [ ] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
