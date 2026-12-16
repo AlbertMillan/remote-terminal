@@ -212,7 +212,7 @@ status: active
 - [x] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [x] `f-g94vel` No test for a spec that has only a Requirements section
-- [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
+- [x] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
 - [x] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
 - [ ] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
 - [x] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
