@@ -239,7 +239,7 @@ describe('a shaped spec binds the build and the review (f-rdgw67)', () => {
     getDatabase().exec('DELETE FROM factory_intake');
     const path = specPathFor(ALPHA, ID);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions }, null));
+    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions, depends: [] }, null));
     const unit = looseUnit(ID);
     insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
     updateIntake(ALPHA, ID, { specPath: path, files: [] });
