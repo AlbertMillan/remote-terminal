@@ -195,7 +195,7 @@ status: active
 - [x] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
 - [x] `f-rdgw67` Make a build that departs from its shaped spec a blocking review finding
 - [ ] `f-1xazt5` Let shaping resolve an item that needs no change
-- [ ] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
+- [x] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
 - [ ] `f-q5dwxy` Stop shared-file overlap from blocking an item's start
 - [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
 - [ ] `f-ia9mlp` Shaping's planned summary context in the park text was not built
