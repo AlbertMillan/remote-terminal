@@ -260,7 +260,7 @@ status: active
 - [x] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
 - [x] `f-5oyk05` prepareWorktree reads the run state twice
 - [x] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
-- [ ] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
+- [x] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
 - [ ] `f-w5o7kx` Images from older merges now show as the item's own
 - [x] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
 - [x] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
