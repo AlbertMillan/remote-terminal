@@ -207,24 +207,37 @@ status: active
 - [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
 - [x] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
 - [x] `f-a177tj` A Take over after shaping resolved is auto-closed on handback
-- [ ] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
+- [x] `f-zjwk6g` Triage Resolve can close an item whose status changed during the plan tick
 - [x] `f-v0ejoz` A shaping resolution note survives a Take over and can close the item on handback
 - [x] `f-fkhp90` specDirs repeats the open-item scan with one getItem per intake row
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [x] `f-g94vel` No test for a spec that has only a Requirements section
-- [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
+- [x] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
 - [x] `f-39ziik` A renamed loose item whose worktree folder is missing starts a new branch and strands its old one
-- [ ] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
-- [ ] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
-- [ ] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
+- [x] `f-804114` Resolve untick can reopen a plan line another run closed; missing space in takeover.ts
+- [x] `f-6qmc0a` Neutral re-entry wait reason and a pinned StepResult in the declared-edge shape test
+- [x] `f-a3ed0q` Rewrap the long line in docs/code-factory.md's rewritten criteria paragraph
 - [ ] `f-6et3xv` Query-count test is tied to the store's SQL text
-- [ ] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
+- [x] `f-ksi4qx` Carry merged items' findings into the survivor's brief during triage merge
 - [ ] `f-jee9b5` Factory worktree whose folder is gone but whose item branch survives: reuse and refresh that branch
 - [ ] `f-zcccvz` Await or re-document beforeTouching, and guard markInstallStale's write
-- [ ] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
+- [x] `f-1bxp1k` factory-worktree-refresh tests time out at the default 5 s
 - [x] `f-hin2ph` factory-worktree-refresh tests time out in the fast set
 - [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
 - [x] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
+- [ ] `f-f9wg8v` Triage merge drops the merged items' attachments and requirements
+- [ ] `f-htrh5z` Triage merge relabels a row-less survivor as filed by an agent
+- [ ] `f-1j20qe` No test covers how a merged bug report's raw detail looks in the brief
+- [ ] `f-em88oi` factory-worktree-refresh tests are close to both the 5s timeout and the 100-process limit
+- [ ] `f-6jzont` factory-worktree-refresh tests time out at 5s under npm run verify
+- [ ] `f-rc29hd` Send back resets review-fix loops but not the verify-fail fix loops
+- [ ] `f-iqkcif` First test in the asked-changes describe block runs close to the 5 s timeout
+- [ ] `f-rv19qt` Skipped untick can leave a done line on an item still being built
+- [ ] `f-8rwflh` plan-usage route test times out at the default 5 s under load
+- [ ] `f-da4rte` New worktree-refresh test adds load to a file already near its timeout
+- [ ] `f-8mexz7` Missing space in the edited test import
+- [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
+- [ ] `f-frwf5y` Query-count test now catches only getItem per row
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

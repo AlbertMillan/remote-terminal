@@ -232,12 +232,13 @@ the brief and the merge gate. A requirement that exactly repeats (ignoring case 
 spacing) a kept criterion, another requirement or a design decision takes no slot. The
 spec's design decisions follow as criteria of their own (`designDecisions()`:
 *Assumptions (made while shaping)*, *Decided*, a planned spec's *Design decisions*),
-outside both caps, so a build that leaves one unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
-departure back as `changes`; that half is prompt only, the verdict parser does not look for
-it. A shaped spec lives under `<dataDir>/factory/`: `readFeatureSpec()` reads that one
-absolute path (the intake's `specPath`) and no other. The run must answer with a report under six fixed
-headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
-every criterion by id.
+outside both caps, so a build that leaves one unanswered parks at the merge. The
+reviewer's prompt carries the same decisions and sends a departure back as `changes`; that
+half is prompt only, the verdict parser does not look for it. A shaped spec lives under
+`<dataDir>/factory/`: `readFeatureSpec()` reads that one absolute path (the intake's
+`specPath`) and no other. The run must answer with a report under six fixed headings
+(Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing every
+criterion by id.
 
 - **Parsed, never trusted as prose.** Headings match by their letters only
   (`Open · Blocking:` is `Open·blocking`), and the last copy of a heading wins, so a reply
@@ -311,7 +312,9 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   is given the run's owner and writes nothing unless every item is still claimed by it
   (checked in its transaction). A refused close unticks the lines that tick made
   (`untickPlanLines`, which gives each line its earlier status back) and the run ends
-  without an event or a teardown (f-ndxcjy).
+  without an event or a teardown (f-ndxcjy). A triage Resolve has the same guard on
+  `status = 'triage'`: an item dismissed or sent during its tick refuses the whole Resolve
+  with a 409, and its ticks are taken back except on an item now `done` (f-zjwk6g).
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
@@ -467,6 +470,10 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   reached the fix. Once used, review-fix also clears the `review` note if it still holds
   the "You asked for changes" copy (the board shows that note as the verdict); a `review`
   note the reviewer wrote stays.
+- **A Send back gives the review-fix loops back.** Each review-fix pass counts against
+  `FIX_LOOP_MAX`, the ones a person asked for too, so without the reset a third Send back
+  parked at the cap before its changes were applied. The reviewer gets its full fix loops
+  again after it.
 - **Later reviewers see those changes.** When review-fix has used the `asked-changes` note
   it appends the text to `asked-changes-kept` (a JSON array, a repeated request moved to
   the end), and every later reviewer prompt of the unit lists them, past `next-feature`
