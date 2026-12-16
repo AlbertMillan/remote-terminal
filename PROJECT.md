@@ -264,7 +264,7 @@ status: active
 - [ ] `f-w5o7kx` Images from older merges now show as the item's own
 - [x] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
 - [x] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
-- [ ] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
+- [x] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
