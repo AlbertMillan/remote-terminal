@@ -738,5 +738,7 @@ useful Land: no unlanded `track_branches` row for the entry's track and branch, 
 gone, or its tip already in the base with no uncommitted code in the track worktree (planning
 files and SESSION-LOG.md don't count). A git or status read that fails keeps the entry (only a
 database-level "track gone" drops it). It runs at boot, after each queue entry finishes, after
-Delete track, and before the board response; the delete is conditional on `status = 'parked'`
+Delete track, and when the board loads: there in the background (`kickBoardSweep`), at most once
+per 30 s per scope and never two at once, since each parked Land costs up to 3 git starts and the
+board reloads on every factory change; a drop emits a change, which reloads the board. The delete is conditional on `status = 'parked'`
 so an entry requeued meanwhile survives. It never throws.
