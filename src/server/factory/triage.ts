@@ -14,14 +14,19 @@ import {
   ownReport,
   setDupGroup,
   setIntakeStatus,
+  setIntakeSize,
   setResolution,
   type FindingSeverity,
+  type ItemSize,
   type IntakeOrigin,
   type IntakeRecord,
   type IntakeReporter,
   type IntakeSource,
 } from './intake-store.js';
 import { findDuplicate, type DupCandidate } from './duplicates.js';
+import { factoryRunSettings } from './run-settings.js';
+import { defaultSizeGuessDeps, guessSizes, type SizeGuessDeps } from './size-guess.js';
+import { effectiveSize, parseSizeOverride, type SizeOverride } from './small-item.js';
 import { addPlanLines, INBOX_TRACK, removePlanLine, tickPlanLines, TRIAGE_STEP } from './plan-lines.js';
 import { addDependency, createItem, getItem, listDependencies, listItems, updateItem } from './store.js';
 import { deleteRunState, getRunState, unitKey } from './run-state.js';
@@ -57,6 +62,8 @@ export interface DiscoveredWork {
   runId?: string;
   /** Filed as this source instead of the filing's (a review step's approve follow-ups). */
   source?: 'review';
+  /** The sender's size (small-item.ts); absent: guessed as it is filed. Never read from an agent's reply. */
+  size?: ItemSize;
 }
 
 /** At most this many discovered items are filed per step: an agent listing twenty is noise. */
@@ -142,7 +149,9 @@ export function checkFollowups(raw: unknown): DiscoveredWork[] {
     if (detail && detail.length > MAX_DETAIL) throw new TriageError(400, `items[${i}].detail is too long (at most ${MAX_DETAIL} characters)`);
     const extra = optionalFields(e, true);
     if (typeof extra === 'string') throw new TriageError(400, `items[${i}]: ${extra}`);
-    return { title, detail, ...extra };
+    const size = parseSizeOverride(e.size);
+    if (size === null) throw new TriageError(400, `items[${i}]: size must be small, normal or auto`);
+    return { title, detail, ...extra, ...(size.size ? { size: size.size } : {}) };
   });
 }
 
@@ -197,7 +206,17 @@ export interface FiledWork {
  * plan write throws (a busy project is a 409): `fileDiscovered` is the
  * never-throwing door for steps.
  */
-export async function fileWork(project: RegistryProject, from: string[], work: DiscoveredWork[], filing: Filing): Promise<FiledWork[]> {
+export async function fileWork(
+  project: RegistryProject,
+  from: string[],
+  work: DiscoveredWork[],
+  filing: Filing,
+  guess: SizeGuessDeps = defaultSizeGuessDeps
+): Promise<FiledWork[]> {
+  // Read once: a switch flipped mid-filing must not size half the entries one way.
+  const smallItems = factoryRunSettings().smallItems;
+  const guessed = smallItems ? await guessNewSizes(project, work, guess) : new Map<DiscoveredWork, ItemSize>();
+  // Read only now: the guess takes a while, and another filing may have added these titles meanwhile.
   const doc = readProjectPlan(project).doc;
   const inbox = doc.tracks.find((t) => t.name === INBOX_TRACK);
   const pool = duplicatePool(project.cwd, new Map(allFeatures(doc).map((f) => [f.id, f.title])));
@@ -239,6 +258,7 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
           severity: w.severity ?? null,
           file: w.file ?? null,
           line: w.line ?? null,
+          size: effectiveSize({ guess: guessed.get(w) ?? 'normal', override: w.size, mockupFirst: false, enabled: smallItems }),
         });
         for (const parent of parents) {
           addDependency({ projectCwd: project.cwd, fromFeature: ids[i], toFeature: parent, type: 'discovered-from' });
@@ -250,6 +270,18 @@ export async function fileWork(project: RegistryProject, from: string[], work: D
     logger.info({ cwd: project.cwd, from, ids, source: filing.source }, 'factory: filed work into triage');
   }
   return results.sort((a, b) => a.index - b.index);
+}
+
+/** One guess run for the entries that will be filed and name no size; none when there are none. */
+async function guessNewSizes(project: RegistryProject, work: DiscoveredWork[], deps: SizeGuessDeps): Promise<Map<DiscoveredWork, ItemSize>> {
+  const inbox = readProjectPlan(project).doc.tracks.find((t) => t.name === INBOX_TRACK);
+  const known = new Set((inbox ? featuresOf(inbox) : []).map((f) => f.title.toLowerCase()));
+  const unsized = work
+    .filter((w) => !known.has(w.title.toLowerCase()))
+    .slice(0, MAX_DISCOVERED_PER_STEP)
+    .filter((w) => w.size === undefined);
+  const sizes = await guessSizes(project.cwd, unsized, deps);
+  return new Map(unsized.map((w, i) => [w, sizes[i]]));
 }
 
 /** A triage item (or a backlogged one) a new filing may repeat, with its group. */
@@ -322,10 +354,11 @@ export async function fileDiscovered(
   project: RegistryProject,
   fromFeature: string,
   work: DiscoveredWork[],
-  origin: Partial<IntakeOrigin> = {}
+  origin: Partial<IntakeOrigin> = {},
+  guess: SizeGuessDeps = defaultSizeGuessDeps
 ): Promise<string[]> {
   try {
-    const results = await fileWork(project, [fromFeature], work, { source: 'discovered', origin });
+    const results = await fileWork(project, [fromFeature], work, { source: 'discovered', origin }, guess);
     return results.filter((r) => r.filed).map((r) => r.featureId);
   } catch (error) {
     logger.warn({ cwd: project.cwd, from: fromFeature, error: (error as Error).message }, 'factory: could not file discovered work');
@@ -379,9 +412,10 @@ export async function triageItem(
   others?: unknown,
   note?: unknown,
   by?: string,
-  reason?: string | null
+  reason?: string | null,
+  size?: unknown
 ): Promise<TriageResult> {
-  const result = await settleTriage(project, featureId, action, others, note);
+  const result = await settleTriage(project, featureId, action, others, note, size);
   if (result.action !== 'separate') {
     const ids = [featureId, ...(Array.isArray(others) ? others.filter((x): x is string => typeof x === 'string') : [])];
     recordDecision({ projectCwd: project.cwd, unitId: featureId, featureIds: [...new Set(ids)], action: result.action, reason, note: typeof note === 'string' ? note : null, by });
@@ -394,7 +428,8 @@ async function settleTriage(
   featureId: string,
   action: unknown,
   others?: unknown,
-  note?: unknown
+  note?: unknown,
+  size?: unknown
 ): Promise<TriageResult> {
   if (!(TRIAGE_ACTIONS as readonly unknown[]).includes(action)) {
     throw new TriageError(400, `action must be one of ${TRIAGE_ACTIONS.join(', ')}`);
@@ -411,9 +446,13 @@ async function settleTriage(
     return { featureId, action: act, item };
   }
   if (act === 'accept') {
+    const parsed = parseSizeOverride(size);
+    if (parsed === null) throw new TriageError(400, 'size must be small, normal or auto');
     // Also how a held item is released: leaving triage clears its hold (store.ts).
     // Off the triage step: the runner starts it at its workflow's first step.
     const accepted = getDatabase().transaction(() => {
+      // Before it is open: its run state takes its skipped steps from this row.
+      if (parsed.size) storeAcceptedSize(project.cwd, featureId, parsed.size);
       const next = updateItem(project.cwd, featureId, { status: 'open', step: null });
       leaveDupGroups(project.cwd, [featureId]);
       return next;
@@ -441,6 +480,14 @@ async function settleTriage(
     return next;
   })();
   return { featureId, action: act, item: dismissed };
+}
+
+/** The size an accept names, on the item's intake row (made when it has none). */
+function storeAcceptedSize(cwd: string, featureId: string, override: SizeOverride): void {
+  const row = getIntake(cwd, featureId);
+  const size = effectiveSize({ guess: row?.size ?? 'normal', override, mockupFirst: row?.mockupFirst ?? false, enabled: factoryRunSettings().smallItems });
+  if (row) setIntakeSize(cwd, featureId, size);
+  else insertIntake({ projectCwd: cwd, featureId, source: 'intake', size });
 }
 
 /**
