@@ -223,6 +223,7 @@ status: active
 - [ ] `f-5gyjxj` Reused item worktree reports a branch name from the current title
 - [ ] `f-g94vel` No test for a spec that has only a Requirements section
 - [ ] `f-x0wis3` Doc paragraph in code-factory.md left with one unwrapped long line
+- [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
