@@ -216,6 +216,7 @@ status: active
 - [ ] `f-ugbdeq` Missing space before handbackNote assignment
 - [ ] `f-ieybxg` Untick after a refused close can reopen a successor run's tick
 - [ ] `f-j3joer` Triage resolveItems still has the tick/close race
+- [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
