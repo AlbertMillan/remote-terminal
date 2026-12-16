@@ -245,7 +245,6 @@ status: active
 - [x] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
 - [x] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
 - [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
-- [ ] `f-gtb4p2` Handed ticks are lost on a server restart
 - [x] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [x] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
