@@ -246,6 +246,29 @@ describe('merged findings in the survivor’s brief (f-ksi4qx)', () => {
         expect(drawn()).toEqual({ text: OWN, context: [], images: [], mergedImages: [{ featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] }] });
       });
 
+      it.each(['intake', 'discovered'])('shows the own images of an item filed as %s, apart from a duplicate’s', async (source) => {
+        getDatabase().prepare("UPDATE factory_intake SET source = ? WHERE feature_id = 'f-aaaaaa'").run(source);
+        give('f-aaaaaa', [shot('a')], []);
+        expect(drawn()).toEqual({ text: OWN, context: [], images: ['a'], mergedImages: [] });
+        give('f-bbbbbb', [shot('b')], []);
+        await merge('f-aaaaaa', ['f-bbbbbb']);
+        expect(drawn()).toEqual({ text: OWN, context: [], images: ['a'], mergedImages: [{ featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] }] });
+      });
+
+      it('shows the own images of an item with no detail and nothing merged', () => {
+        getDatabase().prepare("UPDATE factory_intake SET source = 'intake', detail = NULL WHERE feature_id = 'f-aaaaaa'").run();
+        give('f-aaaaaa', [shot('a')], []);
+        expect(drawn()).toEqual({ text: '', context: [], images: ['a'], mergedImages: [] });
+      });
+
+      it('keeps the own images of a bug with no detail, apart from a duplicate’s', async () => {
+        bug('f-aaaaaa', '');
+        give('f-aaaaaa', [shot('a')], []);
+        give('f-bbbbbb', [shot('b')], []);
+        await merge('f-aaaaaa', ['f-bbbbbb']);
+        expect(drawn()).toEqual({ text: '', context: [], images: ['a'], mergedImages: [{ featureId: 'f-bbbbbb', title: 'Input hidden', images: ['b'] }] });
+      });
+
       it('shows them on an item with no detail of its own', async () => {
         getDatabase().prepare("DELETE FROM factory_intake WHERE feature_id = 'f-aaaaaa'").run();
         give('f-bbbbbb', [shot('b')], []);
