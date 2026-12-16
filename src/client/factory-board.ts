@@ -23,6 +23,7 @@ import {
   triageSource,
   triageWalk,
   withoutSettled,
+  type AcceptSize,
   type TriageFilter,
 } from './factory-triage.js';
 // Re-exported: the board's tests and older callers import them from here.
@@ -205,6 +206,8 @@ export class FactoryBoardView {
   /** The triage list shows in the columns' place, with its filter. */
   private triageList = false;
   private triageFilter: TriageFilter = 'all';
+  /** The size picked beside Accept, by unit key; absent is Auto. */
+  private acceptSizes = new Map<string, AcceptSize>();
   private readonly settler = new TriageSettler({
     changed: () => this.render(),
     failed: (text) => {
@@ -910,7 +913,9 @@ export class FactoryBoardView {
         if (!unit || !featureId) return;
         const verb = el.dataset.action as 'accept' | 'backlog' | 'dismiss' | 'merge' | 'separate';
         const url = `/api/factory/triage/${featureId}`;
-        const body = { cwd: unit.projectCwd, action: verb };
+        // Read now: an accept in its undo window is sent later, when another item is open.
+        const size = verb === 'accept' ? this.acceptSizes.get(unit.key) : undefined;
+        const body = { cwd: unit.projectCwd, action: verb, ...(size && size !== 'auto' ? { size } : {}) };
         if (unit.held && verb === 'accept') {
           return this.act('Released: the factory takes it from here', () => this.post(url, body));
         }
@@ -948,6 +953,9 @@ export class FactoryBoardView {
         if (board) board.scrollTop = 0;
         return;
       }
+      case 'triage-size':
+        if (unit) this.acceptSizes.set(unit.key, (el.dataset.size as AcceptSize) ?? 'auto');
+        return this.render();
       case 'triage-filter':
         this.triageFilter = (el.dataset.filter as TriageFilter) ?? 'all';
         return this.render();
@@ -1561,7 +1569,7 @@ export class FactoryBoardView {
       // A reopened item ran before: its findings and runs sit under the decision.
       this.ensureMetrics(u);
       const past = this.metrics.get(u.key);
-      return html`${head}${renderTriageItem(u, units, this.busy)}
+      return html`${head}${renderTriageItem(u, units, this.busy, this.acceptSizes.get(u.key))}
         ${past && past.checks.length > 0 && renderFixRounds(past, this.roundsOpen)}
         ${past && past.runs.length > 0 && html`<div class="fb-sec-head"><h4>Earlier runs</h4></div>${renderRuns(past, undefined, unitLogUrl(u))}`}`;
     }

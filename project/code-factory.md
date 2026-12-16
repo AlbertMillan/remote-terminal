@@ -77,7 +77,8 @@ and mockup-first items are never small; the Settings switch turns it off.
 **The review gate is an agent by default, configurable.** Settings → Factory:
 *reviewer agent decides* / *agent, escalate to me when risky* (default) / *me*.
 Escalation rules: auth/access-gate/accounts/migrations touched, diff over N
-lines, two failed fix loops, assumptions made instead of asking, new dependency.
+lines, two failed fix loops, assumptions made instead of asking that the reviewer
+judges material, new dependency.
 Review granularity: per track (default) or per feature; a session or track spec
 overrides it. The reviewer checks spec, fit with the codebase (reuse, no new
 deps) and QA, not only tests.
@@ -86,7 +87,9 @@ deps) and QA, not only tests.
 writes what changed, checks, per-feature sections and the assumptions it made
 instead of asking; that is what the reviewer (or you) reads. Shaping asks only
 when blocked, each question with options and its default, as JSON — no prose
-parsing (`decision-format.ts` retires with the old board).
+parsing (`decision-format.ts` retires with the old board). When the code already
+does what an item asks, shaping resolves it with a reason naming the evidence:
+the item closes as done with that note, and nothing is built or merged.
 
 **Merges go through one queue per project.** Rebase, re-verify, merge with the
 existing `Job-Id`/`Feature` trailers, tick `PROJECT.md`, rebuild. A rebase
@@ -94,9 +97,13 @@ conflict goes to a resolver agent; only a failed resolution comes back to you.
 A session's Land enters the same queue instead of being refused. The queue
 holds (never merges under you) while the main checkout has uncommitted changes.
 
-**Dependencies live in SQLite only.** Inferred ones (intake's file-overlap
-ordering) are scheduling hints that vanish when the blocker merges; they show as
-a "waits for" chip on the card and are removed from the item drawer.
+**Dependencies live in SQLite only.** A loose item waits for another open item
+only when it depends on that item's code changes: `--after` or another declared
+`blocks` edge, an order the request itself states (intake), or shaping finding
+that its spec relies on code the other item adds. Sharing files is not a wait:
+both items run, and the merge queue resolves and re-verifies any conflict.
+Intake's and shaping's edges are inferred: they vanish when the blocker merges,
+show as a "waits for" chip on the card and are removed from the item drawer.
 `PROJECT.md` carries no dependency syntax: within a track one agent runs the
 features in order anyway. If declared cross-track dependencies turn out to
 matter, add an optional `needs f-xxxxxx` suffix later (the parser already
@@ -144,7 +151,7 @@ Phase 1 (factory on items):
    (readings from the plan usage chip's source); workflow templates;
    track-as-one-agent runner with per-feature commits; resume from last commit.
 3. Intake and shaping — `cr factory add` (free-form → features + requirements,
-   overlap check, Inbox lines via `planFileFor()`), shaping pass with blocking
+   dependency check, Inbox lines via `planFileFor()`), shaping pass with blocking
    questions and assumptions; agents file `discovered-from` items into triage.
 4. Reviewer agent and escalation rules; Settings → Factory panel.
 5. Merge queue with resolver agent; Land routed through it.

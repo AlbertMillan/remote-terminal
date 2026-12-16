@@ -41,6 +41,13 @@ export const SMALL_ITEM_MODEL = 'sonnet';
 /** The sender's override: `small` (`--small`) or `normal` (`--full`); undefined for none. */
 export type SizeOverride = ItemSize | undefined;
 
+/** A size as sent over HTTP: none and `auto` are no override; null when it is not a size at all. */
+export function parseSizeOverride(size: unknown): { size: SizeOverride } | null {
+  if (size === undefined || size === null || size === 'auto') return { size: undefined };
+  if (size === 'small' || size === 'normal') return { size };
+  return null;
+}
+
 /**
  * The size stored for a new item: normal whenever the switch is off or the item
  * wants a mockup first; otherwise the sender's override, else intake's guess.

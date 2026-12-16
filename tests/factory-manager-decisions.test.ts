@@ -33,6 +33,7 @@ const { saveManagerSettings } = await import('../src/server/manager/settings.js'
 const { listManagerEvents } = await import('../src/server/manager/events.js');
 const { buildFactorySummary } = await import('../src/server/factory/board.js');
 const { awakeId } = await import('../src/server/manager/wake.js');
+const { pathKey } = await import('../src/server/utils/paths.js');
 const { waitsToPush, sessionPushAllowed } = await import('../src/server/push/wire.js');
 const { escalationMessage } = await import('../src/server/push/push.js');
 const { writeMockupState } = await import('../src/server/factory/mockup-files.js');
@@ -303,6 +304,23 @@ describe('the intervention cap', () => {
     expect(listManagerEvents().filter((e) => e.kind === 'answered')).toMatchObject([{ unitId: 'f-loose1', detail: 'Stuck on the same file: fix the test or the parser? → you released it' }]);
     repark('f-loose1');
     expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'after the user' })).statusCode).toBe(200);
+  });
+
+  it('triage actions (accept, merge, resolve, backlog) use none of the cap', async () => {
+    parked('f-loose1');
+    // As the manager's triage left them before the unit ran.
+    const insert = getDatabase().prepare(
+      `INSERT INTO factory_decisions (at, project_key, project_cwd, unit_id, feature_ids, action, kind, actor)
+       VALUES (?, ?, ?, 'f-loose1', '["f-loose1"]', ?, 'decided', 'manager')`
+    );
+    for (const action of ['merge', 'accept', 'resolve', 'separate', 'backlog', 'backlog-send', 'reopen']) {
+      insert.run(new Date().toISOString(), pathKey(alpha), alpha, action);
+    }
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'one' })).statusCode).toBe(200);
+    repark('f-loose1');
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'two' })).statusCode).toBe(200);
+    repark('f-loose1');
+    expect((await agent('release', { target: 'f-loose1', project: 'alpha', reason: 'three' })).statusCode).toBe(409);
   });
 
   it('another session is never capped and may not escalate', async () => {

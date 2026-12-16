@@ -83,11 +83,16 @@ export interface CreateFolderOptions {
 
 export class FolderRefusedError extends Error {}
 
-/** The folder an empty field means: `sessions.defaultCwd`, or the home folder if that is missing. */
+/**
+ * The folder an empty field means: `sessions.defaultCwd`, or the home folder if that is
+ * missing or a network path. That one is refused before any stat: it runs on every picker
+ * request, and a UNC path reaching the filesystem sends the user's NTLM hash to its host.
+ */
 export function defaultCwd(home: string = homedir()): string {
   const configured = getConfig().sessions?.defaultCwd;
   if (typeof configured === 'string' && configured.trim()) {
     const dir = expandHome(configured.trim(), home);
+    if (isNetworkPath(dir)) return home;
     try {
       if (statSync(dir).isDirectory()) return dir;
     } catch {
@@ -271,21 +276,17 @@ async function completePath(q: string, recent: Set<string>, home: string): Promi
   return Promise.all(ranked.map((r) => folderItem(join(parent.path, r.name), recent, home)));
 }
 
-/** The registry's folders, re-read at most every few seconds: the field asks per keystroke. */
-const REGISTRY_TTL_MS = 5_000;
-/** The resolved known projects, kept as long: see `knownProjects()`. */
+/** How long the resolved known projects are kept: the field asks per keystroke. See `knownProjects()`. */
 const KNOWN_TTL_MS = 5_000;
-let registryCache: { cwds: string[]; expiresAt: number } | null = null;
+
+/** The registry's folders. Read only by `knownProjects()`, whose cache covers it. */
 function registryCwds(): string[] {
-  if (registryCache && registryCache.expiresAt > Date.now()) return registryCache.cwds;
-  let cwds: string[] = [];
   try {
-    cwds = loadRegistry().projects.map((p) => p.cwd);
+    return loadRegistry().projects.map((p) => p.cwd);
   } catch (error) {
     logger.debug({ error }, 'folder-picker: registry unreadable');
+    return [];
   }
-  registryCache = { cwds, expiresAt: Date.now() + REGISTRY_TTL_MS };
-  return cwds;
 }
 
 type KnownProject = { path: string; lastUsed: number };
@@ -293,7 +294,6 @@ let knownCache: { projects: KnownProject[]; expiresAt: number } | null = null;
 
 /** Forget the cached lists, so one test never sees another's. */
 export function resetFolderCaches(): void {
-  registryCache = null;
   knownCache = null;
 }
 

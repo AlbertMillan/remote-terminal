@@ -222,8 +222,15 @@ and `stuck`. Steps record through `ctx.recordCheck()`; the notes (`progress.note
 Spec `project/factory-context-controls.md` (f-8odgyi). Every implement and track-feature
 run is briefed under fixed headings (What and why, Context, Criteria, Out of scope, How
 to test, Constraints). Criteria `C1..Cn` are read from the spec in code: the feature's
-own *Planned changes* line (the one naming its id), then the *Verification* bullets; a
-feature with no spec gets its title. The run must answer with a report under six fixed
+own *Planned changes* line (the one naming its id), then the *Verification* (or
+*Acceptance criteria*) bullets and a shaped spec's *Requirements (from the request)*; a
+feature with no spec gets its title. The spec's design decisions follow as criteria of
+their own (`designDecisions()`: *Assumptions (made while shaping)*, *Decided*, a planned
+spec's *Design decisions*), outside the 12-criterion cap, so a build that leaves one
+unanswered parks at the merge. The reviewer's prompt carries the same decisions and sends a
+departure back as `changes`; that half is prompt only, the verdict parser does not look for
+it. A shaped spec lives under `<dataDir>/factory/`: `readFeatureSpec()` reads that one
+absolute path (the intake's `specPath`) and no other. The run must answer with a report under six fixed
 headings (Summary, Closed, Open·blocking, Unverified, Open·note, To review), placing
 every criterion by id.
 
@@ -257,6 +264,55 @@ every criterion by id.
 - Test fakes that stand in for a build run answer with `tests/helpers/build-report.ts`
   `passingReport(prompt)`, or every engine test parks at merge.
 
+## Shaping's dependencies (`factory/shape-step.ts`, f-q5dwxy)
+
+Two loose items naming the same file do **not** wait for each other: both run, and the
+merge queue merges them one at a time, resolving and re-verifying a conflict. An item
+waits only for code it builds on. (Shaping used to add a `blocks` edge for every shared
+file, which serialised items that had nothing to do with each other but a common file.)
+
+- The shaping prompt, and the prompt that resumes after an answered question, lists the
+  project's other open loose items (id, title; expected files and spec path once shaped)
+  and asks per item: depends on its changes, or only shares files. The spec folder is
+  passed as `--add-dir`, since the specs live outside the worktree.
+- The reply's `spec.depends` carries the verdicts. `dependsOn: true` on an open,
+  non-triage loose item adds an inferred `blocks` edge and requeues the item; an unknown,
+  own or closed id, or an edge that would close a cycle, adds nothing. Both verdicts go
+  into the spec's "Other open items" section and the log.
+- The edges are written **before** the spec path is recorded: a run cut short after it
+  re-enters without the reply and reads its wait back from the edges.
+- Track lane splitting (`lanes.ts`) still links features whose specs name the same file.
+
+## Shaping resolves an item with no change (`factory/shape-step.ts`, f-1xazt5)
+
+Shaping may reply `{"resolved": {"reason": "…"}, "discovered": […]}` when the code
+already does what the item asks. A blank reason or a reply that also carries `spec` or
+`question` is invalid (it parks like any unparseable reply); the reason is collapsed to
+one line and cut to `MAX_RESOLUTION_NOTE`.
+
+- The step returns the terminal `{ resolved }` StepResult (a mockup-first item too):
+  no spec file, no dependency edges. The runner takes no further step and never enqueues a
+  merge; it closes the items as a triage Resolve does: `tickPlanLines`, then triage.ts's
+  `closeResolved()` (`done`, claim cleared, `setResolution`, out of its duplicate group),
+  shared with triage so the two closes can't drift; the drawer shows `Resolved: <reason>`.
+  RunEnd `resolved`.
+- It emits `deps.notify({ kind: 'resolved', … reason })` and a `resolved` manager event
+  (reason in `detail`), as a park does, so auto-closed work is seen and a wrong "no change
+  needed" can be acted on.
+- The reason goes on `progress.notes.resolved` (`RESOLVED_NOTE`) **before** the plan
+  tick. A busy tick (ProjectBusyError → deferred) or a lost run re-enters the shape step,
+  which finishes from the note without running shaping again.
+- The tick is awaited, so a cancel or a Take over can land inside it: `closeResolved`
+  is given the run's owner and writes nothing unless every item is still claimed by it
+  (checked in its transaction). A refused close unticks the lines that tick made
+  (`untickPlanLines`, which gives each line its earlier status back) and the run ends
+  without an event or a teardown (f-ndxcjy).
+- A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
+  the displaced run unwound, or it saves over that): finished under a later claim, the
+  old resolution would remove the worktree and branch with the session's commits.
+- The `factory-<id>` worktree and branch go last, through `deps.removeWorktree`; a
+  failed teardown is logged and the item stays done.
+
 ## Small items (`factory/small-item.ts`, f-8tqq2i)
 
 A loose item stored `small` (`factory_intake.size`, migration 047; NULL reads as
@@ -266,7 +322,10 @@ marked with the `small-item` note.
 
 - **Size is decided at filing, re-checked at run start.** Intake's guess, then the
   sender's override (`size: small|normal`; the CLI's `--small`/`--full`), forced normal
-  for mockup-first or when Settings → Factory's *Small items* is off. `initialSkip()`
+  for mockup-first or when Settings → Factory's *Small items* is off. Follow-ups and
+  discovered work are filed without intake, so `fileWork()` guesses theirs with one Haiku
+  run per filing (`size-guess.ts`, intake's rule text; a failed guess is normal), and a
+  triage accept may set it (`size`, stored before the item opens). `initialSkip()`
   checks the switch and the mockup flag again when the run state is made, so an item
   filed small before the switch went off runs the full path.
 - **No spec, so the brief is the request.** `implement` passes the intake requirements
@@ -480,6 +539,10 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   non-critical findings of an outright approve go to triage as `review` work (important
   first, capped at 5), since after the merge nobody reads the verdict note. Only an
   outright approve: an escalated one parks with its verdict in front of the user.
+- **Only the reviewer's material assumptions escalate** (`materialAssumptions()` in
+  `review-step.ts`). Every build and summary is asked to list its assumptions, so reading
+  the summary's `## Assumptions` would park nearly every approval. The reviewer reads that
+  list and returns the ones the user would want to decide; there is no fallback to the page.
 - **An escalated review opens on a brief, built with no agent run**
   (`project/factory-escalation-brief.md`). The Decision tab leads with the escalation
   rules and the wait (`escalationReasons()`, the unit's `updatedAt`), the reviewer's

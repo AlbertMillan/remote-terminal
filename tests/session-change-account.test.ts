@@ -256,6 +256,12 @@ describe('changeSessionAccount', () => {
 });
 
 describe('changeSessionAccount: while the files move', () => {
+  // The move starts only after the stop, which can take seconds on a loaded machine. The test
+  // outlives the wait, so a move that never starts fails on the wait's own message, not on
+  // vitest's default 5 s timeout.
+  const MOVE_WAIT_MS = 10_000;
+  const MOVE_TEST_TIMEOUT_MS = MOVE_WAIT_MS + 5_000;
+
   it('refuses a revive, a stop and a second move until the move is done', async () => {
     running(PARENT);
     let finish!: () => void;
@@ -268,7 +274,7 @@ describe('changeSessionAccount: while the files move', () => {
     // exit, which can outlast any fixed delay on a loaded machine, and `finish` exists only once
     // the move has been called. The session is marked moving before that first wait, so the
     // refusals below hold from here on.
-    await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: MOVE_WAIT_MS });
     expect(() => manager.reviveSession({ id: PARENT })).toThrow(/moving to another account/);
     expect(() => manager.stopTargets(PARENT)).toThrow(/moving to another account/);
     await expect(manager.changeSessionAccount(PARENT, 'work')).rejects.toThrow(/already moving/);
@@ -277,7 +283,7 @@ describe('changeSessionAccount: while the files move', () => {
     expect(await moving).toEqual({ resume: true });
     // Released: the client's revive now goes through, under the new account.
     expect(() => manager.reviveSession({ id: PARENT })).not.toThrow();
-  });
+  }, MOVE_TEST_TIMEOUT_MS);
 
   it('logs the session once, after the move, under the account the transcript ended up in', async () => {
     running(PARENT);
@@ -290,13 +296,13 @@ describe('changeSessionAccount: while the files move', () => {
     // Wait for the move to start, not a fixed time: the stop before it waits for the shell to
     // exit, which can outlast any fixed delay on a loaded machine, and `finish` exists only once
     // the move has been called.
-    await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(moveTranscript).toHaveBeenCalledTimes(1), { timeout: MOVE_WAIT_MS });
     expect(generateSessionLog).not.toHaveBeenCalled(); // not at the stop: it would read a moving file
     finish();
     await moving;
     expect(generateSessionLog).toHaveBeenCalledTimes(1);
     expect(generateSessionLog).toHaveBeenCalledWith(expect.objectContaining({ sessionId: PARENT, account: 'work' }));
-  });
+  }, MOVE_TEST_TIMEOUT_MS);
 
   it('logs under the old account when the move fails, and releases the session', async () => {
     running(PARENT);

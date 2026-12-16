@@ -49,7 +49,6 @@ beforeAll(() => {
       return changed;
     },
     fileAt: async () => null,
-    readText: () => null,
   });
 });
 afterAll(() => closeDatabase());

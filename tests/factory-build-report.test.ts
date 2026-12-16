@@ -3,6 +3,7 @@ import {
   blockingLines,
   buildBrief,
   criteriaFor,
+  designDecisions,
   fixReportInstruction,
   mergeFixReport,
   parseReport,
@@ -91,6 +92,76 @@ describe('the brief', () => {
     const text = reportInstruction(criteria);
     for (const h of REPORT_HEADINGS) expect(text).toContain(`## ${h}`);
     expect(text).toContain('C1, C2, C3, C4');
+  });
+});
+
+describe('design decisions (f-rdgw67)', () => {
+  const shaped = `# Thing (f-aaaaaa)
+
+## Acceptance criteria
+
+- The cache is used.
+- Entries expire.
+
+## Requirements (from the request)
+
+- entries  expire.
+- it works offline
+
+## Assumptions (made while shaping)
+
+- The TTL is an hour,
+  not configurable.
+- f-bbbbbb keeps its own cache.
+
+## Decided
+
+- Per user or per device? → per user
+`;
+  const decisions = ['The TTL is an hour, not configurable.', 'Per user or per device? → per user'];
+
+  it('reads shaped and planned sections, skipping (none) and bullets for other features', () => {
+    expect(designDecisions(shaped, 'f-aaaaaa')).toEqual(decisions);
+    expect(designDecisions('## Design decisions\n\n- SQLite, not a file.\n- f-bbbbbb: JSON.', 'f-aaaaaa')).toEqual(['SQLite, not a file.']);
+    expect(designDecisions('## Assumptions (made while shaping)\n\n- (none)\n', 'f-aaaaaa')).toEqual([]);
+    expect(designDecisions(null, 'f-aaaaaa')).toEqual([]);
+  });
+
+  it('numbers them after the acceptance criteria and the requirements, without duplicates, marked', () => {
+    expect(criteriaFor(feature, shaped)).toEqual([
+      { id: 'C1', text: 'The cache is used.' },
+      { id: 'C2', text: 'entries  expire.' },
+      { id: 'C3', text: 'it works offline' },
+      { id: 'C4', text: `Design decision: ${decisions[0]}` },
+      { id: 'C5', text: `Design decision: ${decisions[1]}` },
+    ]);
+    const twice = '## Criteria\n\n- Use SQLite.\n- Fast.\n\n## Design decisions\n\n- Use SQLite.';
+    expect(criteriaFor(feature, twice).map((c) => c.text)).toEqual(['Fast.', 'Design decision: Use SQLite.']);
+  });
+
+  it('keeps the title criterion for a spec with decisions only', () => {
+    expect(criteriaFor(feature, '## Decided\n\n- per user').map((c) => c.text)).toEqual(['Cache lookups: works as the title says, with tests', 'Design decision: per user']);
+  });
+
+  it('never drops a decision to the 12-criterion cap', () => {
+    const many = Array.from({ length: 15 }, (_, i) => `- criterion ${i + 1}`).join('\n');
+    const list = criteriaFor(feature, `## Acceptance criteria\n\n${many}\n\n## Assumptions (made while shaping)\n\n- first\n- second`);
+    expect(list).toHaveLength(14);
+    expect(list.slice(12)).toEqual([
+      { id: 'C13', text: 'Design decision: first' },
+      { id: 'C14', text: 'Design decision: second' },
+    ]);
+  });
+
+  it('a report that places all but one decision criterion is blocking and names it', () => {
+    const all = criteriaFor(feature, shaped);
+    const parsed = parseReport(
+      report({ Summary: 'x', Closed: '- C1\n- C2\n- C3\n- C4', 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': 'None.', 'To review': 'None.' }),
+      all
+    );
+    expect(parsed.criteria.filter((c) => c.status === 'unanswered')).toEqual([{ id: 'C5', text: `Design decision: ${decisions[1]}`, status: 'unanswered' }]);
+    expect(parsed.blocking).toBe(true);
+    expect(blockingLines(parsed)).toEqual([`not answered: C5 Design decision: ${decisions[1]}`]);
   });
 });
 

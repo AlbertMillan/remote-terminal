@@ -18,7 +18,7 @@ process.env.CLAUDE_REMOTE_CONFIG = configPath;
 const { loadConfig } = await import('../src/server/config.js');
 const { initDatabase, closeDatabase, getDatabase } = await import('../src/server/db/schema.js');
 const { insertMerge, updateMerge, getMerge } = await import('../src/server/factory/merge-queue-store.js');
-const { sweepParkedLands } = await import('../src/server/factory/merge-sweep.js');
+const { sweepParkedLands, kickBoardSweep, resetBoardSweeps, BOARD_SWEEP_INTERVAL_MS } = await import('../src/server/factory/merge-sweep.js');
 const { pathKey } = await import('../src/server/utils/paths.js');
 const { factoryEvents } = await import('../src/server/factory/events.js');
 
@@ -175,5 +175,47 @@ describe('sweepParkedLands: keeps', () => {
     updateMerge(id, { status: 'queued' }); // synchronous, before the sweep's first await resolves
     expect(await sweeping).toBe(0);
     expect(getMerge(id)?.status).toBe('queued');
+  });
+});
+
+describe('kickBoardSweep: the board load', () => {
+  /** A parked Land of a track with no row: the sweep drops it from the database alone, no git. */
+  function goneLand(): string {
+    const record = insertMerge({
+      projectCwd: repo,
+      kind: 'session-land',
+      branch: 'track/gone',
+      worktreePath: join(repo, 'gone'),
+      baseBranch: 'main',
+      featureIds: [],
+      trackName: 'Gone',
+    });
+    updateMerge(record.id, { status: 'parked' });
+    return record.id;
+  }
+
+  beforeEach(() => resetBoardSweeps());
+
+  it('shares a running sweep instead of starting a second', async () => {
+    goneLand();
+    const first = kickBoardSweep(repo, 0);
+    expect(first).not.toBeNull();
+    expect(kickBoardSweep(repo, 0)).toBe(first);
+    expect(await first).toBe(1);
+  });
+
+  it('starts no other sweep of the same scope within the interval, and one after it', async () => {
+    expect(await kickBoardSweep(repo, 0)).toBe(0);
+    const id = goneLand();
+    expect(kickBoardSweep(repo, BOARD_SWEEP_INTERVAL_MS - 1)).toBeNull();
+    expect(getMerge(id)?.status).toBe('parked');
+    expect(await kickBoardSweep(repo, BOARD_SWEEP_INTERVAL_MS)).toBe(1);
+    expect(getMerge(id)).toBeNull();
+  });
+
+  it('throttles each scope on its own', async () => {
+    expect(await kickBoardSweep(repo, 0)).toBe(0);
+    goneLand();
+    expect(await kickBoardSweep(undefined, 1)).toBe(1);
   });
 });
