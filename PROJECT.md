@@ -189,7 +189,7 @@ status: active
 - [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
-- [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
+- [x] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
 - [x] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
 - [x] `f-iuunse` Copy the selected image or frame to the clipboard from the feedback panel
 - [x] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
