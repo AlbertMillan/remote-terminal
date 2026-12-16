@@ -771,12 +771,25 @@ describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
     expect(f.reviews()[2].prompt).toContain('Request 1:\nCap it at 3.\n\nRequest 2:\nCap it at 5.\n=== END');
     expect(f.reviews()[2].prompt).toContain('where two conflict, the\nlater one wins');
 
-    // Each Send back counted as a fix loop: give them back, or the third parks at the cap.
-    const { progress } = runState.getRunState(ALPHA, ID)!;
-    progress.loops['review-fix'] = 0;
-    runState.saveRunState(ALPHA, ID, { progress });
     expect(await sendBack(f, unit, 'Cap it at 3.')).toEqual({ kind: 'handed-off' });
     expect(f.reviews()[3].prompt).toContain('Request 1:\nCap it at 5.\n\nRequest 2:\nCap it at 3.\n=== END');
+  });
+
+  it('a third Send back gets its fix run, with the fix loops given back (f-bohjig)', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n <= 3 ? NO_VERDICT : approve()) });
+    const unit = looseUnit(ID);
+    const fixes = () => f.runs.filter((r) => r.opts.tag?.stage === 'review-fix');
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Rename the flag.')).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Default it to off.')).toMatchObject({ kind: 'parked' });
+    expect(fixes()).toHaveLength(2);
+
+    expect(await sendBack(f, unit, 'Hide it on mobile.')).toEqual({ kind: 'handed-off' });
+    expect(fixes()).toHaveLength(3);
+    expect(fixes()[2].prompt).toContain('Hide it on mobile.');
+    // Counted from the Send back: only the pass it asked for.
+    expect(runState.getRunState(ALPHA, ID)!.progress.loops['review-fix']).toBe(1);
   });
 
   it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
