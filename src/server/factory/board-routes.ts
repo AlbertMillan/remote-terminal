@@ -10,7 +10,7 @@ import { buildFactoryBoard, buildFactoryReport } from './board.js';
 import { getDispatcher } from './dispatcher.js';
 import { getRunState, parseUnitId } from './run-state.js';
 import { registerMockupRoutes } from './mockup-routes.js';
-import { discardParkedMerge, MAX_NOTE, releaseUnit, retryMerge, UnitCommandError, type ReleaseOutcome } from './unit-commands.js';
+import { discardParkedMerge, MAX_NOTE, releaseUnit, retryMerge, sendBackMergeEntry, UnitCommandError, type ReleaseOutcome } from './unit-commands.js';
 import { unitJobId } from './deps.js';
 import { runMetricsForJob } from '../usage/run-metrics.js';
 import { listCheckResults, stepCounts } from './check-results.js';
@@ -207,6 +207,24 @@ export function registerFactoryBoardRoutes(app: FastifyInstance): void {
     if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
     try {
       return { ok: true, position: retryMerge(id, BOARD_ACTOR).position };
+    } catch (error) {
+      if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
+      throw error;
+    }
+  });
+
+  // A merge entry parked on a failed verify: its unit goes back to the builder with your note
+  // (unit-commands.ts sendBackMerge, shared with `cr factory release|changes --note`).
+  app.post<{ Params: { id: string }; Body?: { note?: unknown } }>('/api/factory/merges/:id/send-back', async (request, reply) => {
+    const { id } = request.params;
+    if (!/^mq-[0-9a-f-]+$/.test(id)) return reply.status(400).send({ error: 'Not a merge entry id' });
+    const note = request.body?.note;
+    if (note !== undefined && (typeof note !== 'string' || note.length > MAX_NOTE)) {
+      return reply.status(400).send({ error: `note must be text of at most ${MAX_NOTE} characters` });
+    }
+    try {
+      sendBackMergeEntry(id, note, BOARD_ACTOR);
+      return { ok: true };
     } catch (error) {
       if (error instanceof UnitCommandError) return reply.status(error.status).send({ error: error.message });
       throw error;

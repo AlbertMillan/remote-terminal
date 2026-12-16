@@ -219,6 +219,8 @@ data class FactoryMergeSummary(
     val updatedAt: String,
     /** Its verify commands, live while they run; null before any ran in this server. */
     val verify: FactoryVerifyProgress? = null,
+    /** Parked on a failed verify: its unit can go back to the builder with a note. */
+    val sendBack: Boolean = false,
 )
 
 /** One verify command of a merge entry; `rerunFiles` set for the re-run of failures outside the diff. */

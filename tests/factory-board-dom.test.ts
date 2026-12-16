@@ -431,6 +431,36 @@ describe('drawers', () => {
     await click('[data-fb="discard-merge"]', drawer());
     expect(lastPost()).toEqual({ url: '/api/factory/merges/mq-3/discard', method: 'POST', body: { reason: 'refused Land' } });
   });
+
+  it('sends a verify-failed merge back to the builder with a required note, only when the server offers it', async () => {
+    // Not offered (a conflict): Retry merge only.
+    await open('f-merge');
+    expect(drawer().querySelector('[data-fb="send-back-merge"]')).toBeNull();
+
+    const failed: FactoryMergeSummary = { ...merge, detail: 'Verification failed: npm test', conflictPaths: [], sendBack: true };
+    responses['/api/factory/board'] = { ...BOARD, merges: [failed, land] };
+    await open('f-merge');
+    expect(drawer().querySelector('[data-fb="retry-merge"]')).not.toBeNull();
+    expect(drawer().querySelector('[data-fb="send-back-merge"]')!.textContent).toBe('Send back to the builder');
+    // No note: refused here, nothing sent.
+    const posts = calls.filter((c) => c.method === 'POST').length;
+    await click('[data-fb="send-back-merge"]', drawer());
+    expect(calls.filter((c) => c.method === 'POST').length).toBe(posts);
+    expect(drawer().querySelector('.fb-notice.error')!.textContent).toContain('Say what the builder should fix');
+
+    // A refusal shows the server's message and keeps the draft.
+    drawer().querySelector<HTMLTextAreaElement>('textarea[data-draft="send-back:mq-1"]')!.value = ' Fix the sidecar test ';
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify({ error: 'That merge entry is no longer parked' }), { status: 409 }));
+    await click('[data-fb="send-back-merge"]', drawer());
+    expect(drawer().querySelector('.fb-notice.error')!.textContent).toBe('That merge entry is no longer parked');
+    expect(drawer().querySelector<HTMLTextAreaElement>('textarea[data-draft="send-back:mq-1"]')!.value).toBe(' Fix the sidecar test ');
+
+    await click('[data-fb="send-back-merge"]', drawer());
+    expect(lastPost()).toEqual({ url: '/api/factory/merges/mq-1/send-back', method: 'POST', body: { note: 'Fix the sidecar test' } });
+    // Sent: the draft is cleared.
+    await open('f-merge');
+    expect(drawer().querySelector<HTMLTextAreaElement>('textarea[data-draft="send-back:mq-1"]')!.value).toBe('');
+  });
 });
 
 describe('merge verify (project/factory-verify-retries.md)', () => {

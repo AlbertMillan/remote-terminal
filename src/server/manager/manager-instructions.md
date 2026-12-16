@@ -82,7 +82,10 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   the spec: say which reading is right in the note and `release`, or escalate the question.
 - **verify-failed**: read the failing command's output in `status <id>`. A flaky test, or a
   fixture the build itself just changed: `retry`. A real failure the builder can fix:
-  `release` with the failing test named. A failure outside this item's change: escalate.
+  `release` with the failing test named. Parked in the merge queue (step `merge`), the same
+  `release --note` (or `changes --note`) sends it back to the builder: a fix turn with your
+  note and the failing output, checks and review again, then a new merge entry; a note is
+  required there. A failure outside this item's change: escalate.
 - **runaway** (token budget hit): look at what it was doing. Clear progress: `release` once
   with a note to finish the remaining criteria only. Going in circles: escalate.
 - **report-gate** (a build report left a criterion open): read the open criteria. Answered
