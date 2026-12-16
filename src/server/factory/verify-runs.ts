@@ -60,6 +60,27 @@ export function lastPass(projectCwd: string, command: string): { durationMs: num
 }
 
 /**
+ * The failing files the newest failed full verify run of merge entry `mergeId` named;
+ * [] when none failed or the run named none (a timeout, a command with no test output).
+ */
+export function lastFailedFiles(mergeId: string): string[] {
+  const row = getDatabase()
+    .prepare(
+      `SELECT files_json FROM factory_verify_runs
+       WHERE merge_id = ? AND rerun = 0 AND status != 'passed'
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(mergeId) as { files_json: string } | undefined;
+  if (!row) return [];
+  try {
+    const files: unknown = JSON.parse(row.files_json);
+    return Array.isArray(files) ? files.filter((f): f is string => typeof f === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Test files that failed and then passed on their re-run since `since` (ISO),
  * with how many times, most first.
  */

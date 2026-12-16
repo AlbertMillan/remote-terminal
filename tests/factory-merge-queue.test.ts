@@ -971,6 +971,25 @@ describe('verify retries (project/factory-verify-retries.md)', () => {
     expect(parkHistory(repo, 'f-aaaaaa')).toMatchObject([{ kind: 'verify-failed', endedBy: 'released' }]);
   });
 
+  it('a red verify runs again by itself once a later merge changes the file it failed on', async () => {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'item' });
+    factory.createItem({ projectCwd: repo, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'item' });
+    const a = itemWorktree('a', 'src/a.ts', 'a\n');
+    // Fails outside its diff, and again on the re-run: parked on red checks.
+    fakeChecks('tests/shared.test.ts', false);
+    const parked = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(parked.status).toBe('parked');
+
+    // Another item's fix to that test merges; from now on the checks pass.
+    queue.configureMergeQueue({ runCheck: async (_cwd, command) => ({ name: command, status: 'passed', detail: null, durationMs: 1000 }) });
+    const b = itemWorktree('b', 'tests/shared.test.ts', 'fixed\n');
+    expect((await queue.enqueueMerge(entry(b, ['f-bbbbbb'])).done).status).toBe('merged');
+
+    await waitFor(() => expect(getMerge(parked.id)?.status).toBe('merged'));
+    // Ended by the factory itself: no actor.
+    expect(parkHistory(repo, 'f-aaaaaa')).toMatchObject([{ kind: 'verify-failed', endedBy: 'released', actor: null }]);
+  });
+
   it('a failure inside the diff parks at once, with its failure kept for the drawer', async () => {
     factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
     const a = itemWorktree('a', 'tests/sidecar.test.ts', 'it()\n');

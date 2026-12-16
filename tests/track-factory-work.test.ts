@@ -162,7 +162,11 @@ describe('Update from main waits for the factory', () => {
     store.updateItem(repo, 'f-aaaaaa', { status: 'done' });
     store.updateItem(repo, 'f-bbbbbb', { status: 'open' });
     expect(store.claimForSession(repo, ['f-bbbbbb'], sessionOwner('s-1')).ok).toBe(true);
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moved again');
-    await expect(tracks.updateTrackFromMain(project(), 'Alpha')).resolves.toMatchObject({ mergeSha: expect.any(String) });
+    // Past the factory check, an up-to-date track says so: that shows the gate let it
+    // through without a second real merge (20 processes of this file's limit of 100).
+    await expect(tracks.updateTrackFromMain(project(), 'Alpha')).resolves.toMatchObject({
+      mergeSha: null,
+      detail: expect.stringContaining('Already up to date'),
+    });
   });
 });

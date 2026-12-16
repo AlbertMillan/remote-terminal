@@ -45,10 +45,12 @@ beforeEach(() => {
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 
+/** Commit `name` with `content`: one process for a file the repo already has (none is ignored here), two for a new one. */
 function commitFile(cwd: string, name: string, content: string): void {
+  const tracked = existsSync(join(cwd, name));
   writeFileSync(join(cwd, name), content);
-  git(cwd, 'add', name);
-  git(cwd, 'commit', '-q', '-m', name);
+  if (!tracked) git(cwd, 'add', name);
+  git(cwd, 'commit', '-q', '-m', name, ...(tracked ? ['--', name] : []));
 }
 
 let n = 0;
@@ -130,20 +132,21 @@ describe('prepareWorktree on a requeued item', () => {
     // Deleted by hand: git still has the worktree registered, with the branch checked out in it.
     rmSync(t.path, { recursive: true });
     const start = head(t.cwd);
-    commitFile(t.cwd, 'blocker.txt', 'done\n');
+    // The blocker's change to a file the repo has: one commit process, where a new file takes two.
+    commitFile(t.cwd, 'a.txt', 'done\n');
     const tip = head(t.cwd);
     // The main checkout on another branch, written directly: every process counts.
     pointAt(t.cwd, 'elsewhere', start);
     const wt = await t.prepare();
     expect(wt).toEqual({ path: t.path, branch: `factory/x-${t.id}`, baseBranch: 'main' });
     expect(head(t.path)).toBe(tip);
-    expect(existsSync(join(t.path, 'blocker.txt'))).toBe(true);
+    expect(readFileSync(join(t.path, 'a.txt'), 'utf-8')).toBe('done\n');
     expect(installDependencies).not.toHaveBeenCalled();
   });
 
   it('refreshes an item of a branched track from the track’s branch', async () => {
     const t = claimed(undefined, 'track/t');
-    commitFile(t.cwd, 'blocker.txt', 'done\n');
+    commitFile(t.cwd, 'a.txt', 'done\n');
     getDatabase()
       .prepare(
         `INSERT INTO track_branches (id, project_key, project_cwd, track_name, branch, worktree_path, base_branch, created_at)
@@ -201,6 +204,22 @@ describe('prepareWorktree on a requeued item', () => {
       expect(head(t.path)).toBe(before);
     } finally {
       writeFileSync(index, intact);
+    }
+  });
+
+  it('leaves a detached HEAD where it is', async () => {
+    const t = behind();
+    const before = head(t.path);
+    const headFile = join(gitDirOf(t.path), 'HEAD');
+    const onBranch = readFileSync(headFile, 'utf-8');
+    writeFileSync(headFile, `${before}\n`);
+    try {
+      const touched = vi.fn();
+      expect(await fastForwardToBase(t.path, 'main', ['package-lock.json'], touched)).toBe(false);
+      expect(touched).not.toHaveBeenCalled();
+      expect(head(t.path)).toBe(before);
+    } finally {
+      writeFileSync(headFile, onBranch);
     }
   });
 

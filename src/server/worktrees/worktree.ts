@@ -190,12 +190,13 @@ export async function fastForwardToBase(
   paths: string[],
   beforeTouching: () => void | Promise<void>
 ): Promise<boolean> {
-  const refs = await git(path, ['rev-parse', 'HEAD', `refs/heads/${base}^{commit}`]);
+  // One process for HEAD, the base's tip and what HEAD is on (`HEAD` when detached):
+  // this runs on every requeued item's claim, and each git start costs tens of ms on Windows.
+  const refs = await git(path, ['rev-parse', 'HEAD', `refs/heads/${base}^{commit}`, '--symbolic-full-name', 'HEAD']);
   if (refs === null) return false;
-  const [head, tip] = refs.trim().split(/\s+/);
-  if (head === tip) return false;
+  const [head, tip, on] = refs.trim().split(/\s+/);
+  if (head === tip || !on?.startsWith('refs/heads/')) return false;
   if ((await git(path, ['merge-base', '--is-ancestor', head, tip])) === null) return false;
-  if ((await currentBranch(path)) === null) return false;
   const status = await gitStatusEntries(path);
   if (status === null || status.length > 0) {
     logger.info({ path, base, unreadable: status === null }, 'worktree: not clean, left behind its base');

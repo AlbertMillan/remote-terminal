@@ -85,7 +85,9 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   `release` with the failing test named. Parked in the merge queue (step `merge`), the same
   `release --note` (or `changes --note`) sends it back to the builder: a fix turn with your
   note and the failing output, checks and review again, then a new merge entry; a note is
-  required there. A failure outside this item's change: escalate.
+  required there. A failure outside this item's change: escalate, unless another open item
+  fixes that file: a merge-queue park runs again by itself once a later merge changes a file
+  it failed on, so wait for that merge rather than `retry` before it.
 - **runaway** (token budget hit): look at what it was doing. Clear progress: `release` once
   with a note to finish the remaining criteria only. Going in circles: escalate.
 - **report-gate** (a build report left a criterion open): read the open criteria. Answered

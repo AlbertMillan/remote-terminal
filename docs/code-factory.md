@@ -739,6 +739,13 @@ forgets them, the row's detail still says why it parked. Every command run is a 
 `factory_verify_runs` (migration 048): the last full pass sizes the next timeout and gives
 the expected total; passing re-runs are the drawer's "Flaky · 7 days".
 
+An entry parked on red checks runs again by itself when a later queue merge into the
+same base changes one of the files its newest failed full run named
+(`verifyParksFixedBy`, from `drain` after a merge; the park ends with no actor). A Retry
+by hand only re-runs the same checks on the same code, so on 2026-12-16 it failed again
+17 s later, and the item waited 30 min for someone to notice that another item's merge
+had fixed the test. A commit to the base made outside the queue triggers nothing.
+
 ## Reading files in a worktree
 
 `resolveInWorktree()` (`worktrees/resolve.ts`) resolves a browser-supplied path inside a

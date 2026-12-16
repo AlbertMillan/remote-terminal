@@ -42,12 +42,12 @@ import { readProjectDoc } from '../projects/project-store.js';
 import { runCommand, type QaCheck, type RunCommandOptions } from '../qa/run-command.js';
 import { failureInsideDiff, retryDecision, TestOutputParser, verifyTimeout, type TestCounts } from '../qa/test-progress.js';
 import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } from '../../shared/protocol.js';
-import { flakyFiles, lastPass, recordVerifyRun } from './verify-runs.js';
+import { flakyFiles, lastFailedFiles, lastPass, recordVerifyRun } from './verify-runs.js';
 import { clearVerifyProgress, setVerifyProgress, verifyProgress as verifyProgressOf } from './verify-progress.js';
 import { getItem, updateItem } from './store.js';
 import { sweepParkedLands } from './merge-sweep.js';
 import { hasLaneBranchShape } from './lanes.js';
-import { closePark, isShutdownCode, openPark, ShutdownKillError, type ParkEndedBy } from './parks.js';
+import { closePark, isShutdownCode, openPark, openParkOf, ShutdownKillError, type ParkEndedBy } from './parks.js';
 import { recordManagerEvent } from '../manager/events.js';
 import { unitIdOf } from './run-state.js';
 import { TRACK_REVIEW_TEMPLATE } from './templates.js';
@@ -55,6 +55,7 @@ import {
   getMerge,
   insertMerge,
   latestMergeFor,
+  listMerges,
   listUnfinishedMerges,
   updateMerge,
   type MergeRecord,
@@ -357,6 +358,64 @@ export function requeueMerge(id: string, by?: ParkEndedBy): MergeTicket | null {
   return schedule({ ...record, status: 'queued', detail: null, conflict: null });
 }
 
+/** A parked entry whose unit's open park is `verify-failed`, and the files its last failed verify named. */
+export interface VerifyParkedEntry {
+  record: MergeRecord;
+  failedFiles: readonly string[];
+}
+
+const slashed = (p: string) => p.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+
+/**
+ * The verify-parked entries a merge into `baseBranch` may have fixed: on the same base,
+ * and the merge changed a file their last failed verify named. A Retry by hand only
+ * re-runs the same red checks; this is the change that can turn them green (a fix to the
+ * failing test landing from another item). Pure: the caller reads the rows.
+ */
+export function verifyParksFixedBy(
+  baseBranch: string,
+  changed: readonly string[],
+  parked: readonly VerifyParkedEntry[]
+): MergeRecord[] {
+  const touched = new Set(changed.map(slashed));
+  return parked
+    .filter((p) => p.record.baseBranch === baseBranch && p.failedFiles.some((f) => touched.has(slashed(f))))
+    .map((p) => p.record);
+}
+
+/**
+ * After `merged` merged at `mergeSha`, run again each entry parked on red checks whose
+ * failing files that merge changed. Changes to the base made outside the queue (a commit
+ * by hand) trigger nothing: Retry is still there for those. Never throws: it runs
+ * unawaited from `drain`.
+ */
+async function retryVerifyParksFixedBy(merged: MergeRecord, mergeSha: string | null): Promise<void> {
+  if (!mergeSha) return;
+  try {
+    const parked = listMerges(merged.projectCwd, ['parked']).flatMap((record): VerifyParkedEntry[] => {
+      if (record.id === merged.id || record.baseBranch !== merged.baseBranch) return [];
+      const unitId = unitOfEntry(record);
+      if (!unitId || openParkOf(record.projectCwd, unitId)?.kind !== 'verify-failed') return [];
+      const failedFiles = lastFailedFiles(record.id);
+      return failedFiles.length > 0 ? [{ record, failedFiles }] : [];
+    });
+    if (parked.length === 0) return;
+    // First parent: the base before this merge, so the diff is exactly what the merge brought.
+    const out = await git(merged.projectCwd, ['diff', '--name-only', `${mergeSha}^1`, mergeSha]);
+    if (out === null) return;
+    const changed = out.split('\n').filter((line) => line.trim());
+    for (const record of verifyParksFixedBy(merged.baseBranch, changed, parked)) {
+      logger.info(
+        { id: record.id, branch: record.branch, fixedBy: merged.branch, mergeSha },
+        'merge queue: a merge changed the files a parked verify failed on; running it again'
+      );
+      requeueMerge(record.id);
+    }
+  } catch (error) {
+    logger.warn({ id: merged.id, error: (error as Error).message }, 'merge queue: could not check parked verifies against a merge');
+  }
+}
+
 /** Tickets of entries this server has queued, by row id (enqueueMerge's idempotency). */
 const tickets = new Map<string, MergeTicket>();
 
@@ -486,6 +545,7 @@ async function drain(lane: Lane): Promise<void> {
       }
       lane.current = null;
       void sweepParkedLands(next.record.projectCwd);
+      if (outcome.status === 'merged') void retryVerifyParksFixedBy(next.record, outcome.mergeSha);
       // Only unfinished entries need a live ticket; a finished one answers from its row.
       tickets.delete(next.record.id);
       next.resolve(outcome);
