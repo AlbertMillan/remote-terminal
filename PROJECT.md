@@ -246,6 +246,7 @@ status: active
 - [ ] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
 - [ ] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
 - [ ] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
+- [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
