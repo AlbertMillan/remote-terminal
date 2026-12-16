@@ -3,6 +3,7 @@ import { commandsDir, projectAccount } from '../accounts.js';
 import { git } from '../utils/git.js';
 import { createLogger } from '../utils/logger.js';
 import { loadReviewCriteria } from './review-criteria.js';
+import { designDecisions, readFeatureSpec } from './build-report.js';
 import { countChangedLines, countsTowardDiff, isSensitivePath, type ChangedFile } from './diff-rules.js';
 import { unitJobId, type UnitFeature } from './deps.js';
 import { factoryLaneSettings, factoryReviewSettings, type FactoryReviewSettings } from './review-settings.js';
@@ -342,6 +343,12 @@ function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[])
   const specs = reviewed
     .map((f) => `- ${f.id} ${f.title}: ${f.spec ? `spec ${f.spec} (read it; it is approved)` : 'no spec; the title is the brief'}`)
     .join('\n');
+  const decided = reviewed
+    .map((f) => ({ id: f.id, list: designDecisions(readFeatureSpec(ctx.unit.projectCwd, ctx.worktree.path, f), f.id) }))
+    .filter((d) => d.list.length > 0)
+    .map((d) => `${d.id}:\n${d.list.map((x) => `- ${x}`).join('\n')}`)
+    .join('\n');
+  const decisions = decided ? `\nDesign decisions of the approved specs, which bind this work:\n${decided}\n` : '';
   const verify = ctx.progress.outcomes.verify ?? (ctx.progress.skipped.includes('verify') ? 'skipped' : 'not run');
   const checks = ctx.progress.notes.verify ? `${verify}; last failing output:\n${ctx.progress.notes.verify}` : verify;
   const summary = ctx.progress.notes.summary ? `The unit's summary page is ${ctx.progress.notes.summary}; read it first.` : 'The unit wrote no summary page.';
@@ -352,7 +359,7 @@ branch: \`git diff ${from}...HEAD\` (run it; read the files it touches as needed
 
 Under review:
 ${specs}
-
+${decisions}
 ${summary}${mockup ? `\n${mockup}\nA departure from the approved mockup that the summary page does not justify is a finding.` : ''}
 The project's checks (verify): ${checks}
 ${self}
@@ -367,6 +374,12 @@ Judge it on:
 === REVIEW CRITERIA ===
 ${criteria}
 === END CRITERIA ===
+
+A diff that contradicts a shaped design decision, or that implements a different reading of
+the brief than the spec does, is verdict "changes" with a critical or important finding, even
+if it works and its tests pass. Never "approve" it with a nice or minor note. A departure the
+user explicitly asked for later (an approved mockup, or changes requested at a review) is not
+a contradiction.
 
 Ask for changes only for real defects worth another fix pass, never style nits. Do not edit
 any file: this run is read-only and every edit is reverted.

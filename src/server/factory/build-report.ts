@@ -1,15 +1,18 @@
 import { readFileSync } from 'fs';
+import { isAbsolute, join, relative } from 'path';
 import type {
   FactoryBuildReport,
   FactoryCriterionStatus,
   FactoryReportItem,
 } from '../../shared/protocol.js';
+import { getConfig } from '../config.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
 import type { UnitFeature } from './deps.js';
 import { extractSection } from './handoff.js';
+import { getIntake } from './intake-store.js';
 
 export type { FactoryBuildReport, FactoryCriterionStatus, FactoryReportItem } from '../../shared/protocol.js';
 
@@ -65,10 +68,53 @@ export function readSpec(worktreePath: string, spec: string | null): string | nu
 }
 
 /**
+ * A feature's spec text: a planned spec from inside the worktree, or the item's own
+ * shaped spec, which shaping keeps under `<dataDir>/factory/` (shape-step.ts). That
+ * one path, as the intake records it, is the only absolute path read; null otherwise.
+ */
+export function readFeatureSpec(projectCwd: string, worktreePath: string, feature: UnitFeature): string | null {
+  const spec = feature.spec;
+  if (!spec || !isAbsolute(spec)) return readSpec(worktreePath, spec);
+  try {
+    const own = getIntake(projectCwd, feature.id)?.specPath;
+    if (!own || pathKey(own) !== pathKey(spec)) return null;
+    const root = join(getConfig().persistence.dataDir, 'factory');
+    return readSpec(root, relative(root, spec));
+  } catch (error) {
+    logger.warn({ error, projectCwd, featureId: feature.id }, 'factory: could not read a shaped spec');
+    return null;
+  }
+}
+
+/** A bullet naming only other features: in a spec shared by a track, it is theirs. */
+function onlyOthers(bullet: string, featureId: string): boolean {
+  const ids: string[] = bullet.match(/\bf-[a-z0-9]{6}\b/g) ?? [];
+  return ids.length > 0 && !ids.includes(featureId);
+}
+
+const DECISION_SECTIONS = ['Assumptions (made while shaping)', 'Decided', 'Design decisions'];
+
+/**
+ * A spec's design decisions for one feature, which bind its build and its review:
+ * what shaping assumed, what the user decided when it asked, and a planned spec's
+ * own "Design decisions" bullets.
+ */
+export function designDecisions(specText: string | null, featureId: string): string[] {
+  if (!specText) return [];
+  return DECISION_SECTIONS.flatMap((heading) => bullets(extractSection(specText, heading))).filter(
+    (b) => !/^\(none\)\.?$/i.test(b) && !onlyOthers(b, featureId)
+  );
+}
+
+const textKey = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
  * The feature's criteria: its own "Planned changes" line (the one naming its id),
- * then the spec's "Verification" (or "Criteria") bullets. A feature with no spec,
- * or a spec with neither, gets its request's requirements (an unshaped small item,
- * small-item.ts), or else one criterion: its title.
+ * the spec's "Verification" (or "Criteria") bullets, then a shaped spec's requirements.
+ * A feature with no spec, or a spec with none of those, gets its request's requirements
+ * (an unshaped small item, small-item.ts), or else one criterion: its title. The spec's
+ * design decisions come last and are outside MAX_CRITERIA: the cap never drops one, or
+ * a build could depart from it with a report that passes the merge gate.
  */
 export function criteriaFor(feature: UnitFeature, specText: string | null, requirements: string[] = []): Criterion[] {
   const texts: string[] = [];
@@ -77,16 +123,18 @@ export function criteriaFor(feature: UnitFeature, specText: string | null, requi
     texts.push(...planned);
     const verification =
       extractSection(specText, 'Verification') ?? extractSection(specText, 'Criteria') ?? extractSection(specText, 'Acceptance criteria');
-    // A spec shared by a track's features: a bullet naming only other features is theirs to answer.
-    const others = (b: string) => {
-      const ids: string[] = b.match(/\bf-[a-z0-9]{6}\b/g) ?? [];
-      return ids.length > 0 && !ids.includes(feature.id);
-    };
-    texts.push(...bullets(verification).filter((b) => !others(b)));
+    const asked = bullets(extractSection(specText, 'Requirements (from the request)'));
+    texts.push(...[...bullets(verification), ...asked].filter((b) => !onlyOthers(b, feature.id)));
   }
   if (texts.length === 0) texts.push(...requirements);
   if (texts.length === 0) texts.push(`${feature.title}: works as the title says, with tests`);
-  return texts.slice(0, MAX_CRITERIA).map((text, i) => ({ id: `C${i + 1}`, text }));
+  const decisions = designDecisions(specText, feature.id);
+  // A text that is also a decision is listed once, as the decision.
+  const seen = new Set(decisions.map(textKey));
+  const unique = (xs: string[]) => [...new Map(xs.map((x) => [textKey(x), x])).values()];
+  const plain = unique(texts).filter((t) => !seen.has(textKey(t))).slice(0, MAX_CRITERIA);
+  const all = [...plain, ...unique(decisions).map((d) => `Design decision: ${d}`)];
+  return all.map((text, i) => ({ id: `C${i + 1}`, text }));
 }
 
 export interface BriefInput {
