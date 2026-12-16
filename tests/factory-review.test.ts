@@ -179,6 +179,22 @@ describe('verdict parsing', () => {
     expect(review.parseReviewVerdict(noLine)?.findings[0].line).toBeNull();
   });
 
+  it.each([
+    ['plain prose', `I read the diff and ran the tests.\n\n${approve()}`],
+    ['prose on the same line', `Verdict: ${approve()}`],
+    ['braces and a quote in the prose', `The "if (x) {" branch and {y} are fine.\n${approve()}`],
+    ['an earlier JSON object', `The shape is {"verdict": "changes"}.\n${approve()}`],
+    ['a fenced sample before it', `\`\`\`json\n{"verdict": "changes"}\n\`\`\`\nMine:\n${approve()}`],
+  ])('reads a bare verdict that ends the reply after %s', (_label, text) => {
+    expect(review.parseReviewVerdict(text)).toEqual({ verdict: 'approve', findings: [], escalation: NO_FACTS });
+  });
+
+  it('matches the closing object past braces and escaped quotes in its strings', () => {
+    const findings = [{ file: 'a.ts', line: 2, issue: 'the "}" closes early, and { is never matched \\' }];
+    const json = JSON.stringify({ verdict: 'changes', findings, escalation: NO_FACTS }, null, 2);
+    expect(review.parseReviewVerdict(`One problem.\n${json}`)).toMatchObject({ verdict: 'changes', findings });
+  });
+
   it('reads severity and title, and an older reply without them as important, titled from the issue', () => {
     const withBoth = JSON.stringify({
       verdict: 'changes',
@@ -203,6 +219,10 @@ describe('verdict parsing', () => {
     ['no escalation facts', JSON.stringify({ verdict: 'approve', findings: [] })],
     ['mistyped escalation facts', JSON.stringify({ verdict: 'approve', findings: [], escalation: { ...NO_FACTS, sensitivePaths: 'no' } })],
     ['prose after the JSON', `${approve()}\nThanks!`],
+    ['prose, JSON, then more prose', `I read the diff.\n${approve()}\nBut really I have concerns.`],
+    ['prose, JSON, then prose ending in a brace', `I read the diff.\n${approve()}\nExcept for {this}`],
+    ['the JSON nested in a closing object', `Example:\n{"sample": ${approve()}}`],
+    ['prose claiming approval', 'Everything checks out. verdict: approve {}'],
     ['a sample block mid-reply', `\`\`\`json\n${approve()}\n\`\`\`\nBut really I have concerns.`],
   ])('counts %s as no verdict', (_label, text) => {
     expect(review.parseReviewVerdict(text)).toBeNull();
