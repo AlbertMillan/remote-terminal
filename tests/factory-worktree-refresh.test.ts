@@ -5,6 +5,9 @@ import { join } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 import { testRepo } from './helpers/test-repo.js';
 
+// Each test is a few dozen git processes: 3-13 s on a slow or busy Windows machine.
+vi.setConfig({ testTimeout: 60_000 });
+
 /**
  * prepareWorktree on a loose item's reused worktree: fast-forwarded to its base
  * once the base has moved on (a blocker merged), and left alone otherwise. Real
