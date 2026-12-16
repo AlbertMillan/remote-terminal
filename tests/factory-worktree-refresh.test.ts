@@ -61,13 +61,20 @@ function claimed(files: Record<string, string> = { 'a.txt': 'a\n' }, base = 'mai
   ensureRunState(cwd, id);
   saveRunState(cwd, id, { worktreePath: path, branch: `factory/x-${id}`, baseBranch: base });
   const unit = { projectCwd: cwd, unitId: id, trackName: 'Inbox', isTrack: false, featureIds: [id] };
-  const prepare = () => defaultEngineDeps().prepareWorktree(unit, 'x', new AbortController().signal);
-  return { cwd, path, prepare };
+  const prepare = (title = 'x') => defaultEngineDeps().prepareWorktree(unit, title, new AbortController().signal);
+  return { id, cwd, path, prepare };
 }
 
 const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
 
 describe('prepareWorktree on a requeued item', () => {
+  it('reports the branch the worktree is on, not one named from the current title', async () => {
+    const t = claimed();
+    const wt = await t.prepare('Renamed since the first claim');
+    expect(wt.branch).toBe(`factory/x-${t.id}`);
+    expect(git(t.path, 'branch', '--show-current')).toBe(wt.branch);
+  });
+
   it('fast-forwards to the saved base once the blocker merged, whatever main has checked out', async () => {
     const t = claimed();
     commitFile(t.cwd, 'blocker.txt', 'done\n');
