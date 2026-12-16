@@ -92,6 +92,45 @@ describe('the brief', () => {
     const text = reportInstruction(criteria);
     for (const h of REPORT_HEADINGS) expect(text).toContain(`## ${h}`);
     expect(text).toContain('C1, C2, C3, C4');
+    expect(text).toContain('one entry per criterion');
+    expect(text).toContain('"- C1 / C2: …"');
+  });
+});
+
+describe('a Closed entry naming several criteria (f-ttu52a)', () => {
+  const many: Criterion[] = Array.from({ length: 17 }, (_, i) => ({ id: `C${i + 1}`, text: `criterion ${i + 1}` }));
+  const parse = (closed: string, asked: number[], note = 'None.') =>
+    parseReport(
+      report({ Summary: 'x', Closed: closed, 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': note, 'To review': 'None.' }),
+      many.filter((c) => asked.includes(Number(c.id.slice(1))))
+    );
+
+  it('closes both C8 and C16, and the gate does not park', () => {
+    const parsed = parse('- C8 / C16: done in src/a.ts', [8, 16]);
+    expect(parsed.criteria.map((c) => [c.id, c.status])).toEqual([['C8', 'closed'], ['C16', 'closed']]);
+    expect(parsed.blocking).toBe(false);
+    expect(blockingLines(parsed)).toEqual([]);
+  });
+
+  it.each(['C16, C17:', 'C16 and C17:', 'C16 & C17 :', 'C16, and C17:', 'C16/C17:', '**C16 / C17:**', '`C16`, `C17`:'])('reads %s', (head) => {
+    expect(parse(`- ${head} both tested`, [16, 17]).blocking).toBe(false);
+  });
+
+  it('credits only the list before the colon', () => {
+    for (const entry of ['- C8: done, C16 follows from it', '- C8 done with C16: see the test']) {
+      expect(parse(entry, [8, 16]).criteria.find((c) => c.id === 'C16')?.status).toBe('unanswered');
+    }
+  });
+
+  it('still takes the worse status for a listed criterion placed again', () => {
+    const parsed = parse('- C8 / C16: done', [8, 16], '- C16: partly');
+    expect(parsed.criteria.map((c) => c.status)).toEqual(['closed', 'open-note']);
+  });
+
+  it("closes a fix reply's listed criteria", () => {
+    const stored = parse('None.', [8, 16]);
+    const fix = report({ Summary: 'x', Closed: '- C8 and C16: fixed', 'Open·blocking': 'None.', Unverified: 'None.', 'Open·note': 'None.', 'To review': 'None.' });
+    expect(mergeFixReport({ ...stored, featureId: 'f-aaaaaa' }, fix).blocking).toBe(false);
   });
 });
 

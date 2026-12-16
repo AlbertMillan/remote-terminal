@@ -203,6 +203,8 @@ export function reportInstruction(criteria: Criterion[]): string {
   return `Your final message must include this report, every heading present, in this order
 ("None." under one with nothing in it). Place EVERY criterion (${criteria.map((c) => c.id).join(', ')}) in
 exactly one of Closed, Open·blocking, Unverified or Open·note, starting its line with the id:
+one entry per criterion, except that one Closed entry may close several with their ids listed
+before the colon ("- C1 / C2: …").
 
 ## Summary
 <two or three sentences: what you changed>
@@ -279,6 +281,15 @@ function criterionOf(text: string, ids: Set<string>): string | null {
   return null;
 }
 
+/** A list of criterion ids opening an item, up to its colon: `C8 / C16:`, `**C1, C2 and C3:**`. */
+const LEADING_IDS = /^[\s*_`]*(C\d{1,2}(?:[*_`]*\s*(?:,(?:\s*(?:and\b|&))?|\/|&|and\b)\s*[*_`]*C\d{1,2})*)[*_`]*\s*:/;
+
+/** Every criterion of the brief that the list opening `text` names; [] without such a list. */
+function leadingCriteria(text: string, ids: Set<string>): string[] {
+  const list = LEADING_IDS.exec(text)?.[1] ?? '';
+  return [...list.matchAll(/C(\d{1,2})/g)].map((m) => `C${Number(m[1])}`).filter((id) => ids.has(id));
+}
+
 export type ParsedReport = Omit<FactoryBuildReport, 'id' | 'step' | 'featureId' | 'runId' | 'createdAt'>;
 
 /** A build run's reply as a report against its brief's criteria. Never throws. */
@@ -316,8 +327,12 @@ export function parseReport(reply: string, criteria: Criterion[]): ParsedReport 
     if (!s.status) continue;
     for (const item of items) {
       if (!item.criterion) continue;
-      const before = status.get(item.criterion);
-      if (!before || SEVERITY.indexOf(s.status) < SEVERITY.indexOf(before)) status.set(item.criterion, s.status);
+      // One Closed entry may answer several criteria (`C8 / C16: …`); `criterion` holds the first.
+      const named = s.status === 'closed' ? [item.criterion, ...leadingCriteria(item.text, ids)] : [item.criterion];
+      for (const id of named) {
+        const before = status.get(id);
+        if (!before || SEVERITY.indexOf(s.status) < SEVERITY.indexOf(before)) status.set(id, s.status);
+      }
     }
   }
   out.criteria = criteria.map((c) => ({ id: c.id, text: c.text, status: status.get(c.id) ?? 'unanswered' }));

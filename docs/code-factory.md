@@ -243,7 +243,9 @@ criterion by id.
 - **Parsed, never trusted as prose.** Headings match by their letters only
   (`Open · Blocking:` is `Open·blocking`), and the last copy of a heading wins, so a reply
   that quotes the template first still parses. A criterion placed twice takes the worse
-  status.
+  status. A Closed entry closes every id listed before its colon (`C8 / C16: …`; separators
+  `/`, `,`, `and`, `&`), since builders answer related criteria together; in any other
+  section, and in prose, an entry places only the first id it names.
 - **Blocking** = an Open·blocking item, a criterion in no section, or a missing heading.
   A reply with no report is blocking: nothing passes silently. Unverified and Open·note
   never block; they are for the reviewer and the drawer.
