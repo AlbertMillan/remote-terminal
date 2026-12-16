@@ -264,6 +264,7 @@ status: active
 - [ ] `f-lrctbw` Send-back still offered when the lead item is not parked
 - [ ] `f-sz59wf` Hand-declared network root does not cover its own subfolders on PUT
 - [ ] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
+- [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
