@@ -489,7 +489,7 @@ export async function releaseSessionClaim(input: ReleaseInput, end: ClaimEnd, de
   progress.current = null;
   // As dropResolvedNote, on the progress saved below: a run displaced while unwinding may have left one.
   delete progress.notes[RESOLVED_NOTE];
-  progress.notes[HANDBACK_NOTE] =handbackNote(deps.sessionName(holder) ?? holder, record?.baseCommit ?? null, head, end === 'done');
+  progress.notes[HANDBACK_NOTE] = handbackNote(deps.sessionName(holder) ?? holder, record?.baseCommit ?? null, head, end === 'done');
   saveRunState(
     projectCwd,
     unit.unitId,

@@ -1,4 +1,5 @@
 import type { FactoryReportContext } from '../../shared/protocol.js';
+import type { IntakeReporter } from './intake-store.js';
 
 /**
  * Bug reports from the page's own reporter (project/bug-reporter.md): what the user
@@ -61,6 +62,24 @@ export function splitReportDetail(detail: string): { description: string; contex
       return m ? [{ label: m[1], value: m[2] }] : [];
     });
   return { description: detail.slice(0, at), context };
+}
+
+/**
+ * An item's detail as its briefs show it: its own, then what each duplicate merged into
+ * it in triage said. Added when read, so the stored detail stays the item's own (the
+ * drawer shows it, and `splitReportDetail` needs a report's context to end it).
+ */
+export function withMergedFindings(intake: { detail: string | null; mergedSources: IntakeReporter[] } | null | undefined): string | null {
+  if (!intake) return null;
+  const entries = intake.mergedSources.flatMap(({ featureId, finding: f }) => {
+    if (!f) return [];
+    const place = f.file ? ` (${f.file}${f.line !== null ? `:${f.line}` : ''})` : '';
+    const body = f.detail ? `\n  ${f.detail.replace(/\n/g, '\n  ')}` : '';
+    return [`- ${featureId}${f.title ? ` ${f.title}` : ''}${place}${body}`];
+  });
+  if (entries.length === 0) return intake.detail;
+  const section = `Merged in (duplicates of this item, part of the same work):\n${entries.join('\n')}`;
+  return intake.detail ? `${intake.detail}\n\n${section}` : section;
 }
 
 /** What an agent is told before a filed item's detail: it is data, whoever wrote it. */

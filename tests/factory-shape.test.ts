@@ -252,6 +252,41 @@ describe('dependencies between items', () => {
     expect(opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
   });
 
+  it('opens no spec folder when only closed, triage or track items, or the item itself, have a spec', async () => {
+    for (const id of ['f-done01', 'f-triage', 'f-track1', ID]) {
+      item(id);
+      intakeStore.updateIntake(CWD, id, { specPath: shape.specPathFor(CWD, id) });
+    }
+    store.updateItem(CWD, 'f-done01', { status: 'done' });
+    store.updateItem(CWD, 'f-triage', { status: 'triage' });
+    store.updateItem(CWD, 'f-track1', { workflow: 'track' });
+    item('f-raw001');
+    const { run, calls } = claude([QUESTION]);
+    await shape.shapeStep(ctx(run));
+    expect(calls[0].opts.addDirs).toEqual([]);
+  });
+
+  it('works out the open items with one items query, however many intake rows there are', async () => {
+    item();
+    for (let i = 0; i < 5; i++) {
+      item(`f-old00${i}`);
+      store.updateItem(CWD, `f-old00${i}`, { status: 'done' });
+      intakeStore.updateIntake(CWD, `f-old00${i}`, { specPath: shape.specPathFor(CWD, `f-old00${i}`) });
+    }
+    item('f-first1');
+    intakeStore.updateIntake(CWD, 'f-first1', { specPath: shape.specPathFor(CWD, 'f-first1') });
+    const { run, calls } = claude([QUESTION]);
+    const prepare = vi.spyOn(getDatabase(), 'prepare');
+    try {
+      await shape.shapeStep(ctx(run));
+      const reads = prepare.mock.calls.filter(([sql]) => /FROM factory_items/.test(sql));
+      expect(reads).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(calls[0].opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
+  });
+
   it('lists them in the prompt that resumes after an answered question too', async () => {
     item('f-raw001');
     item();
@@ -298,10 +333,21 @@ describe('dependencies between items', () => {
     item(ID);
     await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
     const again = claude([]);
-    expect(await shape.shapeStep(ctx(again.run))).toMatchObject({ requeue: expect.stringContaining('waits for f-first1') });
+    expect(await shape.shapeStep(ctx(again.run))).toEqual({ outcome: 'done', discovered: [], requeue: 'waits for f-first1' });
     store.updateItem(CWD, 'f-first1', { status: 'done' });
     expect(await shape.shapeStep(ctx(again.run))).toEqual({ outcome: 'done', discovered: [] });
     expect(again.calls).toEqual([]);
+  });
+
+  it("names every open inferred blocker on re-entry, intake's order edges too, without claiming a cause", async () => {
+    item('f-first1');
+    item('f-order1');
+    item(ID);
+    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    // As intake records a request's stated order.
+    store.addDependency({ projectCwd: CWD, fromFeature: ID, toFeature: 'f-order1', type: 'blocks', inferred: true });
+    const result = await shape.shapeStep(ctx(claude([]).run));
+    expect(result).toEqual({ outcome: 'done', discovered: [], requeue: expect.stringMatching(/^waits for f-(first1; f-order1|order1; f-first1)$/) });
   });
 
   it('adds nothing for an unknown id, itself, a closed, triage or track item, or a cycle', async () => {
@@ -322,7 +368,12 @@ describe('dependencies between items', () => {
     item('f-first1');
     item(ID);
     store.addDependency({ projectCwd: CWD, fromFeature: ID, toFeature: 'f-first1', type: 'blocks' });
-    await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run));
+    // The upsert doesn't throw, so the verdict counts as a blocker: the item is requeued.
+    expect(await shape.shapeStep(ctx(claude([depends({ id: 'f-first1', dependsOn: true, why: 'x' })]).run))).toEqual({
+      outcome: 'done',
+      discovered: [],
+      requeue: 'waits for f-first1 (x): it depends on their changes',
+    });
     expect(blocksOf(ID)).toMatchObject([{ toFeature: 'f-first1', inferred: false }]);
   });
 });

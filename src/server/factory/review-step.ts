@@ -19,6 +19,8 @@ import {
   type StepResult,
 } from './steps.js';
 import { getItem } from './store.js';
+import { listIntake } from './intake-store.js';
+import { detailBlock, withMergedFindings } from './report.js';
 import { REVIEWER_MODEL } from './run-settings.js';
 import { laneRunStates, parseUnitId } from './run-state.js';
 import { mockupReference } from './mockup-files.js';
@@ -449,6 +451,18 @@ ${kept.map((text, i) => `Request ${i + 1}:\n${text}`).join('\n\n')}
 `;
 }
 
+/** What was reported for each reviewed item that had duplicates merged into it; '' when none had. */
+function mergedFindingsSection(ctx: StepContext, reviewed: UnitFeature[]): string {
+  const rows = listIntake(ctx.unit.projectCwd, reviewed.map((f) => f.id));
+  return reviewed
+    .flatMap((f) => {
+      const row = rows.get(f.id);
+      if (!row?.mergedSources.some((r) => r.finding)) return [];
+      return [`\n${f.id} had duplicates merged into it in triage: check that the work covers every finding below.${detailBlock(withMergedFindings(row))}`];
+    })
+    .join('');
+}
+
 function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[], requested: string): string {
   const { criteria } = loadReviewCriteria(join(commandsDir(projectAccount(ctx.unit.projectCwd)), 'code-review.md'));
   const specs = reviewed
@@ -470,7 +484,7 @@ branch: \`git diff ${from}...HEAD\` (run it; read the files it touches as needed
 
 Under review:
 ${specs}
-${decisions}${requestedChanges(ctx)}
+${decisions}${mergedFindingsSection(ctx, reviewed)}${requestedChanges(ctx)}
 ${summary}${mockup ? `\n${mockup}\nA departure from the approved mockup that the summary page does not justify is a finding.` : ''}
 The project's checks (verify): ${checks}
 ${self}${requested}

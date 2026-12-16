@@ -101,6 +101,12 @@ export function releaseUnit(
 
   // Writes, every refusal above.
   const text = note?.trim() || null;
+  if (state && outcome === 'changes') {
+    // A person asked for this pass, so it gets the reviewer's fix loops back: with them
+    // spent (earlier Send backs count), review-fix would park at its cap without running.
+    state.progress.loops['review-fix'] = 0;
+    if (!text) saveRunState(projectCwd, unitId, { progress: state.progress });
+  }
   if (state && outcome === 'changes' && text) {
     // review-fix reads the findings from the `review` note when the reviewer stored none, and
     // the person's own (ASKED_CHANGES_NOTE) always, beside whatever the reviewer found.
