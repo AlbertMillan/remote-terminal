@@ -11,7 +11,8 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
  * ever spawned: runClaude is a fake that answers in turn.
  */
 
-// The real store, with its exports spied on: for asserting which reads shaping makes.
+// The real store, with its exports spied on. Not dead setup, though only one test reads the
+// spies: "one listItems call and no getItem per intake row" needs them.
 vi.mock('../src/server/factory/store.js', { spy: true });
 
 const dataDir = makeTmpDataDir('factory-shape');
@@ -269,7 +270,7 @@ describe('dependencies between items', () => {
     expect(calls[0].opts.addDirs).toEqual([]);
   });
 
-  it('works out the open items from listItems, with no getItem per intake row', async () => {
+  it('works out the open items with one listItems call and no getItem per intake row', async () => {
     item();
     for (let i = 0; i < 5; i++) {
       item(`f-old00${i}`);
@@ -284,7 +285,7 @@ describe('dependencies between items', () => {
     vi.mocked(store.listItems).mockClear();
     await shape.shapeStep(ctx(run));
     // listItems first: it shows the spies see shape-step's calls, so the `not` can fail.
-    expect(store.listItems).toHaveBeenCalledWith({ projectCwd: CWD });
+    expect(store.listItems).toHaveBeenCalledExactlyOnceWith({ projectCwd: CWD });
     expect(store.getItem).not.toHaveBeenCalled();
     expect(calls[0].opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
   });
