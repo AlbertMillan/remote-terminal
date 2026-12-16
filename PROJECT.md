@@ -228,6 +228,7 @@ status: active
 - [ ] `f-f9wg8v` Triage merge drops the merged items' attachments and requirements
 - [ ] `f-htrh5z` Triage merge relabels a row-less survivor as filed by an agent
 - [ ] `f-1j20qe` No test covers how a merged bug report's raw detail looks in the brief
+- [ ] `f-em88oi` factory-worktree-refresh tests are close to both the 5s timeout and the 100-process limit
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
