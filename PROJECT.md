@@ -243,7 +243,7 @@ status: active
 - [ ] `f-63wo4y` Send a merge-queue verify-failed item back to the builder with a note
 - [x] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
 - [x] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
-- [ ] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
+- [x] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
 - [x] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
 - [x] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
 - [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
