@@ -62,6 +62,16 @@ function incompleteMarker(cwd: string): string | null {
 }
 
 /**
+ * Record that `cwd`'s `node_modules` is about to stop matching its lockfile, so
+ * needsInstall() is true until an install succeeds. Written before the lockfile
+ * changes: a run that dies between the change and the install still reinstalls.
+ */
+export function markInstallStale(cwd: string): void {
+  const marker = incompleteMarker(cwd);
+  if (marker) writeFileSync(marker, `${new Date().toISOString()} lockfile changed\n`);
+}
+
+/**
  * True when the project locks dependencies and `node_modules` is missing, or
  * is what an install left when it failed. A failed install over a folder in
  * use (a dev server or vitest holding files: EBUSY on Windows) can delete only

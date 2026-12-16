@@ -130,10 +130,10 @@ describe('the paths reach the agents', () => {
 
   it('the shaped spec carries them, so the mockup, work and review steps read them', () => {
     const intake = { requirements: [], attachments: ['C:\\data\\a.png', 'C:\\data\\b.png'], question: null, answer: null, mockupFirst: false } as unknown as IntakeRecord;
-    const spec = specMarkdown('f-abcdef', 'Fix the button', intake, { goal: 'g', acceptance: [], files: [], assumptions: [] }, null);
+    const spec = specMarkdown('f-abcdef', 'Fix the button', intake, { goal: 'g', acceptance: [], files: [], assumptions: [], depends: [] }, null);
     expect(spec).toContain('## Attachments (from the request)');
     expect(spec).toContain('- C:\\data\\a.png\n- C:\\data\\b.png');
-    const none = specMarkdown('f-abcdef', 'Fix', { ...intake, attachments: [] }, { goal: 'g', acceptance: [], files: [], assumptions: [] }, null);
+    const none = specMarkdown('f-abcdef', 'Fix', { ...intake, attachments: [] }, { goal: 'g', acceptance: [], files: [], assumptions: [], depends: [] }, null);
     expect(none).not.toContain('Attachments');
   });
 });

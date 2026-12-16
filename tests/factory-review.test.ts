@@ -37,6 +37,8 @@ type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
 type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 const { passingReport } = await import('./helpers/build-report.js');
+const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
+const { templateFor } = await import('../src/server/factory/templates.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -177,6 +179,22 @@ describe('verdict parsing', () => {
     expect(review.parseReviewVerdict(noLine)?.findings[0].line).toBeNull();
   });
 
+  it.each([
+    ['plain prose', `I read the diff and ran the tests.\n\n${approve()}`],
+    ['prose on the same line', `Verdict: ${approve()}`],
+    ['braces and a quote in the prose', `The "if (x) {" branch and {y} are fine.\n${approve()}`],
+    ['an earlier JSON object', `The shape is {"verdict": "changes"}.\n${approve()}`],
+    ['a fenced sample before it', `\`\`\`json\n{"verdict": "changes"}\n\`\`\`\nMine:\n${approve()}`],
+  ])('reads a bare verdict that ends the reply after %s', (_label, text) => {
+    expect(review.parseReviewVerdict(text)).toEqual({ verdict: 'approve', findings: [], escalation: NO_FACTS });
+  });
+
+  it('matches the closing object past braces and escaped quotes in its strings', () => {
+    const findings = [{ file: 'a.ts', line: 2, issue: 'the "}" closes early, and { is never matched \\' }];
+    const json = JSON.stringify({ verdict: 'changes', findings, escalation: NO_FACTS }, null, 2);
+    expect(review.parseReviewVerdict(`One problem.\n${json}`)).toMatchObject({ verdict: 'changes', findings });
+  });
+
   it('reads severity and title, and an older reply without them as important, titled from the issue', () => {
     const withBoth = JSON.stringify({
       verdict: 'changes',
@@ -201,6 +219,10 @@ describe('verdict parsing', () => {
     ['no escalation facts', JSON.stringify({ verdict: 'approve', findings: [] })],
     ['mistyped escalation facts', JSON.stringify({ verdict: 'approve', findings: [], escalation: { ...NO_FACTS, sensitivePaths: 'no' } })],
     ['prose after the JSON', `${approve()}\nThanks!`],
+    ['prose, JSON, then more prose', `I read the diff.\n${approve()}\nBut really I have concerns.`],
+    ['prose, JSON, then prose ending in a brace', `I read the diff.\n${approve()}\nExcept for {this}`],
+    ['the JSON nested in a closing object', `Example:\n{"sample": ${approve()}}`],
+    ['prose claiming approval', 'Everything checks out. verdict: approve {}'],
     ['a sample block mid-reply', `\`\`\`json\n${approve()}\n\`\`\`\nBut really I have concerns.`],
   ])('counts %s as no verdict', (_label, text) => {
     expect(review.parseReviewVerdict(text)).toBeNull();
@@ -217,7 +239,7 @@ describe('a shaped spec binds the build and the review (f-rdgw67)', () => {
     getDatabase().exec('DELETE FROM factory_intake');
     const path = specPathFor(ALPHA, ID);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions }, null));
+    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions, depends: [] }, null));
     const unit = looseUnit(ID);
     insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
     updateIntake(ALPHA, ID, { specPath: path, files: [] });
@@ -308,7 +330,7 @@ describe('escalation rules', () => {
     expect(review.escalationReasons(off, facts(), seen)).toEqual([]);
   });
 
-  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']]])('%j is no material assumption', (assumptions) => {
+  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']], [['None material']], [['None material assumptions']], [['none material.']]])('%j is no material assumption', (assumptions) => {
     const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions } }))!;
     expect(review.escalationReasons(all, facts(), seen)).toEqual([]);
   });
@@ -898,6 +920,49 @@ describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
         ],
       },
     ]);
+  });
+
+  it.each(['cancel', 'take over'])('a %s while the filing waits on its size guess is not overwritten by the park', async (how) => {
+    const unit = looseUnit();
+    const template = templateFor(unit.workflow)!;
+    const first = template.steps[0].handler;
+    const real = stepHandler(first)!;
+    registerStepHandler(first, async (ctx) => {
+      await ctx.agent({ prompt: 'look around', access: 'read' });
+      return { park: 'stuck on something' };
+    });
+    const f = fake();
+    f.deps.runClaude = (async () => ({
+      isError: false,
+      result: '```discovered\n[{"title": "Dead export"}]\n```',
+      permissionDenials: 0,
+      sessionId: 'sess-1',
+    })) as unknown as EngineDeps['runClaude'];
+    const ac = new AbortController();
+    let filings = 0;
+    f.deps.fileDiscovered = async () => {
+      // What happens while the guess is pending: the items change hands, then the run is aborted.
+      filings++;
+      if (how === 'cancel') store.updateItem(ALPHA, 'f-aaa111', { status: 'cancelled' }, T0);
+      else {
+        expect(store.releaseClaim(ALPHA, 'f-aaa111', OWNER, T0)).toBeTruthy();
+        expect(store.claimForSession(ALPHA, ['f-aaa111'], 'session:s-1', T0).ok).toBe(true);
+      }
+      await Promise.resolve();
+      ac.abort();
+      return [];
+    };
+    try {
+      expect(await runUnit(unit, f.deps, { signal: ac.signal })).toEqual({ kind: 'stopped' });
+    } finally {
+      registerStepHandler(first, real);
+    }
+    expect(filings).toBe(1);
+    const item = store.getItem(ALPHA, 'f-aaa111');
+    if (how === 'cancel') expect(item?.status).toBe('cancelled');
+    else expect(item).toMatchObject({ status: 'in_progress', claimOwner: 'session:s-1' });
+    expect(parkReason()).toBe('');
+    expect(openParkOf(ALPHA, 'f-aaa111')).toBeNull();
   });
 
   it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {

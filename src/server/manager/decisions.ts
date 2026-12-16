@@ -183,17 +183,28 @@ export function openEscalations(): Decision[] {
 }
 
 /**
+ * Decided actions that are never interventions: new work (add, send, followup) and triage
+ * (triage.ts's TRIAGE_ACTIONS, reopen, `backlog-*`; listed here, since triage.ts imports this
+ * file). Triage happens before the unit runs: counted, an accept and one later release or
+ * approve used up the default cap of 2, and an item the manager could settle went to the user.
+ */
+const NOT_INTERVENTIONS = ['add', 'send', 'followup', 'accept', 'backlog', 'dismiss', 'merge', 'separate', 'resolve', 'reopen'];
+
+/**
  * The manager's interventions on a unit since the user last acted on it (feature 5): its
- * `decided` actions, new work (add, send, followup) aside. Escalating is never one.
+ * `decided` actions on the running or stopped unit (release, approve, changes, retry, answer,
+ * cancel, take, ...), never new work or triage (NOT_INTERVENTIONS). Escalating is never one.
  */
 export function interventionsSince(projectCwd: string, unitId: string): number {
+  const marks = NOT_INTERVENTIONS.map(() => '?').join(', ');
   const row = getDatabase()
     .prepare(
       `SELECT COUNT(*) AS n FROM factory_decisions
-        WHERE project_key = ? AND unit_id = ? AND actor = 'manager' AND kind = 'decided' AND action NOT IN ('add', 'send', 'followup')
+        WHERE project_key = ? AND unit_id = ? AND actor = 'manager' AND kind = 'decided'
+          AND action NOT IN (${marks}) AND action NOT LIKE 'backlog-%'
           AND id > COALESCE((SELECT MAX(id) FROM factory_decisions WHERE project_key = ? AND unit_id = ? AND actor = 'user'), 0)`
     )
-    .get(pathKey(projectCwd), unitId, pathKey(projectCwd), unitId) as { n: number };
+    .get(pathKey(projectCwd), unitId, ...NOT_INTERVENTIONS, pathKey(projectCwd), unitId) as { n: number };
   return row.n;
 }
 

@@ -9,14 +9,15 @@ import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { getRunState, saveRunState } from './run-state.js';
 import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
-import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { closeResolved, parseDiscovered, type DiscoveredWork } from './triage.js';
 import { contextControls } from './context-cap.js';
 import { formatFinding, markCheckStuck, recordCheckResult, stuckFile, stuckOn, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
 import { factoryRunSettings } from './run-settings.js';
 // Registers the reviewer's step handlers (review, review-fix, per-feature track steps).
 import { changedFilesSince } from './review-step.js';
 // Registers the shaping pass (shape).
-import './shape-step.js';
+import { RESOLVED_NOTE } from './shape-step.js';
+import { recordManagerEvent } from '../manager/events.js';
 // Registers the mockup-first step (mockup).
 import './mockup-step.js';
 import { nextStep, recordOutcome, templateFor, type Progress, type WorkflowTemplate } from './templates.js';
@@ -58,6 +59,8 @@ export type RunEnd =
   | { kind: 'deferred'; reason: string }
   /** The factory was paused (pause.ts): the step it was in finished, claim given back. */
   | { kind: 'paused' }
+  /** Shaping found nothing to change: the items are closed as done with the reason (no merge). */
+  | { kind: 'resolved'; reason: string }
   | { kind: 'finished' };
 
 /**
@@ -231,6 +234,52 @@ export async function runUnit(
     releaseNote = null;
     delete progress.notes[RELEASE_NOTE];
   };
+  /**
+   * Shaping found nothing to change (shape-step.ts): close the items as done with the
+   * reason as their note, the way a triage Resolve does, with no further step and no
+   * merge. The reason is on `progress` first (RESOLVED_NOTE), so a busy plan tick
+   * (ProjectBusyError: deferred, below) or a lost run finishes this on the next claim
+   * without shaping again. The worktree goes last; a failed teardown leaves it done.
+   */
+  const resolve = async (reason: string, worktree: UnitWorktree): Promise<RunEnd> => {
+    dropReleaseNote();
+    progress.notes[RESOLVED_NOTE] = reason;
+    progress.current = null;
+    save();
+    const what = ref.featureIds.length === 1 ? ref.featureIds[0] : `${ref.featureIds.length} items`;
+    const ticked = (await deps.tickPlanLines?.(cwd, ref.featureIds, `plan: resolve ${what} (${reason.length > 72 ? `${reason.slice(0, 71)}…` : reason})`)) ?? [];
+    // The same close as a triage Resolve (triage.ts), duplicate groups included, and only
+    // while this run still holds the items: a cancel or a Take over may have landed during
+    // the tick. Then the run is over as for a lost heartbeat, and its ticks are taken back.
+    if (!closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now(), unit.owner)) {
+      if (ticked.length > 0) {
+        try {
+          await deps.untickPlanLines?.(cwd, ticked, `plan: reopen ${what} (no longer held when its resolution closed)`);
+        } catch (error) {
+          logger.warn({ cwd, unit: ref.unitId, ticked, error: (error as Error).message }, 'factory: could not untick the plan lines of a refused resolution');
+        }
+      }
+      stop('lost');
+      throw new RunAbortedError();
+    }
+    releaseAll(cwd, ref.featureIds, claimant, deps.now());
+    logger.info({ cwd, unit: ref.unitId, reason }, 'factory: resolved with no change needed');
+    // Auto-closed work is an event, as a park is: the manager and the user see it and
+    // can act on a wrong "no change needed".
+    deps.notify({ kind: 'resolved', projectCwd: cwd, unitId: ref.unitId, reason });
+    recordManagerEvent({ projectCwd: cwd, unitId: ref.unitId, featureIds: ref.featureIds, kind: 'resolved', detail: `no change needed: ${reason}` }, deps.now());
+    // Only a loose item's own worktree: a track's (or a lane's) is never closed here.
+    if (!ref.isTrack && deps.removeWorktree) {
+      try {
+        const torn = await deps.removeWorktree(cwd, ref.featureIds[0], { path: worktree.path, branch: worktree.branch });
+        if (torn.linksLeft.length > 0) logger.warn({ cwd, unit: ref.unitId, linksLeft: torn.linksLeft }, 'factory: resolved item\'s worktree kept: links left in it');
+      } catch (error) {
+        logger.warn({ cwd, unit: ref.unitId, error: (error as Error).message }, 'factory: could not remove the resolved item\'s worktree');
+      }
+    }
+    return { kind: 'resolved', reason };
+  };
+
   // A reopened item (triage.ts reopenItem) or a track sent again: the ledger keeps every
   // token its earlier runs spent, and the runaway guard must not count them again.
   if (startsOver && deps.lastSessionOf(jobId, workSteps) !== null) progress.tokenBase = deps.tokensUsed(jobId);
@@ -488,10 +537,11 @@ export async function runUnit(
       discovered = [];
       lastRunId = null;
       const result = await handler(ctx);
-      // Stopped while the step settled (a Take over moved the claim, or a shutdown): a
-      // finished step's outcome is kept, so it is not paid for again, but nothing else is
-      // acted on. A park or a hand-off now would clobber the session's claim.
-      if (ac.signal.aborted) {
+      // Stopped while the step settled (a cancel, a Take over that moved the claim, or a
+      // shutdown): a finished step's outcome is kept, so it is not paid for again, but nothing
+      // else is acted on. A park or a hand-off now would clobber the cancel or the session's claim.
+      const stopIfAborted = () => {
+        if (!ac.signal.aborted) return;
         if ('outcome' in result && !result.requeue) {
           recordOutcome(template, progress, step.id, result.outcome);
           if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
@@ -499,16 +549,19 @@ export async function runUnit(
           save();
         }
         throw new RunAbortedError();
-      }
-      progress.current = null;
+      };
+      stopIfAborted();
 
       // Filed whatever the step ended in: work seen before a park is still worth triaging.
-      const own = 'outcome' in result ? (result.discovered ?? []) : [];
+      const own = 'outcome' in result || 'resolved' in result ? (result.discovered ?? []) : [];
       const found = [...discovered, ...own.map((w) => (lastRunId && !w.runId ? { ...w, runId: lastRunId } : w))];
       if (found.length > 0 && deps.fileDiscovered) {
         const from = ref.featureIds.find((id) => !progress.featuresDone.includes(id)) ?? ref.featureIds[ref.featureIds.length - 1];
         await deps.fileDiscovered(cwd, from, found, { unitId: ref.unitId, stage: step.id });
+        // Again: filing awaits the size guess, a model run that this signal does not stop.
+        stopIfAborted();
       }
+      progress.current = null;
 
       // The loop check: the unit is stuck when the same finding is back after a fix,
       // however few rounds it took, or when one file had findings in several rounds
@@ -551,7 +604,7 @@ export async function runUnit(
         delete progress.notes[SHUTDOWN_NOTE];
         save();
         if (result.requeue) {
-          // It waits on something now (an overlapping item): back to the queue,
+          // It waits on something now (an item it depends on): back to the queue,
           // which claims it again once nothing blocks it. The wait is in the park
           // history, closed when it is claimed again.
           openPark(cwd, ref.unitId, { kind: 'blocker', step: step.id, reason: result.requeue }, deps.now());
@@ -562,6 +615,7 @@ export async function runUnit(
         continue;
       }
       if ('park' in result) return park(result.park, step.id);
+      if ('resolved' in result) return await resolve(result.resolved, worktree);
 
       // Handed to the merge queue: the unit stays open at step `merge`, unclaimed,
       // and dispatch leaves it alone until the queue closes its items. Enqueued

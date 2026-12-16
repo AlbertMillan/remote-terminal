@@ -137,9 +137,36 @@ function checkVerdict(raw: unknown): ReviewVerdict | null {
 }
 
 /**
- * The reviewer's verdict, or null. Strict: the reply must be the JSON object
- * alone, or end with it as its last fenced ```json block. Every field must
- * have its type; a `changes` must name a finding. Never guessed from prose.
+ * Where the balanced `{…}` that closes `text` starts, or -1. Scanned backwards from
+ * the final brace, outside any string there, so braces and quotes in the prose
+ * before the object don't affect it and braces inside its strings don't count.
+ */
+function closingObjectStart(text: string): number {
+  if (!text.endsWith('}')) return -1;
+  let depth = 0;
+  let inString = false;
+  for (let i = text.length - 1; i >= 0; i--) {
+    const c = text[i];
+    if (c === '"') {
+      let slashes = 0;
+      while (text[i - 1 - slashes] === '\\') slashes++;
+      if (slashes % 2 === 0) inString = !inString;
+    } else if (inString) {
+      continue;
+    } else if (c === '}') {
+      depth++;
+    } else if (c === '{' && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The reviewer's verdict, or null. Strict: the reply must end with the JSON object,
+ * bare (alone or after prose) or as its last fenced ```json block; an object with
+ * anything after it is not the answer. Every field must have its type; a `changes`
+ * must name a finding. Never guessed from prose.
  */
 export function parseReviewVerdict(text: string): ReviewVerdict | null {
   const tryParse = (s: string): ReviewVerdict | null => {
@@ -150,7 +177,8 @@ export function parseReviewVerdict(text: string): ReviewVerdict | null {
     }
   };
   const trimmed = text.trim();
-  if (trimmed.startsWith('{')) return tryParse(trimmed);
+  const start = closingObjectStart(trimmed);
+  if (start !== -1) return tryParse(trimmed.slice(start));
   const fences = [...trimmed.matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
   const last = fences[fences.length - 1];
   // Only a fence that closes the reply: a sample shape quoted mid-reply is not the answer.
@@ -196,7 +224,7 @@ export function addedDependencies(before: string | null, after: string | null): 
 export function materialAssumptions(verdict: ReviewVerdict): string[] {
   return verdict.escalation.assumptions
     .map((a) => a.trim())
-    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?)\)?\.?$/i.test(a));
+    .filter((a) => a && !/^\(?(none|n\/a|no( material)? assumptions?|none material( assumptions?)?)\)?\.?$/i.test(a));
 }
 
 /** What the rules read from the worktree. Tests replace it (`setReviewProbe`). */
@@ -420,7 +448,8 @@ a contradiction.
 Ask for changes only for real defects worth another fix pass, never style nits. Do not edit
 any file: this run is read-only and every edit is reverted.
 
-Reply with ONLY this JSON object (no prose around it):
+Reply with ONLY this JSON object, alone: your whole reply starts with { and ends with },
+with no prose, summary of your checks or sign-off before or after it:
 ${VERDICT_SHAPE}
 
 "approve" may still list minor findings: each is filed as a follow-up for the user to

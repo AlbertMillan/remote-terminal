@@ -7,7 +7,7 @@ import { CLOSED_STATUSES } from './types.js';
  * migration 027). The item store holds its execution state; PROJECT.md its
  * line. This holds the rest: the requirements intake split off the ask, the
  * "mockup first" flag, the spec shaping wrote and the files it expects to
- * touch (the overlap check), its assumptions, and a blocking question with
+ * touch (shown to later items' shaping), its assumptions, and a blocking question with
  * the session that asked it, which the answer resumes.
  */
 
@@ -299,6 +299,13 @@ export function setDupGroup(projectCwd: string, featureIds: string[], group: str
     .run(group, new Date(now).toISOString(), pathKey(projectCwd), ...featureIds);
 }
 
+/** Set an item's effective size (a triage accept that names one). */
+export function setIntakeSize(projectCwd: string, featureId: string, size: ItemSize, now = Date.now()): void {
+  getDatabase()
+    .prepare('UPDATE factory_intake SET size = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(size, new Date(now).toISOString(), pathKey(projectCwd), featureId);
+}
+
 /** Mark an item backlogged, or (null) not. */
 export function setIntakeStatus(projectCwd: string, featureId: string, status: IntakeStatus | null, now = Date.now()): void {
   const at = new Date(now).toISOString();
@@ -361,14 +368,6 @@ export function referencedAttachments(now = Date.now()): string[] {
     )
     .all(...CLOSED_STATUSES, closedSince) as { attachments: string }[];
   return rows.flatMap((r) => strings(json<unknown>(r.attachments, [])));
-}
-
-/** Every item of a project shaping has estimated files for, with those files. */
-export function shapedFiles(projectCwd: string): { featureId: string; files: string[] }[] {
-  const rows = getDatabase()
-    .prepare('SELECT * FROM factory_intake WHERE project_key = ? AND files IS NOT NULL ORDER BY updated_at, rowid')
-    .all(pathKey(projectCwd)) as Row[];
-  return rows.map((r) => ({ featureId: r.feature_id, files: toRecord(projectCwd, r).files ?? [] }));
 }
 
 export interface IntakePatch {

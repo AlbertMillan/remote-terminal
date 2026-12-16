@@ -8,6 +8,7 @@ import { clearParkedProgress, getDispatcher } from './dispatcher.js';
 import { defaultEngineDeps, unitJobId, type UnitFeature } from './deps.js';
 import { ensureRunState, getRunState, saveRunState, unitIdFor, unitKey, type RunState } from './run-state.js';
 import { HANDBACK_NOTE, workStepIds } from './runner.js';
+import { RESOLVED_NOTE } from './shape-step.js';
 import {
 
   openClaimRecord,
@@ -154,6 +155,19 @@ export function unitSessionHolder(unit: UnitOf): string | null {
   return null;
 }
 
+/**
+ * Drop a shaping resolution waiting to be closed (shape-step.ts RESOLVED_NOTE): it was
+ * about the tree before a session had it, and finished later it would remove the
+ * worktree and branch with the session's commits. Call it only once a displaced run
+ * has unwound (`stopUnit` awaited), or that run saves its own progress over this.
+ */
+function dropResolvedNote(projectCwd: string, unitId: string, now: number): void {
+  const state = getRunState(projectCwd, unitId);
+  if (!state || !(RESOLVED_NOTE in state.progress.notes)) return;
+  delete state.progress.notes[RESOLVED_NOTE];
+  saveRunState(projectCwd, unitId, { progress: state.progress }, now);
+}
+
 function worktreeOf(unit: UnitOf, state: RunState | null, deps: TakeoverDeps): { path: string; branch: string | null; baseBranch: string | null } | null {
   if (state?.worktreePath) return { path: state.worktreePath, branch: state.branch, baseBranch: state.baseBranch };
   // A lane works in a worktree of its own, made at its first run: before that it has
@@ -263,6 +277,7 @@ export async function takeOver(input: TakeOverInput, deps: TakeoverDeps): Promis
 
     // The claim is the session's: the run unwinds without touching the unit.
     stoppedRun = claimed.displacedRuns.length > 0 ? await deps.stopUnit(unitKey(projectCwd, unit.unitId)) : false;
+    dropResolvedNote(projectCwd, unit.unitId, deps.now());
 
     const base = await deps.headCommit(worktree.path);
     recordClaimStart(
@@ -350,6 +365,7 @@ export async function claimTrackForSession(
       clearParkedProgress(unit.lead, { endedBy: 'taken' }, deps);
     }
     if (claimed.displacedRuns.length > 0) await deps.stopUnit(unitKey(projectCwd, unit.unitId));
+    dropResolvedNote(projectCwd, unit.unitId, deps.now());
     recordClaimStart(
       {
         projectCwd,
@@ -471,7 +487,9 @@ export async function releaseSessionClaim(input: ReleaseInput, end: ClaimEnd, de
   if (end === 'done' && unit.template) markWorkDone(unit.template, progress, held.map((i) => i.featureId));
   // The session's edits are on the branch now: the next run is told, not "interrupted".
   progress.current = null;
-  progress.notes[HANDBACK_NOTE] = handbackNote(deps.sessionName(holder) ?? holder, record?.baseCommit ?? null, head, end === 'done');
+  // As dropResolvedNote, on the progress saved below: a run displaced while unwinding may have left one.
+  delete progress.notes[RESOLVED_NOTE];
+  progress.notes[HANDBACK_NOTE] =handbackNote(deps.sessionName(holder) ?? holder, record?.baseCommit ?? null, head, end === 'done');
   saveRunState(
     projectCwd,
     unit.unitId,
