@@ -230,7 +230,7 @@ status: active
 - [x] `f-1j20qe` No test covers how a merged bug report's raw detail looks in the brief
 - [x] `f-em88oi` factory-worktree-refresh tests are close to both the 5s timeout and the 100-process limit
 - [x] `f-6jzont` factory-worktree-refresh tests time out at 5s under npm run verify
-- [ ] `f-rc29hd` Send back resets review-fix loops but not the verify-fail fix loops
+- [x] `f-rc29hd` Send back resets review-fix loops but not the verify-fail fix loops
 - [x] `f-iqkcif` First test in the asked-changes describe block runs close to the 5 s timeout
 - [ ] `f-rv19qt` Skipped untick can leave a done line on an item still being built
 - [ ] `f-8rwflh` plan-usage route test times out at the default 5 s under load
@@ -239,7 +239,16 @@ status: active
 - [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
 - [ ] `f-frwf5y` Query-count test now catches only getItem per row
 - [ ] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
-- [ ] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
+- [x] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
+- [ ] `f-63wo4y` Send a merge-queue verify-failed item back to the builder with a note
+- [ ] `f-aop95t` Backlog and Resolve change an item's filer to 'filed by an agent' when it has no intake row
+- [ ] `f-i5qk9z` Triage drawer doesn't show images merged into a survivor that is not a bug report
+- [ ] `f-nzr4pm` No test for the Send back reset with the fixLoops escalation rule on
+- [ ] `f-8qxadq` Drawer shows merged duplicates' images under the survivor's own bug report
+- [ ] `f-d09jpp` Merged-request test covers the build brief only, not shaping or mockup prompts
+- [ ] `f-xc6djn` Give tests/track-factory-work.test.ts room under the 100-process limit
+- [ ] `f-nxt0n0` Resolving-run check can be fooled by the refused run's own saved note
+- [ ] `f-gtb4p2` Handed ticks are lost on a server restart
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

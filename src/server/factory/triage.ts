@@ -5,6 +5,7 @@ import { readProjectPlan } from '../projects/project-plan.js';
 import { allFeatures, featuresOf } from '../projects/project-doc-format.js';
 import { getDatabase } from '../db/schema.js';
 import {
+  addMergedRequest,
   addMergedSources,
   FINDING_SEVERITIES,
   getIntake,
@@ -594,7 +595,8 @@ async function resolveItems(project: RegistryProject, featureId: string, others:
  * Merge duplicates into `survivorId` (which stays in triage): each other item
  * is dismissed (cancelled, its line removed), and its report, the reports
  * already merged into it and its `discovered-from` edges move to the
- * survivor, so who reported the problem is not lost. `others` names them;
+ * survivor, so who reported the problem is not lost; its attachments and
+ * requirements join the survivor's. `others` names them;
  * omitted, every other triage item of the survivor's duplicate group.
  */
 async function mergeDuplicates(project: RegistryProject, survivorId: string, others: unknown): Promise<TriageResult> {
@@ -626,10 +628,12 @@ async function mergeDuplicates(project: RegistryProject, survivorId: string, oth
   }
   const rows = listIntake(cwd, ids);
   const titles = new Map(allFeatures(readProjectPlan(project).doc).map((f) => [f.id, f.title]));
-  // The reports and findings are kept on the survivor's row, so it needs one.
-  if (!own) insertIntake({ projectCwd: cwd, featureId: survivorId, source: 'discovered' });
+  // The reports and findings are kept on the survivor's row, so it needs one. 'intake', as
+  // ownReport reads an item without a row: a merge must not change who it says filed it.
+  if (!own) insertIntake({ projectCwd: cwd, featureId: survivorId, source: 'intake' });
   for (const id of ids) {
     const row = rows.get(id);
+    if (row) addMergedRequest(cwd, survivorId, { attachments: row.attachments, requirements: row.requirements, title: titles.get(survivorId) ?? '' });
     const report = reporterOf(cwd, id, row);
     const finding = { title: titles.get(id) ?? '', file: row?.file ?? null, line: row?.line ?? null, detail: row?.detail ?? null };
     addMergedSources(cwd, survivorId, [{ ...report, finding }, ...(row?.mergedSources ?? [])]);
