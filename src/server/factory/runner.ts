@@ -488,10 +488,11 @@ export async function runUnit(
       discovered = [];
       lastRunId = null;
       const result = await handler(ctx);
-      // Stopped while the step settled (a Take over moved the claim, or a shutdown): a
-      // finished step's outcome is kept, so it is not paid for again, but nothing else is
-      // acted on. A park or a hand-off now would clobber the session's claim.
-      if (ac.signal.aborted) {
+      // Stopped while the step settled (a cancel, a Take over that moved the claim, or a
+      // shutdown): a finished step's outcome is kept, so it is not paid for again, but nothing
+      // else is acted on. A park or a hand-off now would clobber the cancel or the session's claim.
+      const stopIfAborted = () => {
+        if (!ac.signal.aborted) return;
         if ('outcome' in result && !result.requeue) {
           recordOutcome(template, progress, step.id, result.outcome);
           if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
@@ -499,8 +500,8 @@ export async function runUnit(
           save();
         }
         throw new RunAbortedError();
-      }
-      progress.current = null;
+      };
+      stopIfAborted();
 
       // Filed whatever the step ended in: work seen before a park is still worth triaging.
       const own = 'outcome' in result ? (result.discovered ?? []) : [];
@@ -508,7 +509,10 @@ export async function runUnit(
       if (found.length > 0 && deps.fileDiscovered) {
         const from = ref.featureIds.find((id) => !progress.featuresDone.includes(id)) ?? ref.featureIds[ref.featureIds.length - 1];
         await deps.fileDiscovered(cwd, from, found, { unitId: ref.unitId, stage: step.id });
+        // Again: filing awaits the size guess, a model run that this signal does not stop.
+        stopIfAborted();
       }
+      progress.current = null;
 
       // The loop check: the unit is stuck when the same finding is back after a fix,
       // however few rounds it took, or when one file had findings in several rounds

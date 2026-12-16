@@ -24,7 +24,8 @@ node "$CLAUDE_REMOTE_CLI" factory changes <id> --project <name> --reason "…" -
 node "$CLAUDE_REMOTE_CLI" factory retry <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory answer <id> "<answer>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory cancel <id> --project <name> --reason "…"
-node "$CLAUDE_REMOTE_CLI" factory accept|backlog|dismiss <id> --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory accept <id> [--small|--full] --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory resolve <id>[,<id>…] --note "fixed in <sha>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory merge <survivor> --others <id>,… --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory take <id> --project <name> --reason "…"
@@ -114,11 +115,12 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   2. **Siblings.** Items about the same file or the same problem (the same helper, the same
      test pattern, follow-ups of one review): `merge` them into one survivor, with why, so
      they run as one unit. Five `settle()` follow-ups are one item, not five.
-  3. **Small and plainly worth doing** (what is left after 1 and 2, the merged survivor
-     included): `accept`.
-  4. **Anything else** (unclear value, larger work, something the user would want to
-     choose): leave it in triage, with your suggestion in your notes. Never `dismiss`
-     what the user filed themselves.
+  3. **Plainly worth doing** (what is left after 1 and 2, the merged survivor included):
+     small: `accept --small` (it skips shaping, self-review and the summary; review still
+     runs). Worth doing but not small: `accept` without it, or `--full`.
+  4. **Anything else** (unclear value, something the user would want to choose): leave it
+     in triage, with your suggestion in your notes. Never `dismiss` what the user filed
+     themselves.
   Triage actions never count toward an item's interventions.
 - **Merged** and **done** events need nothing; mark them handled. A track that finished
   all its work is the user's to Land: mention it when they next talk to you.

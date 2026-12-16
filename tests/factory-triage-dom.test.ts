@@ -174,7 +174,7 @@ describe('a bug report (project/bug-reporter.md)', () => {
       `/api/factory/items/f-bug/images/2026-b?cwd=${cwd}`,
     ]);
     expect(text(drawer().querySelector('.br-ctx dl'))).toBe('ViewFactory board');
-    expect([...drawer().querySelectorAll('.fb-acts button')].map(text)).toEqual(['Accept', 'Backlog', 'Resolve…', 'Dismiss']);
+    expect([...drawer().querySelectorAll('.fb-acts button')].map(text)).toEqual(['Accept', 'Auto', 'Quick', 'Full', 'Backlog', 'Resolve…', 'Dismiss']);
   });
 });
 
@@ -239,6 +239,37 @@ describe('the triage list', () => {
 });
 
 describe('the triage drawer', () => {
+  it('defaults to Auto and sends no size with it', async () => {
+    await view.show('f-a1');
+    await flush();
+    expect(drawer().querySelector('[data-size="auto"]')!.getAttribute('aria-pressed')).toBe('true');
+    await action('accept');
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    await flush();
+    expect(posts.at(-1)!.body).toEqual({ cwd: CWD, action: 'accept' });
+  });
+
+  it.each([['small', 'Quick'], ['normal', 'Full']])('sends the size %s with an accept delayed by the Undo toast', async (size, label) => {
+    await view.show('f-a1');
+    await flush();
+    await click(`[data-size="${size}"]`, drawer());
+    expect(text(drawer().querySelector('[data-size][aria-pressed="true"]'))).toBe(label);
+    await action('accept');
+    expect(posts).toEqual([]);
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    await flush();
+    expect(posts).toMatchObject([{ url: '/api/factory/triage/f-a1', body: { cwd: CWD, action: 'accept', size } }]);
+  });
+
+  it('offers the sizes next to Release for a held item, and sends the choice', async () => {
+    units = [item('f-held', filed('', { source: 'intake' }), null, { held: true } as Partial<FactoryBoardUnit>)];
+    await view.show('f-held');
+    await flush();
+    await click('[data-size="small"]', drawer());
+    await action('accept');
+    expect(posts).toMatchObject([{ url: '/api/factory/triage/f-held', body: { cwd: CWD, action: 'accept', size: 'small' } }]);
+  });
+
   it('shows the body, the file and a dated time, with no status chip and no explanation line', async () => {
     await openList();
     await click('[data-unit-key="f-dup1"]');

@@ -299,6 +299,13 @@ export function setDupGroup(projectCwd: string, featureIds: string[], group: str
     .run(group, new Date(now).toISOString(), pathKey(projectCwd), ...featureIds);
 }
 
+/** Set an item's effective size (a triage accept that names one). */
+export function setIntakeSize(projectCwd: string, featureId: string, size: ItemSize, now = Date.now()): void {
+  getDatabase()
+    .prepare('UPDATE factory_intake SET size = ?, updated_at = ? WHERE project_key = ? AND feature_id = ?')
+    .run(size, new Date(now).toISOString(), pathKey(projectCwd), featureId);
+}
+
 /** Mark an item backlogged, or (null) not. */
 export function setIntakeStatus(projectCwd: string, featureId: string, status: IntakeStatus | null, now = Date.now()): void {
   const at = new Date(now).toISOString();

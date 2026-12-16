@@ -37,6 +37,8 @@ type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
 type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 const { passingReport } = await import('./helpers/build-report.js');
+const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
+const { templateFor } = await import('../src/server/factory/templates.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -819,6 +821,49 @@ describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
         ],
       },
     ]);
+  });
+
+  it.each(['cancel', 'take over'])('a %s while the filing waits on its size guess is not overwritten by the park', async (how) => {
+    const unit = looseUnit();
+    const template = templateFor(unit.workflow)!;
+    const first = template.steps[0].handler;
+    const real = stepHandler(first)!;
+    registerStepHandler(first, async (ctx) => {
+      await ctx.agent({ prompt: 'look around', access: 'read' });
+      return { park: 'stuck on something' };
+    });
+    const f = fake();
+    f.deps.runClaude = (async () => ({
+      isError: false,
+      result: '```discovered\n[{"title": "Dead export"}]\n```',
+      permissionDenials: 0,
+      sessionId: 'sess-1',
+    })) as unknown as EngineDeps['runClaude'];
+    const ac = new AbortController();
+    let filings = 0;
+    f.deps.fileDiscovered = async () => {
+      // What happens while the guess is pending: the items change hands, then the run is aborted.
+      filings++;
+      if (how === 'cancel') store.updateItem(ALPHA, 'f-aaa111', { status: 'cancelled' }, T0);
+      else {
+        expect(store.releaseClaim(ALPHA, 'f-aaa111', OWNER, T0)).toBeTruthy();
+        expect(store.claimForSession(ALPHA, ['f-aaa111'], 'session:s-1', T0).ok).toBe(true);
+      }
+      await Promise.resolve();
+      ac.abort();
+      return [];
+    };
+    try {
+      expect(await runUnit(unit, f.deps, { signal: ac.signal })).toEqual({ kind: 'stopped' });
+    } finally {
+      registerStepHandler(first, real);
+    }
+    expect(filings).toBe(1);
+    const item = store.getItem(ALPHA, 'f-aaa111');
+    if (how === 'cancel') expect(item?.status).toBe('cancelled');
+    else expect(item).toMatchObject({ status: 'in_progress', claimOwner: 'session:s-1' });
+    expect(parkReason()).toBe('');
+    expect(openParkOf(ALPHA, 'f-aaa111')).toBeNull();
   });
 
   it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {
