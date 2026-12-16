@@ -145,6 +145,14 @@ export function workStepIds(template: WorkflowTemplate): string[] {
  * will finish the same resolution. That run's own tick finds the line `[x]` and returns
  * nothing for it, so the tick is kept here for it to take back if it ends without closing
  * the item. In memory: the two runs overlap, so they are in one process.
+ *
+ * Accepted: a restart while the holder runs loses the hand-over, and nothing takes the
+ * tick back if that work then ends without closing the item (f-gtb4p2). It needs a lease
+ * expiry during the plan tick and then a restart during the holder's run, and the holder
+ * carries RESOLVED_NOTE in its saved state, so the next claim resolves again and the `[x]`
+ * is right; only a cancel or Take over of that resolution leaves the line ticked. Storing
+ * the hand-over on the holder's run state would not survive either: the holder's own
+ * progress saves overwrite it.
  */
 const handedTicks = new Map<string, { owner: string; line: TickedLine }>();
 const tickKey = (cwd: string, id: string) => `${pathKey(cwd)}|${id}`;
@@ -223,7 +231,18 @@ export async function runUnit(
   const startsOver = getRunState(cwd, ref.unitId) === null;
   const state = startRunState(cwd, ref, deps.now());
   const progress: Progress = state.progress;
-  const save = () => saveRunState(cwd, ref.unitId, { progress }, deps.now());
+  // Never over a newer run's state: once another run claims the items (this lease expired),
+  // its progress is the unit's, and this run's (a shaping's RESOLVED_NOTE included) would
+  // replace it until that run saves again, or brief the next claim if it died first.
+  const supplanted = () =>
+    ref.featureIds.some((id) => {
+      const item = getItem(cwd, id);
+      return item?.claimKind === 'run' && !!item.claimOwner && item.claimOwner !== unit.owner;
+    });
+  const save = () => {
+    if (supplanted()) logger.info({ cwd, unit: ref.unitId }, 'factory: progress not saved: a newer run holds the unit');
+    else saveRunState(cwd, ref.unitId, { progress }, deps.now());
+  };
 
   // Claimed again: whatever held it (a wait on another item, a park a Take over
   // resumed) is over. Released parks were closed by their release.
@@ -274,6 +293,14 @@ export async function runUnit(
    * without shaping again. The worktree goes last; a failed teardown leaves it done.
    */
   const resolve = async (reason: string, worktree: UnitWorktree): Promise<RunEnd> => {
+    // A newer run already holds the items (this lease expired during shaping): saving here
+    // would put this run's whole progress over that run's state, and closeResolved would
+    // refuse anyway, so the run ends as lost with nothing saved and nothing ticked. Checked
+    // with no await before the save, so a run that claims later reads the note it saves.
+    if (!ref.featureIds.every((id) => getItem(cwd, id)?.claimOwner === unit.owner)) {
+      stop('lost');
+      throw new RunAbortedError();
+    }
     dropReleaseNote();
     progress.notes[RESOLVED_NOTE] = reason;
     progress.current = null;

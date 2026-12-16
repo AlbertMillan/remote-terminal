@@ -334,7 +334,7 @@ describe('the runner on a resolved shaping', () => {
     expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
   });
 
-  it('takes the tick back from a newer run already going: the refused run\'s own saved note is not its', async () => {
+  it('saves and ticks nothing when a newer run already going holds the item: its saved state stays its own', async () => {
     item();
     const owner = 'run:newer:going';
     const unticks: string[][] = [];
@@ -376,15 +376,15 @@ describe('the runner on a resolved shaping', () => {
       }
     );
     expect(await runUnit(unit, older.deps, { signal: signal() })).toEqual({ kind: 'lost' });
-    // Its own save put the note in the unit's state; the newer run never read it.
-    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBe(REASON);
-    expect(unticks).toEqual([[ID]]);
+    // No save over the newer run's state, and no tick for closeResolved to refuse.
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBeUndefined();
+    expect(older.ticks).toEqual([]);
 
     await inShape;
     release();
     expect((await newerRun as { kind: string }).kind).toBe('parked');
-    // Nothing was left to it, so it takes nothing back again.
-    expect(unticks).toEqual([[ID]]);
+    // Nothing was ticked or left to it, so nothing is taken back.
+    expect(unticks).toEqual([]);
   });
 
   it.each([
