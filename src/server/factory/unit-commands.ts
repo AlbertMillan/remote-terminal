@@ -5,11 +5,11 @@ import { discardMerge, getMerge, latestMergeFor } from './merge-queue-store.js';
 import { MOCKUP_REVISIONS_MAX, readMockupState, writeMockupState } from './mockup-files.js';
 import type { ParkEndedBy } from './parks.js';
 import { getRunState, saveRunState, unitIdFor } from './run-state.js';
-import { ASKED_CHANGES_NOTE, ASKED_CHANGES_PREFIX, MERGE_VERIFY_NOTE, recordReviewRequest } from './review-step.js';
+import { MERGE_VERIFY_NOTE, recordAskedChanges } from './review-step.js';
 import { RELEASE_NOTE } from './runner.js';
 import { getItem } from './store.js';
 import { CLOSED_STATUSES } from './types.js';
-import { isTrackWorkflow, recordOutcome, templateFor } from './templates.js';
+import { isTrackWorkflow, recordOutcome } from './templates.js';
 import {
   actionRefusal,
   canSendBack,
@@ -119,21 +119,7 @@ export function releaseUnit(
   // Writes, every refusal above.
   const text = note?.trim() || null;
   if (state && outcome === 'changes') {
-    // A person asked for this pass, so it gets both fix steps' loops back: with them spent,
-    // review-fix (earlier Send backs count) would park at its cap without running, and so
-    // would `fix` if the requested change breaks the verify that follows it.
-    state.progress.loops.fix = 0;
-    state.progress.loops['review-fix'] = 0;
-    if (!text) saveRunState(projectCwd, unitId, { progress: state.progress });
-  }
-  if (state && outcome === 'changes' && text) {
-    // review-fix reads the findings from the `review` note when the reviewer stored none, and
-    // the person's own (ASKED_CHANGES_NOTE) always, beside whatever the reviewer found.
-    // review-fix clears that `review` text once it used the note (it is not the reviewer's verdict).
-    state.progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
-    state.progress.notes[ASKED_CHANGES_NOTE] = text;
-    // Kept past review-fix, for the whole-track review of a laned track.
-    recordReviewRequest(state.progress, text);
+    recordAskedChanges(state.progress, text);
     saveRunState(projectCwd, unitId, { progress: state.progress });
   } else if (state && outcome === undefined && text) {
     // The caller's facts when it has them (runUnitCommand read them to check the action).
@@ -246,11 +232,12 @@ export function sendBackMerge(
   const text = opts.note?.trim() ?? '';
   if (!text) throw new UnitCommandError(409, `${featureId} is parked in the merge queue with the project's checks failing: ${SEND_BACK_CHOICES}`);
   if (text.length > MAX_NOTE) throw new UnitCommandError(400, `note must be at most ${MAX_NOTE} characters`);
-  const lead = getItem(projectCwd, stop.unit.lead.featureId) ?? getItem(projectCwd, featureId);
-  const template = lead ? templateFor(lead.workflow) : null;
-  const hasFix = !!template?.steps.some((s) => s.id === 'review-fix') && !!template?.steps.some((s) => s.id === 'review');
-  if (!template || !hasFix) throw new UnitCommandError(409, `${featureId}'s workflow has no review fix to send it back to: retry its merge`);
-  const { unitId } = stop.unit;
+  // canSendBack required a template with `review` and `review-fix`.
+  const { unitId, template } = stop.unit;
+  if (!template) throw new UnitCommandError(409, actionRefusal(stop, featureId));
+  // releaseParked below refuses an item not parked, and by then the entry would be discarded
+  // and the unit no longer handed off: `stop` only says that some item of the unit is parked.
+  if (getItem(projectCwd, stop.unit.lead.featureId)?.status !== 'parked') throw new UnitCommandError(409, `${stop.unit.lead.featureId} is not parked`);
   const merge = stop.merge;
   // What failed: what the parked entry already holds (no new capture of verify logs).
   const failed = merge.detail?.trim() || stop.park?.reason?.trim() || "The project's checks failed (the merge queue kept no output).";
@@ -265,12 +252,8 @@ export function sendBackMerge(
   progress.skipped = progress.skipped.filter((s) => s !== 'review-fix');
   delete progress.outcomes['review-fix'];
   delete progress.outcomes.merge;
-  progress.loops.fix = 0;
-  progress.loops['review-fix'] = 0;
-  progress.notes.review = `${ASKED_CHANGES_PREFIX}${text}`;
-  progress.notes[ASKED_CHANGES_NOTE] = text;
+  recordAskedChanges(progress, text);
   progress.notes[MERGE_VERIFY_NOTE] = failed;
-  recordReviewRequest(progress, text);
   progress.parked = null;
   saveRunState(projectCwd, unitId, { progress, handedOffAt: null, parkReason: null });
   try {
