@@ -11,6 +11,9 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
  * ever spawned: runClaude is a fake that answers in turn.
  */
 
+// The real store, with its exports spied on: for asserting which reads shaping makes.
+vi.mock('../src/server/factory/store.js', { spy: true });
+
 const dataDir = makeTmpDataDir('factory-shape');
 const configPath = join(dataDir, 'config.json');
 writeFileSync(configPath, JSON.stringify({ persistence: { dataDir }, factory: { review: { mode: 'me' } } }));
@@ -266,7 +269,7 @@ describe('dependencies between items', () => {
     expect(calls[0].opts.addDirs).toEqual([]);
   });
 
-  it('works out the open items with one items query, however many intake rows there are', async () => {
+  it('works out the open items from listItems, with no getItem per intake row', async () => {
     item();
     for (let i = 0; i < 5; i++) {
       item(`f-old00${i}`);
@@ -276,14 +279,13 @@ describe('dependencies between items', () => {
     item('f-first1');
     intakeStore.updateIntake(CWD, 'f-first1', { specPath: shape.specPathFor(CWD, 'f-first1') });
     const { run, calls } = claude([QUESTION]);
-    const prepare = vi.spyOn(getDatabase(), 'prepare');
-    try {
-      await shape.shapeStep(ctx(run));
-      const reads = prepare.mock.calls.filter(([sql]) => /FROM factory_items/.test(sql));
-      expect(reads).toHaveLength(1);
-    } finally {
-      prepare.mockRestore();
-    }
+    // Only what the step itself calls: the setup above used the store too.
+    vi.mocked(store.getItem).mockClear();
+    vi.mocked(store.listItems).mockClear();
+    await shape.shapeStep(ctx(run));
+    // listItems first: it shows the spies see shape-step's calls, so the `not` can fail.
+    expect(store.listItems).toHaveBeenCalledWith({ projectCwd: CWD });
+    expect(store.getItem).not.toHaveBeenCalled();
     expect(calls[0].opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
   });
 
