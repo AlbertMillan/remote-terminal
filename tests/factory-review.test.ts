@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import Fastify from 'fastify';
-import { readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 /**
@@ -37,6 +37,8 @@ type DiscoveredWork = import('../src/server/factory/triage.js').DiscoveredWork;
 type IntakeOrigin = import('../src/server/factory/intake-store.js').IntakeOrigin;
 const { MAX_DISCOVERED_PER_STEP } = await import('../src/server/factory/triage.js');
 const { passingReport } = await import('./helpers/build-report.js');
+const { registerStepHandler, stepHandler } = await import('../src/server/factory/steps.js');
+const { templateFor } = await import('../src/server/factory/templates.js');
 
 const ALPHA = 'C:\\projects\\alpha';
 const T0 = Date.parse('2026-11-26T10:00:00.000Z');
@@ -64,13 +66,6 @@ beforeEach(() => {
   review.setReviewProbe({
     changedFiles: async () => git.files,
     fileAt: async (_wt, _from, side) => (side === 'base' ? git.pkgBefore : git.pkgAfter),
-    readText: (path) => {
-      try {
-        return readFileSync(path, 'utf-8');
-      } catch {
-        return null;
-      }
-    },
   });
 });
 
@@ -184,6 +179,22 @@ describe('verdict parsing', () => {
     expect(review.parseReviewVerdict(noLine)?.findings[0].line).toBeNull();
   });
 
+  it.each([
+    ['plain prose', `I read the diff and ran the tests.\n\n${approve()}`],
+    ['prose on the same line', `Verdict: ${approve()}`],
+    ['braces and a quote in the prose', `The "if (x) {" branch and {y} are fine.\n${approve()}`],
+    ['an earlier JSON object', `The shape is {"verdict": "changes"}.\n${approve()}`],
+    ['a fenced sample before it', `\`\`\`json\n{"verdict": "changes"}\n\`\`\`\nMine:\n${approve()}`],
+  ])('reads a bare verdict that ends the reply after %s', (_label, text) => {
+    expect(review.parseReviewVerdict(text)).toEqual({ verdict: 'approve', findings: [], escalation: NO_FACTS });
+  });
+
+  it('matches the closing object past braces and escaped quotes in its strings', () => {
+    const findings = [{ file: 'a.ts', line: 2, issue: 'the "}" closes early, and { is never matched \\' }];
+    const json = JSON.stringify({ verdict: 'changes', findings, escalation: NO_FACTS }, null, 2);
+    expect(review.parseReviewVerdict(`One problem.\n${json}`)).toMatchObject({ verdict: 'changes', findings });
+  });
+
   it('reads severity and title, and an older reply without them as important, titled from the issue', () => {
     const withBoth = JSON.stringify({
       verdict: 'changes',
@@ -208,9 +219,80 @@ describe('verdict parsing', () => {
     ['no escalation facts', JSON.stringify({ verdict: 'approve', findings: [] })],
     ['mistyped escalation facts', JSON.stringify({ verdict: 'approve', findings: [], escalation: { ...NO_FACTS, sensitivePaths: 'no' } })],
     ['prose after the JSON', `${approve()}\nThanks!`],
+    ['prose, JSON, then more prose', `I read the diff.\n${approve()}\nBut really I have concerns.`],
+    ['prose, JSON, then prose ending in a brace', `I read the diff.\n${approve()}\nExcept for {this}`],
+    ['the JSON nested in a closing object', `Example:\n{"sample": ${approve()}}`],
+    ['prose claiming approval', 'Everything checks out. verdict: approve {}'],
     ['a sample block mid-reply', `\`\`\`json\n${approve()}\n\`\`\`\nBut really I have concerns.`],
   ])('counts %s as no verdict', (_label, text) => {
     expect(review.parseReviewVerdict(text)).toBeNull();
+  });
+});
+
+describe('a shaped spec binds the build and the review (f-rdgw67)', () => {
+  const ID = 'f-aaa111';
+  const DECISION = 'Store the setting per user, not per device';
+
+  async function run(assumptions: string[]) {
+    const { insertIntake, updateIntake } = await import('../src/server/factory/intake-store.js');
+    const { specMarkdown, specPathFor } = await import('../src/server/factory/shape-step.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    const path = specPathFor(ALPHA, ID);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, specMarkdown(ID, 'Setting', null, { goal: 'Add it.', acceptance: ['The toggle persists'], files: [], assumptions }, null));
+    const unit = looseUnit(ID);
+    insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
+    updateIntake(ALPHA, ID, { specPath: path, files: [] });
+    const f = fake();
+    f.deps.features = (_cwd, ids) => ids.map((id) => ({ id, title: 'Setting', spec: path }));
+    await runUnit(unit, f.deps, { signal: signal() });
+    return f;
+  }
+
+  it('briefs implement from the shaped spec outside the worktree, decisions as criteria', async () => {
+    const f = await run([DECISION]);
+    const brief = f.runs.find((r) => r.opts.tag?.stage === 'implement')?.prompt ?? '';
+    expect(brief).toContain('- C1: The toggle persists');
+    expect(brief).toContain(`- C2: Design decision: ${DECISION}`);
+  });
+
+  it("shows the reviewer the spec's decisions and the departure rule", async () => {
+    const f = await run([DECISION]);
+    const prompt = f.reviews()[0].prompt;
+    expect(prompt).toContain(`${ID}:\n- ${DECISION}`);
+    expect(prompt).toContain('contradicts a shaped design decision');
+    expect(prompt).toContain('different reading of\nthe brief than the spec does, is verdict "changes" with a critical or important finding');
+    expect(prompt).toContain('Never "approve" it with a nice or minor note');
+  });
+
+  it('adds no decisions section for a spec with none', async () => {
+    const f = await run([]);
+    expect(f.reviews()[0].prompt).not.toContain('Design decisions of the approved specs');
+  });
+
+  it("reads no absolute path but the item's own shaped spec under the factory folder", async () => {
+    const { readFeatureSpec } = await import('../src/server/factory/build-report.js');
+    const { insertIntake, updateIntake } = await import('../src/server/factory/intake-store.js');
+    const { specPathFor } = await import('../src/server/factory/shape-step.js');
+    getDatabase().exec('DELETE FROM factory_intake');
+    const own = specPathFor(ALPHA, ID);
+    const other = specPathFor(ALPHA, 'f-bbb222');
+    const outside = join(dataDir, 'outside.md');
+    for (const p of [own, other, outside]) {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, 'text');
+    }
+    const read = (spec: string) => readFeatureSpec(ALPHA, 'C:\\wt\\x', { id: ID, title: 't', spec });
+    expect(read(own)).toBeNull();
+    looseUnit(ID);
+    insertIntake({ projectCwd: ALPHA, featureId: ID, source: 'intake' });
+    updateIntake(ALPHA, ID, { specPath: own });
+    expect(read(own)).toBe('text');
+    expect(read(other)).toBeNull();
+    expect(read(outside)).toBeNull();
+    // Even the recorded path is refused outside <dataDir>/factory/.
+    updateIntake(ALPHA, ID, { specPath: outside });
+    expect(read(outside)).toBeNull();
   });
 });
 
@@ -221,7 +303,6 @@ describe('escalation rules', () => {
     sensitiveFiles: [],
     changedLines: 10,
     addedDependencies: [],
-    assumptions: [],
     fixLoops: 0,
     ...over,
   });
@@ -235,12 +316,28 @@ describe('escalation rules', () => {
     ['sensitivePaths', facts({ sensitiveFiles: ['src/server/auth/access-gate.ts'] }), /auth, the access gate/],
     ['largeDiff', facts({ changedLines: 601 }), /601 changed lines \(over 600/],
     ['fixLoops', facts({ fixLoops: 2 }), /2 fix loops/],
-    ['assumptions', facts({ assumptions: ['used UTC'] }), /assumptions instead of asking: used UTC/],
     ['newDependency', facts({ addedDependencies: ['left-pad'] }), /adds a dependency \(left-pad\)/],
   ] as const)('%s matches, and is silent when switched off', (rule, f, reason) => {
     expect(review.escalationReasons(all, f, verdict)).toEqual([expect.stringMatching(reason)]);
     const off = { ...all, rules: { ...all.rules, [rule]: false } };
     expect(review.escalationReasons(off, f, verdict)).toEqual([]);
+  });
+
+  it("assumptions matches on the reviewer's material ones, and is silent when switched off", () => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: ['used UTC'] } }))!;
+    expect(review.escalationReasons(all, facts(), seen)).toEqual(['it made material assumptions instead of asking: used UTC']);
+    const off = { ...all, rules: { ...all.rules, assumptions: false } };
+    expect(review.escalationReasons(off, facts(), seen)).toEqual([]);
+  });
+
+  it.each([[['']], [['None.']], [['(none)']], [['n/a', '  ']], [['No material assumptions.']], [['None material']], [['None material assumptions']], [['none material.']]])('%j is no material assumption', (assumptions) => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions } }))!;
+    expect(review.escalationReasons(all, facts(), seen)).toEqual([]);
+  });
+
+  it('keeps an assumption that only starts with "none"', () => {
+    const seen = review.parseReviewVerdict(approve({ escalation: { ...NO_FACTS, assumptions: ['None of the old sessions need migrating'] } }))!;
+    expect(review.materialAssumptions(seen)).toEqual(['None of the old sessions need migrating']);
   });
 
   it('the diff rule takes its threshold from the settings', () => {
@@ -258,7 +355,7 @@ describe('escalation rules', () => {
     expect(settings.rules).toEqual({ sensitivePaths: true, largeDiff: true, fixLoops: true, assumptions: true, newDependency: false });
   });
 
-  it('knows sensitive paths, what counts toward the diff, added dependencies and summary assumptions', () => {
+  it('knows sensitive paths, what counts toward the diff and added dependencies', () => {
     for (const p of ['src/server/auth/tailscale.ts', 'src/server/auth/access-gate.ts', 'src/server/accounts.ts', 'src/server/db/schema.ts', 'db/migrations/001.sql']) {
       expect(review.isSensitivePath(p)).toBe(true);
     }
@@ -273,14 +370,6 @@ describe('escalation rules', () => {
     expect(review.addedDependencies('{"dependencies":{"a":"1"}}', '{"dependencies":{"a":"2"},"devDependencies":{"b":"1"}}')).toEqual(['b']);
     expect(review.addedDependencies(null, '{"dependencies":{"a":"1"}}')).toEqual(['a']);
     expect(review.addedDependencies('{"dependencies":{"a":"1"}}', '{}')).toEqual([]);
-
-    expect(review.summaryAssumptions('## What changed\nx\n## Assumptions\n- used UTC\n- kept the old route\n## Other\ny')).toEqual([
-      'used UTC',
-      'kept the old route',
-    ]);
-    expect(review.summaryAssumptions('## Assumptions\nNone.')).toEqual([]);
-    expect(review.summaryAssumptions('## Assumptions (decisions you made instead of asking)\n- (none)\n')).toEqual([]);
-    expect(review.summaryAssumptions('no section')).toEqual([]);
   });
 });
 
@@ -333,9 +422,12 @@ describe('the review step, by mode', () => {
       { path: 'tests/big.test.ts', lines: 5000 },
     ];
     const f = fake({
-      summary: '## What changed\nx\n## Assumptions\n- chose UTC',
       review: () =>
-        JSON.stringify({ verdict: 'approve', findings: [{ file: 'src/big.ts', line: null, issue: 'consider splitting' }], escalation: NO_FACTS }),
+        JSON.stringify({
+          verdict: 'approve',
+          findings: [{ file: 'src/big.ts', line: null, issue: 'consider splitting' }],
+          escalation: { ...NO_FACTS, assumptions: ['chose UTC'] },
+        }),
     });
     const end = await runUnit(looseUnit(), f.deps, { signal: signal() });
     expect(end.kind).toBe('parked');
@@ -347,6 +439,13 @@ describe('the review step, by mode', () => {
     expect(reason).toContain('chose UTC');
     expect(reason).toContain('Reviewer: approve\n- [important] src/big.ts: consider splitting');
     expect(f.enqueued).toHaveLength(0);
+  });
+
+  it("assumptions the summary lists don't escalate an approval the reviewer found none material in", async () => {
+    const f = fake({ summary: '## What changed\nx\n## Assumptions\n- named the helper parseRow' });
+    expect(await runUnit(looseUnit(), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    expect(f.enqueued).toHaveLength(1);
+    expect(f.reviews()[0].prompt).toMatch(/list only the\nmaterial ones/);
   });
 
   it('a new dependency escalates only once its rule is switched on', async () => {
@@ -742,6 +841,49 @@ describe('approve follow-ups (project/review-follow-ups.md, f-kioqfw)', () => {
         ],
       },
     ]);
+  });
+
+  it.each(['cancel', 'take over'])('a %s while the filing waits on its size guess is not overwritten by the park', async (how) => {
+    const unit = looseUnit();
+    const template = templateFor(unit.workflow)!;
+    const first = template.steps[0].handler;
+    const real = stepHandler(first)!;
+    registerStepHandler(first, async (ctx) => {
+      await ctx.agent({ prompt: 'look around', access: 'read' });
+      return { park: 'stuck on something' };
+    });
+    const f = fake();
+    f.deps.runClaude = (async () => ({
+      isError: false,
+      result: '```discovered\n[{"title": "Dead export"}]\n```',
+      permissionDenials: 0,
+      sessionId: 'sess-1',
+    })) as unknown as EngineDeps['runClaude'];
+    const ac = new AbortController();
+    let filings = 0;
+    f.deps.fileDiscovered = async () => {
+      // What happens while the guess is pending: the items change hands, then the run is aborted.
+      filings++;
+      if (how === 'cancel') store.updateItem(ALPHA, 'f-aaa111', { status: 'cancelled' }, T0);
+      else {
+        expect(store.releaseClaim(ALPHA, 'f-aaa111', OWNER, T0)).toBeTruthy();
+        expect(store.claimForSession(ALPHA, ['f-aaa111'], 'session:s-1', T0).ok).toBe(true);
+      }
+      await Promise.resolve();
+      ac.abort();
+      return [];
+    };
+    try {
+      expect(await runUnit(unit, f.deps, { signal: ac.signal })).toEqual({ kind: 'stopped' });
+    } finally {
+      registerStepHandler(first, real);
+    }
+    expect(filings).toBe(1);
+    const item = store.getItem(ALPHA, 'f-aaa111');
+    if (how === 'cancel') expect(item?.status).toBe('cancelled');
+    else expect(item).toMatchObject({ status: 'in_progress', claimOwner: 'session:s-1' });
+    expect(parkReason()).toBe('');
+    expect(openParkOf(ALPHA, 'f-aaa111')).toBeNull();
   });
 
   it('leaves out critical findings, a changes verdict, and caps what one approve files', () => {

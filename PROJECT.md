@@ -190,13 +190,22 @@ status: active
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
 - [ ] `f-spilp1` Replace fixed settle() timers with deterministic waits in other DOM and session tests
-- [ ] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
+- [x] `f-3xmvhn` Board load runs the parked-Land sweep's git reads one at a time
 - [x] `f-iuunse` Copy the selected image or frame to the clipboard from the feedback panel
-- [ ] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
-- [ ] `f-rdgw67` Make a build that departs from its shaped spec a blocking review finding
+- [x] `f-epkcz4` Escalate approved reviews only on the reviewer's material assumptions
+- [x] `f-rdgw67` Make a build that departs from its shaped spec a blocking review finding
 - [ ] `f-1xazt5` Let shaping resolve an item that needs no change
-- [ ] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
+- [x] `f-ms3dlb` Let triage accept and follow-up filing set an item's size
 - [ ] `f-q5dwxy` Stop shared-file overlap from blocking an item's start
+- [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
+- [ ] `f-ia9mlp` Shaping's planned summary context in the park text was not built
+- [x] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
+- [ ] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
+- [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
+- [ ] `f-q5xbl4` Carry a lane's user-requested review changes into the whole-track review
+- [ ] `f-arbvqt` Filter still counts 'Nothing' and 'None made' as assumptions
+- [x] `f-p5t37t` Accept a reviewer reply that ends with a bare JSON verdict after prose in parseReviewVerdict
+- [ ] `f-ndxcjy` Shaping resolve can close an item cancelled mid-close
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
