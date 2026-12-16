@@ -195,6 +195,17 @@ describe('design decisions (f-rdgw67)', () => {
     expect(criteriaFor(feature, null, ['offline']).map((c) => c.text)).toEqual(['offline']);
   });
 
+  it('a spec with only a Requirements section yields exactly its requirements', () => {
+    const only = `## Requirements (from the request)\n\n${lines(['entries expire', 'it works offline'])}`;
+    const expected = [
+      { id: 'C1', text: 'entries expire' },
+      { id: 'C2', text: 'it works offline' },
+    ];
+    // Neither fallback may add to them: not the title criterion, not the intake's requirements.
+    expect(criteriaFor(feature, only)).toEqual(expected);
+    expect(criteriaFor(feature, only, ['from the intake'])).toEqual(expected);
+  });
+
   it('a report that places all but one decision criterion is blocking and names it', () => {
     const all = criteriaFor(feature, shaped);
     const parsed = parseReport(

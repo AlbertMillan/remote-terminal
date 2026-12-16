@@ -252,6 +252,41 @@ describe('dependencies between items', () => {
     expect(opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
   });
 
+  it('opens no spec folder when only closed, triage or track items, or the item itself, have a spec', async () => {
+    for (const id of ['f-done01', 'f-triage', 'f-track1', ID]) {
+      item(id);
+      intakeStore.updateIntake(CWD, id, { specPath: shape.specPathFor(CWD, id) });
+    }
+    store.updateItem(CWD, 'f-done01', { status: 'done' });
+    store.updateItem(CWD, 'f-triage', { status: 'triage' });
+    store.updateItem(CWD, 'f-track1', { workflow: 'track' });
+    item('f-raw001');
+    const { run, calls } = claude([QUESTION]);
+    await shape.shapeStep(ctx(run));
+    expect(calls[0].opts.addDirs).toEqual([]);
+  });
+
+  it('works out the open items with one items query, however many intake rows there are', async () => {
+    item();
+    for (let i = 0; i < 5; i++) {
+      item(`f-old00${i}`);
+      store.updateItem(CWD, `f-old00${i}`, { status: 'done' });
+      intakeStore.updateIntake(CWD, `f-old00${i}`, { specPath: shape.specPathFor(CWD, `f-old00${i}`) });
+    }
+    item('f-first1');
+    intakeStore.updateIntake(CWD, 'f-first1', { specPath: shape.specPathFor(CWD, 'f-first1') });
+    const { run, calls } = claude([QUESTION]);
+    const prepare = vi.spyOn(getDatabase(), 'prepare');
+    try {
+      await shape.shapeStep(ctx(run));
+      const reads = prepare.mock.calls.filter(([sql]) => /FROM factory_items/.test(sql));
+      expect(reads).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(calls[0].opts.addDirs).toEqual([join(shape.specPathFor(CWD, 'f-first1'), '..', '..')]);
+  });
+
   it('lists them in the prompt that resumes after an answered question too', async () => {
     item('f-raw001');
     item();
