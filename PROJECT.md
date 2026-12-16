@@ -260,6 +260,7 @@ status: active
 - [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
 - [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
+- [ ] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
