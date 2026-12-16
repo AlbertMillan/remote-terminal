@@ -200,7 +200,6 @@ status: active
 - [ ] `f-mb4rbc` Refresh a requeued item's worktree from its base once its blocker merges
 - [ ] `f-ia9mlp` Shaping's planned summary context in the park text was not built
 - [ ] `f-4kc9vn` The 'none' filter misses common phrasings like 'None material'
-- [ ] `f-jf62o8` Prompt test depends on where the prompt text wraps
 - [ ] `f-qg11c3` Show the reviewer the changes the user asked for at an earlier review
 - [ ] `f-5az5it` Shaped requirements that restate acceptance criteria use up the 12-criterion cap
 
