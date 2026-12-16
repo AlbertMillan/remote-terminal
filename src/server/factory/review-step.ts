@@ -366,6 +366,42 @@ const VERDICT_SHAPE = `{
   }
 }`;
 
+/**
+ * `progress.notes` key: every change a person asked for at a review of this unit and
+ * review-fix used, oldest first, as a JSON array. Kept for the unit's later reviewers
+ * (`next-feature` included), which would otherwise send the departure back as a
+ * contradiction. Apart from ASKED_CHANGES_NOTE, which must go once used, or the next
+ * review-fix takes it for a new request.
+ */
+const KEPT_CHANGES_NOTE = 'asked-changes-kept';
+
+function keptChanges(ctx: StepContext): string[] {
+  try {
+    const kept: unknown = JSON.parse(ctx.progress.notes[KEPT_CHANGES_NOTE] ?? '[]');
+    return isStrings(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepChanges(ctx: StepContext, asked: string): void {
+  // The same request again moves to the end: listed once, and it is the latest word.
+  ctx.progress.notes[KEPT_CHANGES_NOTE] = JSON.stringify([...keptChanges(ctx).filter((t) => t !== asked), asked]);
+}
+
+function requestedChanges(ctx: StepContext): string {
+  const kept = keptChanges(ctx);
+  if (kept.length === 0) return '';
+  return `
+=== CHANGES THE USER REQUESTED AT AN EARLIER REVIEW ===
+The user sent this work back with the requests below, oldest first; where two conflict, the
+later one wins. A departure from the spec or its design decisions that they call for is not a
+contradiction. Check that the requested changes were actually made.
+${kept.map((text, i) => `Request ${i + 1}:\n${text}`).join('\n\n')}
+=== END REQUESTED CHANGES ===
+`;
+}
+
 function reviewerPrompt(ctx: StepContext, from: string, reviewed: UnitFeature[]): string {
   const { criteria } = loadReviewCriteria(join(commandsDir(projectAccount(ctx.unit.projectCwd)), 'code-review.md'));
   const specs = reviewed
@@ -387,7 +423,7 @@ branch: \`git diff ${from}...HEAD\` (run it; read the files it touches as needed
 
 Under review:
 ${specs}
-${decisions}
+${decisions}${requestedChanges(ctx)}
 ${summary}${mockup ? `\n${mockup}\nA departure from the approved mockup that the summary page does not justify is a finding.` : ''}
 The project's checks (verify): ${checks}
 ${self}
@@ -519,6 +555,7 @@ async function reviewFix(ctx: StepContext): Promise<StepResult> {
       [`You were asked for these changes before this can merge:\n${asked}`, ...(stored ? [`The reviewer's last review also found:\n${stored}`] : [])],
       title
     );
+    keepChanges(ctx, asked);
     delete ctx.progress.notes[ASKED_CHANGES_NOTE];
     // releaseUnit's copy in the `review` note is used too; the board would show it as the
     // verdict until the next review. A `review` note the reviewer wrote stays.
