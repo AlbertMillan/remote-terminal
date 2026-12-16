@@ -677,7 +677,7 @@ export interface FactoryMergedImages {
 export interface FactoryUnitDetail {
   /** A bug report's context; empty for any other item (its `filedDetail` is then the description as written). */
   filedContext: FactoryReportContext[];
-  /** A bug report's own images, each read at GET /api/factory/items/:featureId/images/:image?cwd=. */
+  /** The item's own images, whatever its source, each read at GET /api/factory/items/:featureId/images/:image?cwd=. */
   filedImages: string[];
   /** Images of the duplicates merged into the item, whatever its source, by duplicate. */
   filedMergedImages: FactoryMergedImages[];

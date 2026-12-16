@@ -188,6 +188,21 @@ describe('a bug report (project/bug-reporter.md)', () => {
     expect([...drawer().querySelectorAll('.fb-sec-head h4')].map(text)).toContain('Images from merged f-dupe Input hidden');
   });
 
+  it.each([
+    ['intake', null],
+    ['intake', 'Seen on the board.'],
+    ['discovered', 'Seen on the board.'],
+    ['bug', null],
+  ] as const)('shows the own images of an item filed as %s with detail %s', async (source, detail) => {
+    const u = item('f-own', filed('', { source, severity: null, file: null, line: null }), detail);
+    u.detail.filedImages = ['2026-a'];
+    units = [u];
+    await view.showInTriage('f-own');
+    await flush();
+    expect([...drawer().querySelectorAll<HTMLElement>('.fb-imgs a')].map((a) => a.dataset.image)).toEqual(['2026-a']);
+    if (detail) expect(text(drawer().querySelector('.fb-tri-body'))).toBe(detail);
+  });
+
   it('shows them on an item that is no bug report and has no detail', async () => {
     const u = item('f-plain', filed('', { source: 'intake', severity: null, file: null, line: null }));
     u.detail.filedMergedImages = [{ featureId: 'f-dupe', title: 'Input hidden', images: ['2026-c'] }];

@@ -235,8 +235,8 @@ status: active
 - [x] `f-rv19qt` Skipped untick can leave a done line on an item still being built
 - [ ] `f-8rwflh` plan-usage route test times out at the default 5 s under load
 - [x] `f-da4rte` New worktree-refresh test adds load to a file already near its timeout
-- [ ] `f-8mexz7` Missing space in the edited test import
-- [ ] `f-ska33o` Test checks createWorktree directly, which this change never touched
+- [x] `f-8mexz7` Missing space in the edited test import
+- [x] `f-ska33o` Test checks createWorktree directly, which this change never touched
 - [ ] `f-frwf5y` Query-count test now catches only getItem per row
 - [x] `f-iasn6y` Keep factory-worktree-refresh.test.ts under the 100-process limit by sharing repos
 - [x] `f-tv6zuj` Triage merge: carry attachments and requirements, keep the survivor's filer, trim bug context in merged findings
@@ -256,11 +256,14 @@ status: active
 - [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [x] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
 - [x] `f-buv1it` Bug report with images but no description loses its own images in the drawer
-- [ ] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
-- [ ] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
-- [ ] `f-5oyk05` prepareWorktree reads the run state twice
-- [ ] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
+- [x] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
+- [x] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
+- [x] `f-5oyk05` prepareWorktree reads the run state twice
+- [x] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
 - [ ] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
+- [ ] `f-w5o7kx` Images from older merges now show as the item's own
+- [ ] `f-wnde0w` Item whose title slug matches its own track's lane name cannot reuse its surviving branch
+- [ ] `f-hav6t2` isLaneEntry is evaluated twice per merge entry
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
