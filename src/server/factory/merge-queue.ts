@@ -545,7 +545,7 @@ async function processEntry(lane: Lane, record: MergeRecord, shutdownKills = 0):
     // Read before the merge: nothing that can throw may run between it and the hand-over.
     const laneMerge = isLaneEntry(record);
     const done =
-      record.kind === 'item' ? await mergeItem(lane, record) : await mergeTrack(lane, record);
+      record.kind === 'item' ? await mergeItem(lane, record, laneMerge) : await mergeTrack(lane, record);
     updateMerge(record.id, { status: 'merged', detail: done.detail, mergeSha: done.mergeSha });
     clearVerifyProgress(record.id);
     const mergedUnit = unitOfEntry(record);
@@ -740,7 +740,8 @@ async function withLockRetry<T>(lane: Lane, record: MergeRecord, what: string, f
 
 // --- item --------------------------------------------------------------------
 
-async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
+/** `laneMerge`: `isLaneEntry(record)`, decided once by processEntry, so the merge and the hand-over agree. */
+async function mergeItem(lane: Lane, record: MergeRecord, laneMerge: boolean): Promise<Done> {
   const project = deps.project(record.projectCwd);
   const docRel = docRelOf(project);
   const base = record.baseBranch;
@@ -754,7 +755,6 @@ async function mergeItem(lane: Lane, record: MergeRecord): Promise<Done> {
   const clashBranch = track ? undefined : record.branch;
   // A lane merges into a track worktree no agent writes in, but a session open there
   // may: the merge waits for it to close, as a session holding a track holds its siblings.
-  const laneMerge = isLaneEntry(record);
   const sessionHold = () => (track && laneMerge ? laneSessionHold(track.worktreePath) : null);
 
   for (let round = 1; ; round++) {

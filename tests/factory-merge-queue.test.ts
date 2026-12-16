@@ -504,6 +504,31 @@ describe('a track lane (project/factory-track-lanes.md)', () => {
     }
   );
 
+  it('decides once whether an entry is a lane’s: a lane number cleared after that still gets the session hold', async () => {
+    const track = await branchedTrack({ cwd: repo }, 'Alpha');
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track', lane: 1 });
+    const branch = 'factory/lane-1-alpha-f-aaaaaa';
+    const worktreePath = join(scratch, 'lane-1');
+    git(repo, 'worktree', 'add', '-q', '-b', branch, worktreePath, track.branch);
+    commitFile(worktreePath, 'lane.ts', 'lane one\n', 'lane 1 work');
+
+    const asked: string[] = [];
+    queue.configureMergeQueue({
+      // mergeItem's first call, after processEntry decided: a second read would see no lane.
+      project: (cwd) => {
+        factory.updateItem(repo, 'f-aaaaaa', { lane: null });
+        return { cwd };
+      },
+      sessionsIn: (path) => {
+        asked.push(path);
+        return [];
+      },
+    });
+    const outcome = await queue.enqueueMerge({ ...entry({ branch, worktreePath }, ['f-aaaaaa']), baseBranch: track.branch }).done;
+    expect(outcome.status, outcome.detail).toBe('merged');
+    expect(asked).toContain(track.worktreePath);
+  });
+
   it('drops the ticks two lanes made in their own plans, so both merge and the track ticks both', async () => {
     const track = await branchedTrack({ cwd: repo }, 'Alpha');
     queue.configureMergeQueue({ sessionsIn: () => [] });

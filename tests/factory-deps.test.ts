@@ -138,10 +138,11 @@ describe('chooseItemBranch (the branch of a loose item whose folder is gone)', (
     expect(() => choose([x, y], 'factory/gone-f-aaa111')).toThrow(`(${x}, ${y})`);
   });
 
-  it('never picks a lane’s branch, saved or not', () => {
-    expect(choose([lane], lane)).toBeNull();
+  it('never picks a lane’s branch that is not the saved one', () => {
+    expect(choose([lane], null)).toBeNull();
     expect(choose([lane], null, lane)).toBeNull();
-    expect(choose([lane, x], lane)).toBe(x);
+    expect(choose([lane, x], null)).toBe(x);
+    expect(choose([lane, x], x)).toBe(x);
     // Nor one of a lane whose track has been renamed since.
     expect(choose([`factory/lane-1-old-name-${id}`], null)).toBeNull();
     // A title that merely starts with "lane" is an ordinary item.
@@ -153,6 +154,13 @@ describe('chooseItemBranch (the branch of a loose item whose folder is gone)', (
     expect(choose([own], own)).toBe(own);
     expect(choose([own], null, own)).toBe(own);
     expect(choose([own, lane], own)).toBe(own);
+  });
+
+  it('picks the saved branch of an item titled "Lane 1 t", named exactly like a lane of its track', () => {
+    expect(choose([lane], lane, lane)).toBe(lane);
+    // The saved name is enough: the title may have changed since.
+    expect(choose([lane], lane)).toBe(lane);
+    expect(choose([lane, x], lane)).toBe(lane);
   });
 });
 
