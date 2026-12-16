@@ -226,6 +226,12 @@ status: active
 - [ ] `f-24m1jh` Send-back tests in factory-review.test.ts time out on a cold dynamic import and cascade
 - [x] `f-e9f815` factory-worktree-refresh.test.ts times out in the fast set under load
 - [ ] `f-f9wg8v` Triage merge drops the merged items' attachments and requirements
+- [ ] `f-htrh5z` Triage merge relabels a row-less survivor as filed by an agent
+- [ ] `f-1j20qe` No test covers how a merged bug report's raw detail looks in the brief
+- [ ] `f-em88oi` factory-worktree-refresh tests are close to both the 5s timeout and the 100-process limit
+- [ ] `f-6jzont` factory-worktree-refresh tests time out at 5s under npm run verify
+- [ ] `f-rc29hd` Send back resets review-fix loops but not the verify-fail fix loops
+- [ ] `f-iqkcif` First test in the asked-changes describe block runs close to the 5 s timeout
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
