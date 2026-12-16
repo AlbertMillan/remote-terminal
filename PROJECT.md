@@ -259,6 +259,7 @@ status: active
 - [x] `f-29a58d` Prefer a loose item's saved branch over the lane check, and decide laneMerge once in the merge queue
 - [ ] `f-xbn6pz` Send-back copies releaseUnit's changes-note writes
 - [x] `f-ttu52a` Credit every criterion named in a closed build-report entry
+- [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
