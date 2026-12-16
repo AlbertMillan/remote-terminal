@@ -185,7 +185,7 @@ status: active
 - [x] `f-o3w1to` Flaky test: session-change-account 'logs the session once, after the move'
 - [x] `f-awjijo` Same fixed-settle race in 'refuses a revive, a stop and a second move until the move is done'
 - [x] `f-z9hf6h` Project board and workspace still read UNC project paths from past sessions
-- [ ] `f-r34voi` Registry PUT accepts network paths as project cwds
+- [x] `f-r34voi` Registry PUT accepts network paths as project cwds
 - [x] `f-bt2hom` Remaining fixed settle() waits in session-change-account.test.ts
 - [x] `f-kxyys5` Stop build report gate from treating a bulleted "- None." open section as open work
 - [x] `f-n3ui7w` Fixed settle() waits in session-stop.test.ts
