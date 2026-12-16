@@ -214,7 +214,6 @@ status: active
 - [ ] `f-cxxb4i` Worktree folder recreated from a surviving branch is not refreshed
 - [ ] `f-cotoue` Doc says beforeTouching is awaited, but it is synchronous
 - [ ] `f-8y4g9f` A failed write in markInstallStale throws out of prepareWorktree
-- [ ] `f-5gyjxj` Reused item worktree reports a branch name from the current title
 - [ ] `f-g94vel` No test for a spec that has only a Requirements section
 - [ ] `f-x0wis3` Doc paragraph in code-factory.md left with one unwrapped long line
 - [ ] `f-bohjig` A third Send back parks at the review-fix loop cap before the user's changes are applied
