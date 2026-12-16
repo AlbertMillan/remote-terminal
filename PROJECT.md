@@ -213,7 +213,6 @@ status: active
 - [ ] `f-dp5hlu` Re-entry requeue reason says 'still open' instead of the recorded why
 - [ ] `f-06z46u` Declared-edge test does not check the step's requeue
 - [ ] `f-ugbdeq` Missing space before handbackNote assignment
-- [ ] `f-ieybxg` Untick after a refused close can reopen a successor run's tick
 - [ ] `f-e1q5bh` A reused factory worktree reports a branch name derived from the current title
 - [ ] `f-cxxb4i` Worktree folder recreated from a surviving branch is not refreshed
 - [ ] `f-cotoue` Doc says beforeTouching is awaited, but it is synchronous
