@@ -256,9 +256,9 @@ status: active
 - [x] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [x] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
 - [x] `f-buv1it` Bug report with images but no description loses its own images in the drawer
-- [ ] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
-- [ ] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
-- [ ] `f-5oyk05` prepareWorktree reads the run state twice
+- [x] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
+- [x] `f-fzch1a` Loose item titled "Lane <n> …" loses its surviving branch
+- [x] `f-5oyk05` prepareWorktree reads the run state twice
 - [ ] `f-3h83og` Triage drawer: show an item's own images for every source, keep a detail-less bug's own attachments, rename the shadowed 'own' in mergeDuplicates
 - [ ] `f-sw6a9t` Tell lane branches from loose items named 'Lane…' by more than the factory/lane- prefix; read run state once in prepareWorktree
 
