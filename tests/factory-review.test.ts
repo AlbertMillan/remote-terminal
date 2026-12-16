@@ -605,6 +605,85 @@ describe('review granularity', () => {
   });
 });
 
+describe('changes the user asked for at an earlier review (f-qg11c3)', () => {
+  const ID = 'f-aaa111';
+  const BLOCK = 'CHANGES THE USER REQUESTED AT AN EARLIER REVIEW';
+  const NO_VERDICT = 'let me think about it';
+
+  /** Send the parked review back with `note`, as the board does, and walk the unit on. */
+  async function sendBack(f: ReturnType<typeof fake>, unit: ReturnType<typeof looseUnit>, note: string) {
+    const { releaseUnit } = await import('../src/server/factory/unit-commands.js');
+    const first = unit.ref.featureIds[0];
+    releaseUnit(ALPHA, first, { outcome: 'changes', note, by: 'board' });
+    for (const id of unit.ref.featureIds) {
+      if (store.getItem(ALPHA, id)?.status === 'open') expect(store.claimItem(ALPHA, id, OWNER, T0).ok).toBe(true);
+    }
+    return runUnit(unit, f.deps, { signal: signal() });
+  }
+
+  it('no request: the reviewer prompt has no such block', async () => {
+    const f = fake();
+    expect(await runUnit(looseUnit(ID), f.deps, { signal: signal() })).toEqual({ kind: 'handed-off' });
+    expect(f.reviews()).toHaveLength(1);
+    expect(f.reviews()[0].prompt).not.toContain(BLOCK);
+  });
+
+  it('one request: every later reviewer sees it, across a reviewer-driven fix round, and it is not the verdict', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : n === 2 ? changes() : approve()) });
+    const unit = looseUnit(ID);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Store it per device after all.')).toEqual({ kind: 'handed-off' });
+
+    const [before, ...after] = f.reviews();
+    expect(before.prompt).not.toContain(BLOCK);
+    expect(after).toHaveLength(2);
+    for (const r of after) {
+      expect(r.prompt).toContain(BLOCK);
+      expect(r.prompt).toContain('Request 1:\nStore it per device after all.');
+      expect(r.prompt).not.toContain('Request 2:');
+      expect(r.prompt).toContain('is not a\ncontradiction. Check that the requested changes were actually made.');
+    }
+    // Used once: the reviewer-driven fix that followed is not told it was asked again.
+    const fixes = f.runs.filter((r) => r.opts.tag?.stage === 'review-fix');
+    expect(fixes).toHaveLength(2);
+    expect(fixes[0].prompt).toContain('Store it per device after all.');
+    expect(fixes[1].prompt).not.toContain('Store it per device after all.');
+    const notes = runState.getRunState(ALPHA, ID)!.progress.notes;
+    expect(notes[review.ASKED_CHANGES_NOTE]).toBeUndefined();
+    expect(notes.review).not.toContain('per device');
+  });
+
+  it('two requests: both in order, and one sent again is listed once, as the latest', async () => {
+    setFactoryReviewConfig({ rules: { ...settingsMod.DEFAULT_REVIEW_SETTINGS.rules, fixLoops: false } });
+    const f = fake({ review: (n) => (n <= 3 ? NO_VERDICT : approve()) });
+    const unit = looseUnit(ID);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Cap it at 3.')).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'Cap it at 5.')).toMatchObject({ kind: 'parked' });
+    expect(f.reviews()[2].prompt).toContain('Request 1:\nCap it at 3.\n\nRequest 2:\nCap it at 5.\n=== END');
+    expect(f.reviews()[2].prompt).toContain('where two conflict, the\nlater one wins');
+
+    // Each Send back counted as a fix loop: give them back, or the third parks at the cap.
+    const { progress } = runState.getRunState(ALPHA, ID)!;
+    progress.loops['review-fix'] = 0;
+    runState.saveRunState(ALPHA, ID, { progress });
+    expect(await sendBack(f, unit, 'Cap it at 3.')).toEqual({ kind: 'handed-off' });
+    expect(f.reviews()[3].prompt).toContain('Request 1:\nCap it at 5.\n\nRequest 2:\nCap it at 3.\n=== END');
+  });
+
+  it("per feature: the next feature's reviewer still sees it, past next-feature", async () => {
+    setFactoryReviewConfig({ granularity: 'feature' });
+    const f = fake({ review: (n) => (n === 1 ? NO_VERDICT : approve()) });
+    const unit = trackUnit(['f-ttt001', 'f-ttt002']);
+    expect(await runUnit(unit, f.deps, { signal: signal() })).toMatchObject({ kind: 'parked' });
+    expect(await sendBack(f, unit, 'No modal, use a toast.')).toEqual({ kind: 'handed-off' });
+    const last = f.reviews()[2].prompt;
+    expect(last).toContain('f-ttt002');
+    expect(last).toContain('Request 1:\nNo modal, use a toast.');
+  });
+});
+
 describe('Settings → Factory', () => {
   const SAME_ORIGIN = { origin: 'http://localhost:4220', host: 'localhost:4220' };
 

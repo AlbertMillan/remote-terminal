@@ -410,6 +410,12 @@ buttons do. `<id>` is a feature id or a track name, as for `cancel`.
   reached the fix. Once used, review-fix also clears the `review` note if it still holds
   the "You asked for changes" copy (the board shows that note as the verdict); a `review`
   note the reviewer wrote stays.
+- **Later reviewers see those changes.** When review-fix has used the `asked-changes` note
+  it appends the text to `asked-changes-kept` (a JSON array, a repeated request moved to
+  the end), and every later reviewer prompt of the unit lists them, past `next-feature`
+  too. Without it a reviewer sends back a departure from the spec the user asked for. A
+  second key, because keeping `asked-changes` would make the next review-fix treat it as
+  a new request.
 - **Who ended a park.** `factory_parks` gained `actor` (a session id, or `board`) and
   `note` (migration 051), written by release, approve, changes, retry and answer when they
   close it. Rows from before, and ends by the factory itself, have neither: `status <id>`
