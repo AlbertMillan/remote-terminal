@@ -256,6 +256,7 @@ status: active
 - [ ] `f-zmz939` Show an Add work triage item's own attached images in the drawer
 - [ ] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
 - [ ] `f-buv1it` Bug report with images but no description loses its own images in the drawer
+- [ ] `f-7og6i1` isLaneBranch treats a loose item whose title starts with "Lane" as a lane
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
