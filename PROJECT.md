@@ -254,6 +254,8 @@ status: active
 - [ ] `f-v9y1ba` Filed-by and merged screenshots: fix backlog/resolve row source, show merged images in the drawer labelled, test the shape prompt
 - [ ] `f-eko0w0` Shared verify-failure queue makes the Send back test order-dependent
 - [ ] `f-zmz939` Show an Add work triage item's own attached images in the drawer
+- [ ] `f-pboqdr` Inner `own` in mergeDuplicates hides the survivor's row
+- [ ] `f-buv1it` Bug report with images but no description loses its own images in the drawer
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
