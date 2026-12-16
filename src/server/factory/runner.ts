@@ -9,7 +9,7 @@ import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
 import { getRunState, saveRunState } from './run-state.js';
 import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
-import { parseDiscovered, type DiscoveredWork } from './triage.js';
+import { closeResolved, parseDiscovered, type DiscoveredWork } from './triage.js';
 import { contextControls } from './context-cap.js';
 import { formatFinding, markCheckStuck, recordCheckResult, stuckFile, stuckOn, type FactoryCheckFinding, type FactoryCheckResult } from './check-results.js';
 import { factoryRunSettings } from './run-settings.js';
@@ -17,8 +17,7 @@ import { factoryRunSettings } from './run-settings.js';
 import { changedFilesSince } from './review-step.js';
 // Registers the shaping pass (shape).
 import { RESOLVED_NOTE } from './shape-step.js';
-import { getIntake, insertIntake, setResolution } from './intake-store.js';
-import { getDatabase } from '../db/schema.js';
+import { recordManagerEvent } from '../manager/events.js';
 // Registers the mockup-first step (mockup).
 import './mockup-step.js';
 import { nextStep, recordOutcome, templateFor, type Progress, type WorkflowTemplate } from './templates.js';
@@ -249,16 +248,14 @@ export async function runUnit(
     save();
     const what = ref.featureIds.length === 1 ? ref.featureIds[0] : `${ref.featureIds.length} items`;
     await deps.tickPlanLines?.(cwd, ref.featureIds, `plan: resolve ${what} (${reason.length > 72 ? `${reason.slice(0, 71)}…` : reason})`);
-    getDatabase().transaction(() => {
-      for (const id of ref.featureIds) {
-        if (!getIntake(cwd, id)) insertIntake({ projectCwd: cwd, featureId: id, source: 'intake' });
-        // Closing clears the claim and lease (store.ts), as a merged item's does.
-        updateItem(cwd, id, { status: 'done', step: null }, deps.now());
-        setResolution(cwd, id, reason, deps.now());
-      }
-    })();
+    // The same close as a triage Resolve (triage.ts), duplicate groups included.
+    closeResolved(cwd, ref.featureIds, reason, 'intake', deps.now());
     releaseAll(cwd, ref.featureIds, claimant, deps.now());
     logger.info({ cwd, unit: ref.unitId, reason }, 'factory: resolved with no change needed');
+    // Auto-closed work is an event, as a park is: the manager and the user see it and
+    // can act on a wrong "no change needed".
+    deps.notify({ kind: 'resolved', projectCwd: cwd, unitId: ref.unitId, reason });
+    recordManagerEvent({ projectCwd: cwd, unitId: ref.unitId, featureIds: ref.featureIds, kind: 'resolved', detail: `no change needed: ${reason}` }, deps.now());
     // Only a loose item's own worktree: a track's (or a lane's) is never closed here.
     if (!ref.isTrack && deps.removeWorktree) {
       try {

@@ -64,7 +64,9 @@ export interface UnitRef {
 export type FactoryEvent =
   | { kind: 'parked'; projectCwd: string; unitId: string; reason: string }
   | { kind: 'runaway'; projectCwd: string; unitId: string; tokens: number }
-  | { kind: 'handed-off'; projectCwd: string; unitId: string };
+  | { kind: 'handed-off'; projectCwd: string; unitId: string }
+  /** Shaping closed the unit's items with no change needed (runner.ts resolve); `reason` is its note. */
+  | { kind: 'resolved'; projectCwd: string; unitId: string; reason: string };
 
 export interface EngineDeps {
   runClaude: typeof runClaude;

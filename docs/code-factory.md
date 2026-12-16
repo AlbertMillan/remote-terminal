@@ -266,8 +266,13 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
 
 - The step returns the terminal `{ resolved }` StepResult (a mockup-first item too):
   no spec file, no overlap edges. The runner takes no further step and never enqueues a
-  merge; it closes the items as a triage Resolve does: `tickPlanLines`, `done` (claim
-  cleared), `setResolution`, so the drawer shows `Resolved: <reason>`. RunEnd `resolved`.
+  merge; it closes the items as a triage Resolve does: `tickPlanLines`, then triage.ts's
+  `closeResolved()` (`done`, claim cleared, `setResolution`, out of its duplicate group),
+  shared with triage so the two closes can't drift; the drawer shows `Resolved: <reason>`.
+  RunEnd `resolved`.
+- It emits `deps.notify({ kind: 'resolved', … reason })` and a `resolved` manager event
+  (reason in `detail`), as a park does, so auto-closed work is seen and a wrong "no change
+  needed" can be acted on.
 - The reason goes on `progress.notes.resolved` (`RESOLVED_NOTE`) **before** the plan
   tick. A busy tick (ProjectBusyError → deferred) or a lost run re-enters the shape step,
   which finishes from the note without running shaping again.

@@ -22,6 +22,7 @@ const intakeStore = await import('../src/server/factory/intake-store.js');
 const shape = await import('../src/server/factory/shape-step.js');
 const runState = await import('../src/server/factory/run-state.js');
 const board = await import('../src/server/factory/board.js');
+const managerEvents = await import('../src/server/manager/events.js');
 const { MAX_RESOLUTION_NOTE } = await import('../src/server/factory/triage.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
@@ -44,7 +45,9 @@ beforeAll(() => {
 afterAll(() => closeDatabase());
 
 beforeEach(() => {
-  getDatabase().exec('DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges');
+  getDatabase().exec(
+    'DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges; DELETE FROM manager_events'
+  );
   board.clearPlanTitles();
 });
 
@@ -231,5 +234,28 @@ describe('the runner on a resolved shaping', () => {
     const e = engine({ shape: [resolvedReply()] });
     await runUnit(claimed(), e.deps, { signal: signal() });
     expect(store.readyItems(CWD).map((i) => i.featureId)).toContain('f-res002');
+  });
+
+  it('takes the item out of its duplicate group, as a triage Resolve does', async () => {
+    item();
+    store.createItem({ projectCwd: CWD, featureId: 'f-dup001', trackName: 'Inbox', workflow: 'item', status: 'triage' });
+    intakeStore.insertIntake({ projectCwd: CWD, featureId: 'f-dup001', source: 'discovered' });
+    intakeStore.setDupGroup(CWD, [ID, 'f-dup001'], 'g1');
+    const e = engine({ shape: [resolvedReply()] });
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(intakeStore.getIntake(CWD, ID)?.dupGroup).toBeNull();
+    // Left alone in its group, the other item loses the mark too: a group of one is no group.
+    expect(intakeStore.getIntake(CWD, 'f-dup001')?.dupGroup).toBeNull();
+  });
+
+  it('emits a resolved event with the reason, for the user and the manager', async () => {
+    item();
+    const events: unknown[] = [];
+    const e = engine({ shape: [resolvedReply()] }, { notify: (ev) => void events.push(ev) });
+    await runUnit(claimed(), e.deps, { signal: signal() });
+    expect(events).toContainEqual({ kind: 'resolved', projectCwd: CWD, unitId: ID, reason: REASON });
+    const recorded = managerEvents.listManagerEvents({ projectCwd: CWD }).filter((m) => m.kind === 'resolved');
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ unitId: ID, featureIds: [ID], detail: expect.stringContaining(REASON) });
   });
 });

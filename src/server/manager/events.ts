@@ -13,13 +13,15 @@ const logger = createLogger('manager-events');
  *   queue's included);
  * - `triage`: work filed into triage (store.ts createItem: intake, followups, bug reports);
  * - `merged`: a unit's work merged (merge-queue.ts);
- * - `answered`: the user answered one of its escalations (feature 5).
+ * - `answered`: the user answered one of its escalations (feature 5);
+ * - `resolved`: shaping closed an item as needing no change (runner.ts), the reason in
+ *   `detail`, so a wrong close is seen and acted on.
  *
  * Written whether the manager is on or not, so they queue while it is off. Recording never
  * throws into the factory: a failure is logged and the factory carries on.
  */
 
-export type ManagerEventKind = 'parked' | 'triage' | 'merged' | 'answered';
+export type ManagerEventKind = 'parked' | 'triage' | 'merged' | 'answered' | 'resolved';
 
 export interface ManagerEvent {
   id: number;
