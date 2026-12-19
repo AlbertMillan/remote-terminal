@@ -25,6 +25,10 @@ special command. In a terminal of an isolated boot, the same one-core work five 
 took 2.6 s instead of 9.7 s; the server itself answers after 2 s instead of 7 s. `npm run
 verify` and every vitest run also do it themselves, for when they run elsewhere.
 
+- Some programs leave the job, so nothing reports them: Git Bash starts every Windows program
+  outside it, and a Store app (pwsh) has a job of its own. All that a session's Bash tool ran was
+  slow: the same loop took 0.68 s there and 0.12 s once covered (2026-12-19). They are looked for
+  twice a second, about 1.3% of one core.
 - It comes before anything is spawned: a process started earlier stays slow, and so does
   everything under it.
 - Each Build & restart nests one more job, since the new server descends from the old one; 40

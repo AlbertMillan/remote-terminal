@@ -4,6 +4,8 @@
 // checks they run. A process may opt out, but its children don't inherit that. So this puts
 // the process in a job object, is told of each process started under it, and opts each one
 // out. Their priority stays normal: the user's own programs are not held back.
+// Some leave the job, so nothing reports them: Git Bash starts every Windows program outside
+// it, and a Store app (pwsh) has a job of its own. Those are looked for twice a second.
 //
 // Used by the server for all it starts (src/server/utils/full-speed.ts), by scripts/verify.mjs
 // and by every vitest run (vitest.shared.ts), which may run elsewhere. Best effort, and a no-op
@@ -52,6 +54,9 @@ async function watch() {
     AssignProcessToJobObject: { return: 'i32', arguments: ['pointer', 'pointer'] },
     CreateIoCompletionPort: { return: 'pointer', arguments: ['pointer', 'pointer', 'u64', 'u32'] },
     GetQueuedCompletionStatus: { return: 'i32', arguments: ['pointer', 'pointer', 'pointer', 'pointer', 'u32'] },
+    CreateToolhelp32Snapshot: { return: 'pointer', arguments: ['u32', 'u32'] },
+    Process32FirstW: { return: 'i32', arguments: ['pointer', 'pointer'] },
+    Process32NextW: { return: 'i32', arguments: ['pointer', 'pointer'] },
   });
 
   // PROCESS_POWER_THROTTLING_STATE: version 1, the execution-speed policy (1) controlled, and off.
@@ -67,35 +72,89 @@ async function watch() {
   const limits = Buffer.alloc(144);
   limits.writeUInt32LE(0x0800, 16);
   const port = win.CreateIoCompletionPort(0xffffffffffffffffn, 0n, 0n, 1);
-  const job = win.CreateJobObjectW(0n, 0n);
-  // JOBOBJECT_ASSOCIATE_COMPLETION_PORT: a key, then the port.
-  const associate = Buffer.alloc(16);
-  associate.writeBigUInt64LE(BigInt(port ?? 0), 8);
-  const ready =
-    port &&
-    job &&
-    win.SetInformationJobObject(job, 9, limits, limits.length) &&
-    win.SetInformationJobObject(job, 7, associate, associate.length) &&
-    win.AssignProcessToJobObject(job, self);
+  /** Puts a process in a job of its own, which reports what it starts. One job each: a new job
+   *  fits under whatever job the process is in. The job is its own key, to close it when empty. */
+  const take = (process) => {
+    const job = win.CreateJobObjectW(0n, 0n);
+    if (!job) return false;
+    // JOBOBJECT_ASSOCIATE_COMPLETION_PORT: a key, then the port.
+    const associate = Buffer.alloc(16);
+    associate.writeBigUInt64LE(BigInt(job), 0);
+    associate.writeBigUInt64LE(BigInt(port), 8);
+    const taken =
+      win.SetInformationJobObject(job, 9, limits, limits.length) &&
+      win.SetInformationJobObject(job, 7, associate, associate.length) &&
+      win.AssignProcessToJobObject(job, process);
+    if (!taken) win.CloseHandle(job);
+    return Boolean(taken);
+  };
+  const ready = port && take(self);
   parentPort.postMessage(ready ? null : 'the job object was refused');
   if (!ready) return;
 
   const message = Buffer.alloc(4);
   const key = Buffer.alloc(8);
   const pid = Buffer.alloc(8);
+  const JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO = 4;
   const JOB_OBJECT_MSG_NEW_PROCESS = 6;
   const PROCESS_SET_INFORMATION = 0x0200;
+  const PROCESS_SET_QUOTA = 0x0100;
+  const PROCESS_TERMINATE = 0x0001;
+  const withProcess = (id, access, use) => {
+    const handle = win.OpenProcess(access, 0, id);
+    if (!handle) return; // it ended meanwhile
+    use(handle);
+    win.CloseHandle(handle);
+  };
+
+  /** The processes under this one, from one snapshot. */
+  const entry = Buffer.alloc(568); // PROCESSENTRY32W: its size, the pid at 8, the parent at 32
+  const under = () => {
+    const children = new Map();
+    const snapshot = win.CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+    if (!snapshot || BigInt(snapshot) === 0xffffffffffffffffn) return null;
+    entry.writeUInt32LE(entry.length, 0);
+    for (let more = win.Process32FirstW(snapshot, entry); more; more = win.Process32NextW(snapshot, entry)) {
+      const parent = entry.readUInt32LE(32);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(entry.readUInt32LE(8));
+    }
+    win.CloseHandle(snapshot);
+    const found = new Set([process.pid]);
+    for (const id of found) for (const child of children.get(id) ?? []) if (child) found.add(child);
+    found.delete(process.pid);
+    return found;
+  };
+
+  /** A build or a test run outlasts this many times; what ends sooner had little to gain. */
+  const LOOK_MS = 500;
+  let known = new Set();
+  let looked = performance.now();
   for (;;) {
     // 100 ms at a time: the process can only exit between two waits.
-    if (win.GetQueuedCompletionStatus(port, message, key, pid, 100)) {
-      if (message.readUInt32LE() !== JOB_OBJECT_MSG_NEW_PROCESS) continue;
-      const child = win.OpenProcess(PROCESS_SET_INFORMATION, 0, pid.readUInt32LE());
-      if (!child) continue;
-      optOut(child);
-      win.CloseHandle(child);
+    const got = win.GetQueuedCompletionStatus(port, message, key, pid, 100);
+    if (got && message.readUInt32LE() === JOB_OBJECT_MSG_NEW_PROCESS) {
+      const id = pid.readUInt32LE();
+      withProcess(id, PROCESS_SET_INFORMATION, optOut);
+      known.add(id);
+    } else if (got && message.readUInt32LE() === JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) {
+      win.CloseHandle(key.readBigUInt64LE());
+    }
+    if (performance.now() - looked >= LOOK_MS) {
+      const now = under();
+      for (const id of now ?? []) {
+        if (known.has(id)) continue;
+        // It left the job. With one of its own, what it starts from here on is reported at once.
+        withProcess(id, PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE, (handle) => {
+          optOut(handle);
+          take(handle);
+        });
+      }
+      if (now) known = now;
+      looked = performance.now();
     }
     // Lets a terminate() in, which waits for the event loop.
-    else await new Promise((resolve) => setImmediate(resolve));
+    if (!got) await new Promise((resolve) => setImmediate(resolve));
   }
 }
 
