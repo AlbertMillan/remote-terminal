@@ -24,6 +24,9 @@ const CARD = JSON.stringify({
 const SENTENCE = 'make the card slide in smooth';
 const answer = (...options: unknown[]) => JSON.stringify({ word: 'smooth', options });
 
+/** No words chosen or ignored yet. */
+const NO_WORDS = { chosenBefore: () => [], mayUnderline: () => true, underlined: () => {}, used: () => {}, ignored: () => {} };
+
 describe('checking the answer', () => {
   it('keeps the word as the sentence spells it and takes a known term’s name and numbers from our list', () => {
     const read = parseSuggestion('```json\n' + CARD.replace('"word":"smooth"', '"word":"Smooth"') + '\n```', SENTENCE);
@@ -130,6 +133,8 @@ describe('POST /api/say/suggest', () => {
       session: (id) => (id === 's1' ? { cwd, projectCwd: cwd, account: 'personal', claudeSessionId: null } : null),
       exchange: async () => ({ person: 'about the cards', agent: 'ok' }),
       suggest,
+      draw: async () => '',
+      words: NO_WORDS,
     });
     return app;
   }

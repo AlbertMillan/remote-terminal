@@ -47,6 +47,7 @@ export function registerServerSettingsRoutes(app: FastifyInstance, deps: ServerS
     crossAccountMessaging: getConfig().sessions.crossAccountMessaging === true,
     // Alt+W's cards offer to draw a missing picture (say/routes.ts).
     drawPictures: getConfig().sayItRight?.drawPictures === true,
+    underlineWords: getConfig().sayItRight?.underlineWords === true,
   });
 
   app.get('/api/server/settings', async () => view());

@@ -211,6 +211,8 @@
         <!-- xterm.js will render here -->
       </div>
 
+      <!-- The dotted line under a vague word (src/client/say-underline.ts). -->
+      <div id="say-underline" class="say-underline" aria-hidden="true"></div>
       <!-- Alt+W: terms for a vague word in the prompt, over the terminal (src/client/say-panel.ts). -->
       <div id="say-panel" class="say-panel hidden" role="dialog" aria-label="Say it right"></div>
 
@@ -590,6 +592,13 @@
               <label for="setting-draw-pictures">
                 Draw missing pictures
                 <div class="setting-description">Alt+W shows terms as pictures. For a term without one, its card gets a button that asks Claude (Opus) to draw it, under the session's own login: about half a minute, and 6 to 8 cents at API prices. Nothing is drawn unless you press it.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-underline-words" disabled>
+              <label for="setting-underline-words">
+                Underline vague words
+                <div class="setting-description">While you type a prompt, a dotted line under a word such as "smooth" says Alt+W has the professional term ready. At most once per session, and not for a word you ignored twice. After a pause, the prompt and the last exchange are read by Claude (Haiku) under the session's own login.</div>
               </label>
             </div>
             <div id="setting-session-limits-status" class="setting-error" role="status" aria-live="polite"></div>

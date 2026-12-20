@@ -29,6 +29,8 @@ export interface Screen {
     active: {
       /** The first row of the live screen; rows above it are scrollback. */
       baseY: number;
+      /** The first row shown; above `baseY` while scrolled up. */
+      viewportY?: number;
       cursorX: number;
       cursorY: number;
       getLine(y: number): ScreenLine | undefined;
@@ -63,7 +65,7 @@ export interface PromptBox {
   end: Caret;
 }
 
-export type PromptRead = { ok: true; box: PromptBox } | { ok: false; why: string };
+export type PromptRead = { ok: true; box: PromptBox } | { ok: false; why: string; /** There is a prompt box, with nothing typed in it. */ empty?: boolean };
 
 // --- Reading -----------------------------------------------------------------
 
@@ -137,7 +139,7 @@ export function readPrompt(screen: Screen): PromptRead {
     previousRow = row;
   }
   const text = glyphs.map((g) => g.ch).join('');
-  if (!typed || !text.trim()) return { ok: false, why: 'Type a prompt first, then press Alt+W.' };
+  if (!typed || !text.trim()) return { ok: false, why: 'Type a prompt first, then press Alt+W.', empty: true };
   if (text.startsWith('/')) return { ok: false, why: 'This is a command, not a prompt.' };
   if (/\[Pasted text #\d+/.test(text)) return { ok: false, why: 'The prompt holds pasted text that isn’t shown, so it can’t be read whole.' };
   return { ok: true, box: { top, bottom, cursor, text, glyphs, end } };
@@ -205,6 +207,12 @@ function rowStart(box: PromptBox, index: number): number {
  */
 function afterEmoji(box: PromptBox, index: number): boolean {
   return box.glyphs.slice(rowStart(box, index), index).some((g) => g.emoji);
+}
+
+/** Whether a term could be written after `word`: it is there, with no emoji before it on its row. */
+export function canWriteAfter(box: PromptBox, word: string): boolean {
+  const spot = findWord(box, word);
+  return spot !== null && !afterEmoji(box, spot.to);
 }
 
 // --- Writing -----------------------------------------------------------------

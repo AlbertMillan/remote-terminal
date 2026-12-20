@@ -76,7 +76,7 @@ describe('reading the prompt box', () => {
     ['normal 120: agent question', /No prompt/],
   ])('does nothing on %s', async (name, why) => {
     const read = readPrompt(await screenOf(name));
-    expect(read).toEqual({ ok: false, why: expect.stringMatching(why) });
+    expect(read).toMatchObject({ ok: false, why: expect.stringMatching(why) });
   });
 
   it('finds whole words only, each occurrence, any case, and across a wrap', async () => {

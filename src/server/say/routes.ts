@@ -8,10 +8,20 @@ import { tryGetTranscriptPath } from '../sessions/transcript.js';
 import { createLogger } from '../utils/logger.js';
 import { MAX_OPTIONS, MAX_OWN_WORDS, MAX_SENTENCE, type SaySuggestion } from '../../shared/say-it-right.js';
 import { BadPictureError, drawnAt, drawPicture, readPicture, runDraw } from './draw.js';
+import { sayWords, type SayWords } from './words.js';
 import { readLastExchange, type Exchange } from './last-exchange.js';
 import { BadAnswerError, cleanTerm, oneLine, parseSuggestion, runSuggest, suggestPrompt, type SayRun } from './suggest.js';
 
 const logger = createLogger('say-it-right');
+
+/** The longest word or short phrase kept. */
+const MAX_WORD = 60;
+
+/** `smooth` and `more smooth` are the same find; `smooth` and `menu` are not. */
+function sameWord(a: string | null, b: string): boolean {
+  const [x, y] = [(a ?? '').toLowerCase(), b.toLowerCase()];
+  return x !== '' && (x.includes(y) || y.includes(x));
+}
 
 /** The session a prompt is being typed in. */
 export interface SaySession {
@@ -27,6 +37,7 @@ export interface SayRouteDeps {
   exchange(session: SaySession): Promise<Exchange | null>;
   suggest(run: SayRun): Promise<string>;
   draw(run: Omit<SayRun, 'signal'>): Promise<string>;
+  words: SayWords;
 }
 
 export const defaultSayRouteDeps: SayRouteDeps = {
@@ -41,6 +52,7 @@ export const defaultSayRouteDeps: SayRouteDeps = {
   },
   suggest: runSuggest,
   draw: runDraw,
+  words: sayWords,
 };
 
 /** Settings → Sessions → "Draw missing pictures". */
@@ -58,10 +70,10 @@ export function registerSayRoutes(app: FastifyInstance, deps: SayRouteDeps = def
   /** The run in flight per session: a new request replaces it. */
   const running = new Map<string, AbortController>();
 
-  app.post<{ Body?: { sessionId?: unknown; sentence?: unknown; offered?: unknown; notQuite?: unknown } }>(
+  app.post<{ Body?: { sessionId?: unknown; sentence?: unknown; offered?: unknown; notQuite?: unknown; underline?: unknown } }>(
     '/api/say/suggest',
     async (request, reply) => {
-      const { sessionId, sentence, offered, notQuite } = request.body ?? {};
+      const { sessionId, sentence, offered, notQuite, underline } = request.body ?? {};
       if (typeof sentence !== 'string' || !sentence.trim()) return reply.status(400).send({ error: 'sentence required' });
       if (sentence.length > MAX_SENTENCE) return reply.status(400).send({ error: 'This prompt is too long to read' });
       const session = typeof sessionId === 'string' ? deps.session(sessionId) : null;
@@ -71,6 +83,15 @@ export function registerSayRoutes(app: FastifyInstance, deps: SayRouteDeps = def
         .slice(0, MAX_OPTIONS)
         .map((t) => oneLine(t).slice(0, MAX_OWN_WORDS));
       const own = typeof notQuite === 'string' ? oneLine(notQuite).slice(0, MAX_OWN_WORDS) : '';
+      // The word list's find, asked while the person types (say-underline.ts): refused before
+      // any run, so a setting turned off elsewhere or an ignored word costs nothing.
+      const candidate = typeof underline === 'string' ? oneLine(underline).slice(0, MAX_WORD) : null;
+      if (candidate !== null) {
+        if (getConfig().sayItRight?.underlineWords !== true) return reply.status(403).send({ error: 'Underlining is off in Settings' });
+        if (!candidate || !deps.words.mayUnderline(session.projectCwd, sessionId, candidate)) {
+          return { word: null, options: [], canDraw: canDraw() } satisfies SaySuggestion;
+        }
+      }
 
       running.get(sessionId)?.abort();
       const controller = new AbortController();
@@ -78,13 +99,15 @@ export function registerSayRoutes(app: FastifyInstance, deps: SayRouteDeps = def
       abortOnHangUp(reply, controller);
       try {
         const answer = await deps.suggest({
-          prompt: suggestPrompt({ sentence, exchange: await deps.exchange(session), offered: before, notQuite: own }),
+          prompt: suggestPrompt({ sentence, exchange: await deps.exchange(session), offered: before, notQuite: own, chosen: deps.words.chosenBefore(session.projectCwd, sentence) }),
           account: session.account,
           projectCwd: session.projectCwd,
           sessionId,
           signal: controller.signal,
         });
         const { word, options } = parseSuggestion(answer, sentence, { second: before.length > 0 || own !== '', offered: before });
+        // Underlined only if Haiku means the same word.
+        if (candidate !== null && !sameWord(word, candidate)) return { word: null, options: [], canDraw: canDraw() } satisfies SaySuggestion;
         // Pictures already drawn show with the setting off too: it is about drawing new ones.
         const drawn = await Promise.all(options.map((o) => (o.id ? null : drawnAt(o.term))));
         return { word, options: options.map((o, i) => ({ ...o, drawn: drawn[i] })), canDraw: canDraw() } satisfies SaySuggestion;
@@ -103,6 +126,20 @@ export function registerSayRoutes(app: FastifyInstance, deps: SayRouteDeps = def
       }
     }
   );
+
+  // What became of a word: an underline shown or ignored, or a term written after it.
+  app.post<{ Body?: { sessionId?: unknown; word?: unknown; event?: unknown; term?: unknown } }>('/api/say/word', async (request, reply) => {
+    const { sessionId, word, event, term } = request.body ?? {};
+    const clean = typeof word === 'string' ? oneLine(word) : '';
+    if (!clean || clean.length > MAX_WORD) return reply.status(400).send({ error: 'word required' });
+    const session = typeof sessionId === 'string' ? deps.session(sessionId) : null;
+    if (typeof sessionId !== 'string' || !session) return reply.status(404).send({ error: 'Session not found' });
+    if (event === 'shown') deps.words.underlined(sessionId, clean);
+    else if (event === 'ignored') deps.words.ignored(session.projectCwd, clean);
+    else if (event === 'used') deps.words.used(session.projectCwd, clean, cleanTerm(term, '')?.term ?? null);
+    else return reply.status(400).send({ error: 'event must be shown, used or ignored' });
+    return { ok: true };
+  });
 
   // Answers once the picture is there. It is drawn to the end when the panel closes meanwhile.
   app.post<{ Body?: { sessionId?: unknown; term?: unknown; means?: unknown; sentence?: unknown } }>('/api/say/draw', async (request, reply) => {

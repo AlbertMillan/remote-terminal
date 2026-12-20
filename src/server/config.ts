@@ -75,6 +75,8 @@ export interface Config {
   sayItRight?: {
     /** Cards offer to draw a picture for a term without one. */
     drawPictures: boolean;
+    /** A vague word gets a dotted underline while it is typed, read by Haiku after a pause. */
+    underlineWords: boolean;
   };
   /**
    * Claude logins, by name (docs/accounts.md). Each is one Claude Code config
@@ -147,6 +149,7 @@ const defaultConfig: Config = {
   },
   sayItRight: {
     drawPictures: true,
+    underlineWords: false,
   },
   accounts: DEFAULT_ACCOUNTS,
   defaultAccount: DEFAULT_ACCOUNT,
@@ -225,6 +228,7 @@ type LimitSection = (typeof LIMIT_SETTINGS)[LimitKey]['section'];
 export const FLAG_SETTINGS = {
   crossAccountMessaging: { section: 'sessions', label: 'Cross-account messaging' },
   drawPictures: { section: 'sayItRight', label: 'Draw missing pictures' },
+  underlineWords: { section: 'sayItRight', label: 'Underline vague words' },
 } as const;
 
 export type FlagKey = keyof typeof FLAG_SETTINGS;

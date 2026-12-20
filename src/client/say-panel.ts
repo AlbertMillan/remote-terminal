@@ -1,6 +1,7 @@
 import { failureMessage, jsonPost, requestJson } from './api.js';
 import { html, patchHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
 import { findWord, insertAfterWord, KeyHold, readPrompt, type PromptBox, type Screen } from './prompt-box.js';
+import { SayUnderline } from './say-underline.js';
 import { playPicture, sayPicture } from './say-pictures.js';
 import { MAX_OWN_WORDS, pictureUrl, termSlug, type SayOption, type SaySuggestion } from '../shared/say-it-right.js';
 
@@ -22,7 +23,7 @@ export interface SayPanelHost {
   sessionId(): string | null;
   screen(): Screen | null;
   /** Where the terminal's character grid is on the page, and one row's height. */
-  grid(): { rect: { left: number; top: number; width: number }; rowHeight: number } | null;
+  grid(): { rect: { left: number; top: number; width: number }; rowHeight: number; colWidth: number } | null;
   /** Keys to the session's program. */
   send(data: string): void;
   /** A paste through the terminal, which comes back as keys (`takeInput`). */
@@ -94,13 +95,18 @@ export class SayPanel {
   /** The key that closed the panel, until it is let go: held down, it would repeat into Claude Code. */
   private closingKey: string | null = null;
 
-  constructor(private readonly host: SayPanelHost) {}
+  private readonly underline: SayUnderline;
+
+  constructor(private readonly host: SayPanelHost) {
+    this.underline = new SayUnderline(host);
+  }
 
   private get el(): HTMLElement | null {
     return document.getElementById('say-panel');
   }
 
   attach(): void {
+    this.underline.attach();
     const el = this.el;
     if (!el) return;
     el.addEventListener('keydown', (e) => this.onKey(e));
@@ -150,7 +156,9 @@ export class SayPanel {
     this.host.scrollToBottom();
     this.show();
     this.focusOwn();
-    void this.suggest();
+    const ready = this.underline.take(read.box);
+    if (ready) this.showFirst(ready);
+    else void this.suggest();
   }
 
   private reset(): void {
@@ -177,7 +185,13 @@ export class SayPanel {
     this.host.focusTerminal();
   }
 
-  /** Away without touching the focus: another session or view took the screen. */
+  /** Another session or view took the screen. */
+  leaveSession(): void {
+    this.close();
+    this.underline.leave();
+  }
+
+  /** Away without touching the focus. */
   close(): void {
     if (this.state.at === 'closed' || this.state.at === 'inserting') return;
     this.abort();
@@ -216,7 +230,10 @@ export class SayPanel {
 
   private async suggest(): Promise<void> {
     const answer = await this.ask({});
-    if (!answer) return;
+    if (answer) this.showFirst(answer);
+  }
+
+  private showFirst(answer: SaySuggestion): void {
     this.message = '';
     this.word = answer.word;
     this.options = answer.options;
@@ -342,6 +359,7 @@ export class SayPanel {
     this.keys.start();
     this.host.focusTerminal();
     const session = this.session;
+    const term = this.options[this.selected]?.term ?? null;
     const result = await insertAfterWord(
       {
         screen: () => (this.host.sessionId() === session ? this.host.screen() : null),
@@ -355,6 +373,7 @@ export class SayPanel {
     this.state = { at: 'closed' };
     // Keys typed for a session that is gone are not the next one's.
     this.keys.release((data) => { if (this.host.sessionId() === session) this.host.send(data); });
+    if (result.ok && session && this.word) this.underline.used(session, this.word, term);
     if (!result.ok && this.host.sessionId() === session) this.notice(result.why);
   }
 
@@ -380,7 +399,11 @@ export class SayPanel {
   takeInput(data: string): boolean {
     if (this.pasting) return false;
     if (this.keys.take(data)) return true;
-    if (this.state.at === 'closed' || REPORT.test(data)) return false;
+    if (REPORT.test(data)) return false;
+    if (this.state.at === 'closed') {
+      this.underline.typed(data);
+      return false;
+    }
     if (this.state.at === 'notice') {
       this.close();
       return data === '\x1b';
@@ -398,6 +421,7 @@ export class SayPanel {
       return true;
     }
     this.close();
+    this.underline.typed(data);
     return false;
   }
 

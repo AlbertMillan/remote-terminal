@@ -62,7 +62,8 @@ Where a mockup disagrees with this spec, this spec wins.
   pick a term or close the panel meanwhile. A failure returns the button, with the reason.
 - The picture is saved and shown whenever that term comes up again, in any project. A drawn
   picture carries a small mark and the same button to redraw it; the old one stays until the new
-  one arrives. Drawn pictures do not react to ↑/↓.
+  one arrives. Drawn pictures do not react to ↑/↓. An animation stands still for a person who wants
+  less motion.
 - **Settings → "Draw missing pictures"**, on by default. Off hides the buttons and the server
   refuses to draw. Pictures already saved still show.
 - A drawn picture is untrusted markup. It is shown **only through `<img>`**, never inserted as
@@ -102,6 +103,9 @@ misses left the prompt unchanged.
 - At most one underline per session, none for a word ignored twice, none for pastes, commands or a
   word already followed by a bracket. By the user's past messages that is about twice a day.
 - It has its own setting, off until the user turns it on.
+- As built: "ignored" is a prompt sent with the underline still showing; opening the panel, or
+  rewording, is not. A word with an emoji before it on its row gets none, since no term could be
+  written there. Measured in the browser: 8 to 9 s from the last letter to the underline.
 
 ## Planned changes
 

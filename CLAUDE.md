@@ -49,9 +49,11 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `merge-queue.ts` out, `takeover.ts`/`session-claims.ts` for sessions holding units,
   `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `manager/` (the factory manager
   session: lifecycle, events, wake, decisions, limits) · `worktrees/` · `qa/` ·
+  `say/` (Alt+W's terms, drawings and word counts) ·
   `agent/claude-run.ts` (every headless `claude -p`) · `agent/sessions-api.ts` (agent
   routes; CLI `scripts/cr-session.mjs`, skill `skills/claude-remote-sessions/`).
 - Client: `terminal.ts` · `session-manager.ts` (+ its `*-view.ts`/`*-modal.ts`) ·
+  `say-*.ts` + `prompt-box.ts` (Alt+W, Say It Right) ·
   `project-workspace.ts` · `factory-*.ts` (overlay, board, mockup drawer, claims, settings).
 
 ## WebSocket (`/ws`; message types in `protocol.ts`)
@@ -248,6 +250,14 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Build only through `scripts/android.mjs` (`npm run android:*`): the PATH `java` is 1.8.
 - Push stays optional: a send never throws into its caller; `google-services.json` and the
   service-account key never enter the repo.
+
+## Say It Right (Alt+W) → `project/say-it-right.md`
+
+- Everything that depends on how Claude Code draws its prompt stays in `prompt-box.ts`, checked
+  against recorded screens; unsure means write nothing and say why, or a term lands mid-word.
+- User input reaches a session only through `sendTerminalData()`, which holds it during an
+  insert; a path around it puts the user's letters inside the prompt.
+- A drawn picture is untrusted markup: shown only through `<img>`, never inlined.
 
 ## Elsewhere
 

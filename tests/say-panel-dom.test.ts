@@ -50,7 +50,9 @@ beforeEach(async () => {
   session = 's1';
   answers = [async () => json(FIRST), async () => json(SECOND)];
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    // The underline's own traffic (say-underline-dom.test.ts): off here.
+    if (!/say\/(suggest|draw)$/.test(url)) return json({});
     asked.push(JSON.parse(String(init.body)));
     const reply = answers.shift();
     if (!reply) throw new Error('a request too many');

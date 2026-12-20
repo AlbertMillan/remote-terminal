@@ -12,6 +12,9 @@ import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 const svg = (body: string, root = 'viewBox="0 0 240 150"') => `<svg ${root}>${body}</svg>`;
 const SHAPE = '<rect width="240" height="150" fill="#16161e"/>';
 
+/** No words chosen or ignored yet. */
+const NO_WORDS = { chosenBefore: () => [], mayUnderline: () => true, underlined: () => {}, used: () => {}, ignored: () => {} };
+
 describe('checking a drawing', () => {
   it('keeps shapes, gradients, uses and CSS motion, and writes the namespace an <img> needs', () => {
     const body =
@@ -82,6 +85,7 @@ describe('the routes', () => {
       session: (id) => (id === 's1' ? { cwd: dir, projectCwd: dir, account: 'personal', claudeSessionId: null } : null),
       exchange: async () => null,
       suggest: async () => JSON.stringify({ word: 'smooth', options: [{ term: 'Motion blur', means: 'x' }, { term: 'Ease-out', id: 'ease-out', means: 'x' }] }),
+      words: NO_WORDS,
       draw: async ({ prompt }) => {
         prompts.push(prompt);
         return (replies.shift() ?? (async () => svg(SHAPE)))();

@@ -8,8 +8,9 @@ import { isInside } from '../utils/paths.js';
  * transcript for each, so without this they are offered as projects of their own.
  *
  * - claude-remote's factory and track worktrees, factory task folders (triage runs in
- *   `<dataDir>/factory/intake`), prompt folders and Say It Right's runs (say/suggest.ts). The default data folder counts too:
- *   an isolated boot has its own `dataDir` but reads the same transcripts.
+ *   `<dataDir>/factory/intake`), prompt folders and Say It Right's runs (say/suggest.ts).
+ *   The default data folder counts too: an isolated boot has its own `dataDir` but reads the
+ *   same transcripts.
  * - Claude Code's scratchpads (`<tmp>/claude/<project slug>/<session id>/scratchpad`),
  *   where isolated boots keep their data folders.
  */

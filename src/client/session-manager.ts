@@ -506,7 +506,7 @@ class SessionManager {
       this.currentSessionId = null;
     }
     this.attachingSessionId = null;
-    this.sayPanel.close();
+    this.sayPanel.leaveSession();
     // The reconnect re-attaches from scratch, which replays the screen anyway.
     this.viewerResync.reset();
     // No answer is coming for a stop sent before the drop; keeping it would make the
@@ -777,7 +777,7 @@ class SessionManager {
     const container = document.getElementById('terminal-container');
     if (container && this.terminalMgr) {
       // It is about the prompt of the terminal that goes now.
-      this.sayPanel.close();
+      this.sayPanel.leaveSession();
       // Dispose previous terminal to prevent duplicate event handlers
       this.terminalMgr.dispose();
       container.innerHTML = '';
@@ -952,7 +952,7 @@ class SessionManager {
 
   /** The board takes the main area, as the Overview does; the session stays attached behind it. */
   private giveMainAreaToBoard(): void {
-    this.sayPanel.close();
+    this.sayPanel.leaveSession();
     this.rollup.hide();
     this.projectLogView.clearSelection();
     for (const id of ['terminal-container', 'terminal-header', 'welcome-screen', 'project-log-view']) {
@@ -1055,7 +1055,7 @@ class SessionManager {
 
   private showWelcomeScreen(): void {
     this.currentSessionId = null;
-    this.sayPanel.close();
+    this.sayPanel.leaveSession();
     if (this.terminalMgr) {
       this.terminalMgr.dispose();
     }
@@ -1080,7 +1080,7 @@ class SessionManager {
   private detachCurrentSession(): void {
     if (this.currentSessionId) {
       this.send('session.detach', { sessionId: this.currentSessionId });
-      this.sayPanel.close();
+      this.sayPanel.leaveSession();
       this.terminalMgr?.dispose();
       this.currentSessionId = null;
     }
