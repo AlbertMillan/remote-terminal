@@ -29,6 +29,7 @@ import { StopRequests, currentAfterRevive, isLive } from './session-stop.js';
 import { AccountMenu } from './account-menu.js';
 import { SessionListView, openMobileSidebar } from './session-list-view.js';
 import { MobileNav } from './mobile-nav.js';
+import { SayPanel } from './say-panel.js';
 import { ViewerResync } from './viewer-resync.js';
 import { CATCH_UP_RESET, type FactoryManagerInfo } from '../shared/protocol.js';
 import type {
@@ -112,11 +113,26 @@ class SessionManager {
     managerInfo: () => this.managerInfo,
   });
 
+  /** Alt+W: professional terms for a vague word in the prompt (project/say-it-right.md). */
+  private sayPanel = new SayPanel({
+    // The board and the project views cover the terminal while its session stays attached.
+    sessionId: () =>
+      this.currentIsLive() && !document.getElementById('terminal-container')?.classList.contains('hidden') ? this.currentSessionId : null,
+    screen: () => this.terminalMgr.screen(),
+    grid: () => this.terminalMgr.grid(),
+    send: (data) => this.sendToSession(data),
+    paste: (text) => this.terminalMgr.paste(text),
+    scrollToBottom: () => this.terminalMgr.scrollToBottom(),
+    // Not on touch: focusing the terminal raises the keyboard.
+    focusTerminal: () => { if (window.matchMedia?.('(hover: hover)').matches) this.terminalMgr.focus(); },
+  });
+
   /** The mobile on-screen navigation bar. */
   private mobileNav = new MobileNav({
     hasCurrentSession: () => !!this.currentSessionId,
     sendTerminalData: (data) => this.sendTerminalData(data),
     fitTerminal: () => this.terminalMgr?.fit(),
+    toggleSayPanel: () => this.sayPanel.toggle(),
   });
 
   // PiP manager
@@ -253,6 +269,7 @@ class SessionManager {
     this.factoryOverlay.attach();
     this.factoryBoard.attach();
     this.bugReporter.attach();
+    this.sayPanel.attach();
     this.planUsage.openBreakdown = () => void this.accountUsage.open(this.planUsage.latest());
     this.planUsage.onRender = (data, now) => this.accountUsage.update(data, now);
     this.planUsage.logIn = (account) => this.startLogin(account, false, () => void this.planUsage.refreshLogin(account));
@@ -397,6 +414,7 @@ class SessionManager {
       toggleSidebar: () => this.toggleSidebar(),
       reportBug: () => void this.bugReporter.trigger(),
       toggleFactoryBoard: (typing) => this.factoryShortcut.toggle(typing),
+      toggleSayPanel: () => this.sayPanel.toggle(),
     });
 
     closeOnBackdrop('new-session-modal', () => this.hideNewSessionModal());
@@ -488,6 +506,7 @@ class SessionManager {
       this.currentSessionId = null;
     }
     this.attachingSessionId = null;
+    this.sayPanel.leaveSession();
     // The reconnect re-attaches from scratch, which replays the screen anyway.
     this.viewerResync.reset();
     // No answer is coming for a stop sent before the drop; keeping it would make the
@@ -757,6 +776,8 @@ class SessionManager {
     // Initialize terminal
     const container = document.getElementById('terminal-container');
     if (container && this.terminalMgr) {
+      // It is about the prompt of the terminal that goes now.
+      this.sayPanel.leaveSession();
       // Dispose previous terminal to prevent duplicate event handlers
       this.terminalMgr.dispose();
       container.innerHTML = '';
@@ -772,6 +793,7 @@ class SessionManager {
       this.terminalMgr.setNewSessionCallback(() => this.showNewSessionModal());
       this.terminalMgr.setFindSessionCallback(() => this.focusSessionFilter());
       this.terminalMgr.setFactoryBoardCallback(() => this.factoryShortcut.toggle());
+      this.terminalMgr.setSayCallback(() => this.sayPanel.toggle());
 
       // Write scrollback at the session's original dimensions so escape
       // sequences (cursor positioning, line wrapping) render correctly.
@@ -930,6 +952,7 @@ class SessionManager {
 
   /** The board takes the main area, as the Overview does; the session stays attached behind it. */
   private giveMainAreaToBoard(): void {
+    this.sayPanel.leaveSession();
     this.rollup.hide();
     this.projectLogView.clearSelection();
     for (const id of ['terminal-container', 'terminal-header', 'welcome-screen', 'project-log-view']) {
@@ -1032,6 +1055,7 @@ class SessionManager {
 
   private showWelcomeScreen(): void {
     this.currentSessionId = null;
+    this.sayPanel.leaveSession();
     if (this.terminalMgr) {
       this.terminalMgr.dispose();
     }
@@ -1056,6 +1080,7 @@ class SessionManager {
   private detachCurrentSession(): void {
     if (this.currentSessionId) {
       this.send('session.detach', { sessionId: this.currentSessionId });
+      this.sayPanel.leaveSession();
       this.terminalMgr?.dispose();
       this.currentSessionId = null;
     }
@@ -1222,7 +1247,12 @@ class SessionManager {
     return !!this.currentSessionId && isLive(this.sessions.get(this.currentSessionId));
   }
 
+  /** What the user typed or pressed; Say It Right keeps it while its panel or an insert needs it. */
   sendTerminalData(data: string): void {
+    if (!this.sayPanel.takeInput(data)) this.sendToSession(data);
+  }
+
+  private sendToSession(data: string): void {
     if (this.currentIsLive()) {
       this.send('terminal.data', { sessionId: this.currentSessionId, data });
       this.resyncIfOutsized();

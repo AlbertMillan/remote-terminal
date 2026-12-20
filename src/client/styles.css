@@ -3396,6 +3396,13 @@ body {
   top: 0;
 }
 
+/* Seven keys on a 360px phone: they give way together rather than run off the edge. */
+@media (max-width: 480px) {
+  .mobile-nav-bar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .mobile-nav-bar .mobile-nav-key { flex: 1 1 0; min-width: 0; padding: 0 4px; }
+  .mobile-nav-bar .mobile-nav-enter { flex-grow: 1.3; }
+}
+
 .mobile-nav-key svg {
   width: 20px;
   height: 20px;
@@ -5873,3 +5880,77 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .setting-manager-spend { color: var(--text-secondary); font-size: 13px; }
 .fb-ask-hint { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
 .fb-log-answer { display: block; color: var(--success); font-size: 12px; }
+
+/* Say It Right (say-panel.ts): cards of professional terms over the terminal, above the prompt. */
+.say-panel { position: absolute; z-index: 25; box-sizing: border-box; padding: 12px 12px 0; overflow-y: auto; background: var(--bg-elevated); border: 1px solid var(--text-muted); border-radius: 12px; box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55); font: 14px/1.4 var(--font-ui); color: var(--text-primary); }
+.say-underline { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.say-underline i { position: absolute; height: 0; border-bottom: 2px dotted var(--warning); }
+.say-panel.hidden { display: none; }
+.say-panel p { margin: 0; }
+.say-panel.say-notice { padding: 10px 14px; width: auto !important; color: var(--text-secondary); }
+.say-panel button { font: inherit; color: inherit; background: none; border: 0; border-radius: 8px; cursor: pointer; }
+.say-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.say-panel kbd { font: 12px var(--font-mono); padding: 1px 6px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); }
+.say-cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.say-slot { position: relative; display: flex; min-width: 0; }
+.say-panel .say-card { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 0; overflow: hidden; text-align: left; background: var(--terminal-bg); border: 2px solid transparent; border-radius: 9px; }
+.say-panel .say-card:hover { border-color: var(--border-subtle); }
+.say-panel .say-card[aria-pressed="true"] { border-color: var(--success); }
+.say-card b { padding: 6px 8px 8px; font-size: 13px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.say-picture { position: relative; display: grid; place-items: center; width: 100%; height: 92px; overflow: hidden; }
+.say-means { padding: 8px 10px; font-size: 13px; line-height: 1.35; text-align: center; color: var(--text-secondary); }
+.say-picture svg { position: absolute; inset: 0; width: 100%; height: 100%; font-family: var(--font-ui); }
+.say-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.say-panel .say-draw { position: absolute; top: 60px; right: 4px; display: grid; place-items: center; width: 32px; height: 32px; background: rgba(36, 40, 59, 0.88); color: var(--text-secondary); }
+.say-panel .say-draw:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.say-draw svg, .say-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.say-mark { position: absolute; top: 6px; left: 6px; color: var(--text-secondary); opacity: 0.75; }
+.say-picture .say-mark svg { position: static; display: block; width: 11px; height: 11px; }
+.say-drawing { position: absolute; top: 66px; right: 6px; padding: 1px 8px; border-radius: 10px; background: rgba(36, 40, 59, 0.92); color: var(--warning); font-size: 12px; animation: say-wait 0.9s ease-in-out infinite alternate; }
+.say-mv i { position: absolute; width: 2px; height: 8px; bottom: 12px; background: #9aa5ce; opacity: 0.7; }
+.say-panel .say-mv b { position: absolute; top: 22px; width: 26px; height: 26px; margin-left: -13px; padding: 0; border-radius: 6px; background: #7aa2f7; }
+.say-mini { display: grid; gap: 3px; box-sizing: border-box; width: 104px; padding: 7px 8px; border: 1px solid #343a52; border-radius: 6px; background: #24283b; font: 10px/1.5 var(--font-ui); color: #9aa5ce; }
+.say-mini strong { font-size: 11px; font-weight: 500; color: #c0caf5; }
+.say-stats { display: grid; gap: 3px; width: 190px; zoom: 0.5; font: 13px/1.4 var(--font-ui); color: #c0caf5; }
+.say-stats strong { font-size: 14px; text-align: center; }
+.say-stats span { display: flex; justify-content: center; gap: 8px; padding: 1px 7px; border: 1px solid #565f89; border-radius: 4px; }
+.say-stats em { font-style: normal; color: #9aa5ce; }
+.say-stats.aligned span { justify-content: space-between; }
+.say-waiting .say-card { height: 124px; animation: say-wait 1.4s ease-in-out infinite alternate; }
+@keyframes say-wait { from { opacity: 0.45; } to { opacity: 1; } }
+.say-act { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 44px; margin-top: 6px; font-size: 13px; color: var(--text-secondary); }
+.say-act p { flex: 1 1 200px; font-size: 14px; color: var(--text-primary); }
+.say-act button { min-height: 32px; padding: 0 8px; }
+.say-panel .say-act button:hover, .say-panel .say-own button:hover { background: var(--bg-tertiary); }
+.say-tune { display: inline-flex; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.say-preview { display: flex; white-space: pre; overflow: hidden; padding-bottom: 8px; font: 13px/1.6 var(--font-mono); color: var(--text-secondary); }
+.say-preview > * { flex: none; }
+/* The text before the word is cut at its start, and the word and the term stay in view. */
+.say-preview .say-before { display: flex; justify-content: flex-end; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.say-before > span { flex: none; }
+.say-preview .say-after { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.say-preview u { color: var(--text-primary); text-decoration: underline dotted var(--warning) 2px; text-underline-offset: 4px; }
+.say-preview mark { background: none; color: var(--success); }
+.say-own { display: flex; align-items: center; gap: 10px; margin: 0 -12px; padding: 0 12px; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); }
+.say-own label { white-space: nowrap; }
+.say-own input { flex: 1; min-width: 0; height: 42px; background: none; border: 0; outline: 0 !important; font: 15px var(--font-ui); color: var(--text-primary); }
+.say-own input::placeholder { color: var(--text-secondary); opacity: 0.75; }
+.say-own.on input { color: var(--success); }
+.say-own button { min-height: 32px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+.say-btn { display: none; font: 600 13px var(--font-ui); }
+@media (hover: none) and (min-width: 769px) { .say-btn { display: inline-flex; } }
+@media (max-width: 640px) {
+  .say-cards { display: flex; overflow-x: auto; scroll-snap-type: x proximity; margin: 0 -12px; padding: 0 12px; }
+  .say-slot { flex: 0 0 118px; scroll-snap-align: center; }
+  .say-act p { flex-basis: 100%; }
+  .say-keys, .say-act .say-leave kbd, .say-act .say-use kbd { display: none; }
+  .say-panel .say-act button { min-height: 44px; }
+  .say-tune button { min-width: 44px; }
+  .say-panel .say-draw { top: 50px; right: 2px; width: 44px; height: 44px; }
+  .say-panel .say-act .say-leave, .say-panel .say-act .say-use { flex: 1; border: 1px solid var(--border-subtle); }
+  .say-panel .say-act .say-use { background: var(--accent); border-color: var(--accent); color: var(--bg-primary); font-weight: 600; }
+  .say-own { flex-wrap: wrap; gap: 0 10px; }
+  .say-own input { flex: 1 1 150px; font-size: 16px; }
+  .say-own button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .say-waiting .say-card, .say-drawing { animation: none; } }

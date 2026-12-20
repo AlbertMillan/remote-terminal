@@ -903,6 +903,28 @@ function runMigrations(database: Database.Database): void {
   });
   // --- end factory manager ----------------------------------------------------------
 
+  // Say It Right (say/words.ts): per project, what became of each vague word and the term last
+  // chosen for it; and the one underline each session may show.
+  migrations.push({
+    name: '057_say_words',
+    sql: `
+      CREATE TABLE say_words (
+        project_cwd TEXT NOT NULL,
+        word TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        ignored INTEGER NOT NULL DEFAULT 0,
+        last_term TEXT,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (project_cwd, word)
+      );
+      CREATE TABLE say_underlines (
+        session_id TEXT PRIMARY KEY,
+        word TEXT NOT NULL,
+        shown_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `,
+  });
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

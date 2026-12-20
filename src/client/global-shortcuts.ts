@@ -1,4 +1,5 @@
 import { isBoardShortcut } from './factory-shortcut.js';
+import { isSayShortcut } from './say-panel.js';
 import { isFilterShortcut } from './session-list-view.js';
 
 /**
@@ -17,6 +18,8 @@ export interface GlobalShortcutActions {
   reportBug(): void;
   /** `typing`: a text field has the keyboard (factory-shortcut.ts decides what that allows). */
   toggleFactoryBoard(typing: boolean): void;
+  /** Alt+W with the terminal on screen but not focused (say-panel.ts). */
+  toggleSayPanel(): void;
 }
 
 /** F2 alone: report a bug. terminal.ts asks too, to keep the key from the shell. */
@@ -66,6 +69,11 @@ export function bindGlobalShortcuts(actions: GlobalShortcutActions): void {
     if (isBoardShortcut(e) && !e.defaultPrevented) {
       e.preventDefault();
       if (!e.repeat) actions.toggleFactoryBoard(typingInField());
+    }
+    // The right word for the prompt: Alt+W, already prevented when terminal.ts or the panel took it.
+    if (isSayShortcut(e) && !e.defaultPrevented && !typingInField()) {
+      e.preventDefault();
+      if (!e.repeat) actions.toggleSayPanel();
     }
     // Session navigation: Ctrl+Q = prev, Ctrl+E = next; Ctrl+B folds the sidebar.
     if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !typingInField()) {

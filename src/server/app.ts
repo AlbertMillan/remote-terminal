@@ -50,6 +50,7 @@ import { registerFactorySessionRoutes } from './factory/session-routes.js';
 import { installSessionLiveness } from './factory/session-claims.js';
 import { stopFactory } from './factory/dispatcher.js';
 import { registerAgentSessionRoutes } from './agent/sessions-api.js';
+import { registerSayRoutes } from './say/routes.js';
 import { registerPushRoutes, startPush } from './push/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
@@ -298,6 +299,8 @@ export async function createApp(): Promise<FastifyInstance> {
   // Sessions that start sessions: loopback + per-session token, unlike the rest of /api/*.
   registerAgentSessionRoutes(app);
   registerPushRoutes(app);
+  // Alt+W: the professional term for a vague word in the prompt (project/say-it-right.md).
+  registerSayRoutes(app);
 
   // Project logs: cross-project board (discovery + parsed SESSION-LOG.md entries)
   app.get('/api/project-logs', async () => {

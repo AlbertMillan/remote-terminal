@@ -141,6 +141,8 @@
             <span class="open-factory-label">Factory</span>
             <b id="open-factory-count" class="hidden"></b>
           </button>
+          <!-- Alt+W on a touch screen too wide for the on-screen keys (say-panel.ts). -->
+          <button id="say-btn" type="button" class="btn-icon say-btn" title="Find the right word" aria-label="Find the right word">Aa</button>
           <!-- Shown only while this session holds factory work (factory-claims.ts). -->
           <button id="return-factory-btn" type="button" class="btn-secondary return-factory-btn hidden">Return to factory</button>
           <!-- The session's Claude account; moves its conversation to another (account-menu.ts). -->
@@ -208,6 +210,11 @@
       <div id="terminal-container" class="hidden">
         <!-- xterm.js will render here -->
       </div>
+
+      <!-- The dotted line under a vague word (src/client/say-underline.ts). -->
+      <div id="say-underline" class="say-underline" aria-hidden="true"></div>
+      <!-- Alt+W: terms for a vague word in the prompt, over the terminal (src/client/say-panel.ts). -->
+      <div id="say-panel" class="say-panel hidden" role="dialog" aria-label="Say it right"></div>
 
       <div id="welcome-screen" class="welcome-screen">
         <div class="welcome-noise"></div>
@@ -345,6 +352,10 @@
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
+        </button>
+        <!-- Alt+W on touch (say-panel.ts). -->
+        <button type="button" class="mobile-nav-key" data-key="SayItRight" aria-label="Find the right word" tabindex="-1">
+          Aa
         </button>
         <button type="button" class="mobile-nav-key mobile-nav-enter" data-key="Enter" aria-label="Enter" tabindex="-1">
           Enter
@@ -574,6 +585,20 @@
               <label for="setting-cross-account-messaging">
                 Cross-account messaging
                 <div class="setting-description">Sessions on every Claude login can find and message each other. A message is processed and kept by the login that receives it, the work org's telemetry included.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-draw-pictures" disabled>
+              <label for="setting-draw-pictures">
+                Draw missing pictures
+                <div class="setting-description">Alt+W shows terms as pictures. For a term without one, its card gets a button that asks Claude (Opus) to draw it, under the session's own login: about half a minute, and 6 to 8 cents at API prices. Nothing is drawn unless you press it.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-underline-words" disabled>
+              <label for="setting-underline-words">
+                Underline vague words
+                <div class="setting-description">While you type a prompt, a dotted line under a word such as "smooth" says Alt+W has the professional term ready. At most once per session, and not for a word you ignored twice. After a pause, the prompt and the last exchange are read by Claude (Haiku) under the session's own login.</div>
               </label>
             </div>
             <div id="setting-session-limits-status" class="setting-error" role="status" aria-live="polite"></div>

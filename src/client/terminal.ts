@@ -5,6 +5,8 @@ import { isBugShortcut } from './global-shortcuts.js';
 import { isFilterShortcut } from './session-list-view.js';
 import { resetWrapOnLineStart } from './wrap-reset.js';
 import { attachTouchScroll } from './touch-scroll.js';
+import { isSayShortcut } from './say-panel.js';
+import type { Screen } from './prompt-box.js';
 
 // Terminal management using xterm.js
 
@@ -25,7 +27,7 @@ interface ITerminal {
   open(container: HTMLElement): void;
   /** Parsed later, not in this call: `callback` runs once it is. */
   write(data: string, callback?: () => void): void;
-  readonly buffer: { readonly active: { readonly baseY: number; readonly viewportY: number } };
+  readonly buffer: Screen['buffer'] & { readonly active: { readonly viewportY: number } };
   /** Sends `data` as typed input, bracketed when the program enabled bracketed paste. */
   paste(data: string): void;
   writeln(data: string): void;
@@ -38,6 +40,7 @@ interface ITerminal {
   loadAddon(addon: ITerminalAddon): void;
   attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean): void;
   scrollLines(amount: number): void;
+  scrollToBottom(): void;
   /** `mouseTrackingMode` is not `'none'` while the program asked for mouse reports. */
   readonly modes: { readonly mouseTrackingMode: 'none' | 'x10' | 'vt200' | 'drag' | 'any' };
   parser: {
@@ -121,6 +124,7 @@ export class TerminalManager {
   private newSessionCallback: (() => void) | null = null;
   private findSessionCallback: (() => void) | null = null;
   private factoryBoardCallback: (() => void) | null = null;
+  private sayCallback: (() => void) | null = null;
   private scrollbar: {
     track: HTMLElement;
     thumb: HTMLElement;
@@ -144,6 +148,11 @@ export class TerminalManager {
 
   setFactoryBoardCallback(callback: (() => void) | null): void {
     this.factoryBoardCallback = callback;
+  }
+
+  /** Alt+W (say-panel.ts). */
+  setSayCallback(callback: (() => void) | null): void {
+    this.sayCallback = callback;
   }
 
   initialize(options: TerminalOptions): void {
@@ -199,6 +208,12 @@ export class TerminalManager {
           // Or Edge opens its "…" menu, and the document handler toggles the board back.
           e.preventDefault();
           if (this.factoryBoardCallback && !e.repeat) this.factoryBoardCallback();
+          return false;
+        }
+        if (isSayShortcut(e)) {
+          // Prevented, or the document handler would open and close it in one press.
+          e.preventDefault();
+          if (this.sayCallback && !e.repeat) this.sayCallback();
           return false;
         }
       }
@@ -310,6 +325,22 @@ export class TerminalManager {
   /** Scrolls the view `lines` rows up from where it is. */
   scrollUp(lines: number): void {
     if (lines > 0) this.terminal?.scrollLines(-lines);
+  }
+
+  /** The screen as prompt-box.ts reads it; null without a terminal. */
+  screen(): Screen | null {
+    return this.terminal;
+  }
+
+  /** Where the character grid is on the page, for what is placed against a row of it (say-panel.ts). */
+  grid(): { rect: { left: number; top: number; width: number }; rowHeight: number; colWidth: number } | null {
+    const rect = this.container?.querySelector('.xterm-screen')?.getBoundingClientRect();
+    if (!rect || !this.terminal || rect.height === 0) return null;
+    return { rect, rowHeight: rect.height / this.terminal.rows, colWidth: rect.width / this.terminal.cols };
+  }
+
+  scrollToBottom(): void {
+    this.terminal?.scrollToBottom();
   }
 
   /** fit() without telling the server: the PTY keeps the size another viewer gave it. */

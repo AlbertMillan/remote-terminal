@@ -551,6 +551,17 @@ export function builtinToolsFor(allowed: string[]): string[] {
 }
 
 /**
+ * `--allowedTools` (what may be called) and `--tools` (which definitions exist at all, the
+ * largest term in a run's prompt: builtinToolsFor). For a run with no tools the empty
+ * `--tools` is quoted: run through a shell, a bare empty argument vanishes and the flag
+ * swallows the next one.
+ */
+export function toolArgs(allowed: string[]): string[] {
+  if (allowed.length === 0) return ['--tools', '""'];
+  return ['--allowedTools', allowed.join(','), '--tools', builtinToolsFor(allowed).join(',')];
+}
+
+/**
  * One headless `claude -p` invocation (no queue, no scope checks). Resolves with
  * the parsed result on a clean exit; rejects on non-zero exit / spawn error /
  * timeout.
@@ -566,8 +577,6 @@ export function spawnClaude(
   const cfg = getConfig().projectLog;
   const timeoutMs = options.timeoutMs ?? cfg.timeoutMs;
   const allowed = options.allowedTools ?? DEFAULT_TOOLS;
-  const tools = allowed.join(',');
-  const builtins = builtinToolsFor(allowed).join(',');
   let addDirs: string[];
   let context: string[];
   try {
@@ -598,12 +607,7 @@ export function spawnClaude(
         '-p',
         '--permission-mode',
         'acceptEdits',
-        '--allowedTools',
-        tools,
-        // Which definitions exist at all — see builtinToolsFor above. This is
-        // the single largest term in a run's prompt.
-        '--tools',
-        builtins,
+        ...toolArgs(allowed),
         // Do not load the user's MCP servers. A stage's allowlist is file tools
         // only, so no MCP tool is callable from one — but without this every run
         // still starts every configured server and carries all of their tool

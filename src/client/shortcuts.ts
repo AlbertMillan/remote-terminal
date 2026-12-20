@@ -33,6 +33,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Terminal',
     shortcuts: [
       { keys: ['Ctrl', 'Shift', 'V'], label: 'Paste', welcome: true },
+      { keys: ['Alt', 'W'], label: 'The professional word for a vague one in your prompt' },
       { keys: ['Ctrl', 'C'], label: 'Interrupt (send SIGINT)', welcome: true },
     ],
   },

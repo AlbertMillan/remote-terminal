@@ -1,4 +1,5 @@
 import { requestJson } from './api.js';
+import { SERVER_SETTINGS_EVENT } from './say-underline.js';
 
 /**
  * The server's settings in the Settings modal: the limits Maximum sessions and Started
@@ -20,13 +21,19 @@ interface ServerSettingsView {
   maxConcurrentRange?: { min: number; max: number };
   /** Sessions on every login can message each other (sessions.crossAccountMessaging). */
   crossAccountMessaging?: boolean;
+  /** Alt+W's cards offer to draw a missing picture (sayItRight.drawPictures). */
+  drawPictures?: boolean;
+  /** A vague word gets a dotted underline while typing (sayItRight.underlineWords). */
+  underlineWords?: boolean;
 }
 
 /** The server's on/off keys (FLAG_SETTINGS in src/server/config.ts), each a checkbox. */
-type FlagKey = 'crossAccountMessaging';
+type FlagKey = 'crossAccountMessaging' | 'drawPictures' | 'underlineWords';
 
 const FLAGS: { key: FlagKey; inputId: string }[] = [
   { key: 'crossAccountMessaging', inputId: 'setting-cross-account-messaging' },
+  { key: 'drawPictures', inputId: 'setting-draw-pictures' },
+  { key: 'underlineWords', inputId: 'setting-underline-words' },
 ];
 
 /** The server's limit keys (LIMIT_SETTINGS in src/server/config.ts). */
@@ -184,6 +191,7 @@ export class SessionLimitSetting {
     const body = 'counted' in result.data ? (result.data as ServerSettingsView) : null;
     this.saved = body ?? { ...saved, ...(changes as Partial<ServerSettingsView>) };
     if (body) this.setCounted(body.counted);
+    window.dispatchEvent(new window.Event(SERVER_SETTINGS_EVENT));
     return true;
   }
 }

@@ -71,6 +71,13 @@ export interface Config {
     // sessions.maxSessions, which still applies.
     maxPerParent: number;
   };
+  /** Say It Right, the Alt+W panel (project/say-it-right.md). */
+  sayItRight?: {
+    /** Cards offer to draw a picture for a term without one. */
+    drawPictures: boolean;
+    /** A vague word gets a dotted underline while it is typed, read by Haiku after a pause. */
+    underlineWords: boolean;
+  };
   /**
    * Claude logins, by name (docs/accounts.md). Each is one Claude Code config
    * folder (`CLAUDE_CONFIG_DIR`) and the identity expected to be logged in there:
@@ -139,6 +146,10 @@ const defaultConfig: Config = {
   },
   agentSessions: {
     maxPerParent: 5,
+  },
+  sayItRight: {
+    drawPictures: true,
+    underlineWords: false,
   },
   accounts: DEFAULT_ACCOUNTS,
   defaultAccount: DEFAULT_ACCOUNT,
@@ -216,6 +227,8 @@ type LimitSection = (typeof LIMIT_SETTINGS)[LimitKey]['section'];
  */
 export const FLAG_SETTINGS = {
   crossAccountMessaging: { section: 'sessions', label: 'Cross-account messaging' },
+  drawPictures: { section: 'sayItRight', label: 'Draw missing pictures' },
+  underlineWords: { section: 'sayItRight', label: 'Underline vague words' },
 } as const;
 
 export type FlagKey = keyof typeof FLAG_SETTINGS;
@@ -230,7 +243,7 @@ export const MAX_CONCURRENT_RANGE = LIMIT_SETTINGS.maxConcurrent.range;
 const LIMIT_KEYS = Object.keys(LIMIT_SETTINGS) as LimitKey[];
 const FLAG_KEYS = Object.keys(FLAG_SETTINGS) as FlagKey[];
 
-function sectionOf(key: LimitKey | FlagKey): LimitSection {
+function sectionOf(key: LimitKey | FlagKey): LimitSection | (typeof FLAG_SETTINGS)[FlagKey]['section'] {
   return key in LIMIT_SETTINGS ? LIMIT_SETTINGS[key as LimitKey].section : FLAG_SETTINGS[key as FlagKey].section;
 }
 
