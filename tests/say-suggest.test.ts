@@ -29,7 +29,7 @@ describe('checking the answer', () => {
     const read = parseSuggestion('```json\n' + CARD.replace('"word":"smooth"', '"word":"Smooth"') + '\n```', SENTENCE);
     expect(read.word).toBe('smooth');
     const known = KNOWN_TERMS.find((t) => t.id === 'ease-out');
-    expect(read.options[0]).toEqual({ term: known?.name, id: 'ease-out', means: 'Fast start, long soft landing', tune: known?.tune ?? null });
+    expect(read.options[0]).toEqual({ term: known?.name, id: 'ease-out', means: 'Fast start, long soft landing', drawn: null, tune: known?.tune ?? null });
     expect(read.options[1]).toMatchObject({ id: null, tune: null });
     expect(read.options[2].tune).toEqual({ min: 0, max: 100, start: 40, step: 10, unit: '%' });
   });

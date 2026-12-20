@@ -20,13 +20,16 @@ interface ServerSettingsView {
   maxConcurrentRange?: { min: number; max: number };
   /** Sessions on every login can message each other (sessions.crossAccountMessaging). */
   crossAccountMessaging?: boolean;
+  /** Alt+W's cards offer to draw a missing picture (sayItRight.drawPictures). */
+  drawPictures?: boolean;
 }
 
 /** The server's on/off keys (FLAG_SETTINGS in src/server/config.ts), each a checkbox. */
-type FlagKey = 'crossAccountMessaging';
+type FlagKey = 'crossAccountMessaging' | 'drawPictures';
 
 const FLAGS: { key: FlagKey; inputId: string }[] = [
   { key: 'crossAccountMessaging', inputId: 'setting-cross-account-messaging' },
+  { key: 'drawPictures', inputId: 'setting-draw-pictures' },
 ];
 
 /** The server's limit keys (LIMIT_SETTINGS in src/server/config.ts). */

@@ -385,5 +385,5 @@ status: active
 ## Track: Say It Right
 - [x] P1 Panel and insertion — Alt+W reads the prompt, Haiku offers up to six terms, own words and one second set, the choice goes in after the word → project/say-it-right.md
 - [x] P2 Ready-made pictures — about 40 pictures by id on the cards, most reacting to the value → project/say-it-right.md
-- [ ] P2 Draw a missing picture — icon button on a card without one, image or animation, saved for next time, on-off in Settings → project/say-it-right.md
+- [x] P2 Draw a missing picture — icon button on a card without one, image or animation, saved for next time, on-off in Settings → project/say-it-right.md
 - [ ] P3 The underline — marks a vague word while typing, at most once per session, its own setting, off at first → project/say-it-right.md

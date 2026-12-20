@@ -8,14 +8,15 @@ import type { SaySuggestion } from '../src/shared/say-it-right.js';
 /** The Alt+W panel: what each key does while it is open, and that it stays out of the way while it is not. */
 
 const FIRST: SaySuggestion = {
+  canDraw: true,
   word: 'smooth',
   options: [
-    { term: 'Ease-out', id: null, means: 'Fast start, long soft landing', tune: { min: 100, max: 1000, start: 400, step: 50, unit: 'ms' } },
-    { term: 'OKLab', id: null, means: 'Even blend', tune: null },
-    { term: 'Spring', id: null, means: 'Overshoots, then settles', tune: null },
+    { term: 'Ease-out', id: null, means: 'Fast start, long soft landing', drawn: null, tune: { min: 100, max: 1000, start: 400, step: 50, unit: 'ms' } },
+    { term: 'OKLab', id: null, means: 'Even blend', drawn: null, tune: null },
+    { term: 'Spring', id: null, means: 'Overshoots, then settles', drawn: null, tune: null },
   ],
 };
-const SECOND: SaySuggestion = { word: null, options: [{ term: 'Snap', id: null, means: 'No travel at all', tune: null }] };
+const SECOND: SaySuggestion = { canDraw: true, word: null, options: [{ term: 'Snap', id: null, means: 'No travel at all', drawn: null, tune: null }] };
 
 let term: InstanceType<typeof xterm.Terminal>;
 let sent: string[];
@@ -104,7 +105,7 @@ describe('SayPanel', () => {
     key('ArrowLeft');
     key('ArrowLeft');
     expect(selected()).toBe('Spring');
-    expect(termText({ term: 'Motion blur', id: null, means: '', tune: { min: 0, max: 100, start: 40, step: 10, unit: '%' } }, 40)).toBe('motion blur, 40%');
+    expect(termText({ term: 'Motion blur', id: null, means: '', drawn: null, tune: { min: 0, max: 100, start: 40, step: 10, unit: '%' } }, 40)).toBe('motion blur, 40%');
   });
 
   it('writes the term on Enter, holding keys typed meanwhile until it is there', async () => {
@@ -163,7 +164,7 @@ describe('SayPanel', () => {
   });
 
   it('says nothing is vague and takes own words for the end of the prompt', async () => {
-    answers = [async () => json({ word: null, options: [] })];
+    answers = [async () => json({ canDraw: true, word: null, options: [] })];
     panel.toggle();
     await vi.waitFor(() => expect(status()).toContain('Nothing vague'));
     expect(addition()).toBeNull();
@@ -180,7 +181,7 @@ describe('SayPanel', () => {
   });
 
   it('escapes what Claude wrote', async () => {
-    answers = [async () => json({ word: 'smooth', options: [{ term: '<img src=x>', id: null, means: '<b>x</b>', tune: null }] })];
+    answers = [async () => json({ word: 'smooth', options: [{ term: '<img src=x>', id: null, means: '<b>x</b>', drawn: null, tune: null }] })];
     panel.toggle();
     await vi.waitFor(() => expect(cards()).toEqual(['<img src=x>']));
     expect(el().querySelector('img')).toBeNull();
@@ -211,6 +212,58 @@ describe('SayPanel', () => {
     await new Promise((r) => setTimeout(r, 50));
     await vi.waitFor(() => expect(panel.takeInput('b')).toBe(false));
     expect(sent).not.toContain('a');
+  });
+
+  const drawButtons = () => [...el().querySelectorAll<HTMLElement>('[data-say=draw]')];
+
+  it('draws a missing picture on request, without choosing the card, and shows it only as an <img>', async () => {
+    let finish = (_: Response) => {};
+    answers = [async () => json(FIRST), () => new Promise((done) => { finish = done; })];
+    await opened();
+    expect(drawButtons()).toHaveLength(3);
+    drawButtons()[1].click();
+    expect(el().querySelector('.say-drawing')).not.toBeNull();
+    expect(drawButtons()).toHaveLength(2);
+    expect(selected()).toBe('Ease-out');
+    expect(asked[1]).toMatchObject({ term: 'OKLab', means: 'Even blend', sentence: 'make it smooth' });
+    finish(json({ drawn: 7 }));
+    await vi.waitFor(() => expect(el().querySelector('img')?.getAttribute('src')).toBe('/api/say/pictures/oklab.svg?v=7'));
+    expect(el().querySelector('.say-mark')).not.toBeNull();
+    expect(drawButtons()[1].getAttribute('aria-label')).toBe('Draw it again: OKLab');
+  });
+
+  it('keeps the old picture until the new one arrives, and gives the button back with the reason on a failure', async () => {
+    const drawn = { ...FIRST, options: FIRST.options.map((o) => ({ ...o, drawn: 3 })) };
+    answers = [async () => json(drawn), async () => json({ error: 'it is empty' }, 502)];
+    await opened();
+    drawButtons()[0].click();
+    expect(el().querySelectorAll('img')).toHaveLength(3);
+    await vi.waitFor(() => expect(status()).toBe('“Ease-out” was not drawn: it is empty.'));
+    expect(el().querySelectorAll('img')).toHaveLength(3);
+    expect(drawButtons()).toHaveLength(3);
+  });
+
+  it('goes on drawing while the panel is closed and shows it on the next open', async () => {
+    let finish = (_: Response) => {};
+    answers = [async () => json(FIRST), () => new Promise((done) => { finish = done; }), async () => json(FIRST)];
+    await opened();
+    drawButtons()[1].click();
+    key('Escape');
+    await opened();
+    expect(el().querySelector('.say-drawing')).not.toBeNull();
+    finish(json({ drawn: 7 }));
+    await vi.waitFor(() => expect(el().querySelector('img')).not.toBeNull());
+  });
+
+  it('offers no drawing with the setting off, and still shows saved pictures; a broken one gives the text back', async () => {
+    answers = [async () => json({ ...FIRST, canDraw: false, options: FIRST.options.map((o) => ({ ...o, drawn: 3 })) })];
+    await opened();
+    expect(drawButtons()).toEqual([]);
+    const images = el().querySelectorAll('img');
+    expect(images).toHaveLength(3);
+    images[0].dispatchEvent(new Event('error'));
+    expect(el().querySelectorAll('img')).toHaveLength(2);
+    expect(el().querySelector('.say-means')?.textContent).toBe('Fast start, long soft landing');
   });
 
   it('opens on Alt+W alone', () => {

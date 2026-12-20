@@ -585,6 +585,13 @@
                 <div class="setting-description">Sessions on every Claude login can find and message each other. A message is processed and kept by the login that receives it, the work org's telemetry included.</div>
               </label>
             </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-draw-pictures" disabled>
+              <label for="setting-draw-pictures">
+                Draw missing pictures
+                <div class="setting-description">Alt+W shows terms as pictures. For a term without one, its card gets a button that asks Claude (Opus) to draw it, under the session's own login: about half a minute, and 6 to 8 cents at API prices. Nothing is drawn unless you press it.</div>
+              </label>
+            </div>
             <div id="setting-session-limits-status" class="setting-error" role="status" aria-live="polite"></div>
           </div>
         </div>

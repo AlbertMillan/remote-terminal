@@ -24,6 +24,8 @@ export interface SayOption {
   /** What it does to the thing described, in a few plain words. */
   means: string;
   tune: SayTune | null;
+  /** When Claude drew its picture (the version in its URL), or null without one. Never set beside `id`. */
+  drawn: number | null;
 }
 
 /** `POST /api/say/suggest`'s answer. */
@@ -31,6 +33,8 @@ export interface SaySuggestion {
   /** The vague word, spelled as in the sentence; null when nothing there is vague. */
   word: string | null;
   options: SayOption[];
+  /** Settings → "Draw missing pictures": whether a card offers to draw one. */
+  canDraw: boolean;
 }
 
 /** The most cards one answer shows. */
@@ -113,6 +117,11 @@ export function termSlug(term: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
+}
+
+/** Where a drawn picture is served. Only ever an `<img>`'s `src`: it is untrusted markup. */
+export function pictureUrl(term: string, drawn: number): string {
+  return `/api/say/pictures/${termSlug(term)}.svg?v=${drawn}`;
 }
 
 /** The known term behind an id or a written term, or null. */

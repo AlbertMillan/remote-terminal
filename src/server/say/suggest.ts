@@ -3,7 +3,7 @@ import { join } from 'path';
 import { getConfig } from '../config.js';
 import { runClaude } from '../agent/claude-run.js';
 import { KNOWN_TERMS, MAX_OPTIONS, knownTerm, termSlug } from '../../shared/say-it-right.js';
-import type { SayOption, SaySuggestion, SayTune } from '../../shared/say-it-right.js';
+import type { SayOption, SayTune } from '../../shared/say-it-right.js';
 import type { Exchange } from './last-exchange.js';
 
 /**
@@ -98,16 +98,23 @@ function parseTune(value: unknown): SayTune | null {
   return { min, max, start: Math.min(max, Math.max(min, start)), step, unit };
 }
 
+/** A term and its meaning as they may be shown, pasted and drawn; null for a term that isn't one. */
+export function cleanTerm(rawTerm: unknown, rawMeans: unknown): { term: string; means: string } | null {
+  if (typeof rawTerm !== 'string') return null;
+  const means = typeof rawMeans === 'string' ? oneLine(rawMeans).slice(0, MAX_MEANS) : '';
+  const term = oneLine(rawTerm);
+  return term && term.length <= MAX_TERM && TERM.test(term) && termSlug(term) ? { term, means } : null;
+}
+
 function parseOption(value: unknown): SayOption | null {
   const raw = value as { term?: unknown; id?: unknown; means?: unknown; tune?: unknown } | null;
   if (typeof raw?.term !== 'string') return null;
   const means = typeof raw.means === 'string' ? oneLine(raw.means).slice(0, MAX_MEANS) : '';
   // By its id, or by its name when Haiku wrote a known term without one.
   const known = (typeof raw.id === 'string' ? knownTerm(raw.id) : null) ?? knownTerm(raw.term);
-  if (known) return { term: known.name, id: known.id, means, tune: known.tune ?? null };
-  const term = oneLine(raw.term);
-  if (!term || term.length > MAX_TERM || !TERM.test(term) || !termSlug(term)) return null;
-  return { term, id: null, means, tune: parseTune(raw.tune) };
+  if (known) return { term: known.name, id: known.id, means, tune: known.tune ?? null, drawn: null };
+  const clean = cleanTerm(raw.term, raw.means);
+  return clean && { ...clean, id: null, tune: parseTune(raw.tune), drawn: null };
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -118,6 +125,12 @@ function wordIn(sentence: string, word: string): string | null {
   if (!pattern) return null;
   const found = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, 'iu').exec(sentence);
   return found ? found[0] : null;
+}
+
+/** What Haiku's reply comes to: the suggestion without what only the server knows. */
+export interface CheckedAnswer {
+  word: string | null;
+  options: SayOption[];
 }
 
 /** The answer was not usable: no JSON, a word that isn't in the sentence, or no option left. */
@@ -137,7 +150,7 @@ export function parseSuggestion(
   reply: string,
   sentence: string,
   { second = false, offered = [] }: { second?: boolean; offered?: string[] } = {}
-): SaySuggestion {
+): CheckedAnswer {
   let raw: { word?: unknown; options?: unknown } | null;
   try {
     raw = JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1));

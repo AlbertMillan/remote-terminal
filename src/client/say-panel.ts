@@ -1,8 +1,8 @@
 import { failureMessage, jsonPost, requestJson } from './api.js';
-import { html, patchHtml, setHtml, type SafeHtml } from './html-utils.js';
+import { html, patchHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
 import { findWord, insertAfterWord, KeyHold, readPrompt, type PromptBox, type Screen } from './prompt-box.js';
 import { playPicture, sayPicture } from './say-pictures.js';
-import { MAX_OWN_WORDS, type SayOption, type SaySuggestion } from '../shared/say-it-right.js';
+import { MAX_OWN_WORDS, pictureUrl, termSlug, type SayOption, type SaySuggestion } from '../shared/say-it-right.js';
 
 /**
  * Say It Right (project/say-it-right.md): Alt+W over a prompt offers the professional terms a
@@ -36,6 +36,11 @@ const OWN_WORDS_PAUSE_MS = 1100;
 /** Fewer letters than this say nothing to look for. */
 const MIN_OWN_WORDS = 4;
 const REQUEST_TIMEOUT_MS = 60_000;
+/** The server gives up on a drawing before this. */
+const DRAW_TIMEOUT_MS = 200_000;
+
+const PENCIL = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 6l4 4"/></svg>');
+const AGAIN = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.300 6.300"/><path d="M20 4v7h-7"/></svg>');
 
 /** Terminal input no person typed: focus and mouse reports, and answers to the program's queries. */
 // eslint-disable-next-line no-control-regex
@@ -77,6 +82,10 @@ export class SayPanel {
   /** 1: the first set. 2: the one second set. Never a third. */
   private round = 1;
   private busy = false;
+  /** Settings → "Draw missing pictures", as the last answer had it. */
+  private canDraw = false;
+  /** Terms being drawn, by slug. They go on when the panel closes, and show again when it reopens. */
+  private readonly drawing = new Set<string>();
   /** Said in place of the selected card's meaning. */
   private message = '';
   private request: AbortController | null = null;
@@ -99,6 +108,11 @@ export class SayPanel {
     el.addEventListener('input', (e) => {
       if ((e.target as Element).id === 'say-own') this.typeOwn((e.target as HTMLInputElement).value);
     });
+    // A saved picture that can't be shown: the card offers to draw it again. Errors don't bubble.
+    el.addEventListener('error', (e) => {
+      const slug = (e.target as HTMLElement).dataset?.drawn;
+      if (slug) this.setDrawn(slug, null);
+    }, { capture: true });
     // Outside the panel: back to the terminal, the prompt as it was.
     document.addEventListener('pointerdown', (e) => {
       if (this.isOpen && e.target instanceof Node && !el.contains(e.target) && !(e.target as Element).closest?.('.mobile-nav-key, #say-btn')) this.close();
@@ -206,6 +220,7 @@ export class SayPanel {
     this.message = '';
     this.word = answer.word;
     this.options = answer.options;
+    this.canDraw = answer.canDraw;
     if (!answer.word) this.message = 'Nothing vague here. If something is off, say it in your own words.';
     // Words typed while it was reading stay selected.
     if (this.own.trim()) this.scheduleAgain();
@@ -228,6 +243,30 @@ export class SayPanel {
     this.render();
     this.play();
     this.el?.querySelector('.say-cards')?.scrollTo?.({ left: 0 });
+  }
+
+  // --- Drawing a missing picture -------------------------------------------
+
+  private async draw(option: SayOption): Promise<void> {
+    const slug = termSlug(option.term);
+    if (this.drawing.has(slug)) return;
+    this.drawing.add(slug);
+    this.message = '';
+    this.render();
+    const result = await requestJson<{ drawn: number }>('/api/say/draw', {
+      ...jsonPost({ sessionId: this.session, term: option.term, means: option.means, sentence: this.prompt?.text ?? '' }),
+      signal: AbortSignal.timeout(DRAW_TIMEOUT_MS),
+    });
+    this.drawing.delete(slug);
+    // The panel may show other terms by now, or be closed: the picture is saved either way.
+    if (result.ok) return this.setDrawn(slug, result.data.drawn);
+    if (this.options.some((o) => termSlug(o.term) === slug)) this.message = `“${option.term}” was not drawn: ${failureMessage(result, 'Claude could not be asked')}.`;
+    this.render();
+  }
+
+  private setDrawn(slug: string, drawn: number | null): void {
+    for (const option of this.options) if (!option.id && termSlug(option.term) === slug) option.drawn = drawn;
+    this.render();
   }
 
   private typeOwn(text: string): void {
@@ -397,6 +436,7 @@ export class SayPanel {
     if (say === 'card') this.choose(Number(index));
     else if (say === 'less') this.tuneBy(-1);
     else if (say === 'more') this.tuneBy(1);
+    else if (say === 'draw') void this.draw(this.options[Number(index)]);
     else if (say === 'use') void this.use();
     else if (say === 'leave') this.leave();
     else if (say === 'opposite') {
@@ -456,11 +496,20 @@ export class SayPanel {
   }
 
   private card(option: SayOption, index: number): SafeHtml {
-    return html`<button type="button" class="say-card" data-say="card" data-index="${index}" tabindex="-1" aria-pressed="${String(index === this.selected)}">
-      <span class="say-picture">${this.picture(option, index)}</span><b>${option.term}</b></button>`;
+    const slug = termSlug(option.term);
+    const drawing = !option.id && this.drawing.has(slug);
+    const label = option.drawn ? 'Draw it again' : 'Draw a picture';
+    return html`<div class="say-slot"><button type="button" class="say-card" data-say="card" data-index="${index}" tabindex="-1" aria-pressed="${String(index === this.selected)}">
+      <span class="say-picture">${this.picture(option, index)}</span><b>${option.term}</b></button>${
+        drawing ? html`<span class="say-drawing" role="status">Drawing…</span>`
+        : !option.id && this.canDraw && html`<button type="button" class="say-draw" data-say="draw" data-index="${index}" title="${label}" aria-label="${label}: ${option.term}">${option.drawn ? AGAIN : PENCIL}</button>`}</div>`;
   }
 
   private picture(option: SayOption, index: number): SafeHtml {
+    if (option.drawn) {
+      // Untrusted markup: only ever an <img>, where it runs nothing and loads nothing.
+      return html`<img src="${pictureUrl(option.term, option.drawn)}" data-drawn="${termSlug(option.term)}" alt=""><i class="say-mark" title="Drawn by Claude">${PENCIL}</i>`;
+    }
     if (!option.id) return html`<span class="say-means">${option.means}</span>`;
     return sayPicture(option.id, index === this.selected ? this.value : (option.tune?.start ?? 0));
   }
@@ -488,7 +537,7 @@ export class SayPanel {
     const opposite = this.round === 1 && !this.busy && option;
     const cards = this.options.length
       ? html`<div class="say-cards">${this.options.map((o, i) => this.card(o, i))}</div>`
-      : this.busy && html`<div class="say-cards say-waiting" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(() => html`<span class="say-card"></span>`)}</div>`;
+      : this.busy && html`<div class="say-cards say-waiting" aria-hidden="true">${[1, 2, 3, 4, 5, 6].map(() => html`<div class="say-slot"><span class="say-card"></span></div>`)}</div>`;
     patchHtml(el, html`<div class="say-top">${cards}</div>
       <div class="say-act">
         <p role="status">${this.status()}</p>

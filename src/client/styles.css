@@ -5890,13 +5890,21 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 .say-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .say-panel kbd { font: 12px var(--font-mono); padding: 1px 6px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); }
 .say-cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
-.say-panel .say-card { display: flex; flex-direction: column; min-width: 0; padding: 0; overflow: hidden; text-align: left; background: var(--terminal-bg); border: 2px solid transparent; border-radius: 9px; }
+.say-slot { position: relative; display: flex; min-width: 0; }
+.say-panel .say-card { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 0; overflow: hidden; text-align: left; background: var(--terminal-bg); border: 2px solid transparent; border-radius: 9px; }
 .say-panel .say-card:hover { border-color: var(--border-subtle); }
 .say-panel .say-card[aria-pressed="true"] { border-color: var(--success); }
 .say-card b { padding: 6px 8px 8px; font-size: 13px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .say-picture { position: relative; display: grid; place-items: center; width: 100%; height: 92px; overflow: hidden; }
 .say-means { padding: 8px 10px; font-size: 13px; line-height: 1.35; text-align: center; color: var(--text-secondary); }
 .say-picture svg { position: absolute; inset: 0; width: 100%; height: 100%; font-family: var(--font-ui); }
+.say-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.say-panel .say-draw { position: absolute; top: 60px; right: 4px; display: grid; place-items: center; width: 32px; height: 32px; background: rgba(36, 40, 59, 0.88); color: var(--text-secondary); }
+.say-panel .say-draw:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.say-draw svg, .say-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.say-mark { position: absolute; top: 6px; left: 6px; color: var(--text-secondary); opacity: 0.75; }
+.say-picture .say-mark svg { position: static; display: block; width: 11px; height: 11px; }
+.say-drawing { position: absolute; top: 66px; right: 6px; padding: 1px 8px; border-radius: 10px; background: rgba(36, 40, 59, 0.92); color: var(--warning); font-size: 12px; animation: say-wait 0.9s ease-in-out infinite alternate; }
 .say-mv i { position: absolute; width: 2px; height: 8px; bottom: 12px; background: #9aa5ce; opacity: 0.7; }
 .say-panel .say-mv b { position: absolute; top: 22px; width: 26px; height: 26px; margin-left: -13px; padding: 0; border-radius: 6px; background: #7aa2f7; }
 .say-mini { display: grid; gap: 3px; box-sizing: border-box; width: 104px; padding: 7px 8px; border: 1px solid #343a52; border-radius: 6px; background: #24283b; font: 10px/1.5 var(--font-ui); color: #9aa5ce; }
@@ -5931,15 +5939,16 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
 @media (hover: none) and (min-width: 769px) { .say-btn { display: inline-flex; } }
 @media (max-width: 640px) {
   .say-cards { display: flex; overflow-x: auto; scroll-snap-type: x proximity; margin: 0 -12px; padding: 0 12px; }
-  .say-panel .say-card { flex: 0 0 118px; scroll-snap-align: center; }
+  .say-slot { flex: 0 0 118px; scroll-snap-align: center; }
   .say-act p { flex-basis: 100%; }
   .say-keys, .say-act .say-leave kbd, .say-act .say-use kbd { display: none; }
   .say-panel .say-act button { min-height: 44px; }
   .say-tune button { min-width: 44px; }
+  .say-panel .say-draw { top: 50px; right: 2px; width: 44px; height: 44px; }
   .say-panel .say-act .say-leave, .say-panel .say-act .say-use { flex: 1; border: 1px solid var(--border-subtle); }
   .say-panel .say-act .say-use { background: var(--accent); border-color: var(--accent); color: var(--bg-primary); font-weight: 600; }
   .say-own { flex-wrap: wrap; gap: 0 10px; }
   .say-own input { flex: 1 1 150px; font-size: 16px; }
   .say-own button { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .say-waiting .say-card { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .say-waiting .say-card, .say-drawing { animation: none; } }

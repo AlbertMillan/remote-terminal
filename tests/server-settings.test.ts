@@ -51,6 +51,7 @@ describe('session limit setting', () => {
       maxConcurrent: 1,
       maxConcurrentRange: { min: 1, max: 20 },
       crossAccountMessaging: false,
+      drawPictures: true,
     });
   });
 
