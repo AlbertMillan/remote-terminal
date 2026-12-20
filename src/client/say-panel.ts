@@ -1,6 +1,7 @@
 import { failureMessage, jsonPost, requestJson } from './api.js';
 import { html, patchHtml, setHtml, type SafeHtml } from './html-utils.js';
 import { findWord, insertAfterWord, KeyHold, readPrompt, type PromptBox, type Screen } from './prompt-box.js';
+import { playPicture, sayPicture } from './say-pictures.js';
 import { MAX_OWN_WORDS, type SayOption, type SaySuggestion } from '../shared/say-it-right.js';
 
 /**
@@ -210,6 +211,7 @@ export class SayPanel {
     if (this.own.trim()) this.scheduleAgain();
     else if (answer.word) this.select(0);
     this.render();
+    this.play();
   }
 
   /** The one second set, steered by what the person said is off. */
@@ -224,6 +226,7 @@ export class SayPanel {
     if (answer.options.length) this.options = answer.options;
     this.message = answer.options.length ? 'Closer? If not, use your own words.' : 'No closer word. Your own words are ready.';
     this.render();
+    this.play();
     this.el?.querySelector('.say-cards')?.scrollTo?.({ left: 0 });
   }
 
@@ -261,6 +264,7 @@ export class SayPanel {
     this.abort();
     this.select(index);
     this.render();
+    this.play(this.selected);
     this.el?.querySelector('.say-card[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -275,6 +279,7 @@ export class SayPanel {
     const next = Math.min(tune.max, Math.max(tune.min, this.value + direction * tune.step));
     this.value = Number(next.toFixed(3));
     this.render();
+    this.play(this.selected);
   }
 
   /** What Enter would put in the brackets; empty with nothing to use. */
@@ -452,7 +457,21 @@ export class SayPanel {
 
   private card(option: SayOption, index: number): SafeHtml {
     return html`<button type="button" class="say-card" data-say="card" data-index="${index}" tabindex="-1" aria-pressed="${String(index === this.selected)}">
-      <span class="say-picture"><span class="say-means">${option.means}</span></span><b>${option.term}</b></button>`;
+      <span class="say-picture">${this.picture(option, index)}</span><b>${option.term}</b></button>`;
+  }
+
+  private picture(option: SayOption, index: number): SafeHtml {
+    if (!option.id) return html`<span class="say-means">${option.means}</span>`;
+    return sayPicture(option.id, index === this.selected ? this.value : (option.tune?.start ?? 0));
+  }
+
+  /** Movement on the cards: all of them when a set arrives, the chosen one when it or its value changes. */
+  private play(only?: number): void {
+    this.el?.querySelectorAll('.say-card .say-picture').forEach((picture, index) => {
+      const option = this.options[index];
+      if (!option?.id || (only !== undefined && index !== only)) return;
+      playPicture(picture, option.id, index === this.selected ? this.value : (option.tune?.start ?? 0));
+    });
   }
 
   private render(): void {
