@@ -81,8 +81,14 @@ misses left the prompt unchanged.
   each move, then `paste()` the addition. After at most 12 rounds, give up without pasting.
 - **Hold the user's keys** from the first arrow key until the paste is on screen, then send them in
   order. Without it, letters typed meanwhile land inside the prompt.
-- Claude Code counts an emoji as two columns and xterm as one: add one column for each emoji on
-  the row before the word.
+- **An emoji before the word on its row: do nothing** and say why. Claude Code counts an emoji as two
+  columns and xterm as one, and whether the cursor shows the extra one depends on how it got there.
+  The first plan, adding one column per emoji, put a term one letter off in the real program, and so
+  did going to the start of the row first. An emoji after the word, or on another row, is fine.
+- After the paste the cursor goes back to where the user was typing, by the number of arrow keys sent.
+  Left beside the term, it would put their next letters in the middle of the prompt.
+- Measured while building this, against what Claude Code received: 33 of 33 right at 120 and 46 columns
+  and in full screen, emoji cases refused as above.
 - **When unsure, do nothing** and say why in the panel: no box (model picker, shell mode, history
   search), a slash command, "[Pasted text…]", text scrolled inside the box, the word not found, or
   a prompt that changed since it was read.

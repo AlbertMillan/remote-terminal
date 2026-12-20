@@ -2,6 +2,8 @@ export interface MobileNavHost {
   hasCurrentSession(): boolean;
   sendTerminalData(data: string): void;
   fitTerminal(): void;
+  /** The `Aa` key: Alt+W's panel (say-panel.ts). */
+  toggleSayPanel(): void;
 }
 
 /** The mobile on-screen navigation bar: show/hide toggle and arrow/Escape/Enter key buttons. */
@@ -95,6 +97,10 @@ export class MobileNav {
 
   private sendKeyToTerminal(key: string): void {
     if (!this.host.hasCurrentSession()) return;
+    if (key === 'SayItRight') {
+      this.host.toggleSayPanel();
+      return;
+    }
 
     // Map key names to ANSI escape sequences
     const keyMap: Record<string, string> = {

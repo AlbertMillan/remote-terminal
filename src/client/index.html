@@ -141,6 +141,8 @@
             <span class="open-factory-label">Factory</span>
             <b id="open-factory-count" class="hidden"></b>
           </button>
+          <!-- Alt+W on a touch screen too wide for the on-screen keys (say-panel.ts). -->
+          <button id="say-btn" type="button" class="btn-icon say-btn" title="Find the right word" aria-label="Find the right word">Aa</button>
           <!-- Shown only while this session holds factory work (factory-claims.ts). -->
           <button id="return-factory-btn" type="button" class="btn-secondary return-factory-btn hidden">Return to factory</button>
           <!-- The session's Claude account; moves its conversation to another (account-menu.ts). -->
@@ -208,6 +210,9 @@
       <div id="terminal-container" class="hidden">
         <!-- xterm.js will render here -->
       </div>
+
+      <!-- Alt+W: terms for a vague word in the prompt, over the terminal (src/client/say-panel.ts). -->
+      <div id="say-panel" class="say-panel hidden" role="dialog" aria-label="Say it right"></div>
 
       <div id="welcome-screen" class="welcome-screen">
         <div class="welcome-noise"></div>
@@ -345,6 +350,10 @@
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
+        </button>
+        <!-- Alt+W on touch (say-panel.ts). -->
+        <button type="button" class="mobile-nav-key" data-key="SayItRight" aria-label="Find the right word" tabindex="-1">
+          Aa
         </button>
         <button type="button" class="mobile-nav-key mobile-nav-enter" data-key="Enter" aria-label="Enter" tabindex="-1">
           Enter
