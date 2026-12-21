@@ -266,6 +266,8 @@ status: active
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 - [ ] `f-slopjv` Sync new normal sessions to other connected clients via session.added
+- [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
+- [ ] `f-zrumm4` Renaming a session is not sent to other connected clients
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
