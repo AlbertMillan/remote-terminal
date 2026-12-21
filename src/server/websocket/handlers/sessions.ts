@@ -330,8 +330,13 @@ export async function handleSessionDelete(connection: ClientConnection, message:
 export function handleSessionRename(connection: ClientConnection, message: ClientMessage): void {
   const payload = message.payload as SessionRenamePayload;
 
-  if (!payload?.sessionId || !payload?.name) {
+  if (!payload?.sessionId || !payload?.name || typeof payload.name !== 'string') {
     connection.ws.send(createMessage('session.error', { message: 'Session ID and name required' }, message.id));
+    return;
+  }
+  const name = payload.name.trim().slice(0, MAX_SESSION_NAME_LENGTH).trim();
+  if (!name) {
+    connection.ws.send(createMessage('session.error', { message: 'Session name cannot be empty' }, message.id));
     return;
   }
   const refusal = managerRowRefusal(payload.sessionId, 'rename');
@@ -340,13 +345,13 @@ export function handleSessionRename(connection: ClientConnection, message: Clien
     return;
   }
 
-  const success = sessionManager.renameSession(payload.sessionId, payload.name);
+  const success = sessionManager.renameSession(payload.sessionId, name);
 
   if (success) {
     connection.ws.send(
-      createMessage('session.renamed', { sessionId: payload.sessionId, name: payload.name }, message.id)
+      createMessage('session.renamed', { sessionId: payload.sessionId, name }, message.id)
     );
-    broadcastSessionRenamed(payload.sessionId, payload.name, connection.id);
+    broadcastSessionRenamed(payload.sessionId, name, connection.id);
   } else {
     connection.ws.send(createMessage('session.error', { message: 'Failed to rename session' }, message.id));
   }
