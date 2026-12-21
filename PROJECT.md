@@ -268,7 +268,7 @@ status: active
 - [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
 - [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
-- [ ] `f-ip7oul` Sync session renames to other connected clients
+- [x] `f-ip7oul` Sync session renames to other connected clients
 - [ ] `f-tayntu` session.rename does not check the name's type or length
 
 ## Track: Factory page redesign
