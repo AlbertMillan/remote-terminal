@@ -709,7 +709,7 @@ class SessionManager {
     this.attachToSession(payload.session.id);
   }
 
-  /** A session the server started on its own (a main session's agent did): list it, never attach. */
+  /** A session this browser did not ask for (an agent or another client started it): list it, never attach. */
   private handleSessionAdded(payload: { session: SessionInfo }): void {
     this.sessions.set(payload.session.id, payload.session);
     this.renderSessionList();
