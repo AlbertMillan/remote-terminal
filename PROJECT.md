@@ -265,7 +265,7 @@ status: active
 - [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
-- [ ] `f-slopjv` Sync new normal sessions to other connected clients via session.added
+- [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
 - [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [ ] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [ ] `f-ip7oul` Sync session renames to other connected clients
