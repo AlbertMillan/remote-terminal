@@ -269,6 +269,7 @@ status: active
 - [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [ ] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [ ] `f-ip7oul` Sync session renames to other connected clients
+- [ ] `f-tayntu` session.rename does not check the name's type or length
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
