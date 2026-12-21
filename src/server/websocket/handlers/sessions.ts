@@ -44,6 +44,7 @@ import {
   storedSessionFields,
   broadcastSessionUpdate,
   broadcastSessionAdded,
+  broadcastSessionRenamed,
   broadcastSessionKept,
   broadcastSessionRow,
   detachViewers,
@@ -345,6 +346,7 @@ export function handleSessionRename(connection: ClientConnection, message: Clien
     connection.ws.send(
       createMessage('session.renamed', { sessionId: payload.sessionId, name: payload.name }, message.id)
     );
+    broadcastSessionRenamed(payload.sessionId, payload.name, connection.id);
   } else {
     connection.ws.send(createMessage('session.error', { message: 'Failed to rename session' }, message.id));
   }
