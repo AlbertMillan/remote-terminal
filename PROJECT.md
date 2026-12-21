@@ -265,6 +265,7 @@ status: active
 - [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
+- [ ] `f-slopjv` Sync new normal sessions to other connected clients via session.added
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
