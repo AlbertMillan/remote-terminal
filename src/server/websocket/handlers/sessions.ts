@@ -43,6 +43,7 @@ import {
   sessionToInfo,
   storedSessionFields,
   broadcastSessionUpdate,
+  broadcastSessionAdded,
   broadcastSessionKept,
   broadcastSessionRow,
   detachViewers,
@@ -212,15 +213,11 @@ export async function handleSessionCreate(connection: ClientConnection, message:
     // Read back metadata from DB to get the actual sortOrder and categoryId
     const sessionMetadata = getSessionFromDb(session.id);
 
-    connection.ws.send(
-      createMessage(
-        'session.created',
-        {
-          session: sessionToInfo({ ...session, categoryId: sessionMetadata?.categoryId ?? null, sortOrder: sessionMetadata?.sortOrder ?? 0, isFork: false, claudeSessionId: sessionMetadata?.claudeSessionId ?? null }),
-        },
-        message.id
-      )
-    );
+    const info = sessionToInfo({ ...session, categoryId: sessionMetadata?.categoryId ?? null, sortOrder: sessionMetadata?.sortOrder ?? 0, isFork: false, claudeSessionId: sessionMetadata?.claudeSessionId ?? null });
+    connection.ws.send(createMessage('session.created', { session: info }, message.id));
+    // The others list it without attaching. Not a Log in session: a temporary
+    // account-repair terminal that belongs to the client that asked for it.
+    if (!payload?.login) broadcastSessionAdded(info, connection.id);
 
     // Auto-attach to the new session (attachToSession detaches from the old one first).
     attachToSession(connection, session.id);

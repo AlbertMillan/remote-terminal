@@ -264,11 +264,6 @@ export function broadcastClaudeNames(names: Record<string, string>): void {
 }
 
 /**
- * A session the server started on its own (the agent-sessions API), so no
- * browser asked for it and none is told by `session.created`. Every open
- * browser lists it; none attaches.
- */
-/**
  * Delete the sessions of a worktree Land or Delete track just removed, and
  * drop them from every sidebar: a terminated row there points at a folder
  * that no longer exists, so it can neither attach nor revive.
@@ -279,9 +274,15 @@ export async function removeWorktreeSessions(worktreePath: string): Promise<void
   }
 }
 
-export function broadcastSessionAdded(session: SessionInfo): void {
+/**
+ * A session the receiving client did not ask for, so no `session.created` tells it:
+ * one the server started on its own (the agent-sessions API, say), or another
+ * client's New Session (`excludeClientId`). Every other open client lists it;
+ * none attaches.
+ */
+export function broadcastSessionAdded(session: SessionInfo, excludeClientId?: string): void {
   for (const conn of connections.values()) {
-    if (conn.ws.readyState === WS_OPEN) {
+    if (conn.id !== excludeClientId && conn.ws.readyState === WS_OPEN) {
       conn.ws.send(createMessage('session.added', { session }));
     }
   }

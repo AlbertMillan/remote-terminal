@@ -111,6 +111,15 @@ describe('a Log in session', () => {
     expect(opener.of('session.created')[0]).toMatchObject({ id: 'm1', payload: { session: { id: 'login-1', account: 'personal' } } });
   });
 
+  it('is created and attached for its opener only: the others get no session.added', async () => {
+    const opener = connect('c1');
+    const other = connect('c2');
+    await handleSessionCreate(opener.conn as never, { type: 'session.create', id: 'm1', payload: { account: 'personal', login: true } });
+    expect(opener.of('session.created')).toHaveLength(1);
+    expect(opener.conn.attachedSession).toBe('login-1');
+    expect(other.sent).toEqual([]);
+  });
+
   it('tells every connection when it exits, attached to it or not, once', async () => {
     const opener = connect('c1');
     const other = connect('c2');
