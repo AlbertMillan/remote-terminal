@@ -90,3 +90,18 @@ describe('session.added', () => {
     expect(sent.filter((m) => m.type === 'session.attach')).toEqual([]);
   }, 30_000);
 });
+
+// On the page the test above booted: another client's rename, pushed with no request id.
+describe('session.renamed', () => {
+  it('shows the new name in the list and, for the current session, in the header', () => {
+    push('session.renamed', { sessionId: 's2', name: 'Build box' });
+
+    expect(text('session-list')).toContain('Build box');
+    expect(text('session-name')).toBe('Session s1');
+
+    push('session.renamed', { sessionId: 's1', name: 'Deploy box' });
+
+    expect(text('session-list')).toContain('Deploy box');
+    expect(text('session-name')).toBe('Deploy box');
+  });
+});

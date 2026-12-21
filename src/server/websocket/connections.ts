@@ -288,6 +288,15 @@ export function broadcastSessionAdded(session: SessionInfo, excludeClientId?: st
   }
 }
 
+/** A rename by one client, to the others; the one that asked gets the reply to its request. */
+export function broadcastSessionRenamed(sessionId: string, name: string, excludeClientId?: string): void {
+  for (const conn of connections.values()) {
+    if (conn.id !== excludeClientId && conn.ws.readyState === WS_OPEN) {
+      conn.ws.send(createMessage('session.renamed', { sessionId, name }));
+    }
+  }
+}
+
 /**
  * A session-requested Land's outcome, to every open client. Not filtered by
  * notification preferences: those choose which session events alert, and
