@@ -318,6 +318,49 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aShareRetriedAfterItsAttachWentUnansweredIsTypedOnce() {
+        val v = Viewer()
+        holdAttach = true
+        onMain { v.store.shareTo("s2", "hi") }
+        // Read before the restart, or it is taken for the re-attach.
+        v.settle()
+
+        v.attached(v.reattachHeld())
+        waitFor("the open session re-attached") { v.store.pending.value == null }
+
+        received.clear()
+        onMain { v.store.shareTo("s2", "hi") }
+        waitFor("the attach sent again") { v.attaches() == 1 }
+        val id = received.toList().first { it.type == ClientType.SESSION_ATTACH }.id
+        val other = session(true).replace("\"id\":\"s1\"", "\"id\":\"s2\"")
+        allSockets.last().send("""{"type":"session.attached","id":"$id","payload":{"session":$other,"scrollback":"hello"}}""")
+        waitFor("the paste sent") { v.typed().isNotEmpty() }
+        v.settle()
+        assertEquals(listOf("hi"), v.typed())
+        v.close()
+    }
+
+    @Test
+    fun aPasteWhileALiveSessionIsAttachedAgainAfterARefusalIsHeld() {
+        val v = Viewer()
+        val reattach = v.reattachHeld()
+        v.settle()
+        received.clear()
+        // The fresh list shows it live: revived elsewhere since the refusal.
+        v.refused(reattach, "Session not found")
+        waitFor("attached again") { v.attaches() == 1 }
+        val id = received.toList().first { it.type == ClientType.SESSION_ATTACH }.id!!
+
+        onMain { v.store.paste("hi") }
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+
+        v.attached(id to reattach.second)
+        waitFor("the paste sent") { v.typed() == listOf("hi") }
+        v.close()
+    }
+
+    @Test
     fun aStoppedSessionRevivedElsewhereIsAttachedAgainWithoutTakingItsSize() {
         val v = Viewer()
         v.revivedElsewhere()

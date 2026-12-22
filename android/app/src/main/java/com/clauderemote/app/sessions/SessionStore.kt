@@ -124,7 +124,10 @@ class SessionStore(
                 _open.value = null
                 settings.lastSessionId = null
             }
-            row.isLive -> attach(sessionId, force = true)
+            row.isLive -> {
+                attach(sessionId, force = true)
+                reattaching = sessionId
+            }
             else -> {
                 open.terminal.markExited()
                 _open.value = open.copy(session = row)
@@ -246,6 +249,8 @@ class SessionStore(
             paste(text)
             return
         }
+        // Replaces what an earlier share left waiting: its attach may have been lost, and this is the retry.
+        if (pendingPaste?.first == sessionId) pendingPaste = null
         hold(sessionId, text)
         openById(sessionId)
     }
