@@ -327,10 +327,14 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   the next claim resolve again, and its own progress saves would overwrite a hand-over
   stored on its run state. The holder is judged by its own in-memory progress while it
   runs, never the saved state (f-nxt0n0).
-- A run never saves its progress once another run claims its items (runner.ts `save` and
-  `park`; a park still records its reason, park row and notification), and one that finds
-  them held when shaping resolves ticks nothing and ends as lost: its progress,
-  RESOLVED_NOTE included, would replace the holder's saved state.
+- A run writes nothing more for its unit once another run claims one of its items (its
+  lease expired; the next heartbeat may be a minute away): runner.ts `supplanted()` is the
+  one rule, and `saveState()`, `park()`, the agent calls, commits, check results, the step
+  and the hand-off all go through it (f-4pzvd4). The run ends as lost, with no park row
+  and no notification, or it would replace the holder's saved state (RESOLVED_NOTE
+  included), park its items or queue its branch. A write added to `runUnit` after an
+  `await` calls `stopIfSupplanted()` first. A session's claim and a cancel are not this
+  case: they abort the run and wait for it, and its finished step is kept.
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.

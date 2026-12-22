@@ -27,6 +27,7 @@ const { registerFactoryRoutes } = await import('../src/server/factory/factory-ro
 const { saveRunState, ensureRunState, getRunState } = await import('../src/server/factory/run-state.js');
 const { insertMerge } = await import('../src/server/factory/merge-queue-store.js');
 const { isInside } = await import('../src/server/utils/paths.js');
+const { ProjectStoreError } = await import('../src/server/projects/project-store.js');
 type FactoryRouteDeps = import('../src/server/factory/factory-routes.js').FactoryRouteDeps;
 type SessionMetadata = import('../src/server/sessions/types.js').SessionMetadata;
 
@@ -46,6 +47,8 @@ let asked: string[];
 let reply: string;
 let branched: string[];
 let dirty: string[] | null;
+/** What making the track branch throws, when a test sets it. */
+let refusal: Error | null;
 /** Spec texts the send reads, by path. */
 let specs: Record<string, string>;
 
@@ -57,6 +60,7 @@ function deps(): FactoryRouteDeps {
     intake: { ask: async (_cwd, prompt) => (asked.push(prompt), reply) },
     send: {
       ensureTrackBranch: async (_p, track) => {
+        if (refusal) throw refusal;
         branched.push(track);
         return { branch: 'track/alpha-1234', worktreePath: wt } as never;
       },
@@ -98,6 +102,7 @@ beforeEach(async () => {
   reply = JSON.stringify({ features: [{ title: 'Loose thing', requirements: ['one'], mockupFirst: true }] });
   branched = [];
   dirty = null;
+  refusal = null;
   specs = {};
   app = Fastify();
   registerFactoryRoutes(app, deps());
@@ -113,6 +118,18 @@ afterEach(async () => {
 const post = (url: string, payload: unknown, headers: Record<string, string> = {}, remoteAddress?: string) =>
   app.inject({ method: 'POST', url, payload: payload as object, headers, ...(remoteAddress ? { remoteAddress } : {}) });
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+describe('a refused plan file', () => {
+  it.each([
+    ['the board', '/api/factory/send', () => ({ cwd: project, track: 'Alpha' }), {}],
+    ['a session', '/api/agent/factory/send', () => ({ track: 'Alpha' }), bearer('tok-main')],
+  ] as const)('answers %s with its own status and message, not 500', async (_who, url, payload, headers) => {
+    refusal = new ProjectStoreError('PROJECT.md leads outside the project folder through a link.', 403);
+    const res = await post(url, payload(), headers);
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: refusal.message });
+  });
+});
 
 describe('/api/factory/send (▶ and the board)', () => {
   it("queues the track's open features as one track unit with Settings defaults", async () => {
