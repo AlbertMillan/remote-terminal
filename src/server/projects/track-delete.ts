@@ -185,6 +185,7 @@ export interface TrackDeleteResult {
   /** A track worktree that could not be removed; its row is kept so Delete can retry. */
   leftover: string | null;
   specsDeleted: string[];
+  /** The ticked guessed files that were restored; `detail` names any that were not. */
   restored: string[];
   detail: string;
 }
@@ -618,6 +619,8 @@ export async function executeTrackDelete(
   const specsDeleted = deletedSpecs.map((s) => s.path);
   const committed = await commitDelete(project, trackName, chosen.reverts, deletedSpecs.map((s) => s.file)); // 7.
 
+  const notRestored = chosen.restore.map((g) => g.path).filter((p) => !restored.includes(p));
+
   logger.info(
     {
       cwd: project.cwd,
@@ -628,6 +631,7 @@ export async function executeTrackDelete(
       leftover: torn.leftover,
       specsDeleted,
       committed,
+      notRestored,
     },
     'track deleted'
   );
@@ -635,6 +639,9 @@ export async function executeTrackDelete(
   const leftover = torn.leftover
     ? ` Its worktree could not be fully removed (${torn.leftover}); it stays listed under ` +
       '“Branches with no matching track” so it can be deleted again.'
+    : '';
+  const skipped = notRestored.length
+    ? ` These ticked files were not restored, so check them: ${notRestored.join(', ')}.`
     : '';
   return {
     committed,
@@ -647,7 +654,9 @@ export async function executeTrackDelete(
     detail:
       (committed
         ? `Deleted "${trackName}" and reverted ${chosen.reverts.length} commit(s) in one commit (${committed.slice(0, 8)}), not pushed.`
-        : `Deleted "${trackName}". The changes are left uncommitted.`) + leftover,
+        : `Deleted "${trackName}". The changes are left uncommitted.`) +
+      skipped +
+      leftover,
   };
 }
 
