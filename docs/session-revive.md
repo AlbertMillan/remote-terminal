@@ -34,7 +34,9 @@ was the alternative (reusing `session.open`) and it leaves a dead row behind eve
   (`notifyResized()`). A viewer of another size marks itself outsized and **re-attaches on
   its next use** (web: focus, visible, pointerdown, wheel, keystroke; app: input, back to
   the foreground), which replays the mirror and sends its own size back. Never at once, or
-  two open viewers take the size from each other forever. The state lives in
+  two open viewers take the size from each other forever. For the same reason the web client
+  does not count xterm's automatic replies (focus in/out, answers to the program's queries,
+  `isTerminalReply()`) as input: an idle tab sends them too. The state lives in
   `src/client/viewer-resync.ts` and the app's `ViewerResync.kt`; a fresh snapshot clears it.
 - **Snapshots are replayed at the size they were drawn at, then reflowed** (web client and
   app alike). On the web the fit waits for the write's callback: xterm parses writes later
@@ -70,6 +72,25 @@ was the alternative (reusing `session.open`) and it leaves a dead row behind eve
 - The icon is `play`, not the circular arrow — that one is `#refresh-projects-btn` and means
   refresh/retry elsewhere in the app. It reveals on row hover exactly like the Delete button
   beside it. The row carries `cursor: not-allowed`, which the button overrides for itself.
+
+## Telling the other viewers
+
+The reviver gets `session.created` and is attached. Every other client gets the row as
+`session.updated` (`broadcastSessionRow(id, reviver)`), since it already lists the session, as
+stale: that broadcast is the only thing that tells a viewer its session is back. (A Fork or
+history Resume makes a row the others don't have, so they get `session.added`.)
+
+What a viewer of the revived session then does depends on how its shell had ended:
+
+- **Stopped** (detached by the server): the web swaps its Resume prompt for "is running again"
+  with **Open terminal**. It does not attach by itself.
+- **Exited** (still attached): the web sees the new shell's output as it is.
+- **The app**, in both cases, re-attaches when the row goes from not live to live. Live means
+  `attachable` **and** not `terminated`: an exited shell's row stays attachable, and judged by
+  that alone the app never re-attaches and ignores typing. This re-attach sends **no size**:
+  the reviver's stands until the phone is used (input, back to the foreground), or opening
+  the app on a desk would reshape the terminal under whoever just revived it. The emulator's
+  own answers to the new program's queries are not a use.
 
 ## Revived automatically after Build & restart
 

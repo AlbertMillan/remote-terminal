@@ -5,6 +5,7 @@ import com.clauderemote.app.net.Connection
 import com.clauderemote.app.protocol.ClientType
 import com.clauderemote.app.protocol.Envelope
 import com.clauderemote.app.protocol.Protocol
+import com.clauderemote.app.protocol.SessionInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -160,24 +161,113 @@ class SessionStoreTest {
         onMain { connection.disconnect() }
     }
 
-    @Test
-    fun aStoppedSessionRevivedElsewhereIsAttachedAgain() {
+    /** The last session attached on a phone of 48x30, with `session.updated` sent by hand. */
+    private inner class Viewer {
         val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))
         val store = onMain { SessionStore(connection, memory, scope) }
-        onMain { connection.connect(server.url("/ws").toString()) }
-        waitFor("the last session attached") { store.open.value?.session?.attachable == true }
-        val socket = sockets.poll(5, TimeUnit.SECONDS)!!
-        fun updated(live: Boolean) = socket.send("""{"type":"session.updated","payload":{"session":${session(live)}}}""")
+        private val socket: WebSocket
 
-        updated(false)
-        waitFor("the stop shown") { store.open.value?.session?.attachable == false }
-        received.clear()
+        init {
+            onMain {
+                store.onViewSize(48, 30)
+                connection.connect(server.url("/ws").toString())
+            }
+            waitFor("the last session attached") { store.open.value?.session?.attachable == true }
+            socket = sockets.poll(5, TimeUnit.SECONDS)!!
+            waitFor("its size sent") { resizes() == 1 }
+        }
 
-        updated(true)
-        waitFor("attached again") { received.any { it.type == ClientType.SESSION_ATTACH } }
-        waitFor("the attach answered") { store.pending.value == null }
-        assertTrue(onMain { store.open.value!!.terminal.isRunning })
-        onMain { connection.disconnect() }
+        fun send(message: String) {
+            socket.send(message)
+        }
+
+        fun updated(row: String) = send("""{"type":"session.updated","payload":{"session":$row}}""")
+
+        fun attaches() = received.count { it.type == ClientType.SESSION_ATTACH }
+
+        fun resizes() = received.count { it.type == ClientType.TERMINAL_RESIZE }
+
+        /** Another viewer stops the session and revives it: wait for the re-attach to be answered. */
+        fun revivedElsewhere(stopped: String = session(false)) {
+            updated(stopped)
+            waitFor("the stop shown") { store.open.value?.session == Protocol.json.decodeFromString<SessionInfo>(stopped) }
+            received.clear()
+            updated(session(true))
+            waitFor("attached again") { attaches() == 1 }
+            waitFor("the attach answered") { store.pending.value == null }
+        }
+
+        /** Nothing more is on its way: the server has read everything sent before this. */
+        fun settle() {
+            val before = received.count { it.type == ClientType.SESSION_LIST }
+            onMain { connection.send(ClientType.SESSION_LIST) }
+            waitFor("the server caught up") { received.count { it.type == ClientType.SESSION_LIST } > before }
+        }
+
+        fun close() = onMain { connection.disconnect() }
+    }
+
+    @Test
+    fun aStoppedSessionRevivedElsewhereIsAttachedAgainWithoutTakingItsSize() {
+        val v = Viewer()
+        v.revivedElsewhere()
+        v.settle()
+        assertTrue(onMain { v.store.open.value!!.terminal.isRunning })
+        assertEquals("the reviver's size stands", 0, v.resizes())
+        assertEquals("the phone keeps its own grid", 48, onMain { v.store.open.value!!.terminal.getEmulator().columns })
+
+        // The keyboard changes the grid: still not a use.
+        onMain { v.store.onViewSize(48, 20) }
+        v.settle()
+        assertEquals(0, v.resizes())
+
+        // Using it replays the screen and takes the size.
+        onMain { v.store.type("y") }
+        waitFor("attached on use") { v.attaches() == 2 }
+        waitFor("the size sent") { v.resizes() == 1 }
+        v.close()
+    }
+
+    @Test
+    fun anExitedSessionRevivedElsewhereTakesKeysAgain() {
+        val v = Viewer()
+        v.send("""{"type":"terminal.exit","payload":{"sessionId":"s1","exitCode":0}}""")
+        waitFor("the exit shown") { !v.store.open.value!!.terminal.isRunning }
+
+        // An exited shell's row is still attachable: only its status says it is dead.
+        v.revivedElsewhere(session(true).replace("\"status\":\"running\"", "\"status\":\"terminated\""))
+        assertTrue(onMain { v.store.open.value!!.terminal.isRunning })
+        onMain { v.store.type("y") }
+        waitFor("the key sent") { received.any { it.type == ClientType.TERMINAL_DATA } }
+        v.close()
+    }
+
+    @Test
+    fun aHeldSizeIsSentOnUseEvenWhenTheReviversMatchedAtFirst() {
+        val v = Viewer()
+        onMain { v.store.onViewSize(80, 24) }
+        waitFor("the size sent") { v.resizes() == 2 }
+        v.revivedElsewhere()
+        onMain {
+            v.store.onViewSize(80, 12)
+            v.store.resumed()
+        }
+        waitFor("the grid sent") { v.resizes() == 1 }
+        assertEquals("no other viewer resized it: no re-attach", 1, v.attaches())
+        v.close()
+    }
+
+    @Test
+    fun theEmulatorsOwnAnswersAreNotAUse() {
+        val v = Viewer()
+        v.revivedElsewhere()
+        // The relaunched program asks where the cursor is; the emulator answers by itself.
+        v.send("""{"type":"terminal.data","payload":{"sessionId":"s1","data":"\u001b[6n"}}""")
+        waitFor("the answer sent") { received.any { it.type == ClientType.TERMINAL_DATA } }
+        v.settle()
+        assertEquals(1, v.attaches())
+        assertEquals(0, v.resizes())
+        v.close()
     }
 
     @Test
