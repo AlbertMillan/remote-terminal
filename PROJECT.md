@@ -270,7 +270,7 @@ status: active
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [x] `f-ip7oul` Sync session renames to other connected clients
 - [x] `f-tayntu` session.rename does not check the name's type or length
-- [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
+- [x] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 - [ ] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
 - [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
 - [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
