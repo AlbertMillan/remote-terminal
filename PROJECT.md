@@ -272,7 +272,7 @@ status: active
 - [x] `f-tayntu` session.rename does not check the name's type or length
 - [x] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 - [x] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
-- [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
+- [x] `f-38vtsl` A superseded run's park() still parks items a newer run holds
 - [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
 - [x] `f-yvnb6g` A supplanted run's review or mockup park cannot be approved
 - [x] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
@@ -280,6 +280,9 @@ status: active
 - [x] `f-u9mlt8` A superseded run still writes step onto a newer run's items and can hand off or requeue the unit
 - [ ] `f-4pzvd4` A supplanted run must not write anything for the unit: guard every write in runUnit with one supplanted() rule
 - [ ] `f-5v3chy` resolveInWorktree() allows a not-yet-existing file under a linked folder that leaves the worktree
+- [ ] `f-9kly43` Delete track can delete a spec file outside the project through a linked folder
+- [x] `f-4rqpxi` park() keeps a dead supplanted() branch and a stale comment after its new early return
+- [ ] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
