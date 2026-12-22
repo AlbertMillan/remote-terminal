@@ -117,7 +117,7 @@ export class AccountMenu {
   /** The session on screen changed (switched, renamed, moved): redraw the chip. */
   update(): void {
     const session = this.host.current();
-    const show = !!session?.account && this.accounts.length > 1;
+    const show = !!session?.account && session.agentKind !== 'codex' && this.accounts.length > 1;
     this.chip.classList.toggle('hidden', !show);
     if (!session || !show) {
       if (this.phase.kind !== 'moving') this.setPhase({ kind: 'closed' });

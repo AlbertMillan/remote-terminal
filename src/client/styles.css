@@ -288,7 +288,8 @@ body {
 .plan-usage-summary::-webkit-details-marker {
   display: none;
 }
-.plan-usage.stale .plan-usage-summary {
+.plan-usage.stale .pu-line:not(.pu-codex),
+.pu-codex.stale {
   opacity: 0.6;
 }
 .pu-label {
@@ -818,6 +819,7 @@ body {
 }
 
 .session-category-chip,
+.session-agent-mark,
 .session-track-chip {
   flex-shrink: 0;
   font-family: var(--font-mono);

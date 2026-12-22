@@ -38,7 +38,7 @@ import { installDependencies, needsInstall, type InstallResult } from '../projec
 import { ensureLocalClaudeSettings } from '../projects/local-claude-settings.js';
 import { PROMPT_GRACE_MS, promptDelivery, type PromptDelivery } from './prompt-delivery.js';
 import { baseTakeoverDeps, claimTrackForSession, type TrackClaim } from '../factory/takeover.js';
-import { AgentSessionError, authenticate, projectForCwd } from './agent-common.js';
+import { AgentSessionError, authenticate, projectForCwd, refuseCodexCaller } from './agent-common.js';
 import { actionReason, callerProject, isManager, refuseForManager, refuseOtherAccount } from '../manager/caller.js';
 import {
   defaultLandDeps,
@@ -390,6 +390,7 @@ export async function startAgentSession(
   if (!caller) throw new AgentSessionError(401, 'The calling session no longer exists');
   // One level only: keeps the sidebar to one level of nesting and stops a runaway chain.
   if (caller.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions');
+  refuseCodexCaller(caller);
 
   const children = liveChildren(deps, callerId);
   const limit = deps.maxPerParent();

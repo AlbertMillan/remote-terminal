@@ -165,6 +165,7 @@ private fun SessionRow(row: DrawerRow.Session, pending: Boolean, actions: Drawer
                 )
                 val sub = listOfNotNull(
                     s.claudeName,
+                    if (s.agentKind == "codex") "Codex" else null,
                     if (s.access == "read") "read-only" else null,
                     if (!live) (if (s.revivable) "tap to revive" else "ended") else null,
                     s.accountWarning,

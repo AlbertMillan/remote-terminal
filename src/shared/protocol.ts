@@ -15,6 +15,12 @@
 
 // --- Sessions and categories ----------------------------------------------
 
+/**
+ * What a Codex session's hooks last said (server codex/status.ts). `unknown`: none has run in
+ * this terminal, usually because the user hasn't trusted them. `ended`: Codex exited.
+ */
+export type AgentStatus = 'unknown' | 'idle' | 'working' | 'ended';
+
 export interface SessionInfo {
   id: string;
   name: string;
@@ -32,6 +38,12 @@ export interface SessionInfo {
   /** The Claude conversation this session last reported, if any: reviving resumes it when
    *  set, and only respawns the shell when not. */
   claudeSessionId: string | null;
+  /** The agent its terminal is for (docs/codex-sessions.md); `claude` for every plain shell. */
+  agentKind: 'claude' | 'codex';
+  /** The Codex conversation reviving resumes; always null on a `claude` session. */
+  codexSessionId: string | null;
+  /** A running Codex session's status; null for every other session. */
+  agentStatus: AgentStatus | null;
   /** The session that started this one through the agent-sessions API; the sidebar nests it
    *  under that session while it is in the list. */
   spawnedBy: string | null;

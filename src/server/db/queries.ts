@@ -38,8 +38,8 @@ export function clearStatementCache(): void {
 
 export function insertSession(session: SessionMetadata): void {
   executeStatement('insertSession', `
-    INSERT INTO sessions (id, name, shell, cwd, created_at, last_accessed_at, owner_id, status, cols, rows, tmux_session, category_id, sort_order, claude_session_id, is_fork, fork_jsonl_path, spawned_by, permission_mode, mcp_servers, account, access, role)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (id, name, shell, cwd, created_at, last_accessed_at, owner_id, status, cols, rows, tmux_session, category_id, sort_order, claude_session_id, is_fork, fork_jsonl_path, spawned_by, permission_mode, mcp_servers, account, access, role, agent_kind, codex_session_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, (stmt) => stmt.run(
     session.id,
     session.name,
@@ -63,6 +63,8 @@ export function insertSession(session: SessionMetadata): void {
     session.account,
     session.access ?? null,
     session.role ?? null,
+    session.agentKind ?? 'claude',
+    session.codexSessionId ?? null,
   ));
 }
 
@@ -158,6 +160,7 @@ export function getSession(id: string): SessionMetadata | null {
     SELECT id, name, shell, cwd, created_at as createdAt, last_accessed_at as lastAccessedAt,
            owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
            sort_order as sortOrder, claude_session_id as claudeSessionId,
+         agent_kind as agentKind, codex_session_id as codexSessionId,
            is_fork as isFork, fork_jsonl_path as forkJsonlPath,
            spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account
@@ -187,6 +190,13 @@ export function setClaudeSessionId(sessionId: string, claudeSessionId: string, c
       (stmt) => stmt.run(claudeSessionId, sessionId)
     );
   }
+}
+
+/** The Codex conversation in a Codex session (codex/status.ts), for its resume. */
+export function setCodexSessionId(sessionId: string, codexSessionId: string): void {
+  executeStatement('setCodexSessionId', "UPDATE sessions SET codex_session_id = ? WHERE id = ? AND agent_kind = 'codex'", (stmt) =>
+    stmt.run(codexSessionId, sessionId)
+  );
 }
 
 export function clearForkFlag(sessionId: string): void {
@@ -243,6 +253,7 @@ const SESSION_SELECT = `
   SELECT id, name, shell, cwd, created_at as createdAt, last_accessed_at as lastAccessedAt,
          owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
          sort_order as sortOrder, claude_session_id as claudeSessionId,
+         agent_kind as agentKind, codex_session_id as codexSessionId,
          is_fork as isFork, fork_jsonl_path as forkJsonlPath,
          spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account

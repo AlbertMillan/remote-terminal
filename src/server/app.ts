@@ -39,6 +39,8 @@ import { migrateBranchedPlans } from './projects/track-branches.js';
 import { projectCwdFor } from './projects/worktree-owner.js';
 import { sweepLeftoverWorktrees } from './worktrees/worktree.js';
 import { registerPlanUsageRoutes } from './usage/plan-routes.js';
+import { registerCodexRoutes } from './codex/routes.js';
+import { usesClaudeLogin } from './sessions/agent-kind.js';
 import { registerServerRestartRoutes } from './server-restart.js';
 import { registerServerSettingsRoutes } from './server-settings.js';
 import { registerFactorySettingsRoutes } from './factory/review-settings.js';
@@ -121,7 +123,8 @@ export async function createApp(): Promise<FastifyInstance> {
     (listener) => sessionManager.onAnyLiveChange(listener)
   );
   startAccountWatch(
-    () => sessionManager.getRunningSessions(),
+    // A Codex session doesn't run on its account's Claude login: never flagged for it.
+    () => sessionManager.getRunningSessions().filter(usesClaudeLogin),
     broadcastAccountWarnings,
     (s) => broadcastAccountChanged({ kind: 'account-changed', sessionId: s.id, name: s.name, detail: s.detail, timestamp: new Date().toISOString() })
   );
@@ -269,7 +272,9 @@ export async function createApp(): Promise<FastifyInstance> {
   registerUploadRoutes(app);
   // File paths printed in a terminal, opened from the browser (sessions/session-files.ts).
   registerSessionFileRoutes(app);
-  registerPlanUsageRoutes(app, { runningSessions: () => sessionManager.getRunningSessions() });
+  registerPlanUsageRoutes(app, { runningSessions: () => sessionManager.getRunningSessions().filter(usesClaudeLogin) });
+  // Codex sessions: their hooks, and the sidebar's Codex limits (docs/codex-sessions.md).
+  registerCodexRoutes(app);
   registerServerRestartRoutes(app, {
     projectRoot,
     port: config.server.port,
@@ -404,6 +409,10 @@ export async function createApp(): Promise<FastifyInstance> {
     if (!sessionManager.getSession(sessionId) && !dbSession) {
       return reply.status(404).send({ error: 'Session not found' });
     }
+
+    // A `claude` run inside a Codex session's terminal: the row resumes its Codex conversation,
+    // and a Claude id on it would bring Claude's transcript and log code to that row.
+    if (!usesClaudeLogin(dbSession)) return { success: false, ignored: 'a Codex session' };
 
     let cwd = typeof body?.cwd === 'string' && body.cwd.length > 0 ? body.cwd : undefined;
     // Convert MSYS/Git Bash Unix-style paths to Windows paths (e.g. /c/Users/... → C:\Users\...).

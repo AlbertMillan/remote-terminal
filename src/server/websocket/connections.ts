@@ -1,3 +1,5 @@
+import { agentKindOf, type AgentKind } from '../sessions/agent-kind.js';
+import { codexStatusOf } from '../codex/status.js';
 import type { WebSocket } from 'ws';
 import WebSocketModule from 'ws';
 export const WS_OPEN = WebSocketModule.OPEN;
@@ -199,6 +201,8 @@ export function storedSessionFields(row: {
   sortOrder?: number;
   isFork?: boolean;
   claudeSessionId?: string | null;
+  agentKind?: AgentKind;
+  codexSessionId?: string | null;
   spawnedBy?: string | null;
   permissionMode?: string | null;
   access?: string | null;
@@ -208,6 +212,8 @@ export function storedSessionFields(row: {
   sortOrder: number;
   isFork: boolean;
   claudeSessionId: string | null;
+  agentKind: AgentKind;
+  codexSessionId: string | null;
   spawnedBy: string | null;
   permissionMode: string | null;
   access: string | null;
@@ -218,6 +224,8 @@ export function storedSessionFields(row: {
     sortOrder: row?.sortOrder ?? 0,
     isFork: row?.isFork ?? false,
     claudeSessionId: row?.claudeSessionId ?? null,
+    agentKind: agentKindOf(row),
+    codexSessionId: row?.codexSessionId ?? null,
     spawnedBy: row?.spawnedBy ?? null,
     permissionMode: row?.permissionMode ?? null,
     access: row?.access ?? null,
@@ -225,7 +233,9 @@ export function storedSessionFields(row: {
   };
 }
 
-export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string; role?: string | null }): SessionInfo {
+export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; agentKind?: AgentKind; codexSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string; role?: string | null }): SessionInfo {
+  // A live session: attachable and not exited.
+  const live = (session.attachable ?? true) && session.status !== 'terminated';
   return {
     id: session.id,
     name: session.name,
@@ -241,15 +251,18 @@ export function sessionToInfo(session: { id: string; name: string; shell: string
     sortOrder: session.sortOrder ?? 0,
     isFork: session.isFork ?? false,
     claudeSessionId: session.claudeSessionId ?? null,
+    agentKind: agentKindOf(session),
+    codexSessionId: session.codexSessionId ?? null,
+    agentStatus: live && agentKindOf(session) === 'codex' ? codexStatusOf(session.id) : null,
     spawnedBy: session.spawnedBy ?? null,
     permissionMode: session.permissionMode ?? null,
     access: session.access ?? null,
     claudeName: claudeNameFor(session.claudeSessionId),
     account: session.account ?? defaultAccount(),
     accountWarning: accountWarningFor(session.id),
-    // A live session (attachable and not exited) is refused before any transcript lookup,
+    // A live session is refused before any transcript lookup,
     // so only exited and stale rows cost a filesystem check.
-    revivable: reviveRefusal(session, (session.attachable ?? true) && session.status !== 'terminated') === null,
+    revivable: reviveRefusal(session, live) === null,
     accountMoveBlocked: moveBlockedReason(session),
     role: session.role ?? null,
   };

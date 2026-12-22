@@ -4,6 +4,8 @@ import { getDefaultShell, getShellArgs, isWindows } from '../utils/platform.js';
 import { createLogger } from '../utils/logger.js';
 import { withoutInheritedClaudeSession } from '../utils/claude-env.js';
 import { accountEnv } from '../accounts.js';
+import { codexTerminalEnv } from '../codex/install.js';
+import type { AgentKind } from './agent-kind.js';
 
 const logger = createLogger('pty-handler');
 
@@ -16,6 +18,8 @@ export interface PtyOptions {
   rows?: number;
   /** The Claude login it runs under: its `CLAUDE_CONFIG_DIR` and the stripped auth env (accounts.ts). */
   account: string;
+  /** `codex` gets a PATH whose pwsh its sandbox can start (codex/install.ts). */
+  agentKind?: AgentKind;
 }
 
 export function createPty(options: PtyOptions): IPty {
@@ -40,8 +44,9 @@ export function createPty(options: PtyOptions): IPty {
   //
   // accountEnv: the account's CLAUDE_CONFIG_DIR, and no inherited API key, OAuth token or
   // telemetry switch, or every `claude` in it runs under whatever login those name.
+  const accountVars = accountEnv({ ...withoutInheritedClaudeSession(process.env), ...options.env }, options.account);
   const env: Record<string, string | undefined> = {
-    ...accountEnv({ ...withoutInheritedClaudeSession(process.env), ...options.env }, options.account),
+    ...(options.agentKind === 'codex' ? codexTerminalEnv(accountVars) : accountVars),
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
   };

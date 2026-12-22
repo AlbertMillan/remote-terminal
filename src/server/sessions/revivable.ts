@@ -1,10 +1,13 @@
-import { findTranscript } from '../accounts.js';
+import type { AgentKind } from './agent-kind.js';
+import { agentFor } from './agents.js';
 
 /** The fields of a session row that decide whether it can be revived. */
 export interface RevivableRow {
   status: string;
   isFork?: boolean | null;
+  agentKind?: AgentKind | null;
   claudeSessionId?: string | null;
+  codexSessionId?: string | null;
   cwd: string;
   account?: string | null;
 }
@@ -30,8 +33,9 @@ export function reviveRefusal(row: RevivableRow, running: boolean): string | nul
   if (running) return 'Session is already running';
   if (row.isFork) return 'Forked sessions cannot be revived; their transcript is removed on restart';
   if (row.status !== 'terminated') return null;
-  if (!row.claudeSessionId) return 'Session has been terminated and has no conversation to resume';
-  if (!findTranscript(row.cwd, row.claudeSessionId, row.account)) {
+  const agent = agentFor(row);
+  if (!agent.conversationOf(row)) return 'Session has been terminated and has no conversation to resume';
+  if (agent.conversationMissing(row)) {
     return 'Session has been terminated and its conversation transcript no longer exists';
   }
   return null;

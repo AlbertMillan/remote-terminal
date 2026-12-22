@@ -8,12 +8,14 @@ import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { findTranscript, isAccount, projectsDir } from '../accounts.js';
 import { createLogger } from '../utils/logger.js';
+import { usesClaudeLogin, type AgentKind } from './agent-kind.js';
 
 const logger = createLogger('account-move');
 
 /** The fields of a session row the checks read. */
 export interface ChangeAccountRow {
   account?: string | null;
+  agentKind?: AgentKind | null;
   claudeSessionId?: string | null;
   isFork?: boolean | null;
   spawnedBy?: string | null;
@@ -25,6 +27,7 @@ export interface ChangeAccountRow {
  * rules, as `revivable` does for the play button.
  */
 export function moveBlockedReason(row: ChangeAccountRow): string | null {
+  if (!usesClaudeLogin(row)) return 'A Codex session uses your Codex login, not a Claude account';
   if (row.isFork) return 'A fork can’t move to another account: its transcript is removed on restart';
   // A started session runs under its caller's account (docs/accounts.md): moving one would
   // leave a session on one login directing work on another.

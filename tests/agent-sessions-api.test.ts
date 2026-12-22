@@ -179,6 +179,13 @@ describe('auth', () => {
     expect(deps.createSession).not.toHaveBeenCalled();
   });
 
+  it('refuses a Codex caller: it would spend the Claude login', async () => {
+    rows.set(MAIN_ID, row(MAIN_ID, { agentKind: 'codex' }));
+    const res = await start(GOOD);
+    expect(res.statusCode).toBe(403);
+    expect(deps.createSession).not.toHaveBeenCalled();
+  });
+
   it('never trusts X-Forwarded-For', async () => {
     const res = await start(GOOD, { remoteAddress: '100.101.102.103', headers: { 'x-forwarded-for': '127.0.0.1' } });
     expect(res.statusCode).toBe(403);
@@ -860,11 +867,11 @@ describe('read-only peers: names, the notes folder and slots (code review fixes)
 
 describe('storedSessionFields', () => {
   it("carries every stored field a reply needs, access and role included, with defaults for a missing row", () => {
-    expect(storedSessionFields({ categoryId: 'c', sortOrder: 3, isFork: true, claudeSessionId: 'x', spawnedBy: 'p', permissionMode: 'plan', access: 'read', role: 'manager' })).toEqual({
-      categoryId: 'c', sortOrder: 3, isFork: true, claudeSessionId: 'x', spawnedBy: 'p', permissionMode: 'plan', access: 'read', role: 'manager',
+    expect(storedSessionFields({ categoryId: 'c', sortOrder: 3, isFork: true, claudeSessionId: 'x', agentKind: 'codex', codexSessionId: 'y', spawnedBy: 'p', permissionMode: 'plan', access: 'read', role: 'manager' })).toEqual({
+      categoryId: 'c', sortOrder: 3, isFork: true, claudeSessionId: 'x', agentKind: 'codex', codexSessionId: 'y', spawnedBy: 'p', permissionMode: 'plan', access: 'read', role: 'manager',
     });
     expect(storedSessionFields(null)).toEqual({
-      categoryId: null, sortOrder: 0, isFork: false, claudeSessionId: null, spawnedBy: null, permissionMode: null, access: null, role: null,
+      categoryId: null, sortOrder: 0, isFork: false, claudeSessionId: null, agentKind: 'claude', codexSessionId: null, spawnedBy: null, permissionMode: null, access: null, role: null,
     });
   });
 });

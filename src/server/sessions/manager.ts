@@ -1,3 +1,4 @@
+import { agentKindOf, usesClaudeLogin } from './agent-kind.js';
 import { randomUUID } from 'crypto';
 import { unlinkSync } from 'fs';
 import { createPty, resizePty, writeToPty, killPty, ptyExit } from './pty-handler.js';
@@ -169,7 +170,9 @@ class SessionManager {
     const account = resolveStartAccount(options.account, projectCwdFor(cwd));
     // Before anything exists: a refused start leaves no row and no PTY. A Log in session
     // skips it — it is how the login gets there.
-    if (!options.skipPreflight) assertAccountReady(account);
+    // Nor does a Codex session: it doesn't run on the Claude login.
+    const agentKind = agentKindOf(options);
+    if (!options.skipPreflight && usesClaudeLogin(options)) assertAccountReady(account);
     // Only once the slot and the login are settled: a refused launch must leave no folder.
     // createFolder re-checks the path itself; the dialog's check is advisory.
     if (options.createCwd && options.cwd) cwd = await createFolder(cwd, options.createCwd);
@@ -184,6 +187,7 @@ class SessionManager {
       cols,
       rows,
       account,
+      agentKind,
       env: {
         ...options.env,
         ...sessionEnv(id),
@@ -214,6 +218,7 @@ class SessionManager {
       cols,
       rows,
       account,
+      agentKind,
       pty,
       tmuxSession,
       scrollback: [], // Will be populated from buffer when needed
@@ -241,6 +246,7 @@ class SessionManager {
       categoryId: null,
       sortOrder,
       claudeSessionId: null,
+      agentKind,
       isFork: false,
       forkJsonlPath: null,
       spawnedBy: options.spawnedBy ?? null,
@@ -878,8 +884,8 @@ class SessionManager {
    * Bring a stale session back to life in place. "Stale" is a DB row that outlived its PTY:
    * shutdown() deliberately marks sessions 'idle' rather than 'terminated' so they can be
    * reconnected after a restart. The row keeps its id, name, category, sort order and
-   * persisted scrollback -- only the PTY is new. When the row carries a claudeSessionId the
-   * conversation is resumed too, exactly as openClaudeSession does.
+   * persisted scrollback -- only the PTY is new. When the row carries a conversation it is
+   * resumed too, exactly as openClaudeSession does.
    *
    * Deliberately no maxSessions check: a stale row is already status != 'terminated', so it
    * counts toward countActiveSessions(). Re-checking the cap here would make every session

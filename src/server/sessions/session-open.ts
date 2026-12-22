@@ -17,10 +17,12 @@ import {
   launchProfileForTranscript,
   accountForTranscript,
 } from '../db/queries.js';
-import { assertAccountReady, claudeJsonPath, findTranscript, projectsDir, resolveStartAccount, settingsPath } from '../accounts.js';
+import { assertAccountReady, findTranscript, projectsDir, resolveStartAccount, settingsPath } from '../accounts.js';
 import { projectCwdFor } from '../projects/worktree-owner.js';
-import { launchFlags, type LaunchProfile } from './launch-profile.js';
-import { isSafeQuotedText } from '../utils/shell-quote.js';
+import { agentFor } from './agents.js';
+import { agentKindOf, usesClaudeLogin } from './agent-kind.js';
+import { claudeResumeLine } from './claude-agent.js';
+import { resetCodexStatus } from '../codex/status.js';
 import { restoreScrollbackRaw } from './persistence.js';
 import { revokeSessionToken, sessionEnv } from './session-env.js';
 import { assertSessionSlot } from './session-limit.js';
@@ -66,29 +68,7 @@ export function injectCommand(session: ActiveSession, line: string): void {
   }, 5000);
 }
 
-/**
- * ` --name "<name>"`, so the session shows in Claude's `ListAgents` under its claude-remote
- * name instead of one derived from its folder (docs/session-orchestration.md). A name no
- * shell quotes safely gets no flag: Claude falls back to its own name, which is harmless,
- * where a broken quote would run the rest of the line as shell.
- */
-export function claudeNameFlag(name: string | null | undefined): string {
-  const trimmed = name?.trim();
-  if (!trimmed || !isSafeQuotedText(trimmed)) return '';
-  return ` --name "${trimmed}"`;
-}
-
-/**
- * `profile` is a started session's (launch-profile.ts): its permission mode, the MCP
- * servers it may load, and a read-only peer's access. Without it a revived or resumed started session comes back in the
- * default mode with the user's whole MCP roster, re-read on every turn.
- */
-function injectResumeCommand(session: ActiveSession, resumeId: string, profile?: LaunchProfile): void {
-  // A dropped server is logged in launchFlags and stays on the row: it loads again once the
-  // config has it back.
-  const flags = profile ? launchFlags(session.id, session.cwd, profile, claudeJsonPath(session.account)).flags : '';
-  injectCommand(session, `claude ${flags}--resume ${resumeId}${claudeNameFlag(session.name)}`);
-}
+export { claudeNameFlag } from './claude-agent.js';
 
 export async function forkSession(
   registry: SessionRegistry,
@@ -105,6 +85,7 @@ export async function forkSession(
 
   const sourceMetadata = getSessionMetadata(sourceId);
   if (!sourceMetadata) throw new Error('Source session not found');
+  if (!usesClaudeLogin(sourceMetadata)) throw new Error('Only a Claude session can be forked');
   assertAccountReady(sourceMetadata.account);
 
   const { claudeSessionId } = sourceMetadata;
@@ -189,7 +170,7 @@ export async function forkSession(
   registry.activeSessions.set(id, session);
   logSessionEvent(id, 'forked', JSON.stringify({ sourceId, claudeSessionId: newClaudeSessionId }));
 
-  injectResumeCommand(session, newClaudeSessionId);
+  injectCommand(session, claudeResumeLine(session, newClaudeSessionId));
 
   logger.info({ id, name, pid: ptyProcess.pid }, 'Fork session created successfully');
   return session;
@@ -315,7 +296,7 @@ export async function openClaudeSession(
   registry.activeSessions.set(id, session);
   logSessionEvent(id, mode === 'fork' ? 'forked' : 'resumed', JSON.stringify({ claudeSessionId, resumeId }));
 
-  injectResumeCommand(session, resumeId, profile ?? undefined);
+  injectCommand(session, claudeResumeLine(session, resumeId, profile ?? undefined));
 
   logger.info({ id, name, pid: ptyProcess.pid }, 'Historical session opened successfully');
   return session;
@@ -325,8 +306,8 @@ export async function openClaudeSession(
  * Bring a stale session back to life in place. "Stale" is a DB row that outlived its PTY:
  * shutdown() deliberately marks sessions 'idle' rather than 'terminated' so they can be
  * reconnected after a restart. The row keeps its id, name, category, sort order and
- * persisted scrollback -- only the PTY is new. When the row carries a claudeSessionId the
- * conversation is resumed too, exactly as openClaudeSession does.
+ * persisted scrollback -- only the PTY is new. When the row carries a conversation (Claude's or
+ * Codex's, agents.ts) it is resumed too, exactly as openClaudeSession does.
  *
  * Deliberately no maxSessions check: a stale row is already status != 'terminated', so it
  * counts toward countActiveSessions(). Re-checking the cap here would make every session
@@ -352,7 +333,8 @@ export function reviveSession(
 
   // Its own account, whatever the start of a new session would pick: the conversation
   // only resumes from the folder it lives in.
-  assertAccountReady(metadata.account);
+  // A Codex session doesn't run on the Claude login, so the state of that one can't refuse it.
+  if (usesClaudeLogin(metadata)) assertAccountReady(metadata.account);
 
   const cols = options.cols || metadata.cols || 80;
   const rows = options.rows || metadata.rows || 24;
@@ -360,9 +342,11 @@ export function reviveSession(
 
   logger.info({ id, cwd: metadata.cwd, claudeSessionId: metadata.claudeSessionId, account: metadata.account }, 'Reviving stale session');
 
+  resetCodexStatus(id);
   let ptyProcess;
   try {
     ptyProcess = createPty({
+      agentKind: agentKindOf(metadata),
       shell: metadata.shell,
       cwd: metadata.cwd,
       cols,
@@ -390,6 +374,7 @@ export function reviveSession(
     cols,
     rows,
     account: metadata.account,
+    agentKind: agentKindOf(metadata),
     pty: ptyProcess,
     tmuxSession: metadata.tmuxSession ?? undefined,
     scrollback: [],
@@ -435,16 +420,10 @@ export function reviveSession(
     throw error;
   }
 
-  // No claudeSessionId means this row never reported a conversation (a plain shell, or the
-  // SessionStart hook never fired). Respawning the shell in the right cwd is the whole job.
-  if (metadata.claudeSessionId) {
-    injectResumeCommand(session, metadata.claudeSessionId, {
-      permissionMode: metadata.permissionMode ?? null,
-      mcpServers: metadata.mcpServers ?? null,
-      access: metadata.access ?? null,
-      role: metadata.role ?? null,
-    });
-  }
+  // No conversation means this row never reported one (a plain shell, or its hooks never ran). Respawning the shell in the right cwd is the whole job.
+  const agent = agentFor(metadata);
+  const conversation = agent.conversationOf(metadata);
+  if (conversation) injectCommand(session, agent.resumeLine(session, metadata, conversation));
 
   logger.info({ id, name: metadata.name, pid: ptyProcess.pid }, 'Session revived successfully');
   return session;

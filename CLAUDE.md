@@ -49,7 +49,7 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `merge-queue.ts` out, `takeover.ts`/`session-claims.ts` for sessions holding units,
   `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `manager/` (the factory manager
   session: lifecycle, events, wake, decisions, limits) · `worktrees/` · `qa/` ·
-  `say/` (Alt+W's terms, drawings and word counts) ·
+  `say/` (Alt+W's terms, drawings and word counts) · `codex/` (Codex's hooks and limits) ·
   `agent/claude-run.ts` (every headless `claude -p`) · `agent/sessions-api.ts` (agent
   routes; CLI `scripts/cr-session.mjs`, skill `skills/claude-remote-sessions/`).
 - Client: `terminal.ts` · `session-manager.ts` (+ its `*-view.ts`/`*-modal.ts`) ·
@@ -138,6 +138,19 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   PTY saves its transcript, breaking Fork, resume and SESSION-LOG.
 - The server installs `skills/` into `~/.claude/skills` at boot (`installSkillsAtBoot`),
   never on an isolated boot, which would install an unlanded skill.
+
+## Codex sessions → `docs/codex-sessions.md`
+
+- A Codex id goes only in `codex_session_id`, never `claude_session_id`, or transcript, history,
+  ledger and SESSION-LOG code looks for Claude files under it. Per-agent behaviour goes in
+  `sessions/claude-agent.ts` / `codex-agent.ts`, never an `if (codex)` at the call site.
+- Every `codex` typed gets `--no-daemon`, or its commands may run with another process's env and
+  lose the token. Never pass `--dangerously-bypass-hook-trust` or answer its trust screens.
+- Only the user changes `~/.codex` (`scripts/install-codex-hooks.mjs`), never the server or a
+  test: the Codex desktop app shares it. No test starts the real `codex`.
+- Never read `auth.json`, nor log or return the email, ids or plan name `account/read` gives.
+- Codex limits stay out of `usage/plan-limits.ts` and the factory, or they pass for a Claude
+  login's. Name a window by `windowDurationMins`, never by position.
 
 ## Code factory → `docs/code-factory.md` (spec: `project/code-factory.md`)
 

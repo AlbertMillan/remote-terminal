@@ -1,0 +1,35 @@
+import { agentKindOf, type AgentKind } from './agent-kind.js';
+import { claudeAgent } from './claude-agent.js';
+import { codexAgent } from './codex-agent.js';
+
+/** The row fields an agent's rules read. */
+export interface AgentRow {
+  agentKind?: AgentKind | null;
+  cwd: string;
+  account?: string | null;
+  claudeSessionId?: string | null;
+  codexSessionId?: string | null;
+  permissionMode?: string | null;
+  mcpServers?: string[] | null;
+  access?: string | null;
+  role?: string | null;
+}
+
+/**
+ * What differs between the agents a session can run: one module per kind, so opening and
+ * reviving code asks this instead of testing for Codex at each place.
+ */
+export interface SessionAgent {
+  /** The conversation the row can resume, or null when it never reported one. */
+  conversationOf(row: AgentRow): string | null;
+  /** The row names a conversation that is known to be gone. */
+  conversationMissing(row: AgentRow): boolean;
+  /** The command typed to resume `conversation`. */
+  resumeLine(session: { id: string; name: string; cwd: string; account: string }, row: AgentRow, conversation: string): string;
+}
+
+const AGENTS: Record<AgentKind, SessionAgent> = { claude: claudeAgent, codex: codexAgent };
+
+export function agentFor(row: AgentRow): SessionAgent {
+  return AGENTS[agentKindOf(row)];
+}
