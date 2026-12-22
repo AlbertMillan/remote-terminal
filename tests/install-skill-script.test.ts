@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
@@ -45,6 +46,26 @@ describe('install-skill', () => {
     appendFileSync(factory, '\nlocal drift\n');
     expect(install()).toMatch(/claude-remote-sessions: updated/);
     expect(readFileSync(factory, 'utf-8')).toBe(readFileSync(FACTORY, 'utf-8'));
+  });
+
+  it("in a shared folder, writes only over its own untouched copy", () => {
+    const shared = makeTmpDataDir('skill-shared');
+    const run = () => execFileSync(process.execPath, [SCRIPT, '--shared-dest', shared], { encoding: 'utf-8' });
+    const skill = join(shared, 'claude-remote-sessions', 'SKILL.md');
+    expect(run()).toMatch(/claude-remote-sessions: installed/);
+    expect(run()).toMatch(/claude-remote-sessions: up to date/);
+    // The copy of an older version: ours, and unchanged since.
+    const manifest = join(shared, 'claude-remote-sessions', '.claude-remote.json');
+    const files = JSON.parse(readFileSync(manifest, 'utf-8')).files;
+    writeFileSync(skill, 'older');
+    writeFileSync(manifest, JSON.stringify({ files: { ...files, 'SKILL.md': createHash('sha256').update('older').digest('hex') } }));
+    expect(run()).toMatch(/claude-remote-sessions: updated/);
+    expect(readFileSync(skill, 'utf-8')).toBe(readFileSync(SOURCE, 'utf-8'));
+    appendFileSync(skill, "\nthe user's line\n");
+    expect(run()).toMatch(/claude-remote-sessions: left alone/);
+    expect(readFileSync(skill, 'utf-8')).toContain("the user's line");
+    rmSync(manifest);
+    expect(run()).toMatch(/left alone/);
   });
 
   it("with no --dest, installs into every account in claude-remote's config", () => {

@@ -974,6 +974,12 @@ function runMigrations(database: Database.Database): void {
     `,
   });
 
+  // When a started Codex session's agent got its opening prompt, from its hook (codex/routes.ts).
+  migrations.push({
+    name: '060_session_prompt_received',
+    sql: 'ALTER TABLE sessions ADD COLUMN prompt_received_at TEXT;',
+  });
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { AgentSessionError, authenticate } from '../agent/agent-common.js';
-import { getSession, setCodexSessionId } from '../db/queries.js';
+import { getSession, setCodexSessionId, setPromptReceived } from '../db/queries.js';
 import { notificationService } from '../notifications/service.js';
 import { markCodexDelivered } from '../messages/store.js';
 import { agentKindOf, type AgentKindRow } from '../sessions/agent-kind.js';
@@ -56,7 +56,11 @@ export function registerCodexRoutes(app: FastifyInstance, deps: CodexRouteDeps =
     if (!row || agentKindOf(row) !== 'codex') return { applied: false };
     const effect = applyHookReport(id, row.codexSessionId ?? null, report);
     if (effect.storeId) deps.setCodexSessionId(id, effect.storeId);
-    if (report.event === 'UserPromptSubmit') markCodexDelivered(id, report.messageIds, new Date().toISOString());
+    if (report.event === 'UserPromptSubmit') {
+      const now = new Date().toISOString();
+      markCodexDelivered(id, report.messageIds, now);
+      if (report.opening) setPromptReceived(id, now);
+    }
     if (effect.notify) deps.notify(id, effect.notify);
     if (effect.storeId || effect.statusChanged) deps.rowChanged(id);
     return { applied: true };

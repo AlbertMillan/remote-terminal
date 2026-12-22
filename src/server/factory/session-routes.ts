@@ -10,7 +10,7 @@ import { writePromptFile } from '../sessions/prompt-file.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
 import type { SessionMetadata } from '../sessions/types.js';
 import { broadcastSessionAdded, broadcastSessionRow, detachViewers, sessionToInfo } from '../websocket/connections.js';
-import { AgentSessionError, authenticate, projectForCwd, refuseCodexCaller } from '../agent/agent-common.js';
+import { AgentSessionError, authenticate, projectForCwd, refuseCrossAgent } from '../agent/agent-common.js';
 import { actionReason, callerProject, refuseOtherAccount } from '../manager/caller.js';
 import { recordDecision } from '../manager/decisions.js';
 import { refuseOverCap, unitOfFeature } from '../manager/limits.js';
@@ -250,7 +250,7 @@ export function registerFactorySessionRoutes(app: FastifyInstance, deps: Session
     const caller = agentCaller(deps, request, body);
     const reason = actionReason(caller.session, body);
     if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions, so it cannot take over factory work');
-    refuseCodexCaller(caller.session);
+    refuseCrossAgent(caller.session, 'claude');
     // Its new session would run under the manager's account, in a project of another.
     refuseOtherAccount(caller.session, caller.project, 'take');
     const raw = body.target ?? deps.trackOfFolder(caller.session.cwd);

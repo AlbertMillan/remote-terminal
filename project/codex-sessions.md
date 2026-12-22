@@ -130,6 +130,22 @@ From building feature 4 (2026-12-22, real Codex with a stand-in model, real Clau
 - Seen again: a message queued during an approval question stayed after Esc (8 s) and ran right
   after the next prompt's turn.
 
+From building feature 5 (2026-12-22, same version and machine, stand-in model):
+
+- **A started Codex can't commit in a worktree** with decision 12's sandbox: `index.lock` in the main
+  `.git` is denied. Granting `.git/worktrees/<wt>` would be a way out of it (decision 16).
+- **Codex protects the worktree's `.git` file** in `mxc` + workspace-write: in-place write, append,
+  overwrite, replace, rename, delete and clearing its hidden attribute were denied, and all worked in
+  a control run without the sandbox.
+- workspace-write also lets it write the user's Temp folder.
+- **With network access it can get out through `/ws`**: a file its sandbox couldn't write outside the
+  worktree was written by a terminal it opened on the (isolated) server.
+- Folder trust holds for every worktree of a trusted project. In an unknown one Codex asks once,
+  saves the main checkout as trusted, then runs the opening prompt by itself.
+- `-c` overrides `config.toml`. `codex resume` takes the same sandbox flags.
+- The changed `codex-hook.mjs` raised no new trust question: Codex trusts the hook's command, which
+  didn't change.
+
 From the official Codex docs (read 2026-12-22, through page summaries; not tried):
 
 - `codex queue --resume` also resumes a session that isn't loaded, which needs a running local
@@ -182,8 +198,11 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
     short-lived app-server, so partial `account/rateLimits/updated` messages are never merged.
 11. **The factory stays Claude-only.**
 12. **A started Codex session gets `mxc`, workspace-write and network access**, passed for that
-    launch only. Without network access it can't use our CLI. A session the user opens keeps
-    the user's own settings.
+    launch only (and its revives). Without network access it can't use our CLI. A session the user
+    opens keeps the user's own settings. This stops mistakes, not code that means to get out: with
+    the network it can open a terminal on claude-remote. The user accepted that on 2026-12-22, for
+    the read-only peer too: Claude sessions run with no sandbox already, and starting across agents
+    is off by default.
 13. **claude-remote never accepts Codex's trust screens or passes
     `--dangerously-bypass-hook-trust`.** The user trusts the hooks once. Until then the
     session's status is unknown and nothing is typed into it.
@@ -191,21 +210,28 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
     its sandboxed commands can't start. Check first what else on that PATH the user needs.
 15. **Every `codex` claude-remote launches gets `--no-daemon`**, or its commands may run with
     another process's env and lose the session's token, and a server outlives the session.
+16. **The server commits for a started Codex; no part of a repository's `.git` is ever writable in
+    its sandbox.** `.git/worktrees/<wt>/commondir`, or a hook, chooses programs that the server's
+    own git calls then run as the user. The `commit` command takes files by name, for the caller's
+    own worktree only, and refuses when a commit hook exists. For the same reason its `update`
+    doesn't reinstall, and it can't `land`.
+17. **`start` without `--agent` starts the caller's own agent**, so spending the other subscription
+    is always asked for by name. A Claude started by Codex runs on the project's Claude login.
 
 ## Features
 
 1. **Test against a real Codex** (P1). Done 2026-12-22; results under Findings.
 2. **Codex as a session type** (P1). Done 2026-12-22. Agent kind on the row, New session choice, id capture and
    status through hooks, resume on revive, a Codex dot on the sidebar row. The hooks go into
-   `~/.codex/hooks.json` by a script the user runs. Until feature 5, a Codex session is refused
+   `~/.codex/hooks.json` by a script the user runs. Until feature 5, a Codex session was refused
    `start` and `factory take`, which would start Claude (decision 9). Without trusted
    hooks the session still works as a plain terminal and says its status is unknown.
 3. **Codex limits in the sidebar box** (P1). Done 2026-12-22. Percentage used, reset time, stale after 10
    minutes, signed out, and no line at all when Codex isn't installed.
 4. **Messages between Claude and Codex** (P1). Done 2026-12-22. `message <session> <text>` and `messages` in
    the CLI, delivery both ways, and an answer that tells queued from delivered.
-5. **Starting sessions across agents** (P2). `start --agent codex|claude`, prompt file and
-   arrival check for Codex, the setting from decision 9, and the skill installed for Codex.
+5. **Starting sessions across agents** (P2). Done 2026-12-22. `start --agent codex|claude`, prompt file and
+   arrival check for Codex, the setting from decision 9, the `commit` command, and the skill installed for Codex.
 6. **Codex as a read-only peer** (P2). `start --read-only --agent codex` beside a Claude
    builder, using Codex's own read-only sandbox. `mxc` read-only can't reach our server, so
    the peer can't send messages itself: decide first between `unelevated`, a permission
@@ -238,5 +264,7 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 ## Out of scope
 
 - A Codex tab or card in Account usage, daily and per-session token figures, API billing.
+- A started Codex with no network, talking to the server through files: it would close the `/ws` way
+  out of its sandbox. A possible later step.
 - Several Codex logins; moving a session between agents.
 - Codex in the code factory, SESSION-LOG entries for Codex sessions, and fork.

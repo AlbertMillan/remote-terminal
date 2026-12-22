@@ -32,8 +32,8 @@ the server only says, on the session's detail line, that no prompt has been repo
 - Codex doesn't run on a Claude login: no preflight, no account warning, no account chip or
   move, not counted among an account's running sessions. The row still has an account, whose
   env a `claude` typed there gets.
-- It can't start Claude sessions (`refuseCodexCaller()`: `start`, `factory take`): that spends
-  another subscription and waits for its own setting. Fork is Claude-only.
+- It starts Claude sessions (`start`, `factory take`) only with the user's setting (below).
+  Fork is Claude-only.
 - On Windows its terminal's PATH loses the `WindowsApps` folder when `pwsh` resolves there
   (`codex/install.ts`): the Microsoft Store's pwsh can't start inside Codex's sandbox, and Codex
   picks the first one it finds. `winget` and `wt` aren't found in that terminal then; installing
@@ -42,7 +42,7 @@ the server only says, on the session's detail line, that no prompt has been repo
 ## Status
 
 `scripts/codex-hook.mjs` posts the event, the session id, `SessionStart`'s source and the ids of
-claude-remote messages in the prompt (below) to `POST /api/agent/codex-hook` with the terminal's
+claude-remote messages in the prompt (below), and whether it is the session's opening prompt, to `POST /api/agent/codex-hook` with the terminal's
 token, never the prompt or the folder.
 `codex/status.ts` applies it:
 
@@ -66,6 +66,58 @@ trust the hooks, when it has none.
 
 Known gap: a `codex exec` run inside a Codex session fires the same hooks with the same token,
 so its id replaces the outer one until the outer session's next event.
+
+## Starting across agents
+
+`start --agent claude|codex`; left out, it is the caller's own agent, so nothing crosses by
+accident. Crossing, either way, spends the other subscription: `refuseCrossAgent()` refuses it,
+naming the setting, until the user ticks Settings → Sessions → Start sessions across agents
+(`agentSessions.crossAgent`). `factory take` starts a Claude session, so it counts. The limits are
+the same whichever agent: one builder per track, two peers, `maxPerParent`, one level. The factory
+and its manager start Claude only.
+
+- **What a started Codex gets**, on start and on every revive (`startedCodexFlags()`):
+  `--sandbox workspace-write --ask-for-approval on-request`, `windows.sandbox=mxc` and network
+  access. Its commands run without asking; leaving the sandbox asks. `--mode`, `--mcp` and
+  `--account` are Claude's and refused; Codex loads the MCP servers of its own config.
+- **The sandbox is not a security boundary.** It stops mistakes and stray writes. With the network,
+  a started Codex can reach the internet and claude-remote, whose `/ws` takes any local program: it
+  can open a terminal there and run anything (tried 2026-12-22: a write its sandbox denied went
+  through that way). Treat it like a Claude session, which has no sandbox. The user accepted this.
+- **Its prompt** is a file, as for Claude; the line typed only names it. The file opens with the
+  server's facts (`agent/prompt-header.ts`): who started it, how to message them, how to commit.
+- **Did it arrive** (`codexPromptDelivery()`): only the hook's `UserPromptSubmit` for that prompt
+  counts, stored as `sessions.prompt_received_at`. After 90 s without it the session is
+  `not-received`, and the screen only words why: the folder question, the hooks review, or nothing
+  reported. Without trusted hooks a session that works fine still reads `not-received`.
+- **Folder trust is per project, not per worktree.** Codex asks once in a project, trusts the main
+  checkout, and asks nothing in any worktree of it. Once the user answers, it starts on the opening
+  prompt by itself. claude-remote never answers for them.
+- **The Claude a Codex session starts** runs under the project's Claude login (`projectAccount()`),
+  as New Session would, after its `preflight()`: the caller has no Claude login of its own.
+- **The skill** is installed at boot in `~/.agents/skills` when Codex is installed, by
+  `install-skill.mjs --shared-dest`: other tools use that folder, so only where nothing is, or over
+  a copy the script made and nobody changed (its hashes are in `.claude-remote.json` beside it).
+
+### Commits
+
+A worktree's index, objects and branch are in the main checkout's `.git`, outside a started Codex's
+sandbox. No part of it is made writable: `.git/worktrees/<name>/commondir` says where git finds its
+config, and a config can name programs, which the server's own git calls would then run. Codex
+protects the worktree's `.git` file itself: writing, renaming or deleting it is denied (each works
+without the sandbox).
+
+So `cr-session.mjs commit [--message-file <file>] <path>...` has the server commit
+(`codex/commit.ts`): only for a started Codex builder, only in its own track's worktree, only the
+files named, literally. It takes the project lock and refuses during a merge, or when the `.git`
+file doesn't point where git put it. It also refuses when the project has any hook a commit runs,
+which would run outside the sandbox: the session leaves its files and asks its parent to commit.
+
+- `update` from a Codex session merges but never reinstalls (npm would run the worktree's own
+  scripts outside the sandbox); it says who should.
+- A conflicting `update` changes nothing for a started Codex: resolving one needs `git add`. It
+  tells its parent.
+- `land` is refused to a started Codex; its parent or the user lands.
 
 ## Messages
 

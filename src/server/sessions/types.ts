@@ -81,6 +81,8 @@ export interface SessionMetadata {
   /** The Codex conversation, never in `claudeSessionId`: everything that reads that looks for
    *  Claude's files under it (transcripts, history, the usage ledger, SESSION-LOG). */
   codexSessionId?: string | null;
+  /** When a started Codex session's agent got its opening prompt. Claude's is read from its transcript. */
+  promptReceivedAt?: string | null;
   isFork: boolean;
   forkJsonlPath: string | null;
   /** The session that started this one (docs/session-orchestration.md); null for the user's own. */

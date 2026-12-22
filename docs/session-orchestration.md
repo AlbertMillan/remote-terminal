@@ -138,6 +138,11 @@ sends it early, PowerShell/bash/cmd quote differently, and the terminal would ec
 prompt. Pasting into `claude` after it starts would need the server to detect Claude's input
 box, and a guess made too early types the prompt into the shell, which runs it as commands.
 
+## Codex at either end
+
+`start --agent codex|claude`, its setting, what a started Codex runs under, how its prompt's
+arrival is known and how it commits: `docs/codex-sessions.md`, "Starting across agents".
+
 ## Permission modes
 
 Allowed: `auto` (the default), `manual`, `acceptEdits`, `plan`. A started session exists to

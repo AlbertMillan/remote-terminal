@@ -27,19 +27,22 @@ export interface CodexHookReport {
   source: string | null;
   /** UserPromptSubmit's: the claude-remote messages the prompt holds (messages/routes.ts codexPrompt). */
   messageIds: string[];
+  /** UserPromptSubmit's: it is the prompt the session was started with. */
+  opening: boolean;
 }
 
 const MAX_MESSAGE_IDS = 20;
 
 /** A hook post's body, or null when it isn't one. */
 export function parseHookReport(body: unknown): CodexHookReport | null {
-  const b = (body && typeof body === 'object' ? body : {}) as { event?: unknown; codexSessionId?: unknown; source?: unknown; messageIds?: unknown };
+  const b = (body && typeof body === 'object' ? body : {}) as { event?: unknown; codexSessionId?: unknown; source?: unknown; messageIds?: unknown; opening?: unknown };
   if (!(CODEX_HOOK_EVENTS as readonly unknown[]).includes(b.event) || !isCodexSessionId(b.codexSessionId)) return null;
   return {
     event: b.event as CodexHookEvent,
     codexSessionId: b.codexSessionId,
     source: typeof b.source === 'string' ? b.source : null,
     messageIds: Array.isArray(b.messageIds) ? b.messageIds.filter((id): id is string => typeof id === 'string').slice(0, MAX_MESSAGE_IDS) : [],
+    opening: b.opening === true,
   };
 }
 

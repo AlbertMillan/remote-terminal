@@ -307,6 +307,27 @@ describe('as a process, the way the agent runs it', () => {
   });
 });
 
+describe('commit', () => {
+  it('sends the files and the message, from stdin or a file', async () => {
+    const fetchImpl = okFetch({ sha: 'abc' });
+    await run({ argv: ['commit', 'a.ts', 'b c.ts'], fetchImpl });
+    await run({ argv: ['commit', '--message-file', __filename, '--', '--odd.ts'], fetchImpl });
+    const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://127.0.0.1:4399/api/agent/commit');
+    expect(bodies[0]).toEqual({ files: ['a.ts', 'b c.ts'], message: PROMPT });
+    expect(bodies[1].files).toEqual(['--odd.ts']);
+    expect(bodies[1].message).toContain('sends the files and the message');
+  });
+
+  it('refuses no files, a flag and an unreadable message before any request', async () => {
+    const fetchImpl = okFetch();
+    for (const argv of [['commit'], ['commit', '-a'], ['commit', '--message-file', 'C:/nope/none.txt', 'a.ts']]) {
+      expect((await run({ argv, fetchImpl })).code).toBe(2);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
 describe('message and messages', () => {
   it('sends the text as given, from an argument or stdin, flags in it included', async () => {
     const fetchImpl = okFetch({ state: 'queued' });

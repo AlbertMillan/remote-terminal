@@ -80,6 +80,8 @@ export interface UpdateMode {
   keepConflict?: boolean;
   /** Finish a merge left that way: `update --continue`. */
   continueMerge?: boolean;
+  /** Merge only: an install runs the worktree's own scripts, outside a Codex caller's sandbox. */
+  skipInstall?: boolean;
 }
 
 const defaultUpdateDeps: UpdateAndInstallDeps = {
@@ -129,7 +131,7 @@ export async function updateAndInstall(
         : needsInstall(worktree)
           ? 'incomplete'
           : null;
-    const pending = worktree && why ? installSafely(deps, worktree) : null;
+    const pending = worktree && why && !mode.skipInstall ? installSafely(deps, worktree) : null;
     return { updated, why, pending };
   });
   if (updated.conflict) return { ...updated, install: null };
@@ -144,6 +146,10 @@ export async function updateAndInstall(
       ? ` ${cause}, so they were reinstalled (${install.detail}).`
       : ` ${cause}, but reinstalling them failed: ${install.detail}. The merge is kept. ` +
         'Stop anything running in the track’s worktree (a dev server, vitest), then Update again: it retries the install.';
+  } else if (mode.skipInstall && why) {
+    note =
+      ' The worktree’s dependencies need a reinstall, which claude-remote does not run for a Codex session ' +
+      '(it would run outside its sandbox): ask your user, or the session that started you, to run Update on the track.';
   } else if (updated.lockfileChanged === null) {
     note =
       ' Could not tell whether the lockfile changed: if the tests fail on a missing package, ' +

@@ -24,6 +24,7 @@ import {
   claudeJsonPath,
   isAccount,
   preflight,
+  projectAccount,
   type PreflightResult,
 } from '../accounts.js';
 import { notificationService, type NotificationType } from '../notifications/service.js';
@@ -36,9 +37,15 @@ import { listAllTrackBranches, type TrackBranch } from '../projects/track-store.
 import { isTrackError } from '../projects/routes.js';
 import { installDependencies, needsInstall, type InstallResult } from '../projects/project-deps.js';
 import { ensureLocalClaudeSettings } from '../projects/local-claude-settings.js';
-import { PROMPT_GRACE_MS, promptDelivery, type PromptDelivery } from './prompt-delivery.js';
+import { PROMPT_GRACE_MS, type PromptDelivery } from './prompt-delivery.js';
 import { baseTakeoverDeps, claimTrackForSession, type TrackClaim } from '../factory/takeover.js';
-import { AgentSessionError, authenticate, projectForCwd, refuseCodexCaller } from './agent-common.js';
+import { AgentSessionError, authenticate, projectForCwd, refuseCrossAgent } from './agent-common.js';
+import { agentKindOf, type AgentKind } from '../sessions/agent-kind.js';
+import { agentFor } from '../sessions/agents.js';
+import { codexStartCommand } from '../sessions/codex-agent.js';
+import { codexInstalled } from '../codex/install.js';
+import { commitForCodex } from '../codex/commit.js';
+import { peerHeader, startedHeader } from './prompt-header.js';
 import { actionReason, callerProject, isManager, refuseForManager, refuseOtherAccount } from '../manager/caller.js';
 import {
   defaultLandDeps,
@@ -57,6 +64,7 @@ import {
 // The agent API's whole surface stays importable from here (app.ts, tests, the CLI's docs).
 export { AgentSessionError, authenticate, projectForCwd } from './agent-common.js';
 export * from './track-actions.js';
+export { peerHeader, startedHeader } from './prompt-header.js';
 
 const logger = createLogger('agent-sessions');
 
@@ -132,6 +140,11 @@ export interface AgentSessionDeps {
   launchFlags(sessionId: string, cwd: string, profile: LaunchProfile, account: string): LaunchFlags;
   /** Is the account's expected login in its folder (accounts.ts preflight)? */
   preflight(account: string): PreflightResult;
+  /** The Claude login of a session a Codex one starts: it has none of its own to pass on. */
+  projectAccount(projectCwd: string): string;
+  /** The user's setting: a session may start one of the other agent (agent-common.ts refuseCrossAgent). */
+  crossAgent(): boolean;
+  codexInstalled(): boolean;
   /** Record the MCP servers a session actually got, when its launch dropped some. */
   setMcpServers(id: string, servers: string[]): void;
   injectCommand(session: ActiveSession, line: string): void;
@@ -178,12 +191,15 @@ export const defaultDeps: AgentSessionDeps = {
   claudeName: (claudeSessionId) => claudeNameFor(claudeSessionId),
   launchFlags: (sessionId, cwd, profile, account) => launchFlags(sessionId, cwd, profile, claudeJsonPath(account)),
   preflight: (account) => preflight(account),
+  projectAccount,
+  crossAgent: () => getConfig().agentSessions.crossAgent === true,
+  codexInstalled: () => codexInstalled(),
   setMcpServers: setSessionMcpServers,
   injectCommand,
   lastNotification: (id) => notificationService.getSessionNotification(id),
   broadcastAdded: broadcastSessionAdded,
   maxPerParent: () => getConfig().agentSessions.maxPerParent,
-  promptDelivery: (session) => promptDelivery(session),
+  promptDelivery: (session) => agentFor(session).promptDelivery(session, () => sessionManager.screenOf(session.id)),
   notifyPromptMissing: broadcastPromptMissing,
   schedule: (fn, ms) => {
     setTimeout(fn, ms).unref();
@@ -199,7 +215,9 @@ export interface StartBody {
   name?: unknown;
   permissionMode?: unknown;
   mcpServers?: unknown;
-  /** Always the caller's Claude login; naming any other is refused (403). */
+  /** `claude` or `codex`; the caller's own when left out, so nothing crosses by accident. */
+  agent?: unknown;
+  /** Always the caller's Claude login (a Codex caller: the project's); naming any other is refused (403). */
   account?: unknown;
   /** `read` for a read-only peer beside the track's builder; `write` (the default) is the builder. */
   access?: unknown;
@@ -212,7 +230,9 @@ export interface StartBody {
 export interface StartResult {
   sessionId: string;
   name: string;
-  account: string;
+  agent: AgentKind;
+  /** The Claude login it runs under; absent for Codex, which runs on the user's one Codex login. */
+  account?: string;
   worktreePath: string;
   install: InstallResult;
   /** The MCP servers it got; `ok` false when the launch couldn't give it every one asked for. */
@@ -229,48 +249,6 @@ export type Access = 'read' | 'write';
 
 /** Read-only peers per caller and track: more reviewers add agreement, not insight. */
 export const MAX_PEERS = 2;
-
-/**
- * The facts a read-only peer's prompt file starts with, before the parent's brief
- * (project/builder-critic-pairs.md decision 8). The server writes facts only; how
- * to review is the brief's, from the skill's template. Edit/Write/NotebookEdit
- * are denied in the worktree and the main checkout by the launch's `--settings`;
- * Bash, and every other path, can't be fenced by permission rules (a deny always
- * beats an allow), so those rest on this header and nothing more. `notesPath` is
- * the folder the launch granted, or null when it couldn't.
- */
-export function peerHeader(o: {
-  worktreePath: string;
-  mainCheckout: string;
-  notesPath: string | null;
-  writer: string;
-  parent: string;
-}): string {
-  const slash = (p: string) => p.replace(/\\/g, '/');
-  return [
-    "<!-- claude-remote: read-only peer. The facts below are the server's; the brief after them is your parent's. -->",
-    '',
-    '# You are a read-only peer',
-    '',
-    `- **Read-only in \`${slash(o.worktreePath)}\`** (the builder's worktree) **and in \`${slash(o.mainCheckout)}\`** ` +
-      '(the project). Edit, Write and NotebookEdit are denied in both. Write nowhere but your notes folder. ' +
-      'Bash is not fenced, so never use it to write anywhere else either: no redirects or file writes, nothing that ' +
-      'writes the git index or the tree (`git add`, `commit`, `checkout`, `stash`, `reset`, `merge`, `restore`), ' +
-      'no builds, no installs. Reading, searching and `git log`/`diff`/`show`/`status` are fine.',
-    o.notesPath
-      ? `- **Your notes folder is \`${slash(o.notesPath)}\`.** Write there freely: references, and the findings ` +
-        "ledger if your brief keeps one. The track's other peer shares it; it is deleted when the track is landed or deleted."
-      : '- **You have no notes folder this time** (the server could not set one up). Keep your references and ' +
-        'findings in your messages, and tell your parent.',
-    `- **The writer is \`${o.writer}\`** (the only session that changes the worktree) **and your parent is ` +
-      `\`${o.parent}\`.** Message them with SendMessage by those names. Don't poll the worktree: wait for the ` +
-      'writer to message you.',
-    '',
-    '---',
-    '',
-    '',
-  ].join('\n');
-}
 
 type ChildRow = SessionMetadata & { attachable: boolean };
 
@@ -377,6 +355,18 @@ const pendingStarts = new Map<string, number>();
 // second writer, or a third peer.
 const pendingTracks = new Map<string, Record<Access, number>>();
 
+/** What a start on Codex can't have, each named, so nothing asked for is silently dropped. */
+function refuseForCodex(deps: AgentSessionDeps, caller: SessionMetadata, body: StartBody): void {
+  if (isManager(caller)) throw new AgentSessionError(403, 'The factory manager starts Claude sessions only');
+  if (body.access === 'read') throw new AgentSessionError(400, 'A read-only peer on Codex is not available yet: leave --agent out, or name claude');
+  if (body.permissionMode !== undefined) throw new AgentSessionError(400, "--mode is Claude's: a started Codex session always works in its own sandbox, and asks before it leaves it");
+  if (Array.isArray(body.mcpServers) ? body.mcpServers.length > 0 : body.mcpServers !== undefined) {
+    throw new AgentSessionError(400, "--mcp is Claude's: Codex loads the MCP servers of its own config");
+  }
+  if (body.account !== undefined) throw new AgentSessionError(400, "--account is Claude's: a Codex session runs on the user's Codex login");
+  if (!deps.codexInstalled()) throw new AgentSessionError(409, 'Codex is not installed on this machine (no `codex` on the server’s PATH)');
+}
+
 function liveChildren(deps: AgentSessionDeps, parentId: string) {
   return deps.listSessions().filter((s) => s.spawnedBy === parentId && isLive(s));
 }
@@ -390,7 +380,12 @@ export async function startAgentSession(
   if (!caller) throw new AgentSessionError(401, 'The calling session no longer exists');
   // One level only: keeps the sidebar to one level of nesting and stops a runaway chain.
   if (caller.spawnedBy) throw new AgentSessionError(403, 'A started session cannot start sessions');
-  refuseCodexCaller(caller);
+  if (body.agent !== undefined && body.agent !== 'claude' && body.agent !== 'codex') {
+    throw new AgentSessionError(400, 'agent must be "claude" or "codex"');
+  }
+  const agent: AgentKind = body.agent ?? agentKindOf(caller);
+  refuseCrossAgent(caller, agent, deps.crossAgent());
+  if (agent === 'codex') refuseForCodex(deps, caller, body);
 
   const children = liveChildren(deps, callerId);
   const limit = deps.maxPerParent();
@@ -441,17 +436,6 @@ export async function startAgentSession(
   if (body.account !== undefined && !isAccount(body.account)) {
     throw new AgentSessionError(400, `account must be one of: ${accountNames().join(', ')}`);
   }
-  // A started session runs under its caller's login, never another: one token
-  // must not reach a second account (personal work on the org's collector, or
-  // the reverse). Naming the caller's own account is allowed, any other refused.
-  const account = caller.account;
-  if (body.account !== undefined && body.account !== account) {
-    throw new AgentSessionError(
-      403,
-      `This session runs under account "${account}"; the sessions it starts run under it too, not "${body.account}"`
-    );
-  }
-
   // The factory manager runs in no project: it names one (`--project`), only on its own
   // account. Any other session starts in its own, and naming another is 403 (manager/caller.ts).
   let project: RegistryProject | null;
@@ -463,10 +447,26 @@ export async function startAgentSession(
     project = deps.projectForCwd(caller.cwd);
   }
   if (!project) throw new AgentSessionError(400, `${caller.cwd} is not in a workspace project`);
+  // A started session runs under its caller's login, never another: one token
+  // must not reach a second account (personal work on the org's collector, or
+  // the reverse). Naming the caller's own account is allowed, any other refused.
+  // A Codex caller has no Claude login, so its Claude gets the project's, as New Session would.
+  const fromCodex = agent === 'claude' && agentKindOf(caller) === 'codex';
+  const account = fromCodex ? deps.projectAccount(project.cwd) : caller.account;
+  if (body.account !== undefined && body.account !== account) {
+    throw new AgentSessionError(
+      403,
+      fromCodex
+        ? `Claude sessions in this project run under account "${account}", not "${body.account}"`
+        : `This session runs under account "${account}"; the sessions it starts run under it too, not "${body.account}"`
+    );
+  }
   // Before the branch, worktree and install: a start on the wrong login creates nothing.
-  // The message names who is logged in and who is expected.
-  const ready = deps.preflight(account);
-  if (!ready.ok) throw new AccountRefusedError(ready);
+  // The message names who is logged in and who is expected. Codex runs on no Claude login.
+  if (agent === 'claude') {
+    const ready = deps.preflight(account);
+    if (!ready.ok) throw new AccountRefusedError(ready);
+  }
   // The agent can only start work on a track somebody planned, never invent one.
   if (!deps.trackExists(project, track)) {
     throw new AgentSessionError(404, `No track "${track}" in ${project.cwd}'s PROJECT.md`);
@@ -502,7 +502,7 @@ export async function startAgentSession(
     agentName: (s) => deps.claudeName(s.claudeSessionId) ?? s.name,
   });
   const sessionName = slot.name;
-  const mode = slot.mode;
+  const mode = agent === 'codex' ? null : slot.mode;
   // What the row and every launch store: NULL is write.
   const storedAccess = access === 'read' ? 'read' : null;
 
@@ -529,10 +529,12 @@ export async function startAgentSession(
         cwd: worktreePath,
         ownerId: caller.ownerId ?? undefined,
         spawnedBy: callerId,
-        permissionMode: mode,
-        mcpServers,
+        permissionMode: mode ?? undefined,
+        // Null for Codex, which loads the servers of its own config.
+        mcpServers: agent === 'codex' ? null : mcpServers,
         access: storedAccess,
         account,
+        agentKind: agent,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -541,13 +543,17 @@ export async function startAgentSession(
     }
 
     // Before the prompt file: a peer's header names the notes folder this launch granted.
-    const launch = deps.launchFlags(session.id, worktreePath, { permissionMode: mode, mcpServers, access: storedAccess }, account);
+    const launch: LaunchFlags =
+      agent === 'codex'
+        ? { flags: '', mcpServers: null }
+        : deps.launchFlags(session.id, worktreePath, { permissionMode: mode, mcpServers, access: storedAccess }, account);
     const notesPath = access === 'read' ? (launch.notesDir ?? null) : null;
 
     let promptPath: string;
     let promptDir: string;
     try {
-      // A peer's file starts with the server's facts; the parent's brief follows.
+      // The file starts with the server's facts; the parent's brief follows.
+      const parentIsCodex = agentKindOf(caller) === 'codex';
       const header =
         slot.writerName !== null
           ? peerHeader({
@@ -556,8 +562,12 @@ export async function startAgentSession(
               notesPath,
               writer: slot.writerName,
               parent: deps.claudeName(caller.claudeSessionId) ?? caller.name,
+              codexWriterId: slot.writer && agentKindOf(slot.writer) === 'codex' ? slot.writer.id : null,
+              codexParentId: parentIsCodex ? caller.id : null,
             })
-          : '';
+          : agent === 'codex' || parentIsCodex
+            ? startedHeader({ agent, parentName: caller.name, parentId: caller.id, parentAgent: agentKindOf(caller) })
+            : '';
       // Forward slashes, so neither PowerShell nor bash reads a backslash as an escape.
       promptPath = deps.writePromptFile(session.id, header + prompt).replace(/\\/g, '/');
       promptDir = promptPath.slice(0, promptPath.lastIndexOf('/'));
@@ -575,14 +585,14 @@ export async function startAgentSession(
     // read-only peer claims nothing; its builder holds the work.
     const factory = access === 'write' && deps.claimTrack ? await deps.claimTrack(project.cwd, track, session.id, worktreePath) : null;
 
-    deps.injectCommand(session, startCommand(launch.flags, promptDir, promptPath, session.name));
+    deps.injectCommand(session, agent === 'codex' ? codexStartCommand(promptPath) : startCommand(launch.flags, promptDir, promptPath, session.name));
     // The check above passed, so this is a config edited since, or a file that couldn't be
     // written. Started anyway, like a failed install: the row and `list` say what it really
     // has, and the response tells the agent, which would otherwise count on the server.
     const loaded = launch.mcpServers ?? [];
     const missing = mcpServers.filter((n) => !loaded.includes(n));
     if (missing.length > 0) deps.setMcpServers(session.id, loaded);
-    const mcp = missing.length
+    const mcp = agent === 'codex' ? { ok: true, servers: [], detail: 'Codex loads the MCP servers of its own config' } : missing.length
       ? { ok: false, servers: loaded, detail: `Started without ${missing.join(', ')}: see the server log` }
       : { ok: true, servers: loaded };
 
@@ -600,11 +610,12 @@ export async function startAgentSession(
 
     deps.schedule(() => checkPromptArrived(deps, session.id), PROMPT_GRACE_MS);
 
-    logger.info({ callerId, sessionId: session.id, track, mode, mcpServers, account, access }, 'agent-sessions: started a session');
+    logger.info({ callerId, sessionId: session.id, agent, track, mode, mcpServers, account, access }, 'agent-sessions: started a session');
     return {
       sessionId: session.id,
       name: sessionName,
-      account,
+      agent,
+      ...(agent === 'claude' ? { account } : {}),
       worktreePath,
       install,
       mcp,
@@ -655,11 +666,12 @@ export interface StartedSessionState {
   track: string | null;
   status: string;
   attachable: boolean;
+  agent: AgentKind;
   permissionMode: string | null;
   /** The MCP servers it loads: `[]` is none, null the user's full roster. */
   mcpServers: string[] | null;
-  /** The Claude login it runs under. */
-  account: string;
+  /** The Claude login it runs under; null for Codex. */
+  account: string | null;
   /** `read` for a read-only peer, `write` for its track's builder. */
   access: Access;
   notification: { type: NotificationType; at: string } | null;
@@ -683,10 +695,11 @@ export function listAgentSessions(deps: AgentSessionDeps, callerId: string): Sta
         // Live, not merely "has a PTY object": a shell that exited keeps its PTY
         // entry until the user deletes it, and that child is done.
         attachable: isLive(s),
+        agent: agentKindOf(s),
         // Rows started before `manual` existed are stored as `default`.
         permissionMode: s.permissionMode ? (MODE_ALIASES[s.permissionMode] ?? s.permissionMode) : null,
         mcpServers: s.mcpServers ?? null,
-        account: s.account,
+        account: agentKindOf(s) === 'claude' ? s.account : null,
         access: s.access === 'read' ? 'read' : 'write',
         notification: n ? { type: n.type, at: n.timestamp.toISOString() } : null,
         prompt: deps.promptDelivery(s),
@@ -760,6 +773,12 @@ export function registerAgentSessionRoutes(
   api.post<{ Body?: StartBody }>('/api/agent/sessions', async (request) => {
     const callerId = authenticate(request, deps);
     return await startAgentSession(deps, callerId, (request.body ?? {}) as StartBody);
+  });
+
+  // A started Codex session's commit, which its sandbox can't make (codex/commit.ts).
+  api.post<{ Body?: { files?: unknown; message?: unknown } }>('/api/agent/commit', async (request) => {
+    const callerId = authenticate(request, deps);
+    return await commitForCodex({ getSession: deps.getSession, trackBranchFor: landDeps.trackBranchFor }, callerId, request.body ?? {});
   });
 
   api.get('/api/agent/sessions', async (request) => {

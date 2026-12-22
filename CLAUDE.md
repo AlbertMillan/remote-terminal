@@ -154,6 +154,11 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Only the user changes `~/.codex` (`scripts/install-codex-hooks.mjs`), never the server or a
   test: the Codex desktop app shares it. No test starts the real `codex`.
 - Never read `auth.json`, nor log or return the email, ids or plan name `account/read` gives.
+- No part of a repository's `.git` is ever made writable for a Codex sandbox (`--add-dir`), or what it
+  writes there picks programs the server's own git calls run as the user. A started Codex commits
+  through `codex/commit.ts`. Its sandbox is no security boundary: never rely on it as one.
+- Starting the other agent goes through `refuseCrossAgent()`, or it spends the user's other
+  subscription without their setting.
 - Codex limits stay out of `usage/plan-limits.ts` and the factory, or they pass for a Claude
   login's. Name a window by `windowDurationMins`, never by position.
 

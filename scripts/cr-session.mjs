@@ -5,12 +5,13 @@
  * Run by an agent through the Bash tool, via the path the server puts in
  * CLAUDE_REMOTE_CLI:
  *
- *   node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>] <<'EOF'
+ *   node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--agent claude|codex] [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>] <<'EOF'
  *   <prompt>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" list
  *   node "$CLAUDE_REMOTE_CLI" message <session id or name> ["<text>"]   (without <text>: on stdin)
  *   node "$CLAUDE_REMOTE_CLI" messages [--all]
+ *   node "$CLAUDE_REMOTE_CLI" commit [--message-file <file>] <path>...   (without the flag: message on stdin)
  *   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
  *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]
  *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold] <<'EOF'
@@ -71,6 +72,10 @@
  * `factory status --all` lists every project's open work with its account. Any other
  * session naming a project not its own is refused, as a `cwd` naming one always was.
  *
+ * `start --agent codex|claude` picks the agent, the caller's own when left out; crossing needs the
+ * user's setting. `commit` is for a Codex session another one started: its sandbox can't write the
+ * repository's `.git`, so the server commits the files it names (docs/codex-sessions.md).
+ *
  * `message` is for a Codex session at either end (docs/codex-sessions.md); two Claude sessions
  * use SendMessage. It answers `queued` or `waiting`, never delivered: `messages` says that later.
  *
@@ -104,11 +109,13 @@
  * No `#!` line: it is always run through `node`, and vitest's module runner
  * rejects a hashbang in an imported .mjs, which fails the CLI's whole suite.
  */
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const USAGE = `usage:
-  node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>]  (prompt on stdin)
+  node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--agent claude|codex] [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>]  (prompt on stdin)
   node "$CLAUDE_REMOTE_CLI" list
+  node "$CLAUDE_REMOTE_CLI" commit [--message-file <file>] <path>...  (a started Codex session only; the message in that file, or on stdin)
   node "$CLAUDE_REMOTE_CLI" message <session id or name> ["<text>"]  (to or from a Codex session; without <text>, on stdin)
   node "$CLAUDE_REMOTE_CLI" messages [--all]  (reads what other sessions sent this one, and says what became of its own; --all repeats read ones)
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
@@ -620,6 +627,16 @@ export function parseArgs(argv) {
   const [command, ...rest] = argv;
   // Its text is anybody's words, `--` at the front included, so none of it is a flag.
   if (command === 'message') return { command, flags: {}, positionals: rest };
+  if (command === 'commit') {
+    // Only before the first path, and `--` ends it: a file may be named anything.
+    const m = /^--message-file(?:=(.*))?$/.exec(rest[0] ?? '');
+    const flags = m ? { messageFile: m[1] ?? rest[1] } : {};
+    const paths = rest.slice(!m ? 0 : m[1] !== undefined ? 1 : 2);
+    if (paths[0] === '--') return { command, flags, positionals: paths.slice(1) };
+    const unknown = paths.find((p) => p.startsWith('-'));
+    if (unknown) throw new UsageError(`unknown argument: ${unknown} (put -- before the paths if it is a file)`);
+    return { command, flags, positionals: paths };
+  }
   const flags = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -636,7 +653,7 @@ export function parseArgs(argv) {
       flags.continue = true;
       continue;
     }
-    const m = /^--(track|name|mode|mcp|account)(?:=(.*))?$/.exec(arg);
+    const m = /^--(track|name|mode|mcp|account|agent)(?:=(.*))?$/.exec(arg);
     if (!m) throw new UsageError(`unknown argument: ${arg}`);
     const value = m[2] !== undefined ? m[2] : rest[++i];
     if (value === undefined) throw new UsageError(`--${m[1]} needs a value`);
@@ -728,6 +745,24 @@ export async function main({
     path = '/api/agent/messages';
     newRoute = true;
     request = withBody({ method: 'POST', headers }, { to, text });
+  } else if (command === 'commit') {
+    const files = parsed.positionals;
+    if (files.length === 0) return fail(`commit needs the files, one by one\n${USAGE}`, 2);
+    let message;
+    if (flags.messageFile !== undefined) {
+      try {
+        message = readFileSync(flags.messageFile, 'utf-8');
+      } catch (error) {
+        return fail(`could not read the message file: ${error.message}`, 2);
+      }
+    } else {
+      if (stdin.isTTY) return fail('the commit message goes on stdin or in --message-file <file>', 2);
+      message = await readAll(stdin);
+    }
+    if (!message.trim()) return fail('the commit message is empty', 2);
+    path = '/api/agent/commit';
+    newRoute = true;
+    request = withBody({ method: 'POST', headers }, { files, message });
   } else if (command === 'messages') {
     if (Object.keys(flags).some((f) => f !== 'all')) return fail(`messages takes only --all\n${USAGE}`, 2);
     path = '/api/agent/messages/read';
@@ -751,6 +786,7 @@ export async function main({
     if (flags.mcp !== undefined) body.mcpServers = flags.mcp;
     if (flags.account !== undefined) body.account = flags.account;
     if (flags.readOnly) body.access = 'read';
+    if (flags.agent !== undefined) body.agent = flags.agent;
     request = {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

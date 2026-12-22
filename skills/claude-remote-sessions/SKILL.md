@@ -1,6 +1,6 @@
 ---
 name: claude-remote-sessions
-description: Start prompted Claude sessions on planned PROJECT.md tracks from inside a claude-remote terminal, add read-only peers (a reviewer) beside one, list their state, update a track from main (merge main in) and land this session's own track or one its started sessions worked on. Use only when the user asks to start (kick off, launch, hand off) work on tracks you planned, asks to pull main into a track (update from main, catch up, merge main in), or asks to land a track, or to send a track, file work or file a review's follow-ups to the code factory (`factory send|add|followup|status`), or to release, approve, send back, retry or answer a unit the factory stopped. Also to message a Codex session, or from one, and to read such messages.
+description: Start prompted Claude or Codex sessions on planned PROJECT.md tracks from inside a claude-remote terminal, add read-only peers (a reviewer) beside one, list their state, update a track from main (merge main in) and land this session's own track or one its started sessions worked on. Use only when the user asks to start (kick off, launch, hand off) work on tracks you planned, asks to pull main into a track (update from main, catch up, merge main in), or asks to land a track, or to send a track, file work or file a review's follow-ups to the code factory (`factory send|add|followup|status`), or to release, approve, send back, retry or answer a unit the factory stopped. Also to message a Codex session, or from one, and to read such messages.
 ---
 
 # Start sessions on planned tracks
@@ -36,6 +36,10 @@ EOF
   works through its prompt on its own and still asks before risky actions. Pass
   `--mode manual` only when the user asks to approve each step themselves, or another
   mode the user named. `bypassPermissions` and `dontAsk` are refused.
+- `--agent codex|claude`: leave it out for a session of your own kind. The other kind spends the
+  user's other subscription: use it only when they ask for that agent. It is refused (403) until
+  they turn it on in Settings → Sessions; ask them, never change it yourself. `--mode`, `--mcp` and
+  `--account` are for Claude sessions only.
 - `--name "<n>"`: the session's name; defaults to the track name.
 - **Started sessions load no MCP servers.** The user's whole roster is ~21k tokens of
   every call. Pass `--mcp <server>` (repeatable, or `--mcp a,b`) only when the task needs
@@ -55,7 +59,7 @@ EOF
   may already exist. A second `start` on a track you already have a live session
   on, or one still starting, is refused (409) and names the first. Read-only peers
   beside it are the exception (below).
-- It prints `{ sessionId, name, account, worktreePath, install, mcp, access }`. If `install.ok` is
+- It prints `{ sessionId, name, agent, account, worktreePath, install, mcp, access }`. If `install.ok` is
   false, tell the user: the session started, but its dependencies did not
   install (`install.detail` says why). If `mcp.ok` is false, the session started
   with only the servers in `mcp.servers`: tell the user which it lacks.
@@ -97,6 +101,26 @@ send it the task yourself. The user also gets a warning in claude-remote.
 
 Sessions you start show in `ListAgents` under the `name` that `list` prints,
 so message them by that name.
+
+## When a Codex session is at either end
+
+- A Codex session you start (`prompt.state` in `list`): `not-received` usually means Codex asks
+  something at its start, such as whether to trust the project's folder. `prompt.detail` says what.
+  Only the user may answer it: tell them which session to open. It then starts by itself.
+- It commits with `commit` below and can't resolve a conflicted `update`, reinstall dependencies or
+  land: do those for it, or ask the user, when it says so.
+- Reach it with `message`, never `SendMessage`.
+
+**If you are a Codex session that another one started**, your sandbox can't write the repository's
+`.git`, so `git add` and `git commit` fail. Don't ask for access to it. Commit with:
+
+```bash
+node "$CLAUDE_REMOTE_CLI" commit --message-file <file> <path> <path>...
+```
+
+Name every file, deleted ones too; folders and globs are refused. Without the flag the message is
+read from stdin. If it refuses because the project has a git hook, leave the files and ask the
+session that started you to commit them.
 
 ## Messages to and from Codex sessions
 

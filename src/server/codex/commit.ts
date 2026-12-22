@@ -1,0 +1,127 @@
+import { existsSync, readFileSync, statSync } from 'fs';
+import { join, resolve } from 'path';
+import { AgentSessionError } from '../agent/agent-common.js';
+import { mergeInProgress, mergeInProgressMessage } from '../projects/track-plan.js';
+import { withProjectLock } from '../projects/project-lock.js';
+import type { TrackBranch } from '../projects/track-store.js';
+import { agentKindOf } from '../sessions/agent-kind.js';
+import type { SessionMetadata } from '../sessions/types.js';
+import { git, runGit } from '../utils/git.js';
+import { createLogger } from '../utils/logger.js';
+import { pathKey } from '../utils/paths.js';
+import { resolveInWorktree } from '../worktrees/resolve.js';
+
+/**
+ * The commit of a started Codex session (docs/codex-sessions.md, "Commits"). A worktree's index,
+ * objects and branch live in the main checkout's `.git`, which its sandbox can't write and must
+ * never be able to: `.git/worktrees/<name>/commondir`, or a hook, chooses programs the server's own
+ * git calls then run as the user. So the server commits for it, in the caller's own worktree, the
+ * files it names.
+ */
+
+const logger = createLogger('codex-commit');
+
+export const MAX_COMMIT_FILES = 500;
+const MAX_COMMIT_MESSAGE = 20_000;
+
+export interface CommitDeps {
+  getSession(id: string): SessionMetadata | null;
+  /** The unlanded track whose worktree holds `cwd`, or null. */
+  trackBranchFor(cwd: string): Pick<TrackBranch, 'worktreePath' | 'projectCwd' | 'trackName'> | null;
+}
+
+/**
+ * Whether the worktree's `.git` still names the folder git made for it in the project's own
+ * `.git`, and that folder names it back. Read from the files: a `.git` that points elsewhere
+ * chooses the config the next git command runs with, so it is checked before any.
+ */
+export function worktreeLinkIntact(worktreePath: string, projectCwd: string): boolean {
+  try {
+    const target = /^gitdir: (.+)\s*$/.exec(readFileSync(join(worktreePath, '.git'), 'utf-8'))?.[1];
+    if (!target) return false;
+    const admin = resolve(worktreePath, target);
+    if (pathKey(resolve(admin, '..')) !== pathKey(join(projectCwd, '.git', 'worktrees'))) return false;
+    if (pathKey(resolve(admin, readFileSync(join(admin, 'commondir'), 'utf-8').trim())) !== pathKey(join(projectCwd, '.git'))) return false;
+    return pathKey(readFileSync(join(admin, 'gitdir'), 'utf-8').trim()) === pathKey(join(worktreePath, '.git'));
+  } catch {
+    return false;
+  }
+}
+
+// What `git add` and `git commit` can run. Not skipped with --no-verify: the project wants them.
+const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change', 'reference-transaction', 'pre-auto-gc'];
+
+/** The first hook a commit in `wt` would run, wherever the project keeps them, or null. */
+async function commitHook(wt: string): Promise<string | null> {
+  const folder = (await git(wt, ['rev-parse', '--git-path', 'hooks']))?.trim();
+  if (!folder) throw new AgentSessionError(500, `git could not read ${wt}`);
+  return COMMIT_HOOKS.find((name) => ['', '.exe'].some((ext) => existsSync(join(resolve(wt, folder), name + ext)))) ?? null;
+}
+
+function filesOf(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) throw new AgentSessionError(400, 'Name the files to commit, one by one');
+  if (value.length > MAX_COMMIT_FILES) throw new AgentSessionError(400, `At most ${MAX_COMMIT_FILES} files in one commit`);
+  if (value.some((f) => typeof f !== 'string' || !f.trim())) throw new AgentSessionError(400, 'files must be paths inside the worktree');
+  return [...new Set((value as string[]).map((f) => f.replace(/\\/g, '/').replace(/^(\.\/)+/, '')))];
+}
+
+export async function commitForCodex(
+  deps: CommitDeps,
+  callerId: string,
+  body: { files?: unknown; message?: unknown }
+): Promise<{ sha: string; files: string[] }> {
+  const caller = deps.getSession(callerId);
+  if (!caller) throw new AgentSessionError(401, 'The calling session no longer exists');
+  if (agentKindOf(caller) !== 'codex' || !caller.spawnedBy) {
+    throw new AgentSessionError(403, 'Only a Codex session that another session started commits this way; use git');
+  }
+  if (caller.access === 'read') throw new AgentSessionError(403, 'A read-only peer does not commit');
+  const branch = deps.trackBranchFor(caller.cwd);
+  if (!branch) throw new AgentSessionError(400, "This session isn't in a track's worktree");
+  const files = filesOf(body.files);
+  if (typeof body.message !== 'string' || !body.message.trim()) throw new AgentSessionError(400, 'The commit message is empty');
+  if (body.message.length > MAX_COMMIT_MESSAGE) throw new AgentSessionError(413, 'The commit message is too long');
+  const message = body.message;
+  const wt = branch.worktreePath;
+
+  const missing: string[] = [];
+  for (const file of files) {
+    const path = resolveInWorktree(wt, file);
+    // The first part only: `.git` is git's own there, and any deeper one git refuses itself.
+    if (!path || /^\.git(\/|$)/i.test(file)) throw new AgentSessionError(400, `${file} is not a file inside the worktree`);
+    if (!existsSync(path)) missing.push(file);
+    // A folder would take everything under it, `.` the whole worktree.
+    else if (!statSync(path).isFile()) throw new AgentSessionError(400, `${file} is a folder: name its files one by one`);
+  }
+
+  return withProjectLock(branch.projectCwd, `committing on "${branch.trackName}"`, async () => {
+    if (!worktreeLinkIntact(wt, branch.projectCwd)) {
+      throw new AgentSessionError(409, `The .git file of ${wt} doesn't point where git put it, so nothing runs there. Tell your user`);
+    }
+    if (await mergeInProgress(wt)) throw new AgentSessionError(409, mergeInProgressMessage(wt, 'commit'));
+    const hook = await commitHook(wt);
+    if (hook) {
+      throw new AgentSessionError(
+        409,
+        `This project has a git hook (${hook}) that would run here, outside your sandbox, so claude-remote does not commit for you. Leave the files uncommitted and ask the session that started you to commit them`
+      );
+    }
+    if (missing.length > 0) {
+      // Deleted files: only ones git has, each by its own name, never a deleted folder's.
+      const known = new Set((await git(wt, ['--literal-pathspecs', 'ls-files', '-z', '--', ...missing]))?.split('\0'));
+      const unknown = missing.find((f) => !known.has(f));
+      if (unknown) throw new AgentSessionError(400, `${unknown} does not exist, and git has no such file to delete`);
+    }
+    const add = await runGit(wt, ['--literal-pathspecs', 'add', '-A', '--', ...files]);
+    const commit = add.ok ? await runGit(wt, ['--literal-pathspecs', 'commit', '-q', '-F', '-', '--only', '--', ...files], { input: message }) : add;
+    if (!commit.ok) {
+      // Back out of the index: this session can't, and the next commit would carry them.
+      await runGit(wt, ['--literal-pathspecs', 'reset', '-q', '--', ...files]);
+      const why = `${commit.stderr}\n${commit.stdout}`.trim().slice(0, 2000);
+      throw new AgentSessionError(409, why || 'Nothing to commit in those files');
+    }
+    const sha = (await git(wt, ['rev-parse', '--short', 'HEAD']))?.trim() ?? '';
+    logger.info({ callerId, track: branch.trackName, sha, files: files.length }, 'codex-commit: committed');
+    return { sha, files };
+  });
+}

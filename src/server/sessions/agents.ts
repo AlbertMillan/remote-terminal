@@ -1,3 +1,6 @@
+import type { Screen } from '../../client/prompt-box.js';
+import type { PromptDelivery } from '../agent/prompt-delivery.js';
+import type { SessionMetadata } from './types.js';
 import { agentKindOf, type AgentKind } from './agent-kind.js';
 import { claudeAgent } from './claude-agent.js';
 import { codexAgent } from './codex-agent.js';
@@ -13,6 +16,7 @@ export interface AgentRow {
   mcpServers?: string[] | null;
   access?: string | null;
   role?: string | null;
+  spawnedBy?: string | null;
 }
 
 /**
@@ -24,6 +28,8 @@ export interface SessionAgent {
   conversationOf(row: AgentRow): string | null;
   /** The row names a conversation that is known to be gone. */
   conversationMissing(row: AgentRow): boolean;
+  /** Whether a session another one started got its opening prompt; `screen` is what its terminal shows. */
+  promptDelivery(row: SessionMetadata, screen: () => Screen | null): PromptDelivery;
   /** The command typed to resume `conversation`. */
   resumeLine(session: { id: string; name: string; cwd: string; account: string }, row: AgentRow, conversation: string): string;
 }

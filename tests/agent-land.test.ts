@@ -408,6 +408,34 @@ describe('one Land at a time, and the edges', () => {
  * A track's session asks to Update it from main (POST /api/agent/update):
  * the same caller scoping as Land, one phase, the outcome as the reply.
  */
+describe('a Codex session', () => {
+  const ask = (route: string, id: string) =>
+    app.inject({ method: 'POST', url: `/api/agent/${route}`, remoteAddress: '127.0.0.1', headers: { authorization: `Bearer ${sessionEnv(id).CLAUDE_REMOTE_TOKEN}` } });
+
+  it('does not land once started by another, and gets a conflict refused rather than left in its worktree', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex' });
+    const land = await ask('land', CALLER);
+    expect(land.statusCode).toBe(403);
+    expect(land.json().error).toMatch(/tell the one that started you/);
+    commitFile(worktreePath, 'shared.ts', 'track\n', 'track');
+    commitFile(repo, 'shared.ts', 'main\n', 'main');
+    const update = await ask('update', CALLER);
+    expect(update.statusCode).toBe(409);
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('');
+  });
+
+  it('updates without the reinstall, which would run its scripts outside the sandbox', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    commitFile(repo, 'package-lock.json', '{}', 'lock');
+    const install = vi.fn(async () => ({ ran: true, ok: true, detail: 'npm ci' }));
+    const result = await updateAndInstall({ cwd: repo }, 'Alpha', { install, announce: () => {} }, { skipInstall: true });
+    expect(install).not.toHaveBeenCalled();
+    expect(result.detail).toMatch(/does not run for a Codex session/);
+    expect(existsSync(join(worktreePath, 'package-lock.json'))).toBe(true);
+  });
+});
+
 describe('update from main', () => {
   async function update(
     opts: { as?: string; token?: string | null; remoteAddress?: string; track?: unknown; continue?: unknown } = {}
