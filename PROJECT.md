@@ -313,6 +313,8 @@ status: active
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
 - [x] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
 - [ ] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
+- [ ] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
+- [ ] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
