@@ -230,10 +230,15 @@ class SessionStore(
     /**
      * Share-to: paste [text] into [sessionId], opening it first when it is not the open one.
      * Never presses Enter: what was shared is left in the prompt to read and send.
+     * The open session may have stopped while the upload ran or the picker was up: say so, or
+     * the text vanishes without a word.
      */
     fun shareTo(sessionId: String, text: String) {
-        if (_open.value?.session?.id == sessionId) {
-            paste(text)
+        val open = _open.value
+        if (open?.session?.id == sessionId) {
+            // The row too: a stop by another viewer sends no exit for the terminal to see.
+            if (open.session.isLive && open.terminal.isRunning) paste(text)
+            else _messages.tryEmit("${open.session.name} was stopped: nothing was pasted")
             return
         }
         pendingPaste = sessionId to text
@@ -345,6 +350,10 @@ class SessionStore(
                 val open = _open.value ?: return
                 if (open.session.id != p.session.id) return
                 _open.value = open.copy(session = p.session)
+                // Stopped elsewhere: the server detached this socket, so keys would only draw
+                // "Not attached". An exited shell stays attachable: `terminal.exit` stops that
+                // one, after its last output.
+                if (!p.session.attachable) open.terminal.markExited()
                 // Revived elsewhere: a stop detached this socket, and an exit stopped the terminal's
                 // keys, so attach again. The size stays the reviver's until the phone is used.
                 if (!open.session.isLive && p.session.isLive) {
