@@ -315,7 +315,7 @@ status: active
 - [x] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
 - [x] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
 - [x] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
-- [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
+- [x] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
 - [x] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
 - [x] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
 - [x] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
