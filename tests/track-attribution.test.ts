@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 
@@ -383,6 +383,53 @@ describe('guesses in Delete track', () => {
 
     expect(readFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'utf-8')).toBe('keep me\n');
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('Usage');
+  });
+
+  describe('a ticked file reached through a linked folder (f-j3ibke)', () => {
+    let outside: string;
+    beforeEach(() => {
+      outside = mkdtempSync(join(tmpdir(), 'cr-attr-outside-'));
+    });
+    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+
+    // A junction needs no privilege on Windows; the type is ignored elsewhere.
+    const linkOutside = (rel: string) => symlinkSync(outside, join(repo, rel), 'junction');
+
+    /** Refused with nothing changed; the delete still goes through with the file unticked. */
+    async function expectRefused(path: string, status: 'modified' | 'untracked'): Promise<void> {
+      const plan = await planTrackDelete(project(), 'Usage', []);
+      expect(plan.guessedFiles).toContainEqual({ path, status });
+      const choices = { token: plan.token, revert: [], deleteSpecs: [] };
+
+      await expect(
+        executeTrackDelete(project(), 'Usage', { ...choices, restoreFiles: [path] }, deps())
+      ).rejects.toMatchObject({ status: 409, message: expect.stringContaining(path) });
+      expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('Usage');
+
+      await executeTrackDelete(project(), 'Usage', choices, deps());
+      expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).not.toContain('Usage');
+    }
+
+    it('does not delete an untracked file that lives outside the checkout', async () => {
+      usageSession();
+      writeFileSync(join(outside, 'pricing.ts'), 'not ours\n');
+      linkOutside(join('src', 'usage'));
+
+      await expectRefused('src/usage/pricing.ts', 'untracked');
+
+      expect(readFileSync(join(outside, 'pricing.ts'), 'utf-8')).toBe('not ours\n');
+    });
+
+    it('does not write a tracked file through a folder replaced by a link', async () => {
+      usageSession();
+      writeFileSync(join(outside, 'schema.ts'), 'not ours\n');
+      rmSync(join(repo, 'src'), { recursive: true });
+      linkOutside('src');
+
+      await expectRefused('src/schema.ts', 'modified');
+
+      expect(readFileSync(join(outside, 'schema.ts'), 'utf-8')).toBe('not ours\n');
+    });
   });
 });
 
