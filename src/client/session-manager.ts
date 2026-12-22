@@ -30,7 +30,7 @@ import { AccountMenu } from './account-menu.js';
 import { SessionListView, openMobileSidebar } from './session-list-view.js';
 import { MobileNav } from './mobile-nav.js';
 import { SayPanel } from './say-panel.js';
-import { ViewerResync } from './viewer-resync.js';
+import { ViewerResync, isTerminalReply } from './viewer-resync.js';
 import { CATCH_UP_RESET, type FactoryManagerInfo } from '../shared/protocol.js';
 import type {
   SessionInfo,
@@ -1272,7 +1272,8 @@ class SessionManager {
   private sendToSession(data: string): void {
     if (this.isAttached()) {
       this.send('terminal.data', { sessionId: this.currentSessionId, data });
-      this.resyncIfOutsized();
+      // xterm's answers to the program still reach it, but an idle browser sends them too.
+      if (!isTerminalReply(data)) this.resyncIfOutsized();
     }
   }
 
