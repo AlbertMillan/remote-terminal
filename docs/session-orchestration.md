@@ -332,7 +332,8 @@ so an agent asked to message "the planner" can't find it. Spec: `project/peer-se
   without telling us, so the server polls the registry every 5 s and broadcasts
   `session.claudeNames` (the full map) whenever it changes. `sessionToInfo` fills
   `claudeName` from the last poll.
-- There is no claude-remote directory or mailbox. `SendMessage` already reaches every running
+- Between Claudes there is no claude-remote directory or mailbox (a Codex session at either end
+  uses `message`, `docs/codex-sessions.md`). `SendMessage` already reaches every running
   session regardless of project, so a directory would gate nothing, and typing a message into
   another session's terminal could answer a dialog or run in the shell. A session with no
   Claude running can't be messaged until it is revived.

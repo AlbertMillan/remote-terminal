@@ -40,6 +40,7 @@ import { projectCwdFor } from './projects/worktree-owner.js';
 import { sweepLeftoverWorktrees } from './worktrees/worktree.js';
 import { registerPlanUsageRoutes } from './usage/plan-routes.js';
 import { registerCodexRoutes } from './codex/routes.js';
+import { registerMessageRoutes } from './messages/routes.js';
 import { usesClaudeLogin } from './sessions/agent-kind.js';
 import { registerServerRestartRoutes } from './server-restart.js';
 import { registerServerSettingsRoutes } from './server-settings.js';
@@ -275,6 +276,8 @@ export async function createApp(): Promise<FastifyInstance> {
   registerPlanUsageRoutes(app, { runningSessions: () => sessionManager.getRunningSessions().filter(usesClaudeLogin) });
   // Codex sessions: their hooks, and the sidebar's Codex limits (docs/codex-sessions.md).
   registerCodexRoutes(app);
+  // Messages between Codex sessions and any other: loopback and a session token, as below.
+  registerMessageRoutes(app);
   registerServerRestartRoutes(app, {
     projectRoot,
     port: config.server.port,

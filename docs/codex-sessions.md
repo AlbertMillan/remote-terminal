@@ -13,7 +13,7 @@ sidebar. Spec and test findings: `project/codex-sessions.md`. Checked with codex
 
 The file is shared with the Codex desktop app: its sessions run the hook too, which exits at
 once outside a claude-remote terminal. That sharing is why only the user runs the installer;
-the server only says, on the session's detail line, that the status is unknown.
+the server only says, on the session's detail line, that no prompt has been reported yet.
 
 ## The session
 
@@ -41,8 +41,9 @@ the server only says, on the session's detail line, that the status is unknown.
 
 ## Status
 
-`scripts/codex-hook.mjs` posts the event, the session id and `SessionStart`'s source to
-`POST /api/agent/codex-hook` with the terminal's token, never the prompt or the folder.
+`scripts/codex-hook.mjs` posts the event, the session id, `SessionStart`'s source and the ids of
+claude-remote messages in the prompt (below) to `POST /api/agent/codex-hook` with the terminal's
+token, never the prompt or the folder.
 `codex/status.ts` applies it:
 
 | Event | Status | Notification |
@@ -58,8 +59,44 @@ The id is taken from every event: `SessionStart`'s hook failed once in the test.
 in memory and starts at `unknown` in every new terminal. `working` draws the row's breathing
 blue dot; its other glyphs and badges come from the notifications, as for Claude.
 
+`unknown` doesn't mean the hooks aren't trusted: Codex runs none, `SessionStart` included, until
+the first prompt after it opens or resumes. So the row says "waiting for its next prompt" when it
+has a Codex id (its hooks have run before), and "no prompt reported yet", with how to install and
+trust the hooks, when it has none.
+
 Known gap: a `codex exec` run inside a Codex session fires the same hooks with the same token,
 so its id replaces the outer one until the outer session's next event.
+
+## Messages
+
+`cr-session.mjs message <session id or name> "<text>"` and `messages`, for a Codex session at
+either end; between two Claudes it is refused, since `SendMessage` does it. Code:
+`src/server/messages/`, `codex/queue.ts`.
+
+- **To Codex**: `codex queue --thread <id>`, which works whatever sandbox that session has. The
+  text is one argument of a program started without a shell (`codexProgram()` runs what npm's
+  `codex.cmd` would run), under a header the server writes: who sent it, that it isn't the user's
+  word, how to answer. The text comes last, so it can't add to the header. The server keeps no
+  copy. While `codex queue` runs, the text is in its command line, which this machine's own
+  processes can read.
+- **To Claude**: the text is stored, and one fixed line is typed telling the agent to run
+  `messages`. Only when Claude's registry says idle, nobody typed there for 30 s, and the screen
+  shows an empty prompt box (`readPrompt()`), so never over a draft, a question or a shell. Each
+  message is announced once. If the user types before the line's Enter, the Enter is left out.
+- **Delivered is never assumed.** `message` answers `queued` or `waiting`; `messages` shows
+  `delivered` once Claude's agent read it, or once Codex's `UserPromptSubmit` names it: the
+  header's first line has the message's id, and the hook sends back only the ids it finds. A
+  prompt the user types meanwhile has no id, so it is never taken for a delivery.
+- **What can't be told**: a message queued while an approval question is open can stay after the
+  user interrupts it, until their next prompt; it reads `queued` all along. So does one Codex ran
+  with its hooks off, and one queued to a conversation the user has left with `/new`. `delivered`
+  means the agent started on it, not that it did anything.
+- **Refused**: another project's session, one that isn't running, a Codex session with no id yet
+  (no prompt since it was created, or hooks not trusted), over 8 KB, and over 20 messages an hour
+  between the same two, both ways together, or two agents would answer each other forever.
+- **Sending from a Codex session the user opened** depends on their sandbox. Without network
+  access the CLI fails after about 10 s, saying so; claude-remote changes no setting of theirs.
+- Texts are never logged, nor put in an error (Node's own spawn error lists the arguments).
 
 ## Limits
 

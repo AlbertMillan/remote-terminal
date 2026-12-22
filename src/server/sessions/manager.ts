@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { unlinkSync } from 'fs';
 import { createPty, resizePty, writeToPty, killPty, ptyExit } from './pty-handler.js';
 import { ScreenMirror, storedToReplay } from './screen-mirror.js';
+import type { Screen } from '../../client/prompt-box.js';
 import { generateSessionLog } from './project-log.js';
 import type { ActiveSession, SessionCreateOptions, SessionMetadata } from './types.js';
 import { getConfig } from '../config.js';
@@ -586,6 +587,11 @@ class SessionManager {
     const ids = sessionsInWorktree(getAllSessionsFromDb(), worktreePath).map((s) => s.id);
     for (const id of ids) await this.deleteSession(id);
     return ids;
+  }
+
+  /** A live session's screen, or null (messages/notice.ts reads its prompt box). */
+  screenOf(id: string): Screen | null {
+    return this.isRunning(id) ? (this.screens.get(id)?.view() ?? null) : null;
   }
 
   writeToSession(id: string, data: string): boolean {

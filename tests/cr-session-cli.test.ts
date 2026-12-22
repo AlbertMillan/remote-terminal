@@ -306,3 +306,33 @@ describe('as a process, the way the agent runs it', () => {
     expect(JSON.parse(received).prompt).toBe(PROMPT);
   });
 });
+
+describe('message and messages', () => {
+  it('sends the text as given, from an argument or stdin, flags in it included', async () => {
+    const fetchImpl = okFetch({ state: 'queued' });
+    await run({ argv: ['message', 'review', '--all $HOME "x"'], fetchImpl });
+    await run({ argv: ['message', 'review'], fetchImpl });
+    expect(fetchImpl.mock.calls.map(([url, init]) => [url, JSON.parse(init.body as string)])).toEqual([
+      ['http://127.0.0.1:4399/api/agent/messages', { to: 'review', text: '--all $HOME "x"' }],
+      ['http://127.0.0.1:4399/api/agent/messages', { to: 'review', text: PROMPT }],
+    ]);
+  });
+
+  it('refuses no receiver, no text and unquoted words before any request', async () => {
+    const fetchImpl = okFetch();
+    for (const argv of [['message'], ['message', 'a', ' '], ['message', 'a', 'two', 'words'], ['messages', '--track', 'x']]) {
+      expect((await run({ argv, fetchImpl })).code).toBe(2);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('reads messages, and says why when the server can’t be reached', async () => {
+    const fetchImpl = okFetch({ received: [], sent: [] });
+    await run({ argv: ['messages'], fetchImpl });
+    await run({ argv: ['messages', '--all'], fetchImpl });
+    expect(fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([{}, { all: true }]);
+    const blocked = await run({ argv: ['messages'], fetchImpl: async () => { throw new Error('timed out'); } });
+    expect(blocked.code).toBe(1);
+    expect(blocked.stderr).toMatch(/timed out.*sandbox/);
+  });
+});

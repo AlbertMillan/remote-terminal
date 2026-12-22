@@ -48,6 +48,8 @@ export interface ClaudeRegistryState {
   names: Map<string, string>;
   /** Since when it has been working (ISO); idle ones are absent. */
   working: Map<string, string>;
+  /** Since when it has said `idle` (epoch ms). Absent: working, or anything it didn't say. */
+  idle: Map<string, number>;
 }
 
 /** Names and working states of every live entry in `dirs`. */
@@ -56,7 +58,7 @@ export function readClaudeRegistry(
   isAlive: (pid: number) => boolean = pidAlive,
   skip: Set<string> = new Set()
 ): ClaudeRegistryState {
-  const state: ClaudeRegistryState = { names: new Map(), working: new Map() };
+  const state: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map() };
   for (const dir of Array.isArray(dirs) ? dirs : [dirs]) readRegistryDir(dir, isAlive, state, skip);
   return state;
 }
@@ -93,13 +95,14 @@ function readRegistryDir(
         // Throws on a number no date holds, which leaves the entry as not working.
         state.working.set(sessionId, new Date(statusUpdatedAt).toISOString());
       }
+      if (status === 'idle' && typeof statusUpdatedAt === 'number') state.idle.set(sessionId, statusUpdatedAt);
     } catch {
       // Mid-write or not ours to understand: skip it.
     }
   }
 }
 
-let latest: ClaudeRegistryState = { names: new Map(), working: new Map() };
+let latest: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map() };
 
 /** The last read's name for a Claude session id, or null. */
 export function claudeNameFor(claudeSessionId: string | null | undefined): string | null {
@@ -109,6 +112,13 @@ export function claudeNameFor(claudeSessionId: string | null | undefined): strin
 /** Since when that conversation has been working, by the last read; null when it isn't. */
 export function claudeWorkingSince(claudeSessionId: string | null | undefined): string | null {
   return claudeSessionId ? latest.working.get(claudeSessionId) ?? null : null;
+}
+
+/** Since when that conversation's Claude has been idle, read now rather than at the last poll:
+ *  whoever asks is about to type into it. Null when it is working, not running or unclear. */
+export function claudeIdleSince(claudeSessionId: string): number | null {
+  const copies = manifest ? mirrorTargets(manifest) : undefined;
+  return readClaudeRegistry(claudeRegistryDirs(), pidAlive, copies).idle.get(claudeSessionId) ?? null;
 }
 
 const POLL_MS = 5000;

@@ -89,6 +89,47 @@ while idle, working and closed, on resume, on limits and on `unelevated`. It add
   without our env, the session's commands saw no `CLAUDE_REMOTE_*` at all. Codex's own
   background server was not tested in either run; `--no-daemon` avoids the question.
 
+From a third run, with real trusted hooks on an isolated server (2026-12-22, same version and
+machine):
+
+- All six events arrive and give the statuses in `docs/codex-sessions.md`; the id is stored; stop,
+  server restart and `codex resume` bring the conversation back. Trust is asked once and holds for
+  new and resumed sessions. Prompt, Stop, stop and resume were confirmed with the user's real
+  login too.
+- Codex offers "Hooks need review" at startup by itself: 1 review, 2 trust all, 3 continue without.
+- **`SessionStart`'s hook doesn't fire when Codex opens or resumes**, only with the first prompt,
+  just before `UserPromptSubmit`. A new or resumed session is `unknown` until then, trusted hooks
+  or not: `unknown` never means "not trusted", and waiting for `SessionStart` never tells that a
+  started Codex is ready.
+- `approval_policy = "untrusted"` is gone: Codex refuses to start. With no policy and a sandbox
+  chosen, it runs commands in the sandbox without asking and rejects escalation; with
+  `on-request` an escalation asks, and `PermissionRequest` fires.
+- First use with no Windows sandbox chosen can show a setup screen whose default option starts an
+  administrator setup. An Enter typed there accepts it.
+- `codex sandbox` probes (a command that needs loopback and writes files; the token was visible in
+  all that ran):
+
+  | Sandbox | Reaches the server | Writes |
+  |---|---|---|
+  | `mxc` workspace-write, `network_access=true` | yes | the cwd |
+  | `mxc` workspace-write or read-only, no network | no, times out | |
+  | `unelevated` read-only | yes | nothing |
+  | `mxc` with a permission profile (below) | yes | one named folder, **not the cwd**; reads everything |
+  | `elevated` | unsettled: its setup helper hung on the big Temp folder | |
+
+  The profile: `-c windows.sandbox="mxc" -c 'permissions.crpeer.filesystem={":root"="read","C:/abs/notes"="write"}' -c 'permissions.crpeer.network.enabled=true' -P crpeer`.
+  A dotted key (`permissions.crpeer.filesystem.":root"`) is rejected. `-P` is `codex sandbox`'s.
+- The user's own config now has `windows.sandbox = "elevated"`.
+
+From building feature 4 (2026-12-22, real Codex with a stand-in model, real Claude Code 2.1.355):
+
+- `UserPromptSubmit`'s input holds the prompt, for a queued message too. The server's id in the
+  message's first line comes back in it, so a delivery is matched exactly.
+- Two messages queued during one turn run as two turns, in order, with a hook each. `codex queue`
+  leaves no process behind.
+- Seen again: a message queued during an approval question stayed after Esc (8 s) and ran right
+  after the next prompt's turn.
+
 From the official Codex docs (read 2026-12-22, through page summaries; not tried):
 
 - `codex queue --resume` also resumes a session that isn't loaded, which needs a running local
@@ -122,6 +163,8 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
    and types only a short fixed line telling the agent to read it with the CLI, under
    `wake.ts`'s rules (idle, settled, no recent typing). The message itself is never typed.
    A session whose status is unknown is never typed into; the sender is told it is waiting.
+   Its screen must also show an empty prompt box, or the line would join the user's unfinished
+   draft or answer a question that has been open for longer than 30 s.
 6. **A message says who sent it, and is not the user's word.** The reader sees the sender's
    session and agent, and the skill says it can't approve anything on the user's behalf. The
    server writes that header itself, since Codex shows a queued message as the user's own.
@@ -159,7 +202,7 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
    hooks the session still works as a plain terminal and says its status is unknown.
 3. **Codex limits in the sidebar box** (P1). Done 2026-12-22. Percentage used, reset time, stale after 10
    minutes, signed out, and no line at all when Codex isn't installed.
-4. **Messages between Claude and Codex** (P1). `message <session> <text>` and `messages` in
+4. **Messages between Claude and Codex** (P1). Done 2026-12-22. `message <session> <text>` and `messages` in
    the CLI, delivery both ways, and an answer that tells queued from delivered.
 5. **Starting sessions across agents** (P2). `start --agent codex|claude`, prompt file and
    arrival check for Codex, the setting from decision 9, and the skill installed for Codex.

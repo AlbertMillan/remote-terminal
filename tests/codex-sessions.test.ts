@@ -222,6 +222,21 @@ describe('scripts/codex-hook.mjs', () => {
     expect(JSON.parse(got[0].body)).toEqual({ event: 'Stop', codexSessionId: CODEX_ID });
   });
 
+  it('names the claude-remote messages a prompt holds, and nothing else of it', async () => {
+    const bodies: string[] = [];
+    const server = createServer((req, res) => {
+      req.on('data', (d) => bodies.push(String(d)));
+      req.on('end', () => res.end('{}'));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const { codexPrompt } = await import('../src/server/messages/routes.js');
+    const prompt = codexPrompt({ id: OTHER_ID, fromSession: 's', fromName: 'n', fromAgent: 'claude' }, 'secret');
+    await run({ CLAUDE_REMOTE_URL: url, CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' }, { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID, prompt });
+    server.close();
+    expect(JSON.parse(bodies.join(''))).toEqual({ event: 'UserPromptSubmit', codexSessionId: CODEX_ID, messageIds: [OTHER_ID] });
+  });
+
   it('is a silent success outside claude-remote and with the server down', async () => {
     const input = { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID };
     const down = { CLAUDE_REMOTE_URL: 'http://127.0.0.1:1', CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' };

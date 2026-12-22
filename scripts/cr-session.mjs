@@ -9,6 +9,8 @@
  *   <prompt>
  *   EOF
  *   node "$CLAUDE_REMOTE_CLI" list
+ *   node "$CLAUDE_REMOTE_CLI" message <session id or name> ["<text>"]   (without <text>: on stdin)
+ *   node "$CLAUDE_REMOTE_CLI" messages [--all]
  *   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
  *   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]
  *   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold] <<'EOF'
@@ -69,6 +71,9 @@
  * `factory status --all` lists every project's open work with its account. Any other
  * session naming a project not its own is refused, as a `cwd` naming one always was.
  *
+ * `message` is for a Codex session at either end (docs/codex-sessions.md); two Claude sessions
+ * use SendMessage. It answers `queued` or `waiting`, never delivered: `messages` says that later.
+ *
  * `land` with no track lands the track whose worktree this session is in, and
  * closes this session to do it. `update` merges the base branch into that
  * track the way the board's Update from main does, keeping its plan, and
@@ -104,6 +109,8 @@ import { pathToFileURL } from 'node:url';
 const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" start --track "<name>" [--read-only] [--name <n>] [--mode auto|manual|acceptEdits|plan] [--mcp <server>]... [--account <name>]  (prompt on stdin)
   node "$CLAUDE_REMOTE_CLI" list
+  node "$CLAUDE_REMOTE_CLI" message <session id or name> ["<text>"]  (to or from a Codex session; without <text>, on stdin)
+  node "$CLAUDE_REMOTE_CLI" messages [--all]  (reads what other sessions sent this one, and says what became of its own; --all repeats read ones)
   node "$CLAUDE_REMOTE_CLI" land [--track "<name>"]
   node "$CLAUDE_REMOTE_CLI" update [--track "<name>"] [--continue]  (a conflict is left in progress: resolve, git add, then update --continue)
   node "$CLAUDE_REMOTE_CLI" factory add [--track "<name>"] [--from <feature-id>]... [--mockup] [--small|--full] [--hold]  (the work, free-form, on stdin)
@@ -611,12 +618,18 @@ function withBody(request, fields) {
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
+  // Its text is anybody's words, `--` at the front included, so none of it is a flag.
+  if (command === 'message') return { command, flags: {}, positionals: rest };
   const flags = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     // The flags without a value.
     if (arg === '--read-only') {
       flags.readOnly = true;
+      continue;
+    }
+    if (arg === '--all') {
+      flags.all = true;
       continue;
     }
     if (arg === '--continue') {
@@ -705,7 +718,23 @@ export async function main({
       if (error instanceof UsageError) return fail(`${error.message}\n${USAGE}`, 2);
       throw error;
     }
+  } else if (command === 'message') {
+    const [to, ...words] = parsed.positionals;
+    if (!to || !to.trim() || to.startsWith('--')) return fail(`message needs a session id or name first\n${USAGE}`, 2);
+    if (words.length > 1) return fail('the text is one quoted argument, or on stdin', 2);
+    if (words.length === 0 && stdin.isTTY) return fail('message needs its text: a quoted argument, or on stdin', 2);
+    const text = words.length === 1 ? words[0] : await readAll(stdin);
+    if (!text.trim()) return fail('the message is empty', 2);
+    path = '/api/agent/messages';
+    newRoute = true;
+    request = withBody({ method: 'POST', headers }, { to, text });
+  } else if (command === 'messages') {
+    if (Object.keys(flags).some((f) => f !== 'all')) return fail(`messages takes only --all\n${USAGE}`, 2);
+    path = '/api/agent/messages/read';
+    newRoute = true;
+    request = withBody({ method: 'POST', headers }, flags.all ? { all: true } : {});
   } else if (command === 'start') {
+    if (flags.all) return fail(`--all goes only with messages\n${USAGE}`, 2);
     if (flags.continue) return fail(`--continue goes only with update\n${USAGE}`, 2);
     if (!flags.track || !flags.track.trim()) return fail(`--track is required\n${USAGE}`, 2);
     if (flags.mode !== undefined && !ACCEPTED_MODES.includes(flags.mode)) {
@@ -767,7 +796,10 @@ export async function main({
     res = await fetchImpl(`${url.replace(/\/+$/, '')}${path}`, request);
   } catch (error) {
     const cause = error?.cause?.code || error?.cause?.message || error?.message || String(error);
-    return fail(`could not reach claude-remote at ${url}: ${cause}`);
+    return fail(
+      `could not reach claude-remote at ${url}: ${cause}. In a Codex session this is usually its sandbox, which blocks the network: ` +
+        'ask your user to approve this command outside the sandbox, or to allow network access in their Codex settings'
+    );
   }
   const text = await res.text();
   if (!res.ok) {
