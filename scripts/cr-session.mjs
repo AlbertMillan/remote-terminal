@@ -30,7 +30,7 @@
  *   node "$CLAUDE_REMOTE_CLI" factory changes <feature-id>|<track> --note "…"
  *   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<text>"
  *   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
- *   node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full]
+ *   node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full] [--sweep|--one-off]
  *   node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss|reopen <feature-id>
  *   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
  *   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]
@@ -124,7 +124,7 @@ const USAGE = `usage:
   node "$CLAUDE_REMOTE_CLI" factory retry <feature-id>|<track>
   node "$CLAUDE_REMOTE_CLI" factory answer <feature-id>|<track> "<answer>"
   node "$CLAUDE_REMOTE_CLI" factory resolve <feature-id>... --note "<how it was resolved>"
-  node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full]  (the size it runs at; neither keeps the one it has)
+  node "$CLAUDE_REMOTE_CLI" factory accept <feature-id> [--small|--full] [--sweep|--one-off]  (the size it runs at; neither keeps the one it has. --sweep: fix every place with this problem in one item, never small; --one-off: a late follow-up that is a problem of its own)
   node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss|reopen <feature-id>
   node "$CLAUDE_REMOTE_CLI" factory merge <survivor-id> [--others <feature-id>,...]
   node "$CLAUDE_REMOTE_CLI" factory escalate <feature-id>|<track> "<question>" [--suggest "<answer>"]  (the factory manager only: one question to the user)
@@ -340,9 +340,14 @@ function triageRequest(argv, headers) {
   let note;
   let others;
   const sizes = new Set();
+  const chains = new Set();
   for (let i = 0; i < rest.length; i++) {
     if (sub === 'accept' && (rest[i] === '--small' || rest[i] === '--full')) {
       sizes.add(rest[i] === '--small' ? 'small' : 'normal');
+      continue;
+    }
+    if (sub === 'accept' && (rest[i] === '--sweep' || rest[i] === '--one-off')) {
+      chains.add(rest[i].slice(2));
       continue;
     }
     const m = /^--(note|others)(?:=(.*))?$/.exec(rest[i]);
@@ -360,6 +365,8 @@ function triageRequest(argv, headers) {
     }
   }
   if (sizes.size > 1) throw new UsageError('--small and --full do not go together');
+  if (chains.size > 1) throw new UsageError('--sweep and --one-off do not go together');
+  if (chains.has('sweep') && sizes.has('small')) throw new UsageError('a sweep is never small: leave --small out');
   if (ids.length === 0) throw new UsageError(`factory ${sub} needs a feature id`);
   const bad = [...ids, ...(others ?? [])].find((id) => !FEATURE_ID.test(id));
   if (bad) throw new UsageError(`not a feature id: ${bad}`);
@@ -369,6 +376,7 @@ function triageRequest(argv, headers) {
   const reopen = sub === 'reopen';
   const body = reopen ? {} : { action: sub };
   if (sizes.size > 0) body.size = [...sizes][0];
+  if (chains.size > 0) body.chain = [...chains][0];
   if (sub === 'resolve') {
     if (note === undefined || !note.trim()) throw new UsageError('factory resolve needs --note "<how it was resolved>" (e.g. "fixed in 61d487e")');
     body.note = note;

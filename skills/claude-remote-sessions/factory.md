@@ -210,7 +210,8 @@ node "$CLAUDE_REMOTE_CLI" factory merge f-ab12cd --others f-cd34ef,f-ef56ab
   fixed it). Several ids go in one call: one id that is not in triage refuses
   the whole call, nothing changed.
 - `accept` sends it into the factory, at the size it was filed with unless `--small` or
-  `--full` says otherwise (only `accept` takes them); `backlog` keeps it for later, its line
+  `--full` says otherwise (only `accept` takes them); `accept --sweep` makes it fix every
+  place in the codebase with the same problem (never small); `backlog` keeps it for later, its line
   pending; `dismiss` **deletes** its PROJECT.md line (use `resolve` for done work,
   or the tick is lost); `merge` keeps the survivor and dismisses its duplicates
   (`--others` omitted: its whole duplicate group).

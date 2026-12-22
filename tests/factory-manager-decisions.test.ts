@@ -204,6 +204,71 @@ describe('each action writes one decision', () => {
   });
 });
 
+describe('a late follow-up in a chain (factory/follow-up-chain.ts)', () => {
+  /** f-chain0 ← f-chain1 ← … ← f-chain<n>, each found on the one before; the last waits in triage. */
+  function chain(n: number): string {
+    getDatabase().exec('DELETE FROM factory_intake');
+    for (let i = 0; i <= n; i++) {
+      store.createItem({ projectCwd: alpha, featureId: `f-chain${i}`, trackName: 'Inbox', workflow: 'item', status: i === n ? 'triage' : 'done' });
+      intakeStore.insertIntake({ projectCwd: alpha, featureId: `f-chain${i}`, source: 'review', size: 'small' });
+      if (i > 0) store.addDependency({ projectCwd: alpha, fromFeature: `f-chain${i}`, toFeature: `f-chain${i - 1}`, type: 'discovered-from' });
+    }
+    return `f-chain${n}`;
+  }
+  const accept = (id: string, over: Record<string, unknown> = {}, token?: string) =>
+    agent(`triage/${id}`, { action: 'accept', ...(token ? {} : { project: 'alpha' }), reason: 'worth it', ...over }, token);
+  const status = (id: string) => store.getItem(alpha, id)?.status;
+
+  it('the second is accepted as ever; the third is refused, naming the chain, until it is a sweep or a one-off', async () => {
+    expect((await accept(chain(2))).statusCode).toBe(200);
+    getDatabase().exec('DELETE FROM factory_items');
+    const id = chain(3);
+    const refused = await accept(id, { size: 'small' });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain('follow-up 3 in a row (f-chain0 → f-chain1 → f-chain2)');
+    expect(refused.json().error).toMatch(/--sweep.*--one-off/);
+    expect(status(id)).toBe('triage');
+    expect(decisions.listDecisions().filter((d) => d.unitId === id)).toEqual([]);
+
+    expect((await accept(id, { size: 'small', chain: 'one-off' })).statusCode).toBe(200);
+    expect(intakeStore.getIntake(alpha, id)).toMatchObject({ size: 'small', requirements: [] });
+  });
+
+  it('events say so before the manager tries', async () => {
+    const id = chain(3);
+    const { events } = (await app.inject({ method: 'GET', url: '/api/agent/factory/events', headers: bearer('tok-mgr') })).json();
+    expect(events.find((e: { unit: string }) => e.unit === id).needs).toMatch(/^triage: .*follow-up 3 in a row/);
+  });
+
+  it('a sweep runs in full with the sweep as a requirement, and its chain takes no second one', async () => {
+    const id = chain(3);
+    expect((await accept(id, { size: 'small', chain: 'sweep' })).statusCode).toBe(400);
+    expect((await accept(id, { chain: 'sweep' })).statusCode).toBe(200);
+    expect(status(id)).toBe('open');
+    const row = intakeStore.getIntake(alpha, id);
+    expect(row?.size).toBe('normal');
+    expect(row?.requirements.at(-1)).toMatch(/^Sweep: /);
+
+    store.createItem({ projectCwd: alpha, featureId: 'f-chain4', trackName: 'Inbox', workflow: 'item', status: 'triage' });
+    store.addDependency({ projectCwd: alpha, fromFeature: 'f-chain4', toFeature: id, type: 'discovered-from' });
+    const again = await accept('f-chain4', { chain: 'sweep' });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error).toContain(`${id} already swept`);
+    expect((await accept('f-chain4', { chain: 'one-off' })).statusCode).toBe(200);
+  });
+
+  it("the user's own session is never refused", async () => {
+    expect((await accept(chain(4), {}, 'tok-main')).statusCode).toBe(200);
+  });
+
+  it('chain is checked: only with accept, only its two values', async () => {
+    const id = chain(1);
+    expect((await accept(id, { chain: 'x' })).statusCode).toBe(400);
+    expect((await accept(id, { action: 'backlog', chain: 'sweep' })).statusCode).toBe(400);
+    expect(status(id)).toBe('triage');
+  });
+});
+
 describe('reading them', () => {
   it('the log: the manager\'s, newest first, filtered by kind, with the verb', async () => {
     decisions.recordDecision({ projectCwd: alpha, unitId: 'f-loose1', featureIds: ['f-loose1'], action: 'release', reason: 'r1', by: 'mgr' });

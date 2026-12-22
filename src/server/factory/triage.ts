@@ -25,6 +25,7 @@ import {
   type IntakeSource,
 } from './intake-store.js';
 import { findDuplicate, type DupCandidate } from './duplicates.js';
+import { SWEEP_REQUIREMENT, type ChainChoice } from './follow-up-chain.js';
 import { factoryRunSettings } from './run-settings.js';
 import { defaultSizeGuessDeps, guessSizes, type SizeGuessDeps } from './size-guess.js';
 import { effectiveSize, parseSizeOverride, type SizeOverride } from './small-item.js';
@@ -414,9 +415,10 @@ export async function triageItem(
   note?: unknown,
   by?: string,
   reason?: string | null,
-  size?: unknown
+  size?: unknown,
+  chain?: ChainChoice
 ): Promise<TriageResult> {
-  const result = await settleTriage(project, featureId, action, others, note, size);
+  const result = await settleTriage(project, featureId, action, others, note, size, chain);
   if (result.action !== 'separate') {
     const ids = [featureId, ...(Array.isArray(others) ? others.filter((x): x is string => typeof x === 'string') : [])];
     recordDecision({ projectCwd: project.cwd, unitId: featureId, featureIds: [...new Set(ids)], action: result.action, reason, note: typeof note === 'string' ? note : null, by });
@@ -430,7 +432,8 @@ async function settleTriage(
   action: unknown,
   others?: unknown,
   note?: unknown,
-  size?: unknown
+  size?: unknown,
+  chain?: ChainChoice
 ): Promise<TriageResult> {
   if (!(TRIAGE_ACTIONS as readonly unknown[]).includes(action)) {
     throw new TriageError(400, `action must be one of ${TRIAGE_ACTIONS.join(', ')}`);
@@ -449,11 +452,17 @@ async function settleTriage(
   if (act === 'accept') {
     const parsed = parseSizeOverride(size);
     if (parsed === null) throw new TriageError(400, 'size must be small, normal or auto');
+    const sweep = chain === 'sweep';
+    if (sweep && parsed.size === 'small') throw new TriageError(400, 'a sweep is never small: it is shaped first, to find every place');
+    const title = sweep ? (allFeatures(readProjectPlan(project).doc).find((f) => f.id === featureId)?.title ?? '') : '';
     // Also how a held item is released: leaving triage clears its hold (store.ts).
     // Off the triage step: the runner starts it at its workflow's first step.
     const accepted = getDatabase().transaction(() => {
       // Before it is open: its run state takes its skipped steps from this row.
-      if (parsed.size) storeAcceptedSize(project.cwd, featureId, parsed.size);
+      if (sweep) {
+        storeAcceptedSize(project.cwd, featureId, 'normal');
+        addMergedRequest(project.cwd, featureId, { attachments: [], requirements: [SWEEP_REQUIREMENT], title });
+      } else if (parsed.size) storeAcceptedSize(project.cwd, featureId, parsed.size);
       const next = updateItem(project.cwd, featureId, { status: 'open', step: null });
       leaveDupGroups(project.cwd, [featureId]);
       return next;

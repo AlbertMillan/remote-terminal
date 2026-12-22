@@ -1,4 +1,5 @@
 import { AgentSessionError } from '../agent/agent-common.js';
+import { CHAIN_LIMIT, followUpChain, sweepIn, type ChainChoice } from '../factory/follow-up-chain.js';
 import { getItem } from '../factory/store.js';
 import { unitIdFor } from '../factory/run-state.js';
 import { isTrackWorkflow } from '../factory/templates.js';
@@ -61,6 +62,28 @@ export function refuseUserCall(session: Pick<SessionMetadata, 'role'>, projectCw
       );
     }
   }
+}
+
+/** What accepting this waiting follow-up takes, for the manager; null when it is early in its chain. */
+export function chainNeeds(projectCwd: string, featureId: string): { text: string; swept: boolean } | null {
+  if (getItem(projectCwd, featureId)?.status !== 'triage') return null;
+  const chain = followUpChain(projectCwd, featureId);
+  if (chain.length < CHAIN_LIMIT) return null;
+  const trail = `${featureId} is follow-up ${chain.length} in a row (${[...chain].reverse().join(' → ')})`;
+  const swept = sweepIn(projectCwd, chain);
+  return swept
+    ? { swept: true, text: `${trail} and ${swept} already swept for this: backlog it for the user, or accept --one-off if it is a different problem` }
+    : { swept: false, text: `${trail}: accept --sweep to fix every place with this problem in one item, or --one-off if it is a different problem from theirs` };
+}
+
+/**
+ * The manager's accept of a late follow-up says `sweep` or `one-off` (factory/follow-up-chain.ts),
+ * 409 without, and takes no second sweep in one chain. Any other caller passes: the user decides.
+ */
+export function refuseChained(session: Pick<SessionMetadata, 'role'>, projectCwd: string, featureId: string, choice: ChainChoice | undefined): void {
+  if (!isManager(session) || choice === 'one-off') return;
+  const needs = chainNeeds(projectCwd, featureId);
+  if (needs && (needs.swept || choice === undefined)) throw new AgentSessionError(409, needs.text);
 }
 
 export const MAX_QUESTION = 2000;
