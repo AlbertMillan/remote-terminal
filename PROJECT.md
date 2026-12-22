@@ -274,8 +274,8 @@ status: active
 - [ ] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
 - [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
 - [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
-- [ ] `f-yvnb6g` A supplanted run's review or mockup park cannot be approved
-- [ ] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
+- [x] `f-yvnb6g` A supplanted run's review or mockup park cannot be approved
+- [x] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
 - [ ] `f-zm5hf6` park() repeats save()'s supplanted check and log line
 
 ## Track: Factory page redesign
