@@ -411,6 +411,49 @@ class SessionStoreTest {
         onMain { connection.disconnect() }
     }
 
+    /** A share or an upload's paths arriving after [stop] ended the open session. */
+    private fun assertShareRefused(stop: Viewer.() -> Unit) {
+        val v = Viewer()
+        val shown = Collections.synchronizedList(mutableListOf<String>())
+        scope.launch { v.store.messages.collect { shown += it } }
+        v.stop()
+        received.clear()
+
+        onMain { v.store.shareTo("s1", "shared") }
+        v.settle()
+        waitFor("the refusal said") { shown.isNotEmpty() }
+        assertEquals(listOf("one was stopped: nothing was pasted"), shown.toList())
+        assertTrue(received.none { it.type == ClientType.TERMINAL_DATA })
+        v.close()
+    }
+
+    @Test
+    fun aShareIntoASessionStoppedElsewhereSaysNothingWasPasted() = assertShareRefused {
+        updated(session(false))
+        waitFor("the stop shown") { store.open.value?.session?.attachable == false }
+    }
+
+    @Test
+    fun aShareIntoAnExitedSessionSaysNothingWasPasted() = assertShareRefused {
+        send("""{"type":"terminal.exit","payload":{"sessionId":"s1","exitCode":0}}""")
+        waitFor("the exit shown") { !store.open.value!!.terminal.isRunning }
+    }
+
+    @Test
+    fun aShareIntoTheRunningOpenSessionIsPasted() {
+        val v = Viewer()
+        val shown = Collections.synchronizedList(mutableListOf<String>())
+        scope.launch { v.store.messages.collect { shown += it } }
+        received.clear()
+
+        onMain { v.store.shareTo("s1", "shared") }
+        waitFor("the text sent") {
+            received.any { it.type == ClientType.TERMINAL_DATA && (it.payload as JsonObject)["data"]?.jsonPrimitive?.content == "shared" }
+        }
+        assertTrue("$shown", shown.isEmpty())
+        v.close()
+    }
+
     @Test
     fun aLastSessionThatIsGoneStartsOnTheList() {
         s1Live = false
