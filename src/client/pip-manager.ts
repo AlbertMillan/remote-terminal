@@ -147,11 +147,14 @@ export class PipManager {
     try { this.fitAddon.fit(); } catch { /* fit can throw before layout settles */ }
 
     // Handle terminal input - send to session via own WebSocket
-    this.terminal.onData((data: string) => {
+    const input = (data: string) => {
       if (this.currentSessionId && this.ws?.readyState === WebSocket.OPEN) {
         this.wsSend('terminal.data', { sessionId: this.currentSessionId, data });
       }
-    });
+    };
+    this.terminal.onData(input);
+    // Mouse reports of a program without SGR mode come here only.
+    this.terminal.onBinary(input);
 
     // Resize observer for fit
     this.resizeObserver = new ResizeObserver(() => {
