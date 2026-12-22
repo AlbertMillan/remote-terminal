@@ -5,7 +5,8 @@ import type { AgentKind } from '../sessions/agent-kind.js';
  * Messages between a Codex session and any other (docs/codex-sessions.md, "Messages").
  *
  * - `waiting`: for a Claude session; the text is here until its agent reads it.
- * - `queued`: handed to `codex queue`; Codex has the text, this row doesn't.
+ * - `queued`: handed to `codex queue`; Codex has the text, this row doesn't. Also one that command
+ *   never answered for, which Codex may or may not have.
  * - `delivered`: the agent read it, or Codex's hook named it in the prompt it started on.
  * - `expired`: nobody read it within UNREAD_MS. Without an end, a session revived weeks later
  *   would be told of it, and it would be checked for all that time.
@@ -62,12 +63,18 @@ export function countBetween(a: string, b: string, since: string): number {
   return row.n;
 }
 
-/** Ends what waited too long and drops old texts. Before anything reads or announces. */
-export function expireMessages(now: number): void {
-  const before = (ms: number) => new Date(now - ms).toISOString();
-  const db = getDatabase();
-  db.prepare("UPDATE session_messages SET state = 'expired', text = NULL WHERE state = 'waiting' AND created_at <= ?").run(before(UNREAD_MS));
-  db.prepare('UPDATE session_messages SET text = NULL WHERE text IS NOT NULL AND created_at <= ?').run(before(KEEP_TEXT_MS));
+const before = (now: number, ms: number) => new Date(now - ms).toISOString();
+
+/** Ends what waited too long. Before anything reads or announces: every 5 s while one waits, so it reads only those (an index). */
+export function expireUnread(now: number): void {
+  getDatabase()
+    .prepare("UPDATE session_messages SET state = 'expired', text = NULL WHERE state = 'waiting' AND created_at <= ?")
+    .run(before(now, UNREAD_MS));
+}
+
+/** Drops old texts. It reads every row, so never on a timer. */
+export function dropOldTexts(now: number): void {
+  getDatabase().prepare('UPDATE session_messages SET text = NULL WHERE text IS NOT NULL AND created_at <= ?').run(before(now, KEEP_TEXT_MS));
 }
 
 /** Sessions with a message whose notice hasn't been typed. */

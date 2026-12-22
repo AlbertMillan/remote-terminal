@@ -18,8 +18,10 @@ const { initDatabase, closeDatabase, getDatabase } = await import('../src/server
 const q = await import('../src/server/db/queries.js');
 const { registerMessageRoutes, codexPrompt, MAX_PER_HOUR, MAX_MESSAGE_BYTES } = await import('../src/server/messages/routes.js');
 const { MessageNotifier, NOTICE_LINE } = await import('../src/server/messages/notice.js');
+const { markCodexDelivered } = await import('../src/server/messages/store.js');
 const { registerCodexRoutes } = await import('../src/server/codex/routes.js');
 const { queueToCodex } = await import('../src/server/codex/queue.js');
+const { ProgramTimedOut } = await import('../src/server/codex/run.js');
 const { codexProgram } = await import('../src/server/codex/install.js');
 const { KEYSTROKE_QUIET_MS, IDLE_SETTLE_MS, ENTER_DELAY_MS } = await import('../src/server/sessions/idle-typing.js');
 
@@ -199,6 +201,15 @@ describe('to a Codex session', () => {
     expect((await read('claude')).sent).toEqual([]);
   });
 
+  it('keeps a message Codex never answered for, which may still be delivered', async () => {
+    queue.mockRejectedValueOnce(new ProgramTimedOut('codex queue timed out'));
+    const res = await send('claude', 'codex');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ state: 'queued', detail: expect.stringMatching(/may or may not have it.*Don't send it again/) });
+    markCodexDelivered('codex', [res.json().id], new Date().toISOString());
+    expect((await read('claude')).sent[0].state).toBe('delivered');
+  });
+
   it('starts codex without a shell, and never in a test', async () => {
     const has = (...files: string[]) => (p: string) => files.includes(p);
     const js = 'C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js';
@@ -293,6 +304,18 @@ describe('to a Claude session', () => {
     age(31);
     expect((await read('claude', true)).received).toEqual([]);
     expect((await read('codex')).sent[0].state).toBe('delivered');
+  });
+
+  it('finds the waiting ones by an index: it looks every 5 s', () => {
+    const sql = [
+      "UPDATE session_messages SET state = 'expired', text = NULL WHERE state = 'waiting' AND created_at <= ?",
+      "SELECT DISTINCT to_session AS id FROM session_messages WHERE state = 'waiting' AND announced_at IS NULL",
+    ];
+    for (const s of sql) {
+      expect(readFileSync(new URL('../src/server/messages/store.ts', import.meta.url), 'utf8')).toContain(s);
+      const plan = getDatabase().prepare(`EXPLAIN QUERY PLAN ${s}`).all(...(s.includes('?') ? ['x'] : [])) as { detail: string }[];
+      expect(plan[0].detail).toContain('idx_session_messages_waiting');
+    }
   });
 
   it('types nothing for a message its agent already read', async () => {

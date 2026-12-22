@@ -1,6 +1,4 @@
-import { spawn } from 'child_process';
-import { killTree } from '../agent/claude-run.js';
-import { codexProgram } from './install.js';
+import { runCodex } from './run.js';
 
 /**
  * No MCP servers, plugins or apps for a read-only Codex peer: Codex runs them outside its
@@ -39,41 +37,8 @@ export function parseMcpList(json: string): McpEntry[] {
   });
 }
 
-/** Runs a program for its stdout. Its output is never in an error. */
-export function readOutput(file: string, args: string[], cwd: string, timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const stop = (why: string) => {
-      clearTimeout(timer);
-      void killTree(child);
-      reject(new Error(why));
-    };
-    const timer = setTimeout(() => stop('codex mcp list timed out'), timeoutMs);
-    child.stdout.on('data', (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_OUTPUT) stop('codex mcp list gave too much output');
-      else chunks.push(chunk);
-    });
-    child.on('error', () => {
-      clearTimeout(timer);
-      reject(new Error('codex mcp list could not be started'));
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(Buffer.concat(chunks).toString('utf-8'));
-      else reject(new Error(`codex mcp list failed (exit ${code})`));
-    });
-  });
-}
-
-const listCodexMcp: ListMcp = async (flags, cwd) => {
-  if (process.env.VITEST) throw new Error('No test may start the real codex');
-  const program = codexProgram();
-  if (!program) throw new Error('the codex command was not found on the server’s PATH');
-  return parseMcpList(await readOutput(program.file, [...program.args, ...flags, 'mcp', 'list', '--json'], cwd, TIMEOUT_MS));
-};
+const listCodexMcp: ListMcp = async (flags, cwd) =>
+  parseMcpList(await runCodex('codex mcp list', [...flags, 'mcp', 'list', '--json'], { cwd, timeoutMs: TIMEOUT_MS, maxOutput: MAX_OUTPUT }));
 
 /** `flags` plus those that leave a session in `cwd` with no MCP server; throws when that can't be shown. */
 export async function withoutMcp(flags: string[], cwd: string, list: ListMcp = listCodexMcp): Promise<string[]> {

@@ -81,15 +81,22 @@ describe('reviveSessionsFromRestart', () => {
   it('revives the listed sessions at boot', async () => {
     writeReviveList(dataDir, ['a']);
     const revive = vi.fn();
-    expect(await reviveSessionsFromRestart(dataDir, revive, {})).toEqual(['a']);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, {})).toEqual([]);
     expect(revive).toHaveBeenCalledWith('a');
+  });
+
+  it('leaves the slow ones for once the server listens', async () => {
+    writeReviveList(dataDir, ['a', 'peer', 'b']);
+    const revive = vi.fn();
+    expect(await reviveSessionsFromRestart(dataDir, revive, (id) => id === 'peer', {})).toEqual(['peer']);
+    expect(revive.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
   });
 
   it('never runs on an isolated boot or under vitest, and leaves the list alone', async () => {
     writeReviveList(dataDir, ['a']);
     const revive = vi.fn();
-    expect(await reviveSessionsFromRestart(dataDir, revive, { CLAUDE_REMOTE_CONFIG: 'x.json' })).toEqual([]);
-    expect(await reviveSessionsFromRestart(dataDir, revive, { VITEST: 'true' })).toEqual([]);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, { CLAUDE_REMOTE_CONFIG: 'x.json' })).toEqual([]);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, { VITEST: 'true' })).toEqual([]);
     expect(revive).not.toHaveBeenCalled();
     expect(existsSync(reviveListPath(dataDir))).toBe(true);
   });

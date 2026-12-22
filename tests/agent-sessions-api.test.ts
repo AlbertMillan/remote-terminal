@@ -257,6 +257,7 @@ describe('starting across agents', () => {
     expect(res.statusCode).toBe(200);
     const { sessionId, agent, account } = res.json();
     expect({ agent, account }).toEqual({ agent: 'codex', account: undefined });
+    expect(res.json().mcp.detail).toBe('Codex loads the MCP servers of its own config');
     const sandbox = process.platform === 'win32' ? '-c windows.sandbox=mxc ' : '';
     expect(typed()).toBe(
       `codex --no-daemon --sandbox workspace-write --ask-for-approval on-request ${sandbox}-c sandbox_workspace_write.network_access=true ` +
@@ -320,7 +321,9 @@ describe('starting across agents', () => {
     expect(res.json()).toMatchObject({ agent: 'codex', access: 'read', notesPath: PEER_NOTES, name: 'builder peer' });
     expect(typed()).toContain('codex --no-daemon --peer-flags -- "Read ');
     expect(typed()).not.toMatch(/--sandbox|workspace/);
-    expect(rows.get(res.json().sessionId)).toMatchObject({ agentKind: 'codex', access: 'read' });
+    // None, not null: null reads as the user's whole roster.
+    expect(rows.get(res.json().sessionId)).toMatchObject({ agentKind: 'codex', access: 'read', mcpServers: [] });
+    expect(res.json().mcp).toEqual({ ok: true, servers: [], detail: 'A read-only Codex session has no MCP servers' });
     const text = prompt(res.json().sessionId);
     expect(text).toContain('not a security boundary');
     expect(text).toContain('message b1');

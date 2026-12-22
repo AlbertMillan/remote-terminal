@@ -130,6 +130,8 @@ export const codexAgent: SessionAgent = {
   conversationMissing: () => false,
   promptDelivery: (row, screen) => codexPromptDelivery(row, screen),
   prepareResume: async (row) => (row.spawnedBy || row.access === 'read' ? (await startedCodexLaunch(row)).flags : ''),
+  // Its MCP servers are listed, twice: normally 0.3 s, but up to 40 s with a hung `codex`.
+  slowToResume: (row) => row.access === 'read',
   resumeLine: (_session, row, conversation, flags) => {
     // Without them a started session would run in whatever sandbox the user's config names.
     if (flags === undefined && (row.spawnedBy || row.access === 'read')) throw new Error('A started Codex session is revived with reviveChecked()');

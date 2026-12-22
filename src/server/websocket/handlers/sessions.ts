@@ -211,6 +211,14 @@ async function createCodexSession(connection: ClientConnection, options: Session
   return session;
 }
 
+/**
+ * Attach after an await. The socket may have closed meanwhile, its clean-up done: attaching it
+ * then would leave its listeners on the session until that ends, and count it as a viewer.
+ */
+function attachIfOpen(connection: ClientConnection, sessionId: string): void {
+  if (connection.ws.readyState === WS_OPEN) attachToSession(connection, sessionId);
+}
+
 export async function handleSessionCreate(connection: ClientConnection, message: ClientMessage): Promise<void> {
   const payload = message.payload as SessionCreatePayload | undefined;
 
@@ -237,7 +245,7 @@ export async function handleSessionCreate(connection: ClientConnection, message:
     if (!payload?.login) broadcastSessionAdded(info, connection.id);
 
     // Auto-attach to the new session (attachToSession detaches from the old one first).
-    attachToSession(connection, session.id);
+    attachIfOpen(connection, session.id);
   } catch (error) {
     connection.ws.send(createMessage('session.error', sessionErrorPayload(error, 'Failed to create session'), message.id));
   }
@@ -446,7 +454,7 @@ export async function handleSessionFork(connection: ClientConnection, message: C
     broadcastSessionAdded(info, connection.id);
 
     // Auto-attach to the fork (attachToSession detaches from the source first).
-    attachToSession(connection, forkedSession.id);
+    attachIfOpen(connection, forkedSession.id);
   } catch (error) {
     connection.ws.send(createMessage('session.error', sessionErrorPayload(error, 'Failed to fork session'), message.id));
   }
@@ -493,7 +501,7 @@ export async function handleSessionOpen(connection: ClientConnection, message: C
     connection.ws.send(createMessage('session.created', { session: info }, message.id));
     broadcastSessionAdded(info, connection.id);
 
-    attachToSession(connection, session.id);
+    attachIfOpen(connection, session.id);
   } catch (error) {
     connection.ws.send(createMessage('session.error', sessionErrorPayload(error, 'Failed to open session'), message.id));
   }
@@ -512,27 +520,22 @@ export async function handleSessionRevive(connection: ClientConnection, message:
 
     const { cols, rows } = validateTerminalDimensions(payload);
 
+    const viewed = connection.attachedSession;
     const session = await sessionManager.reviveChecked({
       id: payload.sessionId,
       cols,
       rows,
     });
 
-    const sessionMetadata = getSessionFromDb(session.id);
-
-    connection.ws.send(
-      createMessage(
-        'session.created',
-        {
-          session: sessionToInfo({ ...session, ...storedSessionFields(sessionMetadata), isFork: false }),
-        },
-        message.id
-      )
-    );
+    const info = sessionToInfo({ ...session, ...storedSessionFields(getSessionFromDb(session.id)), isFork: false });
+    // A read-only Codex peer's checks can take seconds. Whoever opened another session meanwhile
+    // stays there: session.created would make their client switch, session.updated only refreshes the row.
+    const movedOn = connection.attachedSession !== null && connection.attachedSession !== viewed;
+    connection.ws.send(createMessage(movedOn ? 'session.updated' : 'session.created', { session: info }, message.id));
     // The others already list the row, as stale: refresh it.
     broadcastSessionRow(session.id, connection.id);
 
-    attachToSession(connection, session.id);
+    if (!movedOn) attachIfOpen(connection, session.id);
   } catch (error) {
     connection.ws.send(createMessage('session.error', sessionErrorPayload(error, 'Failed to revive session'), message.id));
   }

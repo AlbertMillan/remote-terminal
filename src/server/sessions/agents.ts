@@ -32,6 +32,8 @@ export interface SessionAgent {
   promptDelivery(row: SessionMetadata, screen: () => Screen | null): PromptDelivery;
   /** Flags that take a check outside this process first; it throws when the row can't be launched as it must be. */
   prepareResume?(row: AgentRow): Promise<string>;
+  /** `prepareResume()` can take long for this row, so a boot doesn't wait for it before listening. */
+  slowToResume?(row: AgentRow): boolean;
   /** The command typed to resume `conversation`, with what `prepareResume()` gave. */
   resumeLine(session: { id: string; name: string; cwd: string; account: string }, row: AgentRow, conversation: string, flags?: string): string;
 }

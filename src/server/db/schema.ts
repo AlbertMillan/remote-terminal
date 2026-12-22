@@ -971,6 +971,7 @@ function runMigrations(database: Database.Database): void {
       );
       CREATE INDEX idx_session_messages_to ON session_messages(to_session, state);
       CREATE INDEX idx_session_messages_from ON session_messages(from_session, created_at);
+      CREATE INDEX idx_session_messages_waiting ON session_messages(to_session, created_at) WHERE state = 'waiting';
     `,
   });
 

@@ -57,6 +57,7 @@ import { registerSayRoutes } from './say/routes.js';
 import { registerPushRoutes, startPush } from './push/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
+import { agentFor } from './sessions/agents.js';
 import { configureSessionEnv, loopbackUrl } from './sessions/session-env.js';
 import { installManager, isManagerSessionId, liveManagerDeps, managerHandling } from './manager/wire.js';
 import { registerManagerRoutes } from './manager/routes.js';
@@ -72,6 +73,12 @@ const logger = createLogger('app');
 /** Revive one parked session in place; throws its refusal (sessions/revivable.ts). */
 async function reviveById(id: string): Promise<void> {
   await sessionManager.reviveChecked({ id });
+}
+
+/** Whether its revive waits on another program (sessions/agents.ts slowToResume). */
+function isSlowToRevive(id: string): boolean {
+  const row = getSessionFromDb(id);
+  return !!row && agentFor(row).slowToResume?.(row) === true;
 }
 
 export async function createApp(): Promise<FastifyInstance> {
@@ -213,7 +220,17 @@ export async function createApp(): Promise<FastifyInstance> {
   // Sessions the last Build & restart parked come back before the server listens, so the
   // browser's reload finds them live (project/revive-after-build-restart.md). After
   // configureSessionEnv, or every revived PTY lacks the server URL and its CLI.
-  await reviveSessionsFromRestart(config.persistence.dataDir, reviveById);
+  // Those that wait on another program come after, each shown to the browsers as it is back.
+  const slowToRevive = await reviveSessionsFromRestart(config.persistence.dataDir, reviveById, isSlowToRevive);
+  if (slowToRevive.length > 0) {
+    app.addHook('onListen', async () => {
+      // Not awaited: listen() waits for this hook.
+      void reviveListed(slowToRevive, async (id) => {
+        await reviveById(id);
+        broadcastSessionRow(id);
+      });
+    });
+  }
   // The factory manager comes back at every boot, not only after Build & restart, and after
   // configureSessionEnv for the same reason (project/factory-manager.md).
   const managerInstructions = join(projectRoot, 'src', 'server', 'manager', 'manager-instructions.md');

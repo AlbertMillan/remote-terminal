@@ -131,3 +131,42 @@ describe.each(CASES)('$name', ({ run, mock, id, reply, announced, isFork }) => {
     expect(other.sent).toEqual([]);
   });
 });
+
+describe('a connection that changed while the session was made', () => {
+  const during = (mock: typeof manager.reviveChecked, id: string, what: () => void) =>
+    mock.mockImplementation(async () => {
+      what();
+      return row(id);
+    });
+
+  it.each(CASES)('$name: one that closed is never attached, or its listeners stay for good', async ({ run, mock, id }) => {
+    const me = connect('c1');
+    during(mock, id, () => void (me.conn.ws.readyState = 3));
+    manager.addClient.mockClear();
+    manager.onData.mockClear();
+    await run(me.conn as never);
+    expect(me.conn.attachedSession).toBeNull();
+    expect(manager.addClient).not.toHaveBeenCalled();
+    expect(manager.onData).not.toHaveBeenCalled();
+  });
+
+  const revive = CASES[CASES.length - 1];
+
+  it('a revive leaves its user in the session they opened meanwhile, and refreshes the row', async () => {
+    const me = connect('c1');
+    me.conn.attachedSession = 'first';
+    during(revive.mock, 'old', () => void (me.conn.attachedSession = 'second'));
+    await revive.run(me.conn as never);
+    expect(me.conn.attachedSession).toBe('second');
+    expect(me.sent.map((m) => [m.type, m.id])).toEqual([['session.updated', 'm1']]);
+    expect(me.sent[0].payload.session).toMatchObject({ id: 'old', attachable: true });
+  });
+
+  it('a revive takes its user from the session they were in, as before', async () => {
+    const me = connect('c1');
+    me.conn.attachedSession = 'first';
+    await revive.run(me.conn as never);
+    expect(me.conn.attachedSession).toBe('old');
+    expect(me.sent.map((m) => m.type)).toEqual(['session.created']);
+  });
+});

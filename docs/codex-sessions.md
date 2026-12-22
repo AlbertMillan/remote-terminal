@@ -125,7 +125,10 @@ peer (docs/session-orchestration.md, "Read-only peers beside a builder").
   Such a start is refused, saying to open Codex there and trust the folder first. The list can hold
   tokens, so only names and on/off are kept, and no error quotes it.
 - A revive waits for that check, so it goes through `sessionManager.reviveChecked()`;
-  `reviveSession()` alone refuses a started Codex session.
+  `reviveSession()` alone refuses a started Codex session. After Build & restart these come back once
+  the server listens (`slowToResume()`), or a hung `codex` would keep every browser waiting. A browser
+  that closed during the wait is not attached; one whose user opened another session stays there.
+- `list` and the start's answer give its `mcpServers` as `[]`; null, a builder's, is all of the config's.
 - **It guards against mistakes; it is not a security boundary.** The `/ws` way out above is open to it too.
 
 ### Commits
@@ -141,6 +144,8 @@ So `cr-session.mjs commit [--message-file <file>] <path>...` has the server comm
 files named, literally. It takes the project lock and refuses during a merge, or when the `.git`
 file doesn't point where git put it. It also refuses when the project has any hook a commit runs,
 which would run outside the sandbox: the session leaves its files and asks its parent to commit.
+A commit still going after 60 s, as one waiting for a signing passphrase would be, is stopped with
+its `index.lock` removed, or it would hold the project's lock and block Land.
 
 - `update` from a Codex session merges but never reinstalls (npm would run the worktree's own
   scripts outside the sandbox); it says who should.
@@ -158,7 +163,8 @@ either end; between two Claudes it is refused, since `SendMessage` does it. Code
   text is one argument of a program started without a shell (`codexProgram()` runs what npm's
   `codex.cmd` would run), under a header the server writes: who sent it, that it isn't the user's
   word, how to answer. The text comes last, so it can't add to the header. The server keeps no
-  copy. While `codex queue` runs, the text is in its command line, which this machine's own
+  copy. If the command doesn't answer in 20 s Codex may have the text or not: the message stays
+  `queued` and the sender is told not to repeat it. While `codex queue` runs, the text is in its command line, which this machine's own
   processes can read.
 - **To Claude**: the text is stored, and one fixed line is typed telling the agent to run
   `messages`. Only when Claude's registry says idle, nobody typed there for 30 s, and the screen

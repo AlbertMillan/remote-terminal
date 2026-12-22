@@ -22,6 +22,7 @@ import {
   clearForkFlag,
   setSessionAccount,
 } from '../db/queries.js';
+import { resetCodexStatus } from '../codex/status.js';
 import { changeAccountRefusal, moveTranscript } from './account-move.js';
 import { assertSessionSlot } from './session-limit.js';
 import {
@@ -569,6 +570,7 @@ class SessionManager {
 
     deletePromptFile(id);
     deleteUploads(id);
+    resetCodexStatus(id);
 
     // Log before deleting (foreign key constraint)
     logSessionEvent(id, 'deleted');

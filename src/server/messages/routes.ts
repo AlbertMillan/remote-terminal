@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomUUID } from 'crypto';
 import { AgentSessionError, authenticate, projectForCwd } from '../agent/agent-common.js';
 import { queueToCodex } from '../codex/queue.js';
+import { ProgramTimedOut } from '../codex/run.js';
 import { codexStatusOf } from '../codex/status.js';
 import { getSession } from '../db/queries.js';
 import type { RegistryProject } from '../projects/registry.js';
@@ -14,7 +15,7 @@ import { guardedRoutes, replyWithError } from '../utils/http-errors.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
 import { MessageNotifier, holdReason, noticeBase, type NoticeDeps } from './notice.js';
-import { countBetween, deleteMessage, expireMessages, insertMessage, readUnread, recentReceived, recentSent, type SessionMessage } from './store.js';
+import { countBetween, deleteMessage, dropOldTexts, expireUnread, insertMessage, readUnread, recentReceived, recentSent, type SessionMessage } from './store.js';
 
 /**
  * Messages between a Codex session and any other, in one project (docs/codex-sessions.md,
@@ -164,15 +165,19 @@ export async function sendMessage(deps: MessageDeps, callerId: string, body: { t
   insertMessage(message);
   let detail: string;
   if (toAgent === 'codex') {
+    detail = 'Queued in Codex, not delivered yet: it starts on it when its current turn ends. Run messages to see when it did.';
     try {
       await deps.queueToCodex(thread as string, codexPrompt(message, text), receiver.cwd);
     } catch (error) {
-      deleteMessage(message.id);
       const reason = error instanceof Error ? error.message : 'codex queue failed';
-      logger.warn({ from: caller.id, to: receiver.id, reason }, 'session-messages: Codex did not take a message');
-      throw new AgentSessionError(502, `Not sent: ${reason}`);
+      logger.warn({ from: caller.id, to: receiver.id, reason }, 'session-messages: Codex did not take a message, or did not say');
+      if (!(error instanceof ProgramTimedOut)) {
+        deleteMessage(message.id);
+        throw new AgentSessionError(502, `Not sent: ${reason}`);
+      }
+      // The row stays, or its hook could not report the message delivered.
+      detail = `Codex may or may not have it: ${reason}. Don't send it again yet, or it may arrive twice. Run messages later: delivered means it has it.`;
     }
-    detail = 'Queued in Codex, not delivered yet: it starts on it when its current turn ends. Run messages to see when it did.';
   } else {
     const hold = holdReason(deps.notice, receiver.id);
     detail = `Waiting for its agent to read it, not delivered yet${hold ? ` (${hold})` : ''}. It is told once it is idle, and the message expires after a day unread. Run messages to see when it read it.`;
@@ -184,7 +189,8 @@ export async function sendMessage(deps: MessageDeps, callerId: string, body: { t
 
 export function readMessages(deps: Pick<MessageDeps, 'getSession'>, callerId: string, body: { all?: unknown }) {
   if (!deps.getSession(callerId)) throw new AgentSessionError(401, 'The calling session no longer exists');
-  expireMessages(Date.now());
+  expireUnread(Date.now());
+  dropOldTexts(Date.now());
   const unread = readUnread(callerId, new Date().toISOString());
   // `all` is for an agent whose first read was cut short: the text of what it already read.
   const received = body.all === true ? recentReceived(callerId, RECENT).filter((m) => m.text !== null) : unread;

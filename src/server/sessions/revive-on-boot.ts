@@ -91,13 +91,18 @@ export async function reviveListed(ids: string[], revive: (id: string) => Promis
 /**
  * At boot: revive what the last Build & restart parked. Never on an isolated
  * boot (CLAUDE_REMOTE_CONFIG) or under vitest, which have their own data dir
- * and must not touch the live server's list.
+ * and must not touch the live server's list. Those `isSlow` names are left out and returned, for
+ * the caller to revive once the server listens: the user's browser would wait for each.
  */
 export async function reviveSessionsFromRestart(
   dataDir: string,
   revive: (id: string) => Promise<void>,
+  isSlow: (id: string) => boolean = () => false,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<string[]> {
   if (env.CLAUDE_REMOTE_CONFIG || env.VITEST) return [];
-  return reviveListed(takeReviveList(dataDir), revive);
+  const ids = takeReviveList(dataDir);
+  const slow = new Set(ids.filter(isSlow));
+  await reviveListed(ids.filter((id) => !slow.has(id)), revive);
+  return [...slow];
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { parseMcpList, readOutput, withoutMcp, type McpEntry } from '../src/server/codex/mcp.js';
+import { parseMcpList, withoutMcp, type McpEntry } from '../src/server/codex/mcp.js';
+import { ProgramTimedOut, runProgram } from '../src/server/codex/run.js';
 
 /** A read-only Codex peer gets no MCP tools, or it doesn't start (docs/codex-sessions.md). */
 
@@ -58,11 +59,15 @@ describe('reading the list', () => {
     }
   });
 
+});
+
+describe('runProgram', () => {
   it('gives a program’s output, and only its exit code when it fails or is too slow', async () => {
-    const run = (code: string, ms = 20_000) => readOutput(process.execPath, ['-e', code], process.cwd(), ms);
+    const run = (code: string, ms = 20_000) => runProgram('codex mcp list', process.execPath, ['-e', code], { cwd: process.cwd(), timeoutMs: ms, maxOutput: 1000 });
     await expect(run('process.stdout.write("[]")')).resolves.toBe('[]');
     await expect(run('console.log("secret-1");process.exit(3)')).rejects.toThrow(/^codex mcp list failed \(exit 3\)$/);
-    await expect(run('setInterval(()=>{},1000)', 100)).rejects.toThrow(/timed out/);
-    await expect(readOutput('no-such-program-x', [], process.cwd(), 1000)).rejects.toThrow(/could not be started/);
+    await expect(run('setInterval(()=>{},1000)', 100)).rejects.toBeInstanceOf(ProgramTimedOut);
+    await expect(run('process.stdout.write("x".repeat(2000))')).rejects.toThrow(/^codex mcp list gave too much output$/);
+    await expect(runProgram('codex mcp list', 'no-such-program-x', [], { cwd: process.cwd(), timeoutMs: 1000 })).rejects.toThrow(/could not be started/);
   });
 });

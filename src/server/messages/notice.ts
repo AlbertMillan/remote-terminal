@@ -3,7 +3,7 @@ import { lastKeystroke } from '../manager/activity.js';
 import { claudeIdleSince } from '../sessions/claude-registry.js';
 import { holdFor, typeLine } from '../sessions/idle-typing.js';
 import { createLogger } from '../utils/logger.js';
-import { expireMessages, markAnnounced, sessionsToNotify } from './store.js';
+import { dropOldTexts, expireUnread, markAnnounced, sessionsToNotify } from './store.js';
 
 /**
  * Telling a Claude session it has a message: one fixed line typed into its prompt, never the
@@ -51,6 +51,11 @@ export class MessageNotifier {
   /** A message was stored, or the server started: try now, then keep trying while any waits. */
   poke(): void {
     if (this.polling) return;
+    try {
+      dropOldTexts(this.deps.now());
+    } catch (error) {
+      logger.warn({ error: error instanceof Error ? error.message : String(error) }, 'session-messages: could not drop old texts');
+    }
     this.tick();
   }
 
@@ -58,7 +63,7 @@ export class MessageNotifier {
     this.polling = false;
     let waiting: string[] = [];
     try {
-      expireMessages(this.deps.now());
+      expireUnread(this.deps.now());
       waiting = sessionsToNotify();
       for (const id of waiting) if (holdReason(this.deps, id) === null) this.announce(id);
     } catch (error) {

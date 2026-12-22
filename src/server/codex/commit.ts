@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'fs';
 import { join, resolve } from 'path';
 import { AgentSessionError } from '../agent/agent-common.js';
 import { mergeInProgress, mergeInProgressMessage } from '../projects/track-plan.js';
@@ -23,11 +23,15 @@ const logger = createLogger('codex-commit');
 
 export const MAX_COMMIT_FILES = 500;
 const MAX_COMMIT_MESSAGE = 20_000;
+/** A commit can wait for something nobody answers, such as a signing passphrase, and it holds the project's lock. */
+const COMMIT_TIMEOUT_MS = 60_000;
 
 export interface CommitDeps {
   getSession(id: string): SessionMetadata | null;
   /** The unlanded track whose worktree holds `cwd`, or null. */
   trackBranchFor(cwd: string): Pick<TrackBranch, 'worktreePath' | 'projectCwd' | 'trackName'> | null;
+  /** For a test; COMMIT_TIMEOUT_MS otherwise. */
+  timeoutMs?: number;
 }
 
 /**
@@ -56,6 +60,12 @@ async function commitHook(wt: string): Promise<string | null> {
   const folder = (await git(wt, ['rev-parse', '--git-path', 'hooks']))?.trim();
   if (!folder) throw new AgentSessionError(500, `git could not read ${wt}`);
   return COMMIT_HOOKS.find((name) => ['', '.exe'].some((ext) => existsSync(join(resolve(wt, folder), name + ext)))) ?? null;
+}
+
+/** What a stopped git leaves: with it there, every later commit in `wt` fails. The project's lock is held, and git is gone. */
+async function clearIndexLock(wt: string): Promise<void> {
+  const lock = (await git(wt, ['rev-parse', '--git-path', 'index.lock']))?.trim();
+  if (lock) rmSync(resolve(wt, lock), { force: true });
 }
 
 function filesOf(value: unknown): string[] {
@@ -112,11 +122,19 @@ export async function commitForCodex(
       const unknown = missing.find((f) => !known.has(f));
       if (unknown) throw new AgentSessionError(400, `${unknown} does not exist, and git has no such file to delete`);
     }
-    const add = await runGit(wt, ['--literal-pathspecs', 'add', '-A', '--', ...files]);
-    const commit = add.ok ? await runGit(wt, ['--literal-pathspecs', 'commit', '-q', '-F', '-', '--only', '--', ...files], { input: message }) : add;
-    if (!commit.ok) {
+    const timeoutMs = deps.timeoutMs ?? COMMIT_TIMEOUT_MS;
+    const headOf = async () => (await git(wt, ['rev-parse', 'HEAD']))?.trim();
+    const before = await headOf();
+    const add = await runGit(wt, ['--literal-pathspecs', 'add', '-A', '--', ...files], { timeoutMs });
+    const commit = add.ok ? await runGit(wt, ['--literal-pathspecs', 'commit', '-q', '-F', '-', '--only', '--', ...files], { input: message, timeoutMs }) : add;
+    if (commit.timedOut) await clearIndexLock(wt);
+    // One stopped after its commit was made, in git's own clean-up, did commit.
+    if (!commit.ok && !(commit.timedOut && before && (await headOf()) !== before)) {
       // Back out of the index: this session can't, and the next commit would carry them.
       await runGit(wt, ['--literal-pathspecs', 'reset', '-q', '--', ...files]);
+      if (commit.timedOut) {
+        throw new AgentSessionError(504, `Nothing was committed: ${commit.stderr}. It may have been waiting for a passphrase to sign with: tell your user`);
+      }
       const why = `${commit.stderr}\n${commit.stdout}`.trim().slice(0, 2000);
       throw new AgentSessionError(409, why || 'Nothing to commit in those files');
     }

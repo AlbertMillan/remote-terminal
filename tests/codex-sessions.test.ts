@@ -57,6 +57,15 @@ function row(id: string, over: Record<string, unknown> = {}) {
 }
 
 describe('the stored row', () => {
+  it('takes its status with it when it is deleted', async () => {
+    const { sessionManager } = await import('../src/server/sessions/manager.js');
+    row('s-codex', { agentKind: 'codex' });
+    applyHookReport('s-codex', null, { event: 'UserPromptSubmit', codexSessionId: CODEX_ID, source: null, messageIds: [], opening: false });
+    expect(codexStatusOf('s-codex')).toBe('working');
+    await sessionManager.deleteSession('s-codex');
+    expect(codexStatusOf('s-codex')).toBe('unknown');
+  });
+
   it('is claude unless said otherwise, and keeps a Codex id out of claude_session_id', () => {
     expect(row('s-claude').agentKind).toBe('claude');
     row('s-codex', { agentKind: 'codex' });

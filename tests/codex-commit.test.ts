@@ -93,6 +93,19 @@ describe('commitForCodex', () => {
     expect(worktreeLinkIntact(wt, main)).toBe(false);
   });
 
+  it('stops a commit that waits for a signing passphrase, commits nothing, and leaves the worktree usable', async () => {
+    writeFileSync(join(wt, 'a.txt'), 'changed\n');
+    const gpg = join(main, '..', 'gpg.sh');
+    writeFileSync(gpg, '#!/bin/sh\nsleep 60\n', { mode: 0o755 });
+    git(main, 'config', 'gpg.program', gpg.replace(/\\/g, '/'));
+    git(main, 'config', 'commit.gpgsign', 'true');
+    await expect(commitForCodex({ ...deps, timeoutMs: 1500 }, 's', { files: ['a.txt'], message: 'm' })).rejects.toThrow(/Nothing was committed.*passphrase/);
+    expect(git(wt, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(wt, 'diff', '--cached', '--name-only')).toBe('');
+    git(main, 'config', 'commit.gpgsign', 'false');
+    expect((await commit(['a.txt'])).files).toEqual(['a.txt']);
+  });
+
   it('refuses during a merge, and leaves nothing staged when git refuses', async () => {
     await expect(commit(['a.txt'])).rejects.toMatchObject({ status: 409 }); // nothing changed
     const admin = /^gitdir: (.+)$/m.exec(readFileSync(join(wt, '.git'), 'utf-8'))![1].trim();
