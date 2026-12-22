@@ -388,7 +388,7 @@ const CODEX_WORDS: Record<Exclude<CodexLimits['state'], 'limits'>, { short: stri
 /** Codex's summary line and section, or null when it isn't installed. */
 function codexView(codex: CodexLimits | null | undefined, now: number): { line: SafeHtml; section: SafeHtml; level: Level } | null {
   if (!codex?.installed) return null;
-  const name = html`<span class="pu-acct">Codex</span>`;
+  const name = html`<span class="pu-acct pu-acct-codex">Codex</span>`;
   const observed = codex.observedAt ? Date.parse(codex.observedAt) : NaN;
   const age = Number.isFinite(observed) ? now - observed : 0;
   const stale = age > STALE_MS;

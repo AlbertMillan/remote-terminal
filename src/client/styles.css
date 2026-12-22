@@ -23,6 +23,7 @@
   --account-1: #7dcfff;
   --account-2: #73daca;
   --account-3: #a9b1d6;
+  --codex: #ff7edb;
 
   /* Typography */
   --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -262,6 +263,9 @@ body {
 }
 .pu-acct.pu-acct-c3 {
   color: var(--account-3);
+}
+.pu-acct.pu-acct-codex {
+  color: var(--codex);
 }
 .pu-tag {
   padding: 0 5px;
@@ -825,7 +829,6 @@ body {
 }
 
 .session-category-chip,
-.session-agent-mark,
 .session-track-chip {
   flex-shrink: 0;
   font-family: var(--font-mono);
@@ -888,6 +891,7 @@ body {
 .session-account-dot.acct-c1 { background: var(--account-1); }
 .session-account-dot.acct-c2 { background: var(--account-2); }
 .session-account-dot.acct-c3 { background: var(--account-3); }
+.session-account-dot.codex { background: var(--codex); }
 
 /* Copy, revive, delete: on hover, and while the row or one of its buttons has focus (one
    rule for both, so Tab from a row to its first button never passes through a moment

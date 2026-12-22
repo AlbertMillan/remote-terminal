@@ -86,17 +86,20 @@ describe('a Codex row', () => {
     return document.querySelector<HTMLElement>('.session-item')!;
   }
 
-  it('is marked, and says when its status is unknown', () => {
+  it('has its own dot, and says when its status is unknown', () => {
     const li = row(info({}));
-    expect(li.querySelector('.session-agent-mark')?.textContent).toBe('codex');
+    const dot = li.querySelector('.session-account-dot');
+    expect(dot?.classList.contains('codex')).toBe(true);
+    expect(dot?.getAttribute('title')).toBe('Codex session · status unknown');
+    expect(li.querySelector('.session-line')?.textContent).not.toMatch(/codex/i);
     expect(li.querySelector('.session-detail')?.textContent).toContain('status unknown');
     expect(li.querySelector('.session-detail')?.textContent).not.toContain('personal');
   });
 
-  it('offers to resume its conversation; a Claude row has no mark', () => {
+  it('offers to resume its conversation; a Claude row has no Codex dot', () => {
     const stopped = row(info({ attachable: false, agentStatus: null, revivable: true, codexSessionId: 'x' }));
     expect(stopped.querySelector('.session-revive-btn')?.getAttribute('title')).toBe('Resume conversation');
-    expect(row(info({ agentKind: 'claude', agentStatus: null })).querySelector('.session-agent-mark')).toBeNull();
+    expect(row(info({ agentKind: 'claude', agentStatus: null })).querySelector('.session-account-dot')).toBeNull();
     expect(codexStatusText(info({ agentStatus: 'working' }))).toBe('working');
   });
 });

@@ -105,7 +105,7 @@ export function rowState(session: SessionInfo, notification: Notification): RowS
   return 'live';
 }
 
-/** What a Codex session's hooks say, for its mark's tooltip and the detail line. */
+/** What a Codex session's hooks say, for its dot's tooltip and the detail line. */
 export function codexStatusText(session: SessionInfo): string | null {
   switch (session.agentStatus) {
     case 'unknown':

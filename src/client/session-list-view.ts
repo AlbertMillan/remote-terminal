@@ -699,16 +699,15 @@ export class SessionListView {
     return html`<span class="session-kids" title="${parts.join(' · ')}" aria-label="${parts.join(' · ')}">${dots}<span class="session-kids-count">${children.length}</span></span>`;
   }
 
-  /** The mark of a Codex session; its status is in the tooltip. */
-  private agentMark(session: SessionInfo): SafeHtml {
-    if (session.agentKind !== 'codex') return html``;
-    const status = codexStatusText(session);
-    return html`<span class="session-agent-mark" title="Codex session${status && ` · ${status}`}">codex</span>`;
-  }
-
+  /** Which login the row runs on: its Claude account's colour, or Codex's own. */
   private accountDot(session: SessionInfo): SafeHtml {
-    // A Codex session doesn't run on a Claude account.
-    if (!session.account || !this.multiAccount || session.agentKind === 'codex') return html``;
+    // Shown with one Claude account too: it is all that tells a Codex row from a Claude one.
+    if (session.agentKind === 'codex') {
+      const status = codexStatusText(session);
+      const title = `Codex session${status ? ` · ${status}` : ''}`;
+      return html`<span class="session-account-dot codex" role="img" title="${title}" aria-label="${title}"></span>`;
+    }
+    if (!session.account || !this.multiAccount) return html``;
     const index = this.accountOrder?.indexOf(session.account) ?? -1;
     const colour = index >= 0 ? ` acct-c${index % ACCOUNT_COLOURS}` : '';
     return html`<span class="session-account-dot${colour}" title="Runs under the ${session.account} Claude account"></span>`;
@@ -850,7 +849,7 @@ export class SessionListView {
         ${glyphs}
         <span class="session-name">${session.name}</span>
         ${this.claimBadge(session.id)}${context}${warning}${chip}${trackChip}${tally}
-        ${this.agentMark(session)}${this.accountDot(session)}
+        ${this.accountDot(session)}
         <span class="session-actions">${copyHtml}${stopHtml}${reviveHtml}${deleteHtml}</span>
       </div>
       ${isActive && this.detailLine(session, isChild)}

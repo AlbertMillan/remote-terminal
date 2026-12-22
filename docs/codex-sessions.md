@@ -27,6 +27,8 @@ the server only says, on the session's detail line, that the status is unknown.
 - New Session offers Codex when `codex` is on the server's PATH (`GET /api/codex`). It types
   `codex --no-daemon`; reviving types `codex resume --no-daemon <id>`. Without an id (the hooks
   never ran) reviving only respawns the shell, and `codex resume` there lists the conversations.
+- Its row has a pink dot (`--codex`) where a Claude row has its account's; the usage box names
+  Codex in the same colour. Unlike those, it shows with a single Claude account too.
 - Codex doesn't run on a Claude login: no preflight, no account warning, no account chip or
   move, not counted among an account's running sessions. The row still has an account, whose
   env a `claude` typed there gets.

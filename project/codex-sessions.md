@@ -153,7 +153,7 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 
 1. **Test against a real Codex** (P1). Done 2026-12-22; results under Findings.
 2. **Codex as a session type** (P1). Done 2026-12-22. Agent kind on the row, New session choice, id capture and
-   status through hooks, resume on revive, a Codex mark on the sidebar row. The hooks go into
+   status through hooks, resume on revive, a Codex dot on the sidebar row. The hooks go into
    `~/.codex/hooks.json` by a script the user runs. Until feature 5, a Codex session is refused
    `start` and `factory take`, which would start Claude (decision 9). Without trusted
    hooks the session still works as a plain terminal and says its status is unknown.
