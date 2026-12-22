@@ -49,6 +49,9 @@ class SessionStoreTest {
     /** What the fake server says about s1: live before the "restart", parked after it. */
     @Volatile private var s1Live = true
 
+    /** Leave `session.attach` unanswered, for the test to answer itself. */
+    @Volatile private var holdAttach = false
+
     private val memory = object : SessionMemory {
         override var lastSessionId: String? = "s1"
     }
@@ -74,7 +77,7 @@ class SessionStoreTest {
             when (env.type) {
                 ClientType.SESSION_LIST ->
                     webSocket.send("""{"type":"session.list","id":"$id","payload":{"sessions":[${session(s1Live)}]}}""")
-                ClientType.SESSION_ATTACH -> webSocket.send(
+                ClientType.SESSION_ATTACH -> if (!holdAttach) webSocket.send(
                     if (s1Live) """{"type":"session.attached","id":"$id","payload":{"session":${session(true)},"scrollback":"hello"}}"""
                     else """{"type":"session.error","id":"$id","payload":{"message":"Session not found"}}""",
                 )
@@ -205,6 +208,113 @@ class SessionStoreTest {
         }
 
         fun close() = onMain { connection.disconnect() }
+
+        val shown: MutableList<String> = Collections.synchronizedList(mutableListOf<String>())
+
+        init {
+            scope.launch { store.messages.collect { shown += it } }
+        }
+
+        fun typed() = received.toList().filter { it.type == ClientType.TERMINAL_DATA }
+            .map { (it.payload as JsonObject)["data"]!!.jsonPrimitive.content }
+
+        /** The server restarts and leaves the re-attach unanswered: its id, and the new socket. */
+        fun reattachHeld(): Pair<String, WebSocket> {
+            holdAttach = true
+            received.clear()
+            socket.close(1001, "restart")
+            waitFor("the re-attach sent") { attaches() == 1 }
+            val id = received.toList().first { it.type == ClientType.SESSION_ATTACH }.id!!
+            return id to sockets.poll(5, TimeUnit.SECONDS)!!
+        }
+
+        fun attached(to: Pair<String, WebSocket>) {
+            to.second.send("""{"type":"session.attached","id":"${to.first}","payload":{"session":${session(true)},"scrollback":"hello"}}""")
+        }
+
+        fun refused(to: Pair<String, WebSocket>, message: String) {
+            to.second.send("""{"type":"session.error","id":"${to.first}","payload":{"message":"$message"}}""")
+        }
+    }
+
+    @Test
+    fun aPasteDuringAReattachIsPastedOnceAttached() {
+        val v = Viewer()
+        val reattach = v.reattachHeld()
+
+        onMain {
+            v.store.paste("first ")
+            v.store.paste("second")
+        }
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+
+        v.attached(reattach)
+        waitFor("the paste sent") { v.typed() == listOf("first second") }
+        v.settle()
+        assertEquals("once", listOf("first second"), v.typed())
+        assertTrue(v.shown.isEmpty())
+        v.close()
+    }
+
+    @Test
+    fun aPasteWithNoSocketIsPastedAfterTheReconnect() {
+        val v = Viewer()
+        onMain { v.connection.disconnect() }
+        received.clear()
+
+        onMain {
+            v.store.paste("hi")
+            v.connection.connect(server.url("/ws").toString())
+        }
+        waitFor("the paste sent") { v.typed() == listOf("hi") }
+        v.close()
+    }
+
+    @Test
+    fun aPasteHeldForASessionTheRestartParkedIsReportedAndNeverPastedIntoItsRevival() {
+        val v = Viewer()
+        s1Live = false
+        val reattach = v.reattachHeld()
+        onMain { v.store.paste("hi") }
+        v.refused(reattach, "Session not found")
+        waitFor("the user told") { v.shown.toList() == listOf("Not pasted: one is not running") }
+
+        onMain { v.store.revive("s1") }
+        waitFor("the revive answered") { v.store.open.value?.session?.attachable == true }
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+        v.close()
+    }
+
+    @Test
+    fun aPasteHeldForARefusedReattachIsReported() {
+        val v = Viewer()
+        val reattach = v.reattachHeld()
+        onMain { v.store.paste("hi") }
+        v.refused(reattach, "boom")
+        waitFor("the user told") { v.shown.toList() == listOf("Not pasted: one is not running", "boom") }
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+        v.close()
+    }
+
+    @Test
+    fun aPasteHeldForASessionLeftBeforeItAttachedIsReported() {
+        val v = Viewer()
+        val reattach = v.reattachHeld()
+        onMain {
+            v.store.paste("hi")
+            v.store.attach("s2")
+        }
+        waitFor("the user told") { v.shown.toList() == listOf("Not pasted: one was left before it attached") }
+
+        // Back to the first one: what was held for it does not come back.
+        onMain { v.store.attach("s1", force = true) }
+        v.attached(reattach)
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+        v.close()
     }
 
     @Test

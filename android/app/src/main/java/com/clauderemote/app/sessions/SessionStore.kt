@@ -118,6 +118,7 @@ class SessionStore(
         val open = _open.value ?: return
         if (open.session.id != sessionId) return
         val row = _state.value.sessions.firstOrNull { it.id == sessionId }
+        if (row?.isLive != true) dropPaste(sessionId)
         when {
             row == null -> {
                 _open.value = null
@@ -135,6 +136,7 @@ class SessionStore(
 
     fun attach(sessionId: String, force: Boolean = false) {
         if (!force && _open.value?.session?.id == sessionId) return
+        dropPasteOnLeaving(sessionId)
         quietAttach = null
         // Another session's re-attach is superseded: the server drops its answer.
         if (reattaching != sessionId) reattaching = null
@@ -174,6 +176,8 @@ class SessionStore(
     }
 
     fun revive(sessionId: String) {
+        // A paste held for the open session is never typed into its relaunch: not at a prompt yet.
+        if (_open.value?.session?.id == sessionId) dropPaste(sessionId) else dropPasteOnLeaving(sessionId)
         quietAttach = null
         _pending.value = sessionId
         connection.send(ClientType.SESSION_REVIVE, Protocol.encode(SessionRevivePayload(sessionId, columns, rows)))
@@ -219,12 +223,18 @@ class SessionStore(
         open.terminal.write(text)
     }
 
-    /** Paste into the open session (Paste key), bracketed when the program asked for it. */
+    /**
+     * Paste into the open session (Paste key), bracketed when the program asked for it.
+     * While it is not attached yet (re-attaching, no socket) the text is held for [show].
+     */
     fun paste(text: String) {
-        _open.value?.terminal?.paste(text)
+        val open = _open.value ?: return
+        val id = open.session.id
+        if (connection.isConnected && reattaching != id && settleWhenListed != id) open.terminal.paste(text)
+        else hold(id, text)
     }
 
-    /** Text shared to the app, waiting for its session to open. */
+    /** Text pasted or shared to the app, waiting for its session to be attached: session id to text. */
     private var pendingPaste: Pair<String, String>? = null
 
     /**
@@ -236,8 +246,27 @@ class SessionStore(
             paste(text)
             return
         }
-        pendingPaste = sessionId to text
+        hold(sessionId, text)
         openById(sessionId)
+    }
+
+    private fun hold(sessionId: String, text: String) {
+        pendingPaste?.let { (id, _) -> if (id != sessionId) dropPaste(id, "was left before it attached") }
+        pendingPaste = sessionId to pendingPaste?.second.orEmpty() + text
+    }
+
+    /** Say so rather than lose a held paste silently, or let it land much later. */
+    private fun dropPaste(sessionId: String, why: String = "is not running") {
+        if (pendingPaste?.first != sessionId) return
+        pendingPaste = null
+        val name = _state.value.sessions.firstOrNull { it.id == sessionId }?.name ?: "the session"
+        _messages.tryEmit("Not pasted: $name $why")
+    }
+
+    /** [next] is about to replace the open session: what was held for the open one stays out. */
+    private fun dropPasteOnLeaving(next: String) {
+        val id = _open.value?.session?.id ?: return
+        if (id != next) dropPaste(id, "was left before it attached")
     }
 
     /** The terminal view's grid changed. */
@@ -366,6 +395,7 @@ class SessionStore(
             ServerType.SESSION_DELETED -> {
                 val p = Protocol.decode<SessionIdPayload>(env.payload) ?: return
                 if (_open.value?.session?.id == p.sessionId) {
+                    dropPaste(p.sessionId)
                     _open.value = null
                     settings.lastSessionId = null
                 }
@@ -387,7 +417,10 @@ class SessionStore(
                         return
                     }
                 }
-                if (failed != null && failed == reattaching) reattaching = null
+                if (failed != null && failed == reattaching) {
+                    reattaching = null
+                    dropPaste(failed)
+                }
                 _messages.tryEmit(p?.message ?: "Session error")
             }
             ServerType.ERROR -> Protocol.decode<MessagePayload>(env.payload)?.let {
@@ -409,6 +442,8 @@ class SessionStore(
     private fun show(session: SessionInfo, scrollback: String?) {
         _pending.value = null
         if (reattaching == session.id) reattaching = null
+        // Created, forked or opened from history: the open session is left without an attach().
+        dropPasteOnLeaving(session.id)
         val quiet = quietAttach == session.id
         if (quiet) quietAttach = null
         val current = _open.value
@@ -447,10 +482,10 @@ class SessionStore(
         }
         terminal.updateSize(columns, rows)
         pendingPaste?.let { (id, text) ->
-            if (id == session.id) {
-                pendingPaste = null
-                terminal.paste(text)
-            }
+            if (id != session.id) return@let
+            if (!session.isLive) return@let dropPaste(id)
+            pendingPaste = null
+            terminal.paste(text)
         }
     }
 }
