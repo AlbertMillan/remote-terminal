@@ -49,7 +49,7 @@ class SessionStoreTest {
     /** What the fake server says about s1: live before the "restart", parked after it. */
     @Volatile private var s1Live = true
 
-    /** Leave `session.attach` unanswered, for the test to answer itself. */
+    /** Leave `session.attach` unanswered, for the test to answer itself, in its own order. */
     @Volatile private var holdAttach = false
 
     /** A second session, s2: not listed while null, else live or stopped. */
@@ -675,6 +675,7 @@ class SessionStoreTest {
         // The fake server leaves session.create unanswered: it is in flight until the error below.
         onMain { v.store.create("two", null) }
         v.settle()
+        val createId = received.first { it.type == ClientType.SESSION_CREATE }.id
         received.clear()
 
         onMain { v.store.resumed() }
@@ -682,7 +683,7 @@ class SessionStoreTest {
         assertEquals(0, v.attaches())
         assertEquals(0, v.resizes())
 
-        v.send("""{"type":"session.error","payload":{"message":"no such folder"}}""")
+        v.send("""{"type":"session.error","id":"$createId","payload":{"message":"no such folder"}}""")
         waitFor("the create refused") { v.store.pending.value == null }
         onMain { v.store.resumed() }
         waitFor("the screen replayed") { v.attaches() == 1 }
@@ -750,6 +751,111 @@ class SessionStoreTest {
         }
         assertTrue("$shown", shown.isEmpty())
         v.close()
+    }
+
+    /** A share into s2 that waits for its attach, which the test answers (or not). */
+    private inner class HeldShare(before: Viewer.() -> Unit = {}) {
+        val v = Viewer()
+        val shown: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val request: String
+
+        init {
+            scope.launch { v.store.messages.collect { shown += it } }
+            holdAttach = true
+            v.before()
+            v.settle()
+            received.clear()
+            onMain { v.store.shareTo("s2", "shared") }
+            waitFor("s2 asked for") { v.attaches() == 1 }
+            request = received.first { it.type == ClientType.SESSION_ATTACH }.id!!
+        }
+
+        private fun row(id: String) =
+            session(true).replace("\"id\":\"s1\"", "\"id\":\"$id\"").replace("\"name\":\"one\"", "\"name\":\"$id\"")
+
+        fun shows(type: String, id: String, request: String?) {
+            v.send("""{"type":"$type","id":"$request","payload":{"session":${row(id)},"scrollback":""}}""")
+            waitFor("$id shown") { v.store.open.value?.session?.id == id }
+        }
+
+        fun refused(request: String, message: String = "Session not found") {
+            val before = shown.size
+            v.send("""{"type":"session.error","id":"$request","payload":{"message":"$message"}}""")
+            waitFor("the error said") { shown.size > before && shown.last() == message }
+        }
+
+        fun pasted(): Boolean {
+            v.settle()
+            return received.any { it.type == ClientType.TERMINAL_DATA && (it.payload as JsonObject)["data"]?.jsonPrimitive?.content == "shared" }
+        }
+
+        /** The share is gone: showing s2 later pastes nothing. */
+        fun assertGivenUp(why: String) {
+            waitFor("told") { shown.any { it.startsWith("Not pasted") } }
+            assertEquals(listOf("Not pasted: $why"), shown.filter { it.startsWith("Not pasted") })
+            shows("session.attached", "s2", "999")
+            assertFalse(pasted())
+            v.close()
+        }
+    }
+
+    @Test
+    fun aHeldShareIsGivenUpWhenASessionAskedForLaterIsShown() {
+        listOf<Pair<String, SessionStore.() -> Unit>>(
+            "session.created" to { create("three", null) },
+            "session.forked" to { fork("s1") },
+            "session.created" to { openFromHistory("c", "C:\\p", "resume", null) },
+            "session.created" to { revive("s3") },
+        ).forEach { (answer, ask) ->
+            val h = HeldShare()
+            received.clear()
+            onMain { h.v.store.ask() }
+            h.v.settle()
+            h.shows(answer, "s3", received.first { it.type != ClientType.SESSION_LIST }.id)
+            h.assertGivenUp("another session was opened")
+            // The next round starts from scratch.
+            holdAttach = false
+            received.clear()
+            sockets.clear()
+            memory.lastSessionId = "s1"
+        }
+    }
+
+    @Test
+    fun anEarlierRequestsAnswerKeepsTheHeldShare() {
+        // The open session's re-attach is answered after the share asked for s2.
+        val h = HeldShare { store.attach("s1", force = true) }
+        h.shows("session.attached", "s1", (h.request.toInt() - 2).toString())
+        h.shows("session.attached", "s2", h.request)
+        assertTrue(h.pasted())
+        assertTrue("${h.shown}", h.shown.isEmpty())
+        h.v.close()
+    }
+
+    @Test
+    fun anotherRequestsErrorKeepsTheHeldShare() {
+        val h = HeldShare()
+        h.refused((h.request.toInt() - 1).toString())
+        assertEquals("still waiting for s2", "s2", onMain { h.v.store.pending.value })
+        h.shows("session.attached", "s2", h.request)
+        assertTrue(h.pasted())
+        assertEquals(listOf("Session not found"), h.shown.toList())
+        h.v.close()
+    }
+
+    @Test
+    fun aRefusedShareSessionGivesTheShareUp() {
+        val h = HeldShare()
+        h.refused(h.request)
+        assertNull(onMain { h.v.store.pending.value })
+        h.assertGivenUp("the session is not running")
+    }
+
+    @Test
+    fun deletingTheShareSessionGivesTheShareUp() {
+        val h = HeldShare()
+        h.v.send("""{"type":"session.deleted","payload":{"sessionId":"s2"}}""")
+        h.assertGivenUp("the session was deleted")
     }
 
     @Test

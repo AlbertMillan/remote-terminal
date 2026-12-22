@@ -337,12 +337,13 @@ status: active
 - [x] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
 - [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
-- [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
+- [x] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
 - [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
 - [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
 - [x] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
 - [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
-- [ ] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
+- [x] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
+- [x] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
