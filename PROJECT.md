@@ -302,6 +302,7 @@ status: active
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 - [ ] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
 - [ ] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
+- [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
