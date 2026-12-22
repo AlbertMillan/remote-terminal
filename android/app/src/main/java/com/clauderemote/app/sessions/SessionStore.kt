@@ -230,10 +230,15 @@ class SessionStore(
     /**
      * Share-to: paste [text] into [sessionId], opening it first when it is not the open one.
      * Never presses Enter: what was shared is left in the prompt to read and send.
+     * The open session may have stopped while the upload ran or the picker was up: say so, or
+     * the text vanishes without a word.
      */
     fun shareTo(sessionId: String, text: String) {
-        if (_open.value?.session?.id == sessionId) {
-            paste(text)
+        val open = _open.value
+        if (open?.session?.id == sessionId) {
+            // The row too: a stop by another viewer sends no exit for the terminal to see.
+            if (open.session.isLive && open.terminal.isRunning) paste(text)
+            else _messages.tryEmit("${open.session.name} was stopped: nothing was pasted")
             return
         }
         pendingPaste = sessionId to text
