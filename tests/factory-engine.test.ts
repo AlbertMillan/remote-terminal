@@ -1084,6 +1084,145 @@ describe('resume after a reclaim', () => {
   });
 });
 
+describe('a supplanted run writes nothing for the unit (f-4pzvd4)', () => {
+  const ID = 'f-aaa111';
+  const TABLES = ['factory_runs', 'factory_items', 'factory_parks', 'factory_check_results', 'factory_build_reports'];
+  const rows = () => TABLES.map((t) => getDatabase().prepare(`SELECT * FROM ${t} ORDER BY rowid`).all());
+
+  type Fake = ReturnType<typeof fake>;
+  const written = (f: Fake) => ({
+    rows: rows(),
+    commits: [...f.commits],
+    enqueued: [...f.enqueued],
+    events: [...f.events],
+    files: [...f.state.files],
+    runs: f.runs.length,
+  });
+
+  /** The lease expired and a newer run took the item: everything written up to here, to compare at the end. */
+  function supplant(f: Fake) {
+    clock += LEASE_EXPIRY_MS + 1;
+    store.reclaimExpiredLeases(clock);
+    expect(store.claimItem(ALPHA, ID, { owner: 'run:newer', kind: 'run' }, clock).ok).toBe(true);
+    // A later write shows in `updated_at` even when it changes nothing else.
+    clock += 1000;
+    return written(f);
+  }
+
+  /** Wraps one dependency so the run is supplanted while it is awaited, on its `nth` call. */
+  function during<K extends 'prepareWorktree' | 'runClaude' | 'commit' | 'headCommit' | 'runCommand'>(f: Fake, name: K, then?: () => never, nth = 1) {
+    const real = f.deps[name] as (...args: unknown[]) => Promise<unknown>;
+    const at = { taken: null as ReturnType<typeof written> | null };
+    let calls = 0;
+    f.deps[name] = (async (...args: unknown[]) => {
+      const result = await real(...args);
+      if (++calls === nth) {
+        at.taken = supplant(f);
+        then?.();
+      }
+      return result;
+    }) as unknown as EngineDeps[K];
+    return at;
+  }
+
+  async function expectNothingWritten(f: Fake, at: { taken: ReturnType<typeof written> | null }) {
+    const end = await runUnit(claimed(ID), f.deps, { signal: signal() });
+    expect(at.taken).not.toBeNull();
+    expect(end).toEqual({ kind: 'lost' });
+    expect(written(f)).toEqual(at.taken);
+    expect(store.getItem(ALPHA, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:newer' });
+  }
+
+  it.each([
+    ['its worktree was prepared', 'prepareWorktree', 1],
+    ['the build ran', 'runClaude', 1],
+    ['the self-review ran', 'runClaude', 2],
+    ['it committed', 'commit', 1],
+    ['it read the new HEAD', 'headCommit', 1],
+    ['the checks ran', 'runCommand', 1],
+  ] as const)('supplanted while %s', async (_when, dep, nth) => {
+    loose(ID);
+    const f = fake();
+    await expectNothingWritten(f, during(f, dep, undefined, nth));
+  });
+
+  it('supplanted while the checks fail: no fix run', async () => {
+    loose(ID);
+    const f = fake({ verify: () => false });
+    await expectNothingWritten(f, during(f, 'runCommand'));
+  });
+
+  it.each([
+    ['fails', () => new Error('boom')],
+    ['finds the project busy', () => new ProjectBusyError('merging')],
+    ['is killed at logoff', () => new Error('claude exited with code 3221225794')],
+    ['times out', () => new RunTimedOutError(60_000)],
+  ])('supplanted as the step %s: no park, no requeue, no retry', async (_how, error) => {
+    loose(ID);
+    const f = fake();
+    await expectNothingWritten(
+      f,
+      during(f, 'runClaude', () => {
+        throw error();
+      })
+    );
+  });
+
+  it('supplanted past its token budget: no runaway park or notification', async () => {
+    loose(ID);
+    const f = fake();
+    await expectNothingWritten(
+      f,
+      during(f, 'runClaude', () => {
+        f.state.tokens = DEFAULT_FACTORY_LIMITS.runawayTokens + 1;
+        throw new Error('boom');
+      })
+    );
+  });
+
+  it('supplanted while discovered work is filed', async () => {
+    loose(ID);
+    const f = fake({ reply: (step) => (step === 'implement' ? 'done\n```discovered\n[{"title": "Later"}]\n```' : undefined) });
+    const at = { taken: null as ReturnType<typeof written> | null };
+    f.deps.fileDiscovered = async () => {
+      at.taken = supplant(f);
+      return [];
+    };
+    await expectNothingWritten(f, at);
+  });
+
+  it('supplanted before the merge step: nothing is handed to the merge queue', async () => {
+    loose(ID);
+    const f = fake();
+    expect((await runUnit(claimed(ID), f.deps, { signal: signal() })).kind).toBe('parked');
+    releaseParked(ALPHA, ID, { outcome: 'approved' }, f.deps);
+    await expectNothingWritten(f, during(f, 'prepareWorktree'));
+    expect(f.enqueued).toEqual([]);
+  });
+
+  it('a track that lost one feature to a newer run gives back only the others', async () => {
+    const ids = ['f-ttt001', 'f-ttt002'];
+    for (const id of ids) {
+      trackItem(id);
+      expect(store.claimItem(ALPHA, id, OWNER, clock).ok).toBe(true);
+    }
+    const f = fake();
+    f.deps.prepareWorktree = async () => {
+      store.updateItem(ALPHA, 'f-ttt002', { status: 'open' }, clock);
+      expect(store.claimItem(ALPHA, 'f-ttt002', { owner: 'run:newer', kind: 'run' }, clock).ok).toBe(true);
+      return { path: 'C:\\wt\\t', branch: 'factory/t', baseBranch: 'main' };
+    };
+    const ref = { projectCwd: ALPHA, unitId: 'track:Factory', trackName: 'Factory', isTrack: true, featureIds: ids };
+    const end = await runUnit({ ref, workflow: 'track', owner: OWNER.owner, modelTier: null }, f.deps, { signal: signal() });
+
+    expect(end).toEqual({ kind: 'lost' });
+    expect(f.runs).toEqual([]);
+    expect(runState.getRunState(ALPHA, 'track:Factory')?.worktreePath).toBeNull();
+    expect(store.getItem(ALPHA, 'f-ttt001')).toMatchObject({ status: 'open', step: null, claimOwner: null });
+    expect(store.getItem(ALPHA, 'f-ttt002')).toMatchObject({ status: 'in_progress', step: null, claimOwner: 'run:newer' });
+  });
+});
+
 describe('back-to-back', () => {
   it('asks for a seat warm after its first agent call of a claim, and cold again on the next claim', async () => {
     loose('f-aaa111');

@@ -520,3 +520,54 @@ describe('staleness and the session log', () => {
     expect(plan.unattributed).toEqual({ dirtyFiles: 1 });
   });
 });
+
+describe('a spec reached through a linked folder inside the project', () => {
+  const link = () => join(repo, 'linked');
+  const specs = async () => (await planTrackDelete(project(), 'Alpha', [])).specs;
+  const linkedDoc = DOC.replaceAll('project/alpha.md', 'linked/alpha.md');
+  beforeEach(() => {
+    writeFileSync(join(repo, 'PROJECT.md'), linkedDoc);
+    git(repo, 'commit', '-q', '-am', 'plan through the link');
+    // Ignored, or git lists the junction as uncommitted work and no revert runs.
+    mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'linked\n');
+    // A junction needs no privilege on Windows; the type is ignored elsewhere.
+    symlinkSync(join(repo, 'project'), link(), 'junction');
+  });
+  // The link first, so removing the repo never goes through it.
+  afterEach(() => unlinkSync(link()));
+
+  it('reads a committed spec as committed, and local edits as edits', async () => {
+    expect(await specs()).toMatchObject([
+      { path: 'linked/alpha.md', file: 'project/alpha.md', state: 'committed', defaultDelete: true },
+    ]);
+    writeFileSync(join(repo, 'project', 'alpha.md'), 'edited\n');
+    expect(await specs()).toMatchObject([{ state: 'edited', defaultDelete: false }]);
+  });
+
+  it('keeps one another track lists by its real path', async () => {
+    writeFileSync(
+      join(repo, 'PROJECT.md'),
+      linkedDoc.replace('- [ ] `f-cccccc` Unrelated', '- [ ] `f-cccccc` Unrelated → project/alpha.md')
+    );
+    expect(await specs()).toMatchObject([{ offered: false, referencedBy: ['f-cccccc in "Beta"'] }]);
+  });
+
+  it('keeps one a tracked file names by its real path', async () => {
+    commitFile(repo, 'notes.md', 'see project/alpha.md\n', 'notes');
+    expect(await specs()).toMatchObject([{ offered: false, referencedBy: ['notes.md'] }]);
+  });
+
+  it('lists a file named both ways once', async () => {
+    writeFileSync(join(repo, 'PROJECT.md'), DOC.replace('project/alpha.md', 'linked/alpha.md'));
+    expect(await specs()).toMatchObject([{ path: 'linked/alpha.md', file: 'project/alpha.md' }]);
+  });
+
+  it('commits the deletion of the real file with the reverts', async () => {
+    mergeLikeAJob('First step', 'src/first.ts');
+    const { result } = await planAndRun();
+    expect(result.specsDeleted).toEqual(['linked/alpha.md']);
+    expect(existsSync(join(repo, 'project', 'alpha.md'))).toBe(false);
+    expect(git(repo, 'show', '--name-status', '--format=', result.committed as string)).toContain('D\tproject/alpha.md');
+  });
+});
