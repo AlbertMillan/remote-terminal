@@ -7,8 +7,10 @@
  * *outsized*, and on our next use (focus, click, scroll, key) the session is re-attached:
  * the snapshot replays the server's ScreenMirror and the attach sends our size back. Never
  * at once, or two open viewers would take the size from each other forever. For the same
- * reason xterm's automatic replies are not a use (isTerminalReply).
+ * reason a terminal's replies and mouse motion are not a use (isTerminalReply).
  */
+
+import { terminalInputKind } from '../shared/terminal-input.js';
 
 export interface Size {
   cols: number;
@@ -16,18 +18,11 @@ export interface Size {
 }
 
 /**
- * One whole report xterm.js sends by itself, through the same onData as typing: focus in/out,
- * device attributes, cursor position, status, window size, mode, setting and colour answers.
- * An idle browser sends these whenever the program asks, so they are not a use. Mouse reports
- * are not listed: a person makes them.
+ * Whether xterm.js sent this input by itself: a reply, a focus report or mouse motion, but not
+ * a click or wheel. The patterns live only in shared/terminal-input.ts.
  */
-const TERMINAL_REPLY =
-  // eslint-disable-next-line no-control-regex -- ESC is what these replies start with
-  /^\x1b(?:\[(?:[IO]|[?>]?[\d;]*[cnRt]|\??[\d;]*\$y)|\]\d+;(?:\d+;)?rgb:[\da-fA-F/]+(?:\x1b\\|\x07)|P[01]\$r[^\x1b]*\x1b\\)$/;
-
-/** Whether this terminal input is xterm's own answer rather than the user's. */
 export function isTerminalReply(data: string): boolean {
-  return TERMINAL_REPLY.test(data);
+  return terminalInputKind(data) === 'auto';
 }
 
 export class ViewerResync {

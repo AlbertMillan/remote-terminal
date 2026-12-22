@@ -7,8 +7,9 @@
  * the terminal is a bare shell, so nothing handles the factory), posted to
  * `/api/agent/manager/activity`. Only idle or busy is a live Claude.
  * The notification state can't serve: it is cleared whenever the user opens the session.
- * A leaf module: no imports, so the websocket handler and the routes can both reach it.
+ * A leaf module: it imports only a shared leaf, so the websocket handler and the routes can both reach it.
  */
+import { terminalInputKind } from '../../shared/terminal-input.js';
 
 export type ManagerActivityState = 'idle' | 'busy' | 'unknown';
 
@@ -44,16 +45,10 @@ export function activityReports(): number {
   return reports;
 }
 
-/**
- * What a terminal answers on its own, never a person typing: focus in/out, and the replies to
- * the terminal's queries (device attributes, cursor position, status, window size).
- */
-// eslint-disable-next-line no-control-regex -- ESC is what these replies start with
-const NOT_TYPED = /^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]*[cnRt])+$/;
-
 /** A browser sent input to a session (websocket handlers/sessions.ts handleTerminalData). */
 export function noteKeystroke(sessionId: string, data: string, now = Date.now()): void {
-  if (!data || NOT_TYPED.test(data)) return;
+  // A click or the wheel counts: someone is at the manager.
+  if (!data || terminalInputKind(data) === 'auto') return;
   keystrokes.set(sessionId, now);
 }
 
