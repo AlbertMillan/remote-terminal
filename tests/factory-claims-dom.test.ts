@@ -6,6 +6,7 @@ import { cardStatus } from '../src/client/factory-overlay.js';
 import { SessionListView, type SessionListViewHost } from '../src/client/session-list-view.js';
 import type { FactoryBoard, FactoryBoardUnit, FactorySummary } from '../src/shared/protocol.js';
 import type { SessionInfo } from '../src/client/session-types.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Sessions holding factory units, in the browser (f-c4urw6): the drawer's Take
@@ -79,8 +80,6 @@ const BOARD: FactoryBoard = {
 };
 
 let calls: { url: string; method: string; body: unknown }[];
-
-const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   calls = [];

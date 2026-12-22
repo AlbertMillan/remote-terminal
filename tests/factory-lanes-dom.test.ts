@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FactoryBoardView } from '../src/client/factory-board.js';
 import { canSplitByHand, laneLabel, splitLine, splitWarnings } from '../src/client/factory-lanes.js';
 import type { FactoryBoard, FactoryBoardUnit } from '../src/shared/protocol.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Track lanes on the column board (project/factory-track-lanes.md, "Lanes on the board"):
@@ -86,10 +87,6 @@ beforeEach(() => {
     })
   );
 });
-
-const flush = async () => {
-  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
-};
 
 describe('lane labels', () => {
   it('names lanes, whole tracks and why', () => {

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TrackPicker } from '../src/client/track-picker.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * The New Session dialog's Track picker.
@@ -31,9 +32,8 @@ function reply(url: string, init?: RequestInit): Response {
   return new Response(JSON.stringify({ error: 'Unknown project' }), { status: 404 });
 }
 
-const flush = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
-};
+/** Waits for the page with the project's list still unanswered: `releaseAll()` answers it. */
+const untilAsked = () => flush({ held: (url) => !url.startsWith('/api/projects/track/branch') });
 
 function releaseAll(): void {
   const all = pending;
@@ -72,7 +72,7 @@ const select = () => document.getElementById('session-track-select') as HTMLSele
 async function loadFor(picker: TrackPicker, cwd: string): Promise<void> {
   cwdInput().value = cwd;
   const done = picker.refresh();
-  await flush();
+  await untilAsked();
   releaseAll();
   await done;
 }
@@ -106,7 +106,7 @@ describe('TrackPicker', () => {
     const picker = new TrackPicker();
     cwdInput().value = REPO;
     const late = picker.refresh();
-    await flush();
+    await untilAsked();
     cwdInput().value = OTHER; // typed on before REPO's list arrived
     releaseAll();
     await late;

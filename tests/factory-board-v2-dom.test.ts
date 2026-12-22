@@ -5,6 +5,7 @@ import { join } from 'path';
 import { FactoryBoardView, modelName, renderMarkdown } from '../src/client/factory-board.js';
 import { fixRounds, renderRuns } from '../src/client/factory-metrics.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryBuildReport, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Board v2 (project/factory-board-v2.md): the header's seat meter, the cards, and
@@ -181,7 +182,6 @@ let posts: { url: string; body: unknown }[];
 let replies: Record<string, unknown>;
 let host: { takeMainArea: ReturnType<typeof vi.fn>; returnToMain: ReturnType<typeof vi.fn>; syncOverlay: ReturnType<typeof vi.fn>; openSettings: ReturnType<typeof vi.fn> };
 let view: FactoryBoardView;
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const drawer = () => document.getElementById('factory-drawer')!;
 async function click(selector: string, within: ParentNode = document) {
   const el = within.querySelector<HTMLElement>(selector);

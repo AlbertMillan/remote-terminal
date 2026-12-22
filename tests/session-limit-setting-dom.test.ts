@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SessionLimitSetting } from '../src/client/session-limit-setting.js';
 import { SettingsModal, type SettingsModalHost } from '../src/client/settings-modal.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Settings → Sessions → Maximum sessions: a value in the server's config, edited from a
@@ -27,9 +28,6 @@ const json = (body: unknown, status = 200) =>
 const view = (maxSessions: number, counted = 3, maxPerParent = 5) => ({
   maxSessions, range: { min: 1, max: 100 }, counted, maxPerParent, maxPerParentRange: { min: 0, max: 20 },
 });
-
-/** Let awaited fetches and their .json() settle. */
-const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const input = () => document.getElementById('setting-max-sessions') as HTMLInputElement;
 const status = () => document.getElementById('setting-session-limits-status')?.textContent ?? '';
@@ -156,7 +154,7 @@ describe('SessionLimitSetting', () => {
     const saving = setting.save();
     // Reopened before the server answered: it must not show the limit from before the save.
     const reload = setting.refresh();
-    await flush();
+    await flush({ held: (_url, init) => init?.method === 'PUT' });
     expect(input().disabled).toBe(true);
     put.resolve(json(view(45)));
     expect(await saving).toBe(true);

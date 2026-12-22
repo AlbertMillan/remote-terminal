@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { SettingsModal, type SettingsModalHost } from '../src/client/settings-modal.js';
 import { BuildIndicator } from '../src/client/server-restart.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * The Settings modal's tabs, against the real markup in index.html: which tab the gear opens
@@ -17,8 +18,6 @@ const MODAL = INDEX.slice(INDEX.indexOf('<div id="settings-modal"'), INDEX.index
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-const flush = () => new Promise((r) => setTimeout(r, 0));
-
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const selected = () => document.querySelector('.settings-tab[aria-selected="true"]')?.id;
 const dirty = (tab: string) => !el(`settings-tab-${tab}`).querySelector('.settings-tab-dirty')!.classList.contains('hidden');

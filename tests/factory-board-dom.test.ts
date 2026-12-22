@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FactoryBoardView, LAST_OPENED_KEY, cancellable, joinAnswers, projectLabels, readAddResult, renderMarkdown } from '../src/client/factory-board.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryMergeSummary, FactoryReport } from '../src/shared/protocol.js';
 import { silenceIframePageLoads } from './helpers/happy-dom-iframe.js';
+import { flush } from './helpers/page-work.js';
 
 silenceIframePageLoads();
 
@@ -177,7 +178,6 @@ function respond(url: string): unknown {
   return { ok: true };
 }
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const drawer = () => document.getElementById('factory-drawer')!;
 const click = async (selector: string, within: ParentNode = document) => {
   const el = within.querySelector<HTMLElement>(selector);
