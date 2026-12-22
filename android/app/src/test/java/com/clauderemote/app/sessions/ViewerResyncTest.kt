@@ -42,12 +42,22 @@ class ViewerResyncTest {
     }
 
     @Test
-    fun dropsTheMarkWithoutReattachingWhileAnAttachIsInFlight() {
+    fun dropsTheMarkWithoutReattachingWhileItsOwnAttachIsInFlight() {
+        val r = ViewerResync()
+        r.resized("s1", pc, "s1", phone)
+
+        assertNull(r.take("s1", canAttach = false, replaying = true))
+        assertNull(r.take("s1", canAttach = true))
+    }
+
+    @Test
+    fun keepsTheMarkWhileAnotherSessionsAttachIsInFlight() {
         val r = ViewerResync()
         r.resized("s1", pc, "s1", phone)
 
         assertNull(r.take("s1", canAttach = false))
-        assertNull(r.take("s1", canAttach = true))
+        assertEquals(pc, r.ptySize("s1"))
+        assertEquals("s1", r.take("s1", canAttach = true))
     }
 
     @Test

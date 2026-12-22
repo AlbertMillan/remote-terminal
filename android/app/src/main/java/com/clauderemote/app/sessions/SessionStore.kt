@@ -230,10 +230,15 @@ class SessionStore(
     /**
      * Share-to: paste [text] into [sessionId], opening it first when it is not the open one.
      * Never presses Enter: what was shared is left in the prompt to read and send.
+     * The open session may have stopped while the upload ran or the picker was up: say so, or
+     * the text vanishes without a word.
      */
     fun shareTo(sessionId: String, text: String) {
-        if (_open.value?.session?.id == sessionId) {
-            paste(text)
+        val open = _open.value
+        if (open?.session?.id == sessionId) {
+            // The row too: a stop by another viewer sends no exit for the terminal to see.
+            if (open.session.isLive && open.terminal.isRunning) paste(text)
+            else _messages.tryEmit("${open.session.name} was stopped: nothing was pasted")
             return
         }
         pendingPaste = sessionId to text
@@ -281,11 +286,16 @@ class SessionStore(
      * replays the server's screen and show() sends this grid back. Else push a held size.
      */
     private fun used() {
-        val onScreen = _open.value?.session?.id
+        val open = _open.value ?: return
+        // Stopped: an attach would be refused over its Revive screen, and it has no PTY to size.
+        if (!open.session.isLive) return
+        val id = open.session.id
         val canAttach = _pending.value == null && reattaching == null
-        val outsized = viewerResync.take(onScreen, canAttach)
+        // An attach already in flight for this session replays its screen; another's does not.
+        val replaying = _pending.value == id || reattaching == id
+        val outsized = viewerResync.take(id, canAttach, replaying)
         if (outsized != null) attach(outsized, force = true)
-        else if (canAttach) _open.value?.terminal?.releaseSize()
+        else if (canAttach) open.terminal.releaseSize()
     }
 
     override fun resize(sessionId: String, columns: Int, rows: Int) {
@@ -340,6 +350,10 @@ class SessionStore(
                 val open = _open.value ?: return
                 if (open.session.id != p.session.id) return
                 _open.value = open.copy(session = p.session)
+                // Stopped elsewhere: the server detached this socket, so keys would only draw
+                // "Not attached". An exited shell stays attachable: `terminal.exit` stops that
+                // one, after its last output.
+                if (!p.session.attachable) open.terminal.markExited()
                 // Revived elsewhere: a stop detached this socket, and an exit stopped the terminal's
                 // keys, so attach again. The size stays the reviver's until the phone is used.
                 if (!open.session.isLive && p.session.isLive) {
