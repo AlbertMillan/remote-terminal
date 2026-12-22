@@ -86,6 +86,9 @@ class SessionStore(
     /** Another viewer resized the open session: re-attach on the next use here ([ViewerResync]). */
     private val viewerResync = ViewerResync()
 
+    /** The id of the request [pending] stands for: only its `session.error` is that failure. */
+    private var pendingRequest: String? = null
+
     /** The session being re-attached because another viewer revived it: that attach takes no size. */
     private var quietAttach: String? = null
 
@@ -139,7 +142,7 @@ class SessionStore(
         // Another session's re-attach is superseded: the server drops its answer.
         if (reattaching != sessionId) reattaching = null
         _pending.value = sessionId
-        connection.send(ClientType.SESSION_ATTACH, Protocol.encode(SessionIdPayload(sessionId)))
+        sent(sessionId, connection.send(ClientType.SESSION_ATTACH, Protocol.encode(SessionIdPayload(sessionId))))
     }
 
     /** Open a row from the drawer: attach a live one, revive a stale one. */
@@ -162,7 +165,7 @@ class SessionStore(
     /** A null or blank `account` lets the server pick: the project's, else the configured one. */
     fun create(name: String?, cwd: String?, account: String? = null) {
         _pending.value = ""
-        connection.send(
+        pendingRequest = connection.send(
             ClientType.SESSION_CREATE,
             Protocol.encode(
                 SessionCreatePayload(
@@ -176,12 +179,13 @@ class SessionStore(
     fun revive(sessionId: String) {
         quietAttach = null
         _pending.value = sessionId
-        connection.send(ClientType.SESSION_REVIVE, Protocol.encode(SessionRevivePayload(sessionId, columns, rows)))
+        val payload = Protocol.encode(SessionRevivePayload(sessionId, columns, rows))
+        sent(sessionId, connection.send(ClientType.SESSION_REVIVE, payload))
     }
 
     fun openFromHistory(claudeSessionId: String, cwd: String, mode: String, account: String?) {
         _pending.value = ""
-        connection.send(
+        pendingRequest = connection.send(
             ClientType.SESSION_OPEN,
             Protocol.encode(SessionOpenPayload(claudeSessionId, cwd, mode, account, columns, rows)),
         )
@@ -227,6 +231,23 @@ class SessionStore(
     /** Text shared to the app, waiting for its session to open. */
     private var pendingPaste: Pair<String, String>? = null
 
+    /** The id of the last attach/revive sent for [pendingPaste]'s session; null when none went out. */
+    private var pasteRequest: String? = null
+
+    /** An attach or revive of [sessionId] went out as [request]. */
+    private fun sent(sessionId: String, request: String?) {
+        pendingRequest = request
+        if (pendingPaste?.first == sessionId) pasteRequest = request
+    }
+
+    /** Give the held share up, saying why, so it can't be pasted some later time. */
+    private fun dropPaste(why: String) {
+        pendingPaste = null
+        _messages.tryEmit("Not pasted: $why")
+    }
+
+    private fun nameOf(sessionId: String) = _state.value.sessions.firstOrNull { it.id == sessionId }?.name ?: "the session"
+
     /**
      * Share-to: paste [text] into [sessionId], opening it first when it is not the open one.
      * Never presses Enter: what was shared is left in the prompt to read and send.
@@ -242,6 +263,7 @@ class SessionStore(
             return
         }
         pendingPaste = sessionId to text
+        pasteRequest = null
         openById(sessionId)
     }
 
@@ -338,12 +360,12 @@ class SessionStore(
             }
             ServerType.SESSION_ATTACHED -> {
                 val p = Protocol.decode<SessionAttachedPayload>(env.payload) ?: return
-                show(p.session, p.scrollback)
+                show(p.session, p.scrollback, env.id)
             }
             ServerType.SESSION_CREATED, ServerType.SESSION_FORKED -> {
                 // The server attached this connection to it: show it.
                 val p = Protocol.decode<SessionPayload>(env.payload) ?: return
-                show(p.session, p.scrollback)
+                show(p.session, p.scrollback, env.id)
             }
             ServerType.SESSION_UPDATED -> {
                 val p = Protocol.decode<SessionPayload>(env.payload) ?: return
@@ -374,6 +396,7 @@ class SessionStore(
             }
             ServerType.SESSION_DELETED -> {
                 val p = Protocol.decode<SessionIdPayload>(env.payload) ?: return
+                if (pendingPaste?.first == p.sessionId) dropPaste("the session was deleted")
                 if (_open.value?.session?.id == p.sessionId) {
                     _open.value = null
                     settings.lastSessionId = null
@@ -381,8 +404,12 @@ class SessionStore(
             }
             ServerType.SESSION_ERROR -> {
                 val p = Protocol.decode<SessionErrorPayload>(env.payload)
-                val failed = _pending.value
-                _pending.value = null
+                // Another request's error (a superseded re-attach, a rename) fails nothing in flight here.
+                val answersPending = env.id != null && env.id == pendingRequest
+                val failed = if (answersPending) _pending.value else null
+                if (answersPending) _pending.value = null
+                val held = pendingPaste?.first
+                if (held != null && env.id != null && env.id == pasteRequest) dropPaste("${nameOf(held)} is not running")
                 if (failed != null && p?.message == "Session not found") {
                     if (failed == reattaching) {
                         // The open session did not survive a server restart.
@@ -415,7 +442,7 @@ class SessionStore(
         if (row != open.session) _open.value = open.copy(session = row)
     }
 
-    private fun show(session: SessionInfo, scrollback: String?) {
+    private fun show(session: SessionInfo, scrollback: String?, request: String?) {
         _pending.value = null
         if (reattaching == session.id) reattaching = null
         val quiet = quietAttach == session.id
@@ -459,7 +486,20 @@ class SessionStore(
             if (id == session.id) {
                 pendingPaste = null
                 terminal.paste(text)
+            } else if (askedAfterShare(request)) {
+                dropPaste("another session was opened")
             }
         }
+    }
+
+    /**
+     * Whether [request] was sent after the held share's own. An earlier one's answer can still
+     * arrive (the open session's re-attach): the share's session is on its way behind it.
+     * Request ids count up ([Connection.send]).
+     */
+    private fun askedAfterShare(request: String?): Boolean {
+        val share = pasteRequest?.toLongOrNull() ?: return true
+        val answered = request?.toLongOrNull() ?: return true
+        return answered > share
     }
 }

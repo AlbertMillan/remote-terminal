@@ -184,7 +184,9 @@ released for another round (`POST /api/factory/items/:featureId/release`,
 History reads `/api/project-logs`: every SESSION-LOG entry that names a conversation, with
 Resume and Fork through `session.open`. Share-to (Android's share sheet, `text/plain`) asks
 which running session to use, the open one first, and pastes into its prompt. It never
-presses Enter. Links are `claude-remote://session/<id>`, `unit?key=<url-encoded unit key>` (the factory
+presses Enter. A share waiting for its session to open is given up, with a message, when a
+session asked for later is shown, or its own is deleted or refused. A `session.error` counts
+only against the request whose id it carries. Links are `claude-remote://session/<id>`, `unit?key=<url-encoded unit key>` (the factory
 push opens it) and `project?cwd=<encoded>` (`links/Link.kt`). Anything else parses to nothing, and the app
 just opens.
 
