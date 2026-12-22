@@ -339,6 +339,7 @@ status: active
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
 - [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
 - [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
+- [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
