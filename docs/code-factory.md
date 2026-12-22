@@ -327,9 +327,10 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   the next claim resolve again, and its own progress saves would overwrite a hand-over
   stored on its run state. The holder is judged by its own in-memory progress while it
   runs, never the saved state (f-nxt0n0).
-- A run never saves its progress once another run claims its items (runner.ts `save`),
-  and one that finds them held when shaping resolves ticks nothing and ends as lost: its
-  progress, RESOLVED_NOTE included, would replace the holder's saved state.
+- A run never saves its progress once another run claims its items (runner.ts `save` and
+  `park`; a park still records its reason, park row and notification), and one that finds
+  them held when shaping resolves ticks nothing and ends as lost: its progress,
+  RESOLVED_NOTE included, would replace the holder's saved state.
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
