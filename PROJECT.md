@@ -291,6 +291,9 @@ status: active
 - [ ] `f-eh370p` Android re-attach on a remote revive: judge by liveness, don't push the phone's size until it is used, and document the revive broadcast
 - [ ] `f-tsh7sl` Factory and agent routes answer a refused index path with 500
 - [ ] `f-4b47az` Delete track misjudges a spec reached through a linked folder inside the project
+- [ ] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
+- [ ] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
+- [ ] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
