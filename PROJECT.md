@@ -299,6 +299,7 @@ status: active
 - [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
 - [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
+- [ ] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
