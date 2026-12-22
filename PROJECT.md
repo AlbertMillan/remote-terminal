@@ -326,6 +326,8 @@ status: active
 - [ ] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
 - [ ] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
 - [x] `f-00f2xz` Android: outsized mark survives reviving the open session from the phone
+- [x] `f-wux06r` Android: foregrounding the app can re-attach a session another viewer stopped
+- [ ] `f-uie5j1` Other tests' temp cleanups can fail with EPERM on Windows too
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
