@@ -132,6 +132,11 @@ plain words, and Discard (`POST /api/plan-usage/held/discard`, then the chip ref
 hidden when empty. Everything goes through `escapeHtml`; cards stack and tables scroll in
 a box at phone width.
 
+## The Codex line
+
+Under the Claude accounts, from its own route and reader (`docs/codex-sessions.md`). It shows
+its own age and never affects when the Claude lines dim; the box's border takes its level too.
+
 ## What the chip can and cannot tell you
 
 - Readings arrive only while an interactive Claude Code session renders its status line,

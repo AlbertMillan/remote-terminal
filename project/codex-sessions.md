@@ -67,6 +67,15 @@ result seen once):
   never by position. `planType` is an internal string (`self_serve_business_prolite`).
 - **Opening the TUI starts a background server** that outlives it (`--no-daemon` avoids it).
 
+From building features 2 and 3 (2026-12-22, same version and machine):
+
+- `account/read` can answer after `account/rateLimits/read`, so a reader waits for both. The
+  app-server exits by itself when its stdin closes.
+- The hooks page adds two events: `Interrupt` (Esc, which fires no `Stop`) and a 3 s cap on it
+  and `SessionEnd`. `Stop` expects JSON on stdout.
+- What `WindowsApps` holds here besides `pwsh`: `winget`, `wt`, `ubuntu2204`, `unity` and Store
+  app aliases; no `codex`, `node` or `python`.
+
 From a second, separate run the same day (same version and machine). It agrees on queueing
 while idle, working and closed, on resume, on limits and on `unelevated`. It adds:
 
@@ -126,7 +135,8 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
    off at first: it spends another subscription.
 10. **Usage is in the sidebar only.** One Codex line and one expanded section, with no tab or
     card in the Account usage window, no token charts and no costs. Limits are never estimated
-    from tokens. A window Codex doesn't return isn't shown.
+    from tokens. A window Codex doesn't return isn't shown. Each reading is a new one from a
+    short-lived app-server, so partial `account/rateLimits/updated` messages are never merged.
 11. **The factory stays Claude-only.**
 12. **A started Codex session gets `mxc`, workspace-write and network access**, passed for that
     launch only. Without network access it can't use our CLI. A session the user opens keeps
@@ -142,10 +152,12 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 ## Features
 
 1. **Test against a real Codex** (P1). Done 2026-12-22; results under Findings.
-2. **Codex as a session type** (P1). Agent kind on the row, New session choice, id capture and
-   status through hooks, resume on revive, a Codex mark on the sidebar row. Without trusted
+2. **Codex as a session type** (P1). Done 2026-12-22. Agent kind on the row, New session choice, id capture and
+   status through hooks, resume on revive, a Codex mark on the sidebar row. The hooks go into
+   `~/.codex/hooks.json` by a script the user runs. Until feature 5, a Codex session is refused
+   `start` and `factory take`, which would start Claude (decision 9). Without trusted
    hooks the session still works as a plain terminal and says its status is unknown.
-3. **Codex limits in the sidebar box** (P1). Percentage used, reset time, stale after 10
+3. **Codex limits in the sidebar box** (P1). Done 2026-12-22. Percentage used, reset time, stale after 10
    minutes, signed out, and no line at all when Codex isn't installed.
 4. **Messages between Claude and Codex** (P1). `message <session> <text>` and `messages` in
    the CLI, delivery both ways, and an answer that tells queued from delivered.
@@ -173,7 +185,7 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 
 - Feature 1: this spec's Findings are updated with the version and the observed results.
 - Unit: commands are quoted safely; a Codex id never reaches Claude's transcript or history
-  code; partial limit updates merge; null windows and signed-out states render; message
+  code; a new reading replaces the last one; null windows and signed-out states render; message
   routes refuse a missing token, another project and an oversized text.
 - A message is never typed into a busy session, one with unknown status, or one the user
   typed into in the last 30 s.
