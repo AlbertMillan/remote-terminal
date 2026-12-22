@@ -162,7 +162,9 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - **Never link `node_modules` (or anything) into a worktree**: `git worktree remove`
   deletes through a junction. Install with the lockfile (`project-deps.ts`).
   `removeWorktree` unlinks every link before git runs and skips git while one remains.
-- `resolveInWorktree()` resolves symlinks before its containment check.
+- `resolveInWorktree()` resolves symlinks before its containment check, for a path that does
+  not exist yet too (its deepest existing part). Never return such a path on `!existsSync`, or a
+  write lands outside the worktree through a link.
 
 ### Agent runs — `agent/claude-run.ts`
 

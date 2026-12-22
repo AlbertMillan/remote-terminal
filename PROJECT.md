@@ -273,24 +273,33 @@ status: active
 - [x] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 - [x] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
 - [x] `f-38vtsl` A superseded run's park() still parks items a newer run holds
-- [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
+- [x] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
 - [x] `f-yvnb6g` A supplanted run's review or mockup park cannot be approved
 - [x] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
 - [x] `f-zm5hf6` park() repeats save()'s supplanted check and log line
 - [x] `f-u9mlt8` A superseded run still writes step onto a newer run's items and can hand off or requeue the unit
 - [ ] `f-4pzvd4` A supplanted run must not write anything for the unit: guard every write in runUnit with one supplanted() rule
 - [x] `f-5v3chy` resolveInWorktree() allows a not-yet-existing file under a linked folder that leaves the worktree
-- [ ] `f-9kly43` Delete track can delete a spec file outside the project through a linked folder
+- [x] `f-9kly43` Delete track can delete a spec file outside the project through a linked folder
 - [x] `f-4rqpxi` park() keeps a dead supplanted() branch and a stale comment after its new early return
-- [ ] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
+- [x] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
 - [x] `f-1um4vh` Close f-38vtsl, f-zm5hf6 and f-u9mlt8 as covered by f-4pzvd4
-- [ ] `f-j3ibke` Delete track's guessed-file restore can delete or write through a linked folder
+- [x] `f-j3ibke` Delete track's guessed-file restore can delete or write through a linked folder
 - [x] `f-j3y39s` Android: exited session revived elsewhere ignores typing
 - [x] `f-8ffbnn` Android auto re-attach takes the terminal size from the reviving client
 - [x] `f-bsj646` Docs omit what viewers see when a stopped session is revived elsewhere
 - [ ] `f-eh370p` Android re-attach on a remote revive: judge by liveness, don't push the phone's size until it is used, and document the revive broadcast
 - [ ] `f-tsh7sl` Factory and agent routes answer a refused index path with 500
 - [ ] `f-4b47az` Delete track misjudges a spec reached through a linked folder inside the project
+- [x] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
+- [x] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
+- [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
+- [ ] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
+- [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
+- [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
+- [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
+- [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
+- [ ] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
