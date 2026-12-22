@@ -316,6 +316,7 @@ status: active
 - [ ] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
 - [ ] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
 - [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
+- [ ] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
