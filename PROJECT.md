@@ -302,17 +302,29 @@ status: active
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 - [x] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
 - [x] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
-- [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
+- [x] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
 - [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
 - [x] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
 - [x] `f-3ixcku` Manager keystroke filter misses some terminal replies
 - [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
-- [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
+- [x] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
 - [x] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
-- [ ] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
+- [x] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
+- [x] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
+- [x] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
+- [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
+- [ ] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
+- [ ] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
+- [x] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
+- [x] `f-gp8p4m` Android: using the phone on a stopped session with an outsized mark shows "Session not found"
+- [ ] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
+- [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
+- [ ] `f-szzs9t` Delete track's 409 blames git for a file skipped behind a link
+- [ ] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
+- [ ] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
@@ -435,3 +447,11 @@ status: active
 - [x] P2 Ready-made pictures — about 40 pictures by id on the cards, most reacting to the value → project/say-it-right.md
 - [x] P2 Draw a missing picture — icon button on a card without one, image or animation, saved for next time, on-off in Settings → project/say-it-right.md
 - [x] P3 The underline — marks a vague word while typing, at most once per session, its own setting, off at first → project/say-it-right.md
+
+## Track: Codex sessions
+- [x] P1 Test against a real Codex — queued messages to an open session, hooks on Windows, sandbox access to our CLI, resume, reading limits; findings go in the spec → project/codex-sessions.md
+- [ ] P1 Codex as a session type — agent kind on the session, New session choice, status from hooks, resume after a restart → project/codex-sessions.md
+- [ ] P1 Codex limits in the sidebar usage box — one line and one expanded section, stale and signed-out states, no tab → project/codex-sessions.md
+- [ ] P1 Messages between Claude and Codex sessions — a CLI command, delivery both ways, never typed over the user → project/codex-sessions.md
+- [ ] P2 Start sessions across agents — Claude starts Codex and the reverse, behind a setting, one level deep → project/codex-sessions.md
+- [ ] P2 Codex as a read-only peer — reviews beside a Claude builder in Codex's own read-only sandbox → project/codex-sessions.md

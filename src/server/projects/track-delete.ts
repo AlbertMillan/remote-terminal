@@ -185,6 +185,7 @@ export interface TrackDeleteResult {
   /** A track worktree that could not be removed; its row is kept so Delete can retry. */
   leftover: string | null;
   specsDeleted: string[];
+  /** The ticked guessed files that were restored; `detail` names any that were not. */
   restored: string[];
   detail: string;
 }
@@ -453,10 +454,19 @@ async function planSpecs(opts: {
 
   const phaseSources = sessionLogGroups(cwd).filter((g) => g.group !== trackName);
 
+  // `specFile` costs two realpath calls, and every spec below is checked against
+  // every other link: resolve each link once per plan.
+  const resolved = new Map<string, string>();
+  const fileOf = (link: string): string => {
+    let file = resolved.get(link);
+    if (file === undefined) resolved.set(link, (file = specFile(project, link)));
+    return file;
+  };
+
   // One entry per file: two links can name the same one.
   const byFile = new Map<string, string[]>();
   for (const path of paths) {
-    const file = specFile(project, path);
+    const file = fileOf(path);
     byFile.set(file, [...(byFile.get(file) ?? []), path]);
   }
 
@@ -475,7 +485,7 @@ async function planSpecs(opts: {
     for (const t of others.tracks) {
       if (t.name === trackName) continue;
       for (const f of featuresOf(t)) {
-        if (f.spec && specFile(project, f.spec) === file) referencedBy.push(`${f.id} in "${t.name}"`);
+        if (f.spec && fileOf(f.spec) === file) referencedBy.push(`${f.id} in "${t.name}"`);
       }
     }
     const grep = await git(cwd, [
@@ -492,7 +502,7 @@ async function planSpecs(opts: {
       referencedBy.push(hit);
     }
     for (const g of phaseSources) {
-      if (g.source && specFile(project, g.source) === file) referencedBy.push(`SESSION-LOG group "${g.group}"`);
+      if (g.source && fileOf(g.source) === file) referencedBy.push(`SESSION-LOG group "${g.group}"`);
     }
 
     let state: SpecState;
@@ -618,6 +628,8 @@ export async function executeTrackDelete(
   const specsDeleted = deletedSpecs.map((s) => s.path);
   const committed = await commitDelete(project, trackName, chosen.reverts, deletedSpecs.map((s) => s.file)); // 7.
 
+  const notRestored = chosen.restore.map((g) => g.path).filter((p) => !restored.includes(p));
+
   logger.info(
     {
       cwd: project.cwd,
@@ -628,6 +640,7 @@ export async function executeTrackDelete(
       leftover: torn.leftover,
       specsDeleted,
       committed,
+      notRestored,
     },
     'track deleted'
   );
@@ -635,6 +648,9 @@ export async function executeTrackDelete(
   const leftover = torn.leftover
     ? ` Its worktree could not be fully removed (${torn.leftover}); it stays listed under ` +
       '“Branches with no matching track” so it can be deleted again.'
+    : '';
+  const skipped = notRestored.length
+    ? ` These ticked files were not restored, so check them: ${notRestored.join(', ')}.`
     : '';
   return {
     committed,
@@ -647,7 +663,9 @@ export async function executeTrackDelete(
     detail:
       (committed
         ? `Deleted "${trackName}" and reverted ${chosen.reverts.length} commit(s) in one commit (${committed.slice(0, 8)}), not pushed.`
-        : `Deleted "${trackName}". The changes are left uncommitted.`) + leftover,
+        : `Deleted "${trackName}". The changes are left uncommitted.`) +
+      skipped +
+      leftover,
   };
 }
 
@@ -725,7 +743,7 @@ async function cancelFactoryUnits(cwd: string, plan: TrackDeletePlan, deps: Trac
 /**
  * Step 4. Returns the ticked files it really restored: one skipped behind a link, or that
  * git could not restore, is left out. On a conflict, puts HEAD, index, tree and the ticked
- * files back, then throws.
+ * files back, then throws, naming any it could not write back.
  */
 async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Promise<string[]> {
   const restored: string[] = [];
@@ -754,8 +772,10 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
       .filter(Boolean);
     await git(cwd, ['revert', '--abort']);
     await git(cwd, ['reset', '--hard', pre.head as string]);
+    const notWritten: string[] = [];
     for (const s of pre.snapshots) {
       if (passesThroughLink(cwd, s.path)) {
+        notWritten.push(s.path);
         logger.warn({ cwd, path: s.path }, 'track-delete: not writing a snapshot back through a link');
       } else if (s.content === null) {
         rmSync(s.abs, { force: true });
@@ -764,8 +784,12 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
         writeFileSync(s.abs, s.content);
       }
     }
+    const outcome = notWritten.length
+      ? `and was undone, but these ticked files are now reached through a link and were not restored ` +
+        `to what they held, so check them: ${notWritten.join(', ')}. `
+      : 'so nothing was changed. ';
     throw new TrackDeleteError(
-      `Reverting ${commit.subject || commit.sha.slice(0, 8)} conflicts with later work, so nothing was changed. ` +
+      `Reverting ${commit.subject || commit.sha.slice(0, 8)} conflicts with later work, ${outcome}` +
         'Revert it by hand, then delete the track again.',
       409,
       conflicts

@@ -140,7 +140,8 @@ describe('SayPanel', () => {
     await opened();
     expect(panel.takeInput('\x1b[C')).toBe(true);
     expect(selected()).toBe('OKLab');
-    expect(panel.takeInput('\x1b[I')).toBe(false); // a focus report closes nothing
+    // A focus report, replies to the program's queries and the mouse moving close nothing.
+    for (const data of ['\x1b[I', '\x1b[12;40R', '\x1b[0n', '\x1b[?2004;1$y', '\x1b[<35;10;5M']) expect(panel.takeInput(data)).toBe(false);
     expect(panel.isOpen).toBe(true);
     expect(panel.takeInput('\x1b')).toBe(true);
     for (const data of ['\x1b[C', '\x1b', '\r', 'a']) expect(panel.takeInput(data)).toBe(false);
