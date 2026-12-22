@@ -2,6 +2,7 @@ import { createLogger } from '../utils/logger.js';
 import { isInside, pathKey } from '../utils/paths.js';
 import { sessionManager } from '../sessions/manager.js';
 import type { SessionMetadata } from '../sessions/types.js';
+import { refuseUpdateHooks } from '../codex/commit.js';
 import { agentKindOf } from '../sessions/agent-kind.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
 import { pushLandResult } from '../push/wire.js';
@@ -259,6 +260,7 @@ export async function requestUpdate(deps: AgentUpdateDeps, callerId: string, bod
   // The merge would write, from outside its sandbox, the worktree it is kept from.
   if (codex && caller?.access === 'read') throw new AgentSessionError(403, 'A read-only peer does not update the track: its builder does');
   const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'update');
+  if (codex) await refuseUpdateHooks(branch);
   // A started Codex session can't `git add` a resolution, nor abort (codex/commit.ts): a conflict
   // left in progress would leave its worktree stuck.
   const keepConflict = closesCaller && !(codex && caller?.spawnedBy);

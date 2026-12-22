@@ -231,7 +231,7 @@ From building feature 6 (2026-12-22, real Codex 0.179.0 with a stand-in model, a
     its sandbox.** `.git/worktrees/<wt>/commondir`, or a hook, chooses programs that the server's
     own git calls then run as the user. The `commit` command takes files by name, for the caller's
     own worktree only, and refuses when a commit hook exists. For the same reason its `update`
-    doesn't reinstall, and it can't `land`.
+    is refused when it would run a hook, doesn't reinstall, and it can't `land`.
 17. **`start` without `--agent` starts the caller's own agent**, so spending the other subscription
     is always asked for by name. A Claude started by Codex runs on the project's Claude login.
 

@@ -138,7 +138,7 @@ beforeEach(async () => {
       ),
   };
   app = Fastify({ logger: false });
-  api.registerAgentSessionRoutes(app, { ...api.defaultDeps, sessionForToken }, landDeps, updateDeps);
+  api.registerAgentSessionRoutes(app, { ...api.defaultDeps, sessionForToken, getSession: landDeps.getSession }, landDeps, updateDeps);
   await app.ready();
 });
 
@@ -429,6 +429,27 @@ describe('a Codex session', () => {
     const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
     sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex', access: 'read' });
     for (const route of ['land', 'update', 'commit']) expect((await ask(route, CALLER)).statusCode, route).toBe(403);
+  });
+
+  it('does not update where git would run a hook, which its own worktree can hold', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex' });
+    commitFile(worktreePath, '.husky/post-commit', '#!/bin/sh\ntouch ran\n', 'hook');
+    commitFile(repo, 'main.ts', 'main\n', 'main');
+    git(repo, 'config', 'core.hooksPath', '.husky');
+    const head = git(worktreePath, 'rev-parse', 'HEAD');
+    const refused = await ask('update', CALLER);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toMatch(/git hook \(post-commit\).*Ask the session that started you/);
+    expect(git(worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+    expect(existsSync(join(worktreePath, 'ran'))).toBe(false);
+
+    // One that --no-verify skips is no reason to refuse.
+    git(worktreePath, 'mv', '.husky/post-commit', '.husky/pre-commit');
+    git(worktreePath, '-c', 'core.hooksPath=none', 'commit', '-qm', 'rename');
+    expect((await ask('update', CALLER)).statusCode).toBe(200);
+    expect(existsSync(join(worktreePath, 'main.ts'))).toBe(true);
+    expect(existsSync(join(worktreePath, 'ran'))).toBe(false);
   });
 
   it('updates without the reinstall, which would run its scripts outside the sandbox', async () => {

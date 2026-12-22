@@ -148,7 +148,9 @@ A commit still going after 60 s, as one waiting for a signing passphrase would b
 its `index.lock` removed, or it would hold the project's lock and block Land.
 
 - `update` from a Codex session merges but never reinstalls (npm would run the worktree's own
-  scripts outside the sandbox); it says who should.
+  scripts outside the sandbox); it says who should. It is refused, before any git runs, when the
+  `.git` file was changed or a hook would run: a relative `core.hooksPath` keeps hooks in the
+  worktree, which Codex writes, and `--no-verify` skips only `pre-commit` and `commit-msg`.
 - A conflicting `update` changes nothing for a started Codex: resolving one needs `git add`. It
   tells its parent.
 - `land` is refused to a started Codex; its parent or the user lands.

@@ -54,12 +54,36 @@ export function worktreeLinkIntact(worktreePath: string, projectCwd: string): bo
 
 // What `git add` and `git commit` can run. Not skipped with --no-verify: the project wants them.
 const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'post-index-change', 'reference-transaction', 'pre-auto-gc'];
+// What an Update from main can run (projects/track-update.ts): its commits do pass --no-verify, which
+// skips pre-commit and commit-msg only, and it checks files out.
+const UPDATE_HOOKS = ['prepare-commit-msg', 'post-commit', 'post-index-change', 'reference-transaction', 'pre-auto-gc', 'post-checkout'];
 
-/** The first hook a commit in `wt` would run, wherever the project keeps them, or null. */
-async function commitHook(wt: string): Promise<string | null> {
+/** The first of `names` that git in `wt` would run, wherever the project keeps its hooks, or null. */
+async function hookIn(wt: string, names: string[]): Promise<string | null> {
   const folder = (await git(wt, ['rev-parse', '--git-path', 'hooks']))?.trim();
   if (!folder) throw new AgentSessionError(500, `git could not read ${wt}`);
-  return COMMIT_HOOKS.find((name) => ['', '.exe'].some((ext) => existsSync(join(resolve(wt, folder), name + ext)))) ?? null;
+  return names.find((name) => ['', '.exe'].some((ext) => existsSync(join(resolve(wt, folder), name + ext)))) ?? null;
+}
+
+function requireWorktreeLink(wt: string, projectCwd: string): void {
+  if (!worktreeLinkIntact(wt, projectCwd)) {
+    throw new AgentSessionError(409, `The .git file of ${wt} doesn't point where git put it, so nothing runs there. Tell your user`);
+  }
+}
+
+/**
+ * Refuses a Codex session's update when git would run a hook for it, as a commit is: with a relative
+ * `core.hooksPath` (Husky's) the hooks are files of the worktree, which the session writes.
+ */
+export async function refuseUpdateHooks(branch: Pick<TrackBranch, 'worktreePath' | 'projectCwd'>): Promise<void> {
+  requireWorktreeLink(branch.worktreePath, branch.projectCwd);
+  const hook = await hookIn(branch.worktreePath, UPDATE_HOOKS);
+  if (hook) {
+    throw new AgentSessionError(
+      409,
+      `This project has a git hook (${hook}) that would run here, outside a Codex sandbox, so claude-remote does not update for you. Nothing was changed. Ask the session that started you, or your user, to update the track`
+    );
+  }
 }
 
 /** What a stopped git leaves: with it there, every later commit in `wt` fails. The project's lock is held, and git is gone. */
@@ -105,11 +129,9 @@ export async function commitForCodex(
   }
 
   return withProjectLock(branch.projectCwd, `committing on "${branch.trackName}"`, async () => {
-    if (!worktreeLinkIntact(wt, branch.projectCwd)) {
-      throw new AgentSessionError(409, `The .git file of ${wt} doesn't point where git put it, so nothing runs there. Tell your user`);
-    }
+    requireWorktreeLink(wt, branch.projectCwd);
     if (await mergeInProgress(wt)) throw new AgentSessionError(409, mergeInProgressMessage(wt, 'commit'));
-    const hook = await commitHook(wt);
+    const hook = await hookIn(wt, COMMIT_HOOKS);
     if (hook) {
       throw new AgentSessionError(
         409,

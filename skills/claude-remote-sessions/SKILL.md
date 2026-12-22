@@ -122,7 +122,7 @@ node "$CLAUDE_REMOTE_CLI" commit --message-file <file> <path> <path>...
 
 Name every file, deleted ones too; folders and globs are refused. Without the flag the message is
 read from stdin. If it refuses because the project has a git hook, leave the files and ask the
-session that started you to commit them.
+session that started you to commit them. `update` can refuse for the same reason: ask them to run it.
 
 ## Messages to and from Codex sessions
 
