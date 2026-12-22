@@ -335,8 +335,8 @@ status: active
 - [x] `f-frpiau` Android: sharing into a stopped session that isn't the open one revives it without asking
 - [x] `f-3p2mq9` Android: a share arriving while the open session is re-attaching after a reconnect is silently dropped
 - [ ] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
-- [ ] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
-- [ ] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
+- [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
+- [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
