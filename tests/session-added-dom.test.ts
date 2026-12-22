@@ -105,3 +105,29 @@ describe('session.renamed', () => {
     expect(text('session-name')).toBe('Deploy box');
   });
 });
+
+// Still that page: the session on screen is stopped, then another client revives it.
+describe('session.updated for a revived session', () => {
+  it('replaces the Resume prompt with one that attaches, without attaching by itself', async () => {
+    const prompt = () => document.querySelector('.session-stopped-prompt');
+    push('session.updated', { session: { ...session('s1'), attachable: false, revivable: true } });
+    await flush();
+    expect(prompt()?.textContent).toContain('was stopped');
+    sent.length = 0;
+
+    push('session.updated', { session: session('s1') });
+    await flush();
+
+    expect(prompt()?.textContent).toContain('is running again');
+    // Not attached yet: nothing typed or resized is sent for the server to refuse.
+    expect(sent).toEqual([]);
+
+    prompt()?.querySelector('button')?.click();
+
+    // The server detached this connection at the stop, so there is nothing to detach from.
+    expect(sent.map((m) => m.type)).toEqual(['session.attach']);
+    push('session.attached', { session: session('s1'), scrollback: '' });
+    await flush();
+    expect(prompt()).toBeNull();
+  });
+});
