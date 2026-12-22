@@ -3,9 +3,11 @@
  * (`<account configDir>/sessions/<pid>.json`: `{ pid, sessionId, name, … }`). `name` is what
  * `ListAgents` shows and what other agents address with `SendMessage`, so the sidebar
  * shows it beside a session whose claude-remote name differs (docs/session-orchestration.md).
+ * `status` is `busy` while it works on a turn, with `statusUpdatedAt` (epoch ms) saying since
+ * when: the sidebar's working dot.
  *
- * The registry is Claude Code's internal format: every read degrades to "no name", never
- * throws. A killed Claude leaves its file behind, so an entry counts only while its pid is
+ * The registry is Claude Code's internal format: every read degrades to "no name" and "not
+ * working", never throws. A killed Claude leaves its file behind, so an entry counts only while its pid is
  * alive. The only writes are the cross-account copies (registry-mirror.ts), and reads skip
  * them: a stale copy must never name a session.
  */
@@ -40,21 +42,38 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/** Claude session id → Claude's name, for every live entry in `dirs`. */
-export function readClaudeNames(
+/** What the registry says of the running Claudes, each map keyed by Claude session id. */
+export interface ClaudeRegistryState {
+  /** Claude's name for the conversation. */
+  names: Map<string, string>;
+  /** Since when it has been working (ISO); idle ones are absent. */
+  working: Map<string, string>;
+}
+
+/** Names and working states of every live entry in `dirs`. */
+export function readClaudeRegistry(
   dirs: string | string[] = claudeRegistryDirs(),
   isAlive: (pid: number) => boolean = pidAlive,
   skip: Set<string> = new Set()
+): ClaudeRegistryState {
+  const state: ClaudeRegistryState = { names: new Map(), working: new Map() };
+  for (const dir of Array.isArray(dirs) ? dirs : [dirs]) readRegistryDir(dir, isAlive, state, skip);
+  return state;
+}
+
+/** Claude session id → Claude's name, for every live entry in `dirs`. */
+export function readClaudeNames(
+  dirs?: string | string[],
+  isAlive?: (pid: number) => boolean,
+  skip?: Set<string>
 ): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const dir of Array.isArray(dirs) ? dirs : [dirs]) readRegistryDir(dir, isAlive, names, skip);
-  return names;
+  return readClaudeRegistry(dirs, isAlive, skip).names;
 }
 
 function readRegistryDir(
   dir: string,
   isAlive: (pid: number) => boolean,
-  names: Map<string, string>,
+  state: ClaudeRegistryState,
   skip: Set<string>
 ): void {
   let files: string[];
@@ -67,21 +86,29 @@ function readRegistryDir(
     if (isMirrorTarget(skip, join(dir, file))) continue;
     try {
       const entry = JSON.parse(readFileSync(join(dir, file), 'utf8')) as Record<string, unknown>;
-      const { pid, sessionId, name } = entry;
-      if (typeof pid !== 'number' || typeof sessionId !== 'string' || typeof name !== 'string') continue;
-      if (!name || !isAlive(pid)) continue;
-      names.set(sessionId, name);
+      const { pid, sessionId, name, status, statusUpdatedAt } = entry;
+      if (typeof pid !== 'number' || typeof sessionId !== 'string' || !isAlive(pid)) continue;
+      if (typeof name === 'string' && name) state.names.set(sessionId, name);
+      if (status === 'busy' && typeof statusUpdatedAt === 'number') {
+        // Throws on a number no date holds, which leaves the entry as not working.
+        state.working.set(sessionId, new Date(statusUpdatedAt).toISOString());
+      }
     } catch {
       // Mid-write or not ours to understand: skip it.
     }
   }
 }
 
-let latest = new Map<string, string>();
+let latest: ClaudeRegistryState = { names: new Map(), working: new Map() };
 
 /** The last read's name for a Claude session id, or null. */
 export function claudeNameFor(claudeSessionId: string | null | undefined): string | null {
-  return claudeSessionId ? latest.get(claudeSessionId) ?? null : null;
+  return claudeSessionId ? latest.names.get(claudeSessionId) ?? null : null;
+}
+
+/** Since when that conversation has been working, by the last read; null when it isn't. */
+export function claudeWorkingSince(claudeSessionId: string | null | undefined): string | null {
+  return claudeSessionId ? latest.working.get(claudeSessionId) ?? null : null;
 }
 
 const POLL_MS = 5000;
@@ -100,7 +127,7 @@ function mirrorsActive(): boolean {
   return !process.env.CLAUDE_REMOTE_CONFIG && !process.env.VITEST;
 }
 
-/** One mirror pass; returns the copies to skip when reading names. */
+/** One mirror pass; returns the copies to skip when reading the registry. */
 function syncMirrors(enabled: boolean): Set<string> {
   if (!mirrorsActive()) return new Set();
   manifest ??= loadMirrorManifest(manifestPath());
@@ -111,28 +138,39 @@ function syncMirrors(enabled: boolean): Set<string> {
 
 /**
  * Re-read the registry every few seconds and call `onChange` with claude-remote session id
- * → Claude name whenever that mapping changes. Polled: Claude starts, exits and `/rename`s
- * without telling us, and the claude-session hook only says which conversation a session
- * holds, not what Claude calls it.
+ * → Claude name whenever that mapping changes, and `onWorking` with id → working since
+ * whenever that one does. Polled: Claude starts, exits and `/rename`s without telling us, and
+ * the claude-session hook only says which conversation a session holds, not what Claude
+ * calls it or whether it is busy.
  */
-export function startClaudeNameWatch(
+export function startClaudeRegistryWatch(
   sessions: () => { id: string; claudeSessionId: string | null }[],
-  onChange: (names: Record<string, string>) => void
+  onChange: (names: Record<string, string>) => void,
+  onWorking: (working: Record<string, string>) => void
 ): void {
-  let last = '';
+  let lastNames = '';
+  let lastWorking = '';
   const tick = () => {
     try {
       const copies = syncMirrors(getConfig().sessions.crossAccountMessaging === true);
-      latest = readClaudeNames(claudeRegistryDirs(), pidAlive, copies);
+      latest = readClaudeRegistry(claudeRegistryDirs(), pidAlive, copies);
       const names: Record<string, string> = {};
+      const working: Record<string, string> = {};
       for (const s of sessions()) {
         const name = claudeNameFor(s.claudeSessionId);
         if (name) names[s.id] = name;
+        const since = claudeWorkingSince(s.claudeSessionId);
+        if (since) working[s.id] = since;
       }
-      const key = JSON.stringify(names);
-      if (key !== last) {
-        last = key;
+      const namesKey = JSON.stringify(names);
+      if (namesKey !== lastNames) {
+        lastNames = namesKey;
         onChange(names);
+      }
+      const workingKey = JSON.stringify(working);
+      if (workingKey !== lastWorking) {
+        lastWorking = workingKey;
+        onWorking(working);
       }
     } catch (error) {
       logger.warn({ error }, 'claude-registry: poll failed');
@@ -144,7 +182,7 @@ export function startClaudeNameWatch(
 }
 
 /** Stops the poll and removes every cross-account copy: none may outlive the server. */
-export function stopClaudeNameWatch(): void {
+export function stopClaudeRegistryWatch(): void {
   if (timer) clearInterval(timer);
   timer = null;
   try {

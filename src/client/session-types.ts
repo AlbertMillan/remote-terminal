@@ -33,6 +33,7 @@ export type {
   SessionMovedPayload,
   SessionRenamedPayload,
   SessionReorderedPayload,
+  SessionWorkingPayload,
   TerminalDataPayload,
   TerminalExitPayload,
 } from '../shared/protocol.js';

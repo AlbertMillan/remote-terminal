@@ -44,6 +44,9 @@ export interface SessionInfo {
   codexSessionId: string | null;
   /** A running Codex session's status; null for every other session. */
   agentStatus: AgentStatus | null;
+  /** When the Claude running here started its current turn (ISO), or null when it is idle or
+   *  none runs. Kept current by `session.working`. Codex says it in `agentStatus`. */
+  workingSince: string | null;
   /** The session that started this one through the agent-sessions API; the sidebar nests it
    *  under that session while it is in the list. */
   spawnedBy: string | null;
@@ -953,6 +956,11 @@ export interface SessionClaudeNamesPayload {
   names: Record<string, string>;
 }
 
+/** Every session whose Claude is mid-turn, by session id → since when (ISO); the full set each time. */
+export interface SessionWorkingPayload {
+  working: Record<string, string>;
+}
+
 /** Every running session whose account is on the wrong login, by id → why. */
 export interface SessionAccountWarningsPayload {
   warnings: Record<string, string>;
@@ -1113,6 +1121,7 @@ export interface ServerPayloads {
   'session.stopped': SessionStoppedPayload;
   'session.accountChanged': SessionAccountChangedPayload;
   'session.claudeNames': SessionClaudeNamesPayload;
+  'session.working': SessionWorkingPayload;
   'session.accountWarnings': SessionAccountWarningsPayload;
   'session.loginEnded': SessionLoginEndedPayload;
   'session.error': ErrorPayload;

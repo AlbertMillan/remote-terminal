@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { readClaudeNames } from '../src/server/sessions/claude-registry.js';
+import { readClaudeNames, readClaudeRegistry } from '../src/server/sessions/claude-registry.js';
 import { claudeNameFlag } from '../src/server/sessions/session-open.js';
 
 describe('claudeNameFlag', () => {
@@ -65,6 +65,21 @@ describe('readClaudeNames', () => {
     writeFileSync(join(other, '2.json'), JSON.stringify({ pid: 2, sessionId: 'bbb', name: 'personal-one' }));
     const names = readClaudeNames([dir, other, join(dir, 'nope')], () => true);
     expect(Object.fromEntries(names)).toEqual({ aaa: 'work-one', bbb: 'personal-one' });
+  });
+
+  it('says since when a busy Claude has been working, and nothing for any other', () => {
+    const since = Date.parse('2026-12-22T10:00:00.000Z');
+    const put = (pid: number, fields: object) =>
+      writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: `s${pid}`, name: `n${pid}`, ...fields }));
+    put(1, { status: 'busy', statusUpdatedAt: since });
+    put(2, { status: 'idle', statusUpdatedAt: since });
+    put(3, { status: 'busy' });
+    put(4, { status: 'busy', statusUpdatedAt: 1e300 });
+    put(5, { status: 'busy', statusUpdatedAt: since });
+    put(6, { status: 'busy', statusUpdatedAt: since, name: undefined });
+    const state = readClaudeRegistry(dir, (pid) => pid !== 5);
+    expect(Object.fromEntries(state.working)).toEqual({ s1: '2026-12-22T10:00:00.000Z', s6: '2026-12-22T10:00:00.000Z' });
+    expect([...state.names.keys()]).toEqual(['s1', 's2', 's3', 's4']);
   });
 
   it('returns nothing for a missing folder', () => {

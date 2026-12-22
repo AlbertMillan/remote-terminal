@@ -36,6 +36,7 @@ import type {
   SessionInfo,
   SessionMovedPayload,
   SessionClaudeNamesPayload,
+  SessionWorkingPayload,
   SessionAccountWarningsPayload,
   SessionLoginEndedPayload,
   AccountRefusal,
@@ -572,6 +573,9 @@ class SessionManager {
       case 'session.claudeNames':
         this.handleClaudeNames(message.payload);
         break;
+      case 'session.working':
+        this.handleWorking(message.payload);
+        break;
       case 'session.accountWarnings':
         this.handleAccountWarnings(message.payload);
         break;
@@ -884,6 +888,14 @@ class SessionManager {
   private handleClaudeNames(payload: SessionClaudeNamesPayload): void {
     for (const [id, session] of this.sessions) {
       session.claudeName = payload.names[id] ?? null;
+    }
+    this.renderSessionList();
+  }
+
+  // The full set each time: a session missing from it is not working.
+  private handleWorking(payload: SessionWorkingPayload): void {
+    for (const [id, session] of this.sessions) {
+      session.workingSince = payload.working[id] ?? null;
     }
     this.renderSessionList();
   }

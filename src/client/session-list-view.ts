@@ -3,6 +3,7 @@ import type { SessionInfo, CategoryInfo } from './session-types.js';
 import type { FactoryManagerInfo, FactoryManagerState } from '../shared/protocol.js';
 import { SessionDrag } from './session-list-drag.js';
 import { copyText } from './clipboard.js';
+import { shortAge } from './format.js';
 import {
   codexStatusText,
   STATE_LABEL,
@@ -67,6 +68,10 @@ export const KEEP_STOPPED_IN_PLACE_KEY = 'claude-remote.keepStoppedInPlace';
 const TRACK_PREFIX = 'track:';
 /** How long the copy feedback (check icon, row edge, toast) stays. */
 const COPY_FEEDBACK_MS = 1600;
+/** How often the selected row's "working for 2m" is brought up to date. */
+const WORKING_TICK_MS = 15_000;
+/** The working dot's cycle, as in styles.css (`glyph-breathe`). */
+const BREATHE_MS = 1600;
 /** Peers shown as squares on a track row before the rest become "+n". */
 const MAX_PEER_GLYPHS = 3;
 /** Child tracks shown as dots on a folded parent. */
@@ -218,6 +223,12 @@ function managerIcon(): HTMLElement {
   return span;
 }
 
+/** "working", then "working for 2m" once a minute has passed. */
+function workingText(since: string): string {
+  const age = shortAge(since);
+  return age && age !== '0m' ? `working for ${age}` : 'working';
+}
+
 interface RowOptions {
   /** Nested under a parent (or a track): indented, never dragged. */
   child?: boolean;
@@ -295,6 +306,12 @@ export class SessionListView {
       this.render();
     });
     void this.refreshAccountOrder();
+    // Only the text: a render every tick would rebuild rows under the user's pointer.
+    setInterval(() => {
+      for (const el of document.querySelectorAll<HTMLElement>('#session-list .session-detail-working')) {
+        el.textContent = workingText(el.dataset.since ?? '');
+      }
+    }, WORKING_TICK_MS);
   }
 
   /** Account order for the dot colours: at first render and on every reconnect (accounts may change). */
@@ -369,6 +386,9 @@ export class SessionListView {
 
   private renderInto(listEl: HTMLElement): void {
     listEl.innerHTML = '';
+    // Every row is new, so its animation starts over: begin it where the clock says the
+    // cycle is, or each render makes the working dots jump.
+    listEl.style.setProperty('--breathe-delay', `-${Date.now() % BREATHE_MS}ms`);
 
     // Started sessions are rendered by their parent's row, so only top-level ones
     // take part in the category grouping below.
@@ -662,14 +682,17 @@ export class SessionListView {
     const groups = tracks.map((g) => worstState([g.lead, ...g.peers].map((s) => this.stateOf(s))));
     groups.sort((a, b) => STATE_RANK[a] - STATE_RANK[b]);
     let waiting = 0;
+    let working = 0;
     let done = 0;
     for (const c of children) {
       const st = this.stateOf(c);
       if (st === 'input') waiting++;
+      else if (st === 'working') working++;
       else if (st === 'done') done++;
     }
     const parts: string[] = [];
     if (waiting > 0) parts.push(`${waiting} need${waiting === 1 ? 's' : ''} input`);
+    if (working > 0) parts.push(`${working} working`);
     if (done > 0) parts.push(`${done} done`);
     parts.push(`${children.length} started`);
     const dots = groups.slice(0, MAX_TALLY_DOTS).map((st) => html`<i class="tally-dot state-${st}"></i>`);
@@ -702,7 +725,12 @@ export class SessionListView {
           : 'From its Codex hooks';
       bits.push(html`<span>Codex</span>`);
       if (status) bits.push(html`<span title="${title}">${status}</span>`);
-    } else if (session.account) bits.push(html`<span>${session.account}</span>`);
+    } else {
+      if (session.account) bits.push(html`<span>${session.account}</span>`);
+      if (session.attachable && session.workingSince) {
+        bits.push(html`<span class="session-detail-working" data-since="${session.workingSince}">${workingText(session.workingSince)}</span>`);
+      }
+    }
     const parts = session.cwd.split(/[\\/]+/).filter(Boolean);
     const shortCwd = parts.slice(-2).join('/') || session.cwd;
     bits.push(html`<span class="session-detail-cwd" title="${session.cwd}">${shortCwd}</span>`);

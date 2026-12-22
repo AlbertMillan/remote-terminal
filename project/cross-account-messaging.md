@@ -48,7 +48,7 @@ each other. With a setting on, they can.
 - `src/server/sessions/registry-mirror.ts` — `syncRegistryMirrors()` (pure over its deps),
   manifest load/save (a pass with the setting off removes every copy).
 - `claude-registry.ts` — the poll syncs before reading; `readClaudeNames` skips copies;
-  `stopClaudeNameWatch` removes copies.
+  `stopClaudeRegistryWatch` removes copies.
 - `config.ts` — `sessions.crossAccountMessaging?: boolean`, a `FLAG_SETTINGS` entry; Settings → Sessions → "Cross-account messaging" (`session-limit-setting.ts`, `PUT /api/server/settings`).
 - Docs: `docs/accounts.md` section, `docs/session-orchestration.md` note, a `CLAUDE.md` rule.
 

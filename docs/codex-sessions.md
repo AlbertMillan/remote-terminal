@@ -53,8 +53,8 @@ the server only says, on the session's detail line, that the status is unknown.
 | `SessionEnd` | ended | |
 
 The id is taken from every event: `SessionStart`'s hook failed once in the test. The status is
-in memory and starts at `unknown` in every new terminal. The row's glyph and badges come from
-the notifications, as for Claude.
+in memory and starts at `unknown` in every new terminal. `working` draws the row's breathing
+blue dot; its other glyphs and badges come from the notifications, as for Claude.
 
 Known gap: a `codex exec` run inside a Codex session fires the same hooks with the same token,
 so its id replaces the outer one until the outer session's next event.

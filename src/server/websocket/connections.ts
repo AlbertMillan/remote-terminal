@@ -16,9 +16,10 @@ import type {
   SessionAccountWarningsPayload,
   SessionClaudeNamesPayload,
   SessionLoginEndedPayload,
+  SessionWorkingPayload,
 } from '../../shared/protocol.js';
 import { sessionManager } from '../sessions/manager.js';
-import { claudeNameFor } from '../sessions/claude-registry.js';
+import { claudeNameFor, claudeWorkingSince } from '../sessions/claude-registry.js';
 import { defaultAccount } from '../accounts.js';
 import { accountWarningFor } from '../sessions/account-watch.js';
 import { reviveRefusal } from '../sessions/revivable.js';
@@ -254,6 +255,7 @@ export function sessionToInfo(session: { id: string; name: string; shell: string
     agentKind: agentKindOf(session),
     codexSessionId: session.codexSessionId ?? null,
     agentStatus: live && agentKindOf(session) === 'codex' ? codexStatusOf(session.id) : null,
+    workingSince: live ? claudeWorkingSince(session.claudeSessionId) : null,
     spawnedBy: session.spawnedBy ?? null,
     permissionMode: session.permissionMode ?? null,
     access: session.access ?? null,
@@ -273,6 +275,15 @@ export function broadcastClaudeNames(names: Record<string, string>): void {
   for (const conn of connections.values()) {
     if (conn.ws.readyState === WS_OPEN) {
       conn.ws.send(createMessage('session.claudeNames', payload));
+    }
+  }
+}
+
+export function broadcastWorking(working: Record<string, string>): void {
+  const payload: SessionWorkingPayload = { working };
+  for (const conn of connections.values()) {
+    if (conn.ws.readyState === WS_OPEN) {
+      conn.ws.send(createMessage('session.working', payload));
     }
   }
 }

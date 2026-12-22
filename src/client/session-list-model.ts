@@ -76,21 +76,31 @@ export function peersAfterBuilders(children: SessionInfo[]): SessionInfo[] {
   return trackGroups(children).flatMap((g) => [g.lead, ...g.peers]);
 }
 
-export type RowState = 'input' | 'done' | 'live' | 'stopped';
-export const STATE_RANK: Record<RowState, number> = { input: 0, done: 1, live: 2, stopped: 3 };
+export type RowState = 'input' | 'working' | 'done' | 'live' | 'stopped';
+export const STATE_RANK: Record<RowState, number> = { input: 0, working: 1, done: 2, live: 3, stopped: 4 };
 export const STATE_LABEL: Record<RowState, string> = {
   input: 'Waiting for input',
+  working: 'Working',
   done: 'Task completed',
-  live: 'Running',
+  live: 'Idle',
   stopped: 'Stopped',
 };
 
 type Notification = { type: 'needs-input' | 'completed'; timestamp: string } | undefined;
 
-/** A row's status glyph. A session with no live PTY is stopped whatever it last reported. */
+/** Its agent is on a turn: Claude's registry says so, or Codex's hooks. */
+export function isWorking(session: SessionInfo): boolean {
+  return session.agentKind === 'codex' ? session.agentStatus === 'working' : !!session.workingSince;
+}
+
+/**
+ * A row's status glyph. A session with no live PTY is stopped whatever it last reported.
+ * Working beats an unread "completed": that badge is from the turn before.
+ */
 export function rowState(session: SessionInfo, notification: Notification): RowState {
   if (!session.attachable) return 'stopped';
   if (notification?.type === 'needs-input') return 'input';
+  if (isWorking(session)) return 'working';
   if (notification?.type === 'completed') return 'done';
   return 'live';
 }

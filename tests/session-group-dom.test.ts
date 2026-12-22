@@ -167,6 +167,25 @@ describe('row state and the detail line', () => {
     expect(rowState(info('y', { attachable: false }), { type: 'needs-input', timestamp: '' })).toBe('stopped');
   });
 
+  it('marks a working Claude or Codex: after needs input, before an unread completed', () => {
+    const busy = info('x', { workingSince: '2026-10-01T10:00:00.000Z' });
+    expect(rowState(busy, undefined)).toBe('working');
+    expect(rowState(busy, { type: 'completed', timestamp: '' })).toBe('working');
+    expect(rowState(busy, { type: 'needs-input', timestamp: '' })).toBe('input');
+    expect(rowState({ ...busy, attachable: false }, undefined)).toBe('stopped');
+    expect(rowState(info('c', { agentKind: 'codex', agentStatus: 'working' }), undefined)).toBe('working');
+    expect(rowState(info('c', { agentKind: 'codex', agentStatus: 'idle' }), undefined)).toBe('live');
+  });
+
+  it('draws the working glyph, and how long on the selected row', () => {
+    const since = new Date(Date.now() - 125_000).toISOString();
+    sessions.set('other', info('other', { workingSince: since }));
+    currentId = 'other';
+    view();
+    expect(rowOf('other').querySelector('.session-glyph')?.classList.contains('state-working')).toBe(true);
+    expect(rowOf('other').querySelector('.session-detail-working')?.textContent).toBe('working for 2m');
+  });
+
   it('shows the detail line only on the selected row', () => {
     currentId = 'other';
     view();

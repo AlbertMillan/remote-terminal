@@ -28,7 +28,9 @@ Goals:
 
 - Busy means 20–40 rows: 3–8 children under one or two parents, about half read-only.
 - Only the states that exist today: needs input, done (notifications), live
-  (`attachable`), stopped. No "working" state is invented.
+  (`attachable`), stopped. No "working" state is invented. (Added 2026-12-22: working is a
+  breathing blue dot, from the `status` in Claude's registry, `claude-registry.ts`, or from
+  Codex's hooks. It ranks after needs input and before done; the blue ring now means idle.)
 - **Client-only.** Everything comes from `SessionInfo` and `sessionNotifications`. No
   `protocol.ts` change, so `messages.json` and `Protocol.kt` stay as they are.
 - The Projects tab and the Android app are out of scope.

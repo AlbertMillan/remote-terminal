@@ -19,8 +19,8 @@ import { initDatabase, closeDatabase } from './db/schema.js';
 import { handleConnection, closeAllConnections } from './websocket/handler.js';
 import { isAllowedWebSocketOrigin } from './websocket/origin.js';
 import { sessionManager } from './sessions/manager.js';
-import { startClaudeNameWatch, stopClaudeNameWatch } from './sessions/claude-registry.js';
-import { broadcastAccountChanged, broadcastAccountWarnings, broadcastClaudeNames, broadcastSessionRow, isDeviceForeground } from './websocket/connections.js';
+import { startClaudeRegistryWatch, stopClaudeRegistryWatch } from './sessions/claude-registry.js';
+import { broadcastAccountChanged, broadcastAccountWarnings, broadcastClaudeNames, broadcastSessionRow, broadcastWorking, isDeviceForeground } from './websocket/connections.js';
 import { recheckAccounts, startAccountWatch, stopAccountWatch } from './sessions/account-watch.js';
 import { getTailscaleCertPaths, getTailscaleStatus } from './auth/tailscale.js';
 import { registerAccessGate } from './auth/access-gate.js';
@@ -113,8 +113,8 @@ export async function createApp(): Promise<FastifyInstance> {
   // Import transcript usage (all history on first boot), then keep up. Runs in
   // the background; the board shows what has been read so far.
   startUsageLedger();
-  // Claude's own name for each running conversation, for the sidebar.
-  startClaudeNameWatch(() => sessionManager.getSessionList(), broadcastClaudeNames);
+  // Claude's own name for each running conversation and whether it is working, for the sidebar.
+  startClaudeRegistryWatch(() => sessionManager.getSessionList(), broadcastClaudeNames, broadcastWorking);
   // A shell that exits on its own may now be revivable: refresh that row in every sidebar.
   sessionManager.onAnyExit(broadcastSessionRow);
   // A factory unit a session holds shows paused while its terminal is closed (factory/session-claims.ts).
@@ -516,7 +516,7 @@ export async function createApp(): Promise<FastifyInstance> {
     await sessionManager.shutdown();
 
     stopUsageLedger();
-    stopClaudeNameWatch();
+    stopClaudeRegistryWatch();
     stopAccountWatch();
 
     // Factory runs give their claims back (to resume at the next boot) while the

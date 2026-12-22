@@ -21,6 +21,7 @@ import com.clauderemote.app.protocol.SessionMovedPayload
 import com.clauderemote.app.protocol.SessionPayload
 import com.clauderemote.app.protocol.SessionRenamePayload
 import com.clauderemote.app.protocol.SessionReorderPayload
+import com.clauderemote.app.protocol.WorkingPayload
 
 /** What the drawer shows, rebuilt from server messages only (the server is the truth). */
 data class SessionsState(
@@ -63,6 +64,10 @@ object SessionsReducer {
             ServerType.SESSION_CLAUDE_NAMES ->
                 Protocol.decode<ClaudeNamesPayload>(p)?.let { n ->
                     state.copy(sessions = state.sessions.map { it.copy(claudeName = n.names[it.id]) })
+                } ?: state
+            ServerType.SESSION_WORKING ->
+                Protocol.decode<WorkingPayload>(p)?.let { w ->
+                    state.copy(sessions = state.sessions.map { it.copy(workingSince = w.working[it.id]) })
                 } ?: state
             ServerType.SESSION_ACCOUNT_WARNINGS ->
                 Protocol.decode<AccountWarningsPayload>(p)?.let { w ->

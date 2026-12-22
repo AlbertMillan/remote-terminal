@@ -74,6 +74,7 @@ export const SERVER_MESSAGE_TYPES = [
   'session.stopped',
   'session.accountChanged',
   'session.claudeNames',
+  'session.working',
   'session.accountWarnings',
   'session.loginEnded',
   'session.error',

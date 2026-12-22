@@ -41,6 +41,8 @@ data class SessionInfo(
     val codexSessionId: String? = null,
     /** A running Codex session's: unknown, idle, working or ended; null for every other. */
     val agentStatus: String? = null,
+    /** Since when the Claude running here has been on its turn (ISO); null when idle. */
+    val workingSince: String? = null,
     val spawnedBy: String?,
     val permissionMode: String?,
     val access: String? = null,
@@ -406,6 +408,9 @@ data class SessionListPayload(val sessions: List<SessionInfo>)
 data class ClaudeNamesPayload(val names: Map<String, String>)
 
 @Serializable
+data class WorkingPayload(val working: Map<String, String>)
+
+@Serializable
 data class AccountWarningsPayload(val warnings: Map<String, String>)
 
 @Serializable
@@ -556,6 +561,7 @@ object ServerType {
     const val SESSION_STOPPED = "session.stopped"
     const val SESSION_ACCOUNT_CHANGED = "session.accountChanged"
     const val SESSION_CLAUDE_NAMES = "session.claudeNames"
+    const val SESSION_WORKING = "session.working"
     const val SESSION_ACCOUNT_WARNINGS = "session.accountWarnings"
     const val SESSION_LOGIN_ENDED = "session.loginEnded"
     const val SESSION_ERROR = "session.error"
@@ -653,6 +659,7 @@ object Protocol {
         ServerType.SESSION_STOPPED to s<SessionStoppedPayload>(),
         ServerType.SESSION_ACCOUNT_CHANGED to s<SessionAccountChangedPayload>(),
         ServerType.SESSION_CLAUDE_NAMES to s<ClaudeNamesPayload>(),
+        ServerType.SESSION_WORKING to s<WorkingPayload>(),
         ServerType.SESSION_ACCOUNT_WARNINGS to s<AccountWarningsPayload>(),
         ServerType.SESSION_LOGIN_ENDED to s<ExitPayload>(),
         ServerType.SESSION_ERROR to s<SessionErrorPayload>(),
