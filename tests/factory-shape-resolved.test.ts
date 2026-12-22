@@ -26,6 +26,7 @@ const managerEvents = await import('../src/server/manager/events.js');
 const { MAX_RESOLUTION_NOTE } = await import('../src/server/factory/triage.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
+const { openParkOf } = await import('../src/server/factory/parks.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
@@ -385,6 +386,91 @@ describe('the runner on a resolved shaping', () => {
     expect((await newerRun as { kind: string }).kind).toBe('parked');
     // Nothing was ticked or left to it, so nothing is taken back.
     expect(unticks).toEqual([]);
+  });
+
+  it('judges a newer run already going by its own progress, not the saved note', async () => {
+    item();
+    const owner = 'run:newer:without-note';
+    const unticks: string[][] = [];
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    let shaping = () => {};
+    const inShape = new Promise<void>((r) => (shaping = r));
+    const newer = engine(
+      {},
+      {
+        runClaude: (async () => {
+          shaping();
+          await released;
+          return { isError: false, result: 'not a shaping reply', permissionDenials: 0, sessionId: 'sess-n' };
+        }) as unknown as EngineDeps['runClaude'],
+      }
+    );
+    let newerRun: Promise<unknown> = Promise.resolve();
+    const unit = claimed();
+    const older = engine(
+      { shape: [resolvedReply()] },
+      {
+        // The lease expired during the tick: the newer run starts from a state without the
+        // note, and the saved state carries it again by the time the older run is refused.
+        tickPlanLines: async () => {
+          store.updateItem(CWD, ID, { status: 'open' });
+          expect(store.claimItem(CWD, ID, { owner, kind: 'run' }).ok).toBe(true);
+          const progress = progressOf()!;
+          delete progress.notes[shape.RESOLVED_NOTE];
+          runState.saveRunState(CWD, ID, { progress });
+          newerRun = runUnit({ ...unit, owner }, newer.deps, { signal: signal() });
+          await inShape;
+          const saved = progressOf()!;
+          saved.notes[shape.RESOLVED_NOTE] = REASON;
+          runState.saveRunState(CWD, ID, { progress: saved });
+          return [{ id: ID, was: 'pending' as const }];
+        },
+        untickPlanLines: async (_cwd, lines) => {
+          const ids = lines.map((l) => l.id);
+          unticks.push(ids);
+          return ids;
+        },
+      }
+    );
+    expect(await runUnit(unit, older.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+    // Reopened, not handed over: the running holder builds, whatever the saved state says.
+    expect(progressOf()?.notes[shape.RESOLVED_NOTE]).toBe(REASON);
+    expect(unticks).toEqual([[ID]]);
+
+    release();
+    expect((await newerRun as { kind: string }).kind).toBe('parked');
+    expect(unticks).toEqual([[ID]]);
+  });
+
+  it('parks without saving its progress over a newer run that holds the item', async () => {
+    item();
+    const events: unknown[] = [];
+    const e = engine(
+      {
+        // The lease expired while this shaping ran; its reply then parks the older run.
+        shape: [
+          () => {
+            store.updateItem(CWD, ID, { status: 'open' });
+            expect(store.claimItem(CWD, ID, { owner: 'run:other', kind: 'run' }).ok).toBe(true);
+            const progress = progressOf()!;
+            progress.notes.newer = 'kept';
+            runState.saveRunState(CWD, ID, { progress });
+            return 'not a shaping reply';
+          },
+        ],
+      },
+      { notify: (ev) => void events.push(ev) }
+    );
+    const end = await runUnit(claimed(), e.deps, { signal: signal() });
+
+    expect(end.kind).toBe('parked');
+    expect(progressOf()?.notes.newer).toBe('kept');
+    expect(progressOf()?.parked).toBeNull();
+    const reason = (end as { reason: string }).reason;
+    expect(runState.getRunState(CWD, ID)?.parkReason).toBe(reason);
+    expect(openParkOf(CWD, ID)).toMatchObject({ reason, step: 'shape' });
+    expect(events).toContainEqual({ kind: 'parked', projectCwd: CWD, unitId: ID, reason });
   });
 
   it.each([
