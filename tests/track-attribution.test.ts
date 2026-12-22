@@ -548,6 +548,7 @@ describe('guesses in Delete track', () => {
     const result = await deleteAfter(['src/schema.ts'], () => writeFileSync(join(repo, '.git', 'index.lock'), ''));
 
     expect(result.restored).toEqual([]);
+    expect(result.detail).toContain('not restored, so check them: src/schema.ts.');
     expect(readFileSync(join(repo, 'src', 'schema.ts'), 'utf-8')).toBe('b\n');
   });
 
