@@ -146,7 +146,7 @@ export interface AgentSessionDeps {
   crossAgent(): boolean;
   codexInstalled(): boolean;
   /** A Codex session's sandbox for its access; throws when a peer's can't be set up (codex-agent.ts). */
-  codexLaunch(row: { cwd: string; access: string | null }): CodexLaunch;
+  codexLaunch(row: { cwd: string; access: string | null }): Promise<CodexLaunch>;
   /** Record the MCP servers a session actually got, when its launch dropped some. */
   setMcpServers(id: string, servers: string[]): void;
   injectCommand(session: ActiveSession, line: string): void;
@@ -196,7 +196,7 @@ export const defaultDeps: AgentSessionDeps = {
   projectAccount,
   crossAgent: () => getConfig().agentSessions.crossAgent === true,
   codexInstalled: () => codexInstalled(),
-  codexLaunch: startedCodexLaunch,
+  codexLaunch: (row) => startedCodexLaunch(row),
   setMcpServers: setSessionMcpServers,
   injectCommand,
   lastNotification: (id) => notificationService.getSessionNotification(id),
@@ -529,7 +529,7 @@ export async function startAgentSession(
     let codex: CodexLaunch | null = null;
     if (agent === 'codex') {
       try {
-        codex = deps.codexLaunch({ cwd: worktreePath, access: storedAccess });
+        codex = await deps.codexLaunch({ cwd: worktreePath, access: storedAccess });
       } catch (error) {
         throw new AgentSessionError(500, `Not started: its sandbox could not be set up. ${error instanceof Error ? error.message : String(error)}`);
       }

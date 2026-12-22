@@ -1,6 +1,7 @@
 import { mkdirSync } from 'fs';
 import type { Screen } from '../../client/prompt-box.js';
 import { PROMPT_GRACE_MS, type PromptDelivery } from '../agent/prompt-delivery.js';
+import { withoutMcp, type ListMcp } from '../codex/mcp.js';
 import { UNSAFE_IN_QUOTES } from '../utils/shell-quote.js';
 import type { SessionAgent } from './agents.js';
 import { peerPaths } from './launch-profile.js';
@@ -42,17 +43,21 @@ function builderFlags(windows = process.platform === 'win32'): string {
  * sandbox either: a user's yes there would write the builder's worktree. `default_permissions`
  * wins over a `sandbox_mode` in the user's config. Throws rather than run with anything wider.
  */
-export function peerCodexFlags(notesDir: string, windows = process.platform === 'win32'): string {
+export function peerCodexFlags(notesDir: string, windows = process.platform === 'win32'): string[] {
   const notes = notesDir.replace(/\\/g, '/');
   // In a TOML string in single quotes, inside the shell's double quotes.
   if (UNSAFE_IN_QUOTES.test(notes) || notes.includes("'")) throw new Error(`The notes folder ${notes} has a character that can't be typed safely`);
-  return (
-    '--ask-for-approval never ' +
-    (windows ? '-c windows.sandbox=mxc ' : '') +
-    `-c "permissions.crpeer.filesystem={':root'='read','${notes}'='write'}" ` +
-    '-c permissions.crpeer.network.enabled=true -c default_permissions=crpeer'
-  );
+  return [
+    ...['--ask-for-approval', 'never'],
+    ...(windows ? ['-c', 'windows.sandbox=mxc'] : []),
+    ...['-c', `permissions.crpeer.filesystem={':root'='read','${notes}'='write'}`],
+    ...['-c', 'permissions.crpeer.network.enabled=true'],
+    ...['-c', 'default_permissions=crpeer'],
+  ];
 }
+
+/** As typed into a shell: the profile's value needs quotes, and nothing in it ends them. */
+const typed = (args: string[]) => args.map((arg) => (/[{ ]/.test(arg) ? `"${arg}"` : arg)).join(' ');
 
 export interface CodexLaunch {
   flags: string;
@@ -63,13 +68,14 @@ export interface CodexLaunch {
 /**
  * The flags of a started session, by its row's access, on every launch of it. A peer whose track
  * has no notes folder (it was landed, or the folder can't be made) throws: it is never launched
- * another way, since a builder's flags would make the worktree writable.
+ * another way, since a builder's flags would make the worktree writable. It throws too when its
+ * MCP servers can't all be turned off (codex/mcp.ts).
  */
-export function startedCodexLaunch(row: { cwd: string; access?: string | null }): CodexLaunch {
+export async function startedCodexLaunch(row: { cwd: string; access?: string | null }, listMcp?: ListMcp): Promise<CodexLaunch> {
   if (row.access !== 'read') return { flags: builderFlags(), notesDir: null };
   const { notesDir } = peerPaths(row.cwd);
   if (!notesDir) throw new Error('This read-only Codex session has no notes folder: its track was landed or deleted. It can’t be started without one');
-  const flags = peerCodexFlags(notesDir);
+  const flags = typed(await withoutMcp(peerCodexFlags(notesDir), row.cwd, listMcp));
   mkdirSync(notesDir, { recursive: true });
   return { flags, notesDir };
 }
@@ -123,5 +129,10 @@ export const codexAgent: SessionAgent = {
   // find: a deleted one makes `codex resume` say so in the terminal.
   conversationMissing: () => false,
   promptDelivery: (row, screen) => codexPromptDelivery(row, screen),
-  resumeLine: (_session, row, conversation) => codexResumeLine(conversation, row.spawnedBy || row.access === 'read' ? startedCodexLaunch(row).flags : ''),
+  prepareResume: async (row) => (row.spawnedBy || row.access === 'read' ? (await startedCodexLaunch(row)).flags : ''),
+  resumeLine: (_session, row, conversation, flags) => {
+    // Without them a started session would run in whatever sandbox the user's config names.
+    if (flags === undefined && (row.spawnedBy || row.access === 'read')) throw new Error('A started Codex session is revived with reviveChecked()');
+    return codexResumeLine(conversation, flags);
+  },
 };

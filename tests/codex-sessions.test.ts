@@ -26,7 +26,7 @@ const { applyHookReport, codexStatusOf, parseHookReport, resetCodexStatus } = aw
 const { codexOnPath, codexTerminalEnv, codexInstalled, pathWithoutStorePwsh } = await import('../src/server/codex/install.js');
 const { CodexLimitsReader, parseLimits } = await import('../src/server/codex/limits.js');
 const { askLimits, readFromAppServer } = await import('../src/server/codex/app-server.js');
-const { codexPromptDelivery, codexResumeLine, CODEX_START_LINE } = await import('../src/server/sessions/codex-agent.js');
+const { codexAgent, codexPromptDelivery, codexResumeLine, CODEX_START_LINE } = await import('../src/server/sessions/codex-agent.js');
 const { agentFor } = await import('../src/server/sessions/agents.js');
 const { reviveRefusal } = await import('../src/server/sessions/revivable.js');
 const { moveBlockedReason } = await import('../src/server/sessions/account-move.js');
@@ -99,10 +99,13 @@ describe('launch lines', () => {
     expect(codexResumeLine(CODEX_ID)).toBe(`codex resume --no-daemon ${CODEX_ID}`);
   });
 
-  it("give a started session its sandbox on resume too, and the user's own none", () => {
-    const line = (spawnedBy: string | null) => agentFor({ agentKind: 'codex', cwd: 'C:/p' }).resumeLine({ id: 's', name: 'n', cwd: 'C:/p', account: 'a' }, { agentKind: 'codex', cwd: 'C:/p', spawnedBy }, CODEX_ID);
-    expect(line('parent')).toMatch(/^codex resume --no-daemon --sandbox workspace-write .*network_access=true [0-9a-f-]{36}$/);
-    expect(line(null)).toBe(`codex resume --no-daemon ${CODEX_ID}`);
+  it("give a started session its sandbox on resume too, and the user's own none", async () => {
+    const line = async (spawnedBy: string | null) => {
+      const row = { agentKind: 'codex' as const, cwd: 'C:/p', spawnedBy };
+      return codexAgent.resumeLine({ id: 's', name: 'n', cwd: 'C:/p', account: 'a' }, row, CODEX_ID, await codexAgent.prepareResume!(row));
+    };
+    expect(await line('parent')).toMatch(/^codex resume --no-daemon --sandbox workspace-write .*network_access=true [0-9a-f-]{36}$/);
+    expect(await line(null)).toBe(`codex resume --no-daemon ${CODEX_ID}`);
   });
 
   it('refuse to type anything that is not a plain id', () => {

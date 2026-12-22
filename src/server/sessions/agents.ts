@@ -30,8 +30,10 @@ export interface SessionAgent {
   conversationMissing(row: AgentRow): boolean;
   /** Whether a session another one started got its opening prompt; `screen` is what its terminal shows. */
   promptDelivery(row: SessionMetadata, screen: () => Screen | null): PromptDelivery;
-  /** The command typed to resume `conversation`. */
-  resumeLine(session: { id: string; name: string; cwd: string; account: string }, row: AgentRow, conversation: string): string;
+  /** Flags that take a check outside this process first; it throws when the row can't be launched as it must be. */
+  prepareResume?(row: AgentRow): Promise<string>;
+  /** The command typed to resume `conversation`, with what `prepareResume()` gave. */
+  resumeLine(session: { id: string; name: string; cwd: string; account: string }, row: AgentRow, conversation: string, flags?: string): string;
 }
 
 const AGENTS: Record<AgentKind, SessionAgent> = { claude: claudeAgent, codex: codexAgent };

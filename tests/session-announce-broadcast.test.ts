@@ -23,7 +23,7 @@ const manager = {
   getSession: vi.fn(() => ({ cols: 80, rows: 24 })),
   forkSession: vi.fn(),
   openClaudeSession: vi.fn(),
-  reviveSession: vi.fn(),
+  reviveChecked: vi.fn(),
   getSessionList: vi.fn(() => [row('old', { attachable: true })]),
   addClient: vi.fn(),
   removeClient: vi.fn(),
@@ -85,7 +85,7 @@ const CASES = [
   {
     name: 'session.revive',
     run: async (conn: never) => handleSessionRevive(conn, { type: 'session.revive', id: 'm1', payload: { sessionId: 'old' } }),
-    mock: manager.reviveSession,
+    mock: manager.reviveChecked,
     id: 'old',
     reply: 'session.created',
     announced: 'session.updated',
@@ -97,7 +97,7 @@ beforeEach(() => {
   connections.clear();
   manager.forkSession.mockReset().mockResolvedValue(row('new'));
   manager.openClaudeSession.mockReset().mockResolvedValue(row('new'));
-  manager.reviveSession.mockReset().mockReturnValue(row('old'));
+  manager.reviveChecked.mockReset().mockReturnValue(row('old'));
 });
 
 describe.each(CASES)('$name', ({ run, mock, id, reply, announced, isFork }) => {

@@ -79,7 +79,7 @@ export interface RestartSessions {
   /** Persist each one's scrollback and kill its shell; the ids parked. */
   park(ids: string[]): Promise<string[]>;
   /** Bring them back in this process: the launcher failed, so no new server will. */
-  revive(ids: string[]): void;
+  revive(ids: string[]): void | Promise<void>;
 }
 
 /**

@@ -34,6 +34,7 @@ import {
 import {
   forkSession as forkSessionImpl,
   openClaudeSession as openClaudeSessionImpl,
+  prepareRevive,
   reviveSession as reviveSessionImpl,
   type SessionRegistry,
 } from './session-open.js';
@@ -897,11 +898,17 @@ class SessionManager {
    * counts toward countActiveSessions(). Re-checking the cap here would make every session
    * unrevivable after a restart at the limit.
    */
-  reviveSession(options: { id: string; cols?: number; rows?: number }): ActiveSession {
+  reviveSession(options: { id: string; cols?: number; rows?: number; resumeFlags?: string }): ActiveSession {
     if (this.movingAccount.has(options.id)) throw new Error('This session is moving to another account; try again in a moment');
     const session = reviveSessionImpl(this._registry(), killPty, options);
     this.emitLiveChange(options.id);
     return session;
+  }
+
+  /** Revive a row of any agent: a started Codex session's launch is checked first (codex-agent.ts). */
+  async reviveChecked(options: { id: string; cols?: number; rows?: number }): Promise<ActiveSession> {
+    const resumeFlags = await prepareRevive(options.id);
+    return this.reviveSession({ ...options, resumeFlags });
   }
 
   keepForkSession(id: string): boolean {

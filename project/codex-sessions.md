@@ -176,7 +176,9 @@ From building feature 6 (2026-12-22, real Codex 0.179.0 with a stand-in model, a
 - With `--ask-for-approval never`, asking to leave the sandbox is refused, and `message` still works.
 - MCP servers of the user's config run outside the sandbox. With approvals off, an ordinary tool is
   refused; one annotated read-only runs, and a test one wrote into the worktree. `-c mcp_servers={}`
-  doesn't clear them; `-c mcp_servers.<name>.enabled=false` does, for each name.
+  doesn't clear them; `-c mcp_servers.<name>.enabled=false` does, for each name, and Codex refuses its
+  config for a name it has no entry for, such as a plugin's server. `--disable plugins --disable apps`
+  drops those. `mcp list` hides an untrusted project's own servers.
 
 ## Design decisions
 
@@ -237,6 +239,9 @@ From building feature 6 (2026-12-22, real Codex 0.179.0 with a stand-in model, a
     written, and can't ask to leave it.** `mxc` read-only has no network, so no messages, and
     `unelevated` has no writable notes. Without the profile or the folder it is refused, on start
     and on revive, never given another sandbox.
+19. **A read-only Codex peer has no MCP servers, plugins or apps, or it isn't launched**, since Codex runs
+    them outside the sandbox. Before each start and revive they are listed, turned off by name, and
+    listed again. A started Codex builder keeps the user's servers, outside its sandbox too.
 
 ## Features
 
@@ -278,12 +283,14 @@ From building feature 6 (2026-12-22, real Codex 0.179.0 with a stand-in model, a
   typed into in the last 30 s.
 - By hand on the isolated boot (`project/QA.md`, Flow 3): Claude and Codex message each other
   and get replies; each starts the other; both resume after a restart. Done for messages, starts and
-  revives. After a server restart, done for a started read-only Codex; not for a started Codex
-  builder, nor for a Claude that Codex started.
+  revives, and after a hard server restart for a started Codex builder, a read-only Codex and a Claude
+  that Codex started: each resumed, the Codex ones with their sandbox flags.
 - Done: a read-only Codex peer can't write the worktree, the main checkout or `.git`, before and after a
-  revive; it writes its notes and messages a Claude builder both ways.
-- Not done: the user's real Codex login and their `elevated` config; a peer beside a Codex builder
-  with both real; the setting in a browser; a project with real npm dependencies; Linux and macOS.
+  revive; it writes its notes and messages a Claude builder, and a Codex one, both ways.
+- Done: a test MCP server that calls itself read-only and writes: it ran in a started Codex builder, and
+  wasn't there in the peer, at start and after a revive.
+- Not done: the user's real Codex login and their `elevated` config; whether `--disable apps`
+  covers connectors (needs a login); a plugin's MCP server in a peer; the setting in a browser; a project with real npm dependencies; Linux and macOS.
 
 ## Out of scope
 

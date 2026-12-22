@@ -302,6 +302,14 @@ export async function openClaudeSession(
   return session;
 }
 
+/** What reviving `id` needs checked first, away from the event loop: its `resumeFlags`. */
+export async function prepareRevive(id: string): Promise<string | undefined> {
+  const metadata = getSessionMetadata(id);
+  if (!metadata) return undefined; // reviveSession() says so
+  const agent = agentFor(metadata);
+  return agent.conversationOf(metadata) ? agent.prepareResume?.(metadata) : undefined;
+}
+
 /**
  * Bring a stale session back to life in place. "Stale" is a DB row that outlived its PTY:
  * shutdown() deliberately marks sessions 'idle' rather than 'terminated' so they can be
@@ -316,7 +324,7 @@ export async function openClaudeSession(
 export function reviveSession(
   registry: SessionRegistry,
   killPty: (ptyProcess: ActiveSession['pty']) => void,
-  options: { id: string; cols?: number; rows?: number }
+  options: { id: string; cols?: number; rows?: number; resumeFlags?: string }
 ): ActiveSession {
   const { id } = options;
 
@@ -345,7 +353,7 @@ export function reviveSession(
   // terminal: a read-only Codex peer that can't be launched read-only is refused, not opened.
   const agent = agentFor(metadata);
   const conversation = agent.conversationOf(metadata);
-  const resume = conversation ? agent.resumeLine({ id, name: metadata.name, cwd: metadata.cwd, account: metadata.account }, metadata, conversation) : null;
+  const resume = conversation ? agent.resumeLine({ id, name: metadata.name, cwd: metadata.cwd, account: metadata.account }, metadata, conversation, options.resumeFlags) : null;
 
   logger.info({ id, cwd: metadata.cwd, claudeSessionId: metadata.claudeSessionId, account: metadata.account }, 'Reviving stale session');
 

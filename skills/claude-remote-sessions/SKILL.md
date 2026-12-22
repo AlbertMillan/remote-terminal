@@ -104,6 +104,8 @@ so message them by that name.
 
 ## When a Codex session is at either end
 
+- A Codex builder you start keeps the MCP servers of the user's own Codex config, and those run
+  outside its sandbox.
 - A Codex session you start (`prompt.state` in `list`): `not-received` usually means Codex asks
   something at its start, such as whether to trust the project's folder. `prompt.detail` says what.
   Only the user may answer it: tell them which session to open. It then starts by itself.
@@ -219,7 +221,8 @@ EOF
 
 Add `--agent codex` to the peer's start when a **second model's opinion** is worth it: work you and
 the builder, both Claude, may be blind to in the same way. It spends the user's ChatGPT plan, so
-only when they ask for it or agree. It takes no `--mode`, `--mcp` or `--account`. It needs:
+only when they ask for it or agree. It takes no `--mode`, `--mcp` or `--account`, and has no MCP
+tools, plugins or apps, so not for judging a running UI. It needs:
 
 - the setting Start sessions across agents (the refusal names it);
 - claude-remote's Codex hooks, installed and trusted by the user. Without them its prompt reads

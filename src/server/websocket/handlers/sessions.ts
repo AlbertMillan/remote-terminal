@@ -502,7 +502,7 @@ export async function handleSessionOpen(connection: ClientConnection, message: C
 // Revive a stale session in place: same row, same cwd, new PTY, and `claude --resume` when
 // the row carries a claudeSessionId. Answers with session.created (as handleSessionOpen does)
 // so the client's existing handleSessionCreated updates the row and auto-attaches.
-export function handleSessionRevive(connection: ClientConnection, message: ClientMessage): void {
+export async function handleSessionRevive(connection: ClientConnection, message: ClientMessage): Promise<void> {
   const payload = message.payload as SessionRevivePayload | undefined;
 
   try {
@@ -512,7 +512,7 @@ export function handleSessionRevive(connection: ClientConnection, message: Clien
 
     const { cols, rows } = validateTerminalDimensions(payload);
 
-    const session = sessionManager.reviveSession({
+    const session = await sessionManager.reviveChecked({
       id: payload.sessionId,
       cols,
       rows,

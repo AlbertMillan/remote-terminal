@@ -79,7 +79,8 @@ and its manager start Claude only.
 - **What a started Codex gets**, on start and on every revive (`startedCodexLaunch()`):
   `--sandbox workspace-write --ask-for-approval on-request`, `windows.sandbox=mxc` and network
   access. Its commands run without asking; leaving the sandbox asks. `--mode`, `--mcp` and
-  `--account` are Claude's and refused; Codex loads the MCP servers of its own config.
+  `--account` are Claude's and refused; Codex loads the MCP servers of its own config, and runs them
+  outside the sandbox (one whose tool calls itself read-only runs without asking). A read-only peer has none.
 - **The sandbox is not a security boundary.** It stops mistakes and stray writes. With the network,
   a started Codex can reach the internet and claude-remote, whose `/ws` takes any local program: it
   can open a terminal there and run anything (tried 2026-12-22: a write its sandbox denied went
@@ -114,10 +115,18 @@ peer (docs/session-orchestration.md, "Read-only peers beside a builder").
   path that can't be typed) the start or revive is refused, before any terminal opens: there is no
   other sandbox to fall back to, since a builder's can write the worktree.
 - `commit`, `update` and `land` are refused to it: the server would write for it.
-- **It guards against mistakes; it is not a security boundary.** The `/ws` way out above is open to
-  it too. And Codex runs the MCP servers of the user's config outside every sandbox. With
-  approvals off it refuses their tools, except one that calls itself read-only, or one the user's
-  config approves: such a tool that writes anyway writes the worktree (tried with a test server).
+- **It has no MCP servers, plugins or apps, or it isn't launched** (`codex/mcp.ts`). Codex runs those
+  servers outside the sandbox, and a tool that calls itself read-only runs without asking: a test one
+  wrote into the worktree. No flag turns them all off, and turning off a name Codex doesn't know makes
+  it refuse its config. So, before every start and revive: `codex mcp list` without plugins and apps,
+  each enabled name turned off by a flag, then the list again with the session's own flags, which must
+  show none. The second list runs as if the folder were trusted: until the user trusts it, Codex hides
+  the servers of the project's own `.codex/config.toml`, and would load them after the trust question.
+  Such a start is refused, saying to open Codex there and trust the folder first. The list can hold
+  tokens, so only names and on/off are kept, and no error quotes it.
+- A revive waits for that check, so it goes through `sessionManager.reviveChecked()`;
+  `reviveSession()` alone refuses a started Codex session.
+- **It guards against mistakes; it is not a security boundary.** The `/ws` way out above is open to it too.
 
 ### Commits
 

@@ -70,8 +70,8 @@ const __dirname = dirname(__filename);
 const logger = createLogger('app');
 
 /** Revive one parked session in place; throws its refusal (sessions/revivable.ts). */
-function reviveById(id: string): void {
-  sessionManager.reviveSession({ id });
+async function reviveById(id: string): Promise<void> {
+  await sessionManager.reviveChecked({ id });
 }
 
 export async function createApp(): Promise<FastifyInstance> {
@@ -213,7 +213,7 @@ export async function createApp(): Promise<FastifyInstance> {
   // Sessions the last Build & restart parked come back before the server listens, so the
   // browser's reload finds them live (project/revive-after-build-restart.md). After
   // configureSessionEnv, or every revived PTY lacks the server URL and its CLI.
-  reviveSessionsFromRestart(config.persistence.dataDir, reviveById);
+  await reviveSessionsFromRestart(config.persistence.dataDir, reviveById);
   // The factory manager comes back at every boot, not only after Build & restart, and after
   // configureSessionEnv for the same reason (project/factory-manager.md).
   const managerInstructions = join(projectRoot, 'src', 'server', 'manager', 'manager-instructions.md');
@@ -286,9 +286,9 @@ export async function createApp(): Promise<FastifyInstance> {
       targets: () => sessionManager.restartTargets(),
       park: (ids) => sessionManager.parkForRestart(ids),
       // A session that failed to park is still running: skip it, or its revive is refused.
-      revive: (ids) => {
+      revive: async (ids) => {
         const parked = ids.filter((id) => !sessionManager.isRunning(id));
-        for (const id of reviveListed(parked, reviveById)) broadcastSessionRow(id);
+        for (const id of await reviveListed(parked, reviveById)) broadcastSessionRow(id);
       },
     },
   });

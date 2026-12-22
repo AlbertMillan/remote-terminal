@@ -40,7 +40,7 @@ import { revokeSessionToken, sessionEnv, sessionForToken } from '../src/server/s
 import { deletePromptFile, peerNotesDirFor, promptDirFor, promptPathFor, writePromptFile } from '../src/server/sessions/prompt-file.js';
 import type { ActiveSession, SessionMetadata } from '../src/server/sessions/types.js';
 import { launchFlags, type LaunchProfile } from '../src/server/sessions/launch-profile.js';
-import { peerCodexFlags, startedCodexLaunch } from '../src/server/sessions/codex-agent.js';
+import { startedCodexLaunch } from '../src/server/sessions/codex-agent.js';
 import { storedSessionFields } from '../src/server/websocket/connections.js';
 
 const PROJECT = 'C:\\p\\demo';
@@ -135,7 +135,8 @@ function makeDeps(): AgentSessionDeps {
     projectAccount: vi.fn(() => 'work'),
     crossAgent: () => false,
     codexInstalled: () => true,
-    codexLaunch: vi.fn((r: { access: string | null }) => (r.access === 'read' ? { flags: peerCodexFlags(PEER_NOTES), notesDir: PEER_NOTES } : startedCodexLaunch({ cwd: WORKTREE, access: null }))),
+    // A peer's real flags need its track's row and `codex mcp list`: launch-profile.test.ts, codex-mcp.test.ts.
+    codexLaunch: vi.fn(async (r: { access: string | null }) => (r.access === 'read' ? { flags: '--peer-flags', notesDir: PEER_NOTES } : startedCodexLaunch({ cwd: WORKTREE, access: null }))),
     setMcpServers: vi.fn((id: string, servers: string[]) => {
       const r = rows.get(id);
       if (r) r.mcpServers = servers;
@@ -317,9 +318,7 @@ describe('starting across agents', () => {
     deps.maxPerParent = () => 9;
     const res = await peer();
     expect(res.json()).toMatchObject({ agent: 'codex', access: 'read', notesPath: PEER_NOTES, name: 'builder peer' });
-    expect(typed()).toContain(`--ask-for-approval never `);
-    expect(typed()).toContain(`"permissions.crpeer.filesystem={':root'='read','${PEER_NOTES}'='write'}"`);
-    expect(typed()).toContain('-c default_permissions=crpeer -- "Read ');
+    expect(typed()).toContain('codex --no-daemon --peer-flags -- "Read ');
     expect(typed()).not.toMatch(/--sandbox|workspace/);
     expect(rows.get(res.json().sessionId)).toMatchObject({ agentKind: 'codex', access: 'read' });
     const text = prompt(res.json().sessionId);
@@ -337,7 +336,7 @@ describe('starting across agents', () => {
   it('starts nothing when the sandbox of a Codex peer can’t be set up', async () => {
     deps.crossAgent = () => true;
     rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE }));
-    deps.codexLaunch = () => { throw new Error('no notes folder'); };
+    deps.codexLaunch = async () => { throw new Error('no notes folder'); };
     const res = await start({ ...GOOD, agent: 'codex', access: 'read' });
     expect(res.statusCode).toBe(500);
     expect(res.json().error).toContain('no notes folder');

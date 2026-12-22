@@ -49,7 +49,7 @@ import {
   promptDirFor,
 } from '../src/server/sessions/prompt-file.js';
 import { existsSync } from 'fs';
-import { codexAgent, peerCodexFlags } from '../src/server/sessions/codex-agent.js';
+import { codexAgent, peerCodexFlags, startedCodexLaunch } from '../src/server/sessions/codex-agent.js';
 
 const SESSION = '33333333-3333-4333-8333-333333333333';
 let home: string;
@@ -237,18 +237,24 @@ describe('read-only peers (project/builder-critic-pairs.md)', () => {
     expect(flags).toMatch(/^--settings "[^"]+" --allowedTools WebFetch WebSearch Read --add-dir "[^"]+" $/);
   });
 
-  it('gives a Codex peer its read-only sandbox on revive, never the one of a builder', () => {
-    const line = (over: object) =>
-      codexAgent.resumeLine({ id: SESSION, name: 'n', cwd: worktree, account: 'a' }, { agentKind: 'codex', cwd: worktree, spawnedBy: 'p', ...over }, '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b');
-    const peer = line({ access: 'read' });
+  it('gives a Codex peer its read-only sandbox on revive, never the one of a builder', async () => {
+    // One MCP server, on until it is turned off by name (codex-mcp.test.ts has the rest).
+    const list = async (flags: string[]) => [{ name: 'node_repl', enabled: !flags.includes('mcp_servers.node_repl.enabled=false') }];
+    const row = (over: object) => ({ agentKind: 'codex' as const, cwd: worktree, spawnedBy: 'p', ...over });
+    const resume = (over: object, flags?: string) =>
+      codexAgent.resumeLine({ id: SESSION, name: 'n', cwd: worktree, account: 'a' }, row(over), '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', flags);
+    const line = async (over: object) => resume(over, (await startedCodexLaunch(row(over), list)).flags);
+    const peer = await line({ access: 'read' });
     expect(peer).toContain(`-c "permissions.crpeer.filesystem={':root'='read','${slash(peerNotesDirFor(TRACK))}'='write'}"`);
-    expect(peer).toMatch(/^codex resume --no-daemon --ask-for-approval never .*-c default_permissions=crpeer [0-9a-f-]{36}$/);
+    expect(peer).toMatch(/^codex resume --no-daemon --ask-for-approval never .*-c default_permissions=crpeer --disable plugins --disable apps -c mcp_servers.node_repl.enabled=false [0-9a-f-]{36}$/);
     expect(peer).not.toMatch(/--sandbox|workspace/);
-    expect(line({ access: null })).toContain('--sandbox workspace-write');
+    expect(await line({ access: null })).toContain('--sandbox workspace-write');
     // Without its parent on the row too, and never at all once the track (and its notes) are gone.
-    expect(line({ access: 'read', spawnedBy: null })).toBe(peer);
+    expect(await line({ access: 'read', spawnedBy: null })).toBe(peer);
     trackBranch = { ...trackBranch!, landedAt: '2026-10-02T00:00:00.000Z' };
-    expect(() => line({ access: 'read' })).toThrow(/no notes folder/);
+    await expect(line({ access: 'read' })).rejects.toThrow(/no notes folder/);
+    // Nor without the check: the user's config would pick its sandbox.
+    for (const over of [{ access: 'read' }, { access: null }, { access: 'read', spawnedBy: null }]) expect(() => resume(over)).toThrow(/reviveChecked/);
   });
 
   it('refuses a notes folder that can’t be typed into the Codex profile', () => {
