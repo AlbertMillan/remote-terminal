@@ -342,7 +342,7 @@ status: active
 - [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
 - [x] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
 - [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
-- [ ] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
+- [x] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
 - [ ] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
 
 ## Track: Factory page redesign
