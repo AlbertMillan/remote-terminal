@@ -327,7 +327,7 @@ status: active
 - [x] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
 - [x] `f-00f2xz` Android: outsized mark survives reviving the open session from the phone
 - [x] `f-wux06r` Android: foregrounding the app can re-attach a session another viewer stopped
-- [ ] `f-uie5j1` Other tests' temp cleanups can fail with EPERM on Windows too
+- [x] `f-uie5j1` Other tests' temp cleanups can fail with EPERM on Windows too
 - [x] `f-iyyq1x` Android: files uploaded while a session is stopped elsewhere are dropped without a word
 - [x] `f-77brum` Android: the Revive bar blames a server restart for a session another viewer stopped
 - [x] `f-5qz808` Android, session stopped by another viewer: say so when a share or upload can't be pasted, and word the stopped bar neutrally
