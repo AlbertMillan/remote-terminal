@@ -282,6 +282,7 @@ status: active
 - [ ] `f-5v3chy` resolveInWorktree() allows a not-yet-existing file under a linked folder that leaves the worktree
 - [ ] `f-9kly43` Delete track can delete a spec file outside the project through a linked folder
 - [x] `f-4rqpxi` park() keeps a dead supplanted() branch and a stale comment after its new early return
+- [ ] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
