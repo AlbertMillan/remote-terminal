@@ -338,7 +338,7 @@ status: active
 - [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
 - [x] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
-- [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
+- [x] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
 - [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
 - [x] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
 - [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
