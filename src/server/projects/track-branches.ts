@@ -4,7 +4,7 @@ import { dirname, join, isAbsolute } from 'path';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
 import { currentBranch, git } from '../utils/git.js';
-import { resolveInWorktree } from '../worktrees/resolve.js';
+import { passesThroughLink, resolveInWorktree } from '../worktrees/resolve.js';
 import { pathKey, posixKey } from '../utils/paths.js';
 import { createWorktree, ensureGitRepo, removeWorktree, worktreeRoot } from '../worktrees/worktree.js';
 import { loadRegistry, type RegistryProject } from './registry.js';
@@ -339,6 +339,16 @@ export async function branchNow(
     .filter((f): f is GuessedFile => f !== undefined);
   if (chosen.length === 0) {
     throw new TrackBranchError('None of those files are uncommitted work of this track', 400);
+  }
+  // Before the branch exists: the copy, the delete and the restore below would all follow the
+  // link. All or nothing, or a refused file leaves the track half moved.
+  const linked = chosen.map((f) => f.path).filter((p) => passesThroughLink(project.cwd, p));
+  if (linked.length > 0) {
+    throw new TrackBranchError(
+      `These files are reached through a link, so moving them would change files elsewhere: ${linked.join(', ')}. ` +
+        'Untick them, or remove the link, then try again.',
+      409
+    );
   }
 
   const branch = await ensureTrackBranch(project, trackName);

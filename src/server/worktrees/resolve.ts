@@ -47,13 +47,42 @@ export function passesThroughLink(root: string, rel: string): boolean {
   let path = root;
   for (const part of rel.split('/')) {
     path = join(path, part);
-    try {
-      if (lstatSync(path).isSymbolicLink()) return true;
-    } catch (err) {
-      return !isAbsent(err);
-    }
+    if (isLink(path)) return true;
   }
   return false;
+}
+
+/**
+ * The folders on the way to any of `paths` (git's, relative to `root`) that are links: the
+ * outermost ones, sorted. The paths themselves are not looked at, since git replaces a link
+ * it tracks rather than writing through it. Each folder is read once, however many paths
+ * share it, so a whole tree can be asked about. Unreadable counts as a link.
+ */
+export function linkedFolders(root: string, paths: Iterable<string>): string[] {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
+      const folder = path.slice(0, end);
+      if (folders.has(folder)) break; // and so are its parents
+      folders.add(folder);
+    }
+  }
+  const linked: string[] = [];
+  // Sorted, a folder comes before what is in it.
+  for (const folder of [...folders].sort()) {
+    if (linked.some((l) => folder.startsWith(`${l}/`))) continue;
+    if (isLink(join(root, folder))) linked.push(folder);
+  }
+  return linked;
+}
+
+/** Unreadable counts as a link; absent does not. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (err) {
+    return !isAbsent(err);
+  }
 }
 
 function hasEntry(path: string): boolean {
