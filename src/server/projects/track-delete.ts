@@ -7,7 +7,7 @@ import { createLogger } from '../utils/logger.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, isGitRepo, requireStatus } from '../utils/git.js';
 import { sessionsInWorktree } from '../utils/paths.js';
 import { removeWorktree } from '../worktrees/worktree.js';
-import { passesThroughLink } from '../worktrees/resolve.js';
+import { linkedFolders, passesThroughLink } from '../worktrees/resolve.js';
 import { MERGE_LOG_FORMAT, parseMergeLog, type MergeCommit } from './merge-trailers.js';
 import { listJobHistory, type JobHistoryRow } from './job-history.js';
 import { parsePhasesBlock, removePhaseGroup } from '../sessions/session-log-format.js';
@@ -579,7 +579,8 @@ function liveFactoryUnits(cwd: string, trackName: string, titles: Map<string, st
  * called in this order and no other:
  *  1. re-plan and compare tokens — anything moved since the dialog opened is a 409;
  *  2. preflight: reverting needs a clean main checkout — apart from the guessed
- *     files the user ticked, which are snapshotted — checked before anything is touched;
+ *     files the user ticked, which are snapshotted — and no linked folder it could write
+ *     through, checked before anything is touched;
  *  3. cancel the track's live factory units (factory/cancel.ts: the run aborted
  *     and awaited, so no agent writes into the worktree being removed). Every
  *     unit is checked first (a session holding one, a merge under way) so a
@@ -702,6 +703,16 @@ interface Preflight {
 async function preflight(cwd: string, plan: TrackDeletePlan, chosen: Chosen): Promise<Preflight> {
   let head: string | null = null;
   if (chosen.reverts.length > 0) {
+    // Before the clean-checkout check: a link holding what HEAD holds reads as clean, and one
+    // that does not is better named than listed as the files behind it.
+    const folders = await linkedRevertFolders(cwd, chosen.reverts.map((r) => r.sha));
+    if (folders.length > 0) {
+      throw new TrackDeleteError(
+        `These folders are links, so reverting could change files elsewhere: ${folders.join(', ')}. ` +
+          'Remove the link, or untick the commits to revert, then delete the track again.',
+        409
+      );
+    }
     const restoring = new Set(chosen.restore.map((g) => g.path));
     const blocking = plan.mainDirty.filter((p) => !restoring.has(p.replace(/\\/g, '/').replace(/\/$/, '')));
     if (blocking.length > 0) {
@@ -727,6 +738,39 @@ async function preflight(cwd: string, plan: TrackDeletePlan, chosen: Chosen): Pr
     return { path: g.path, abs, content: existsSync(abs) ? readFileSync(abs) : null };
   });
   return { head, snapshots };
+}
+
+/**
+ * The linked folders that reverting `shas` could write into: those of every path in HEAD,
+ * which a conflict's `reset --hard` rewrites, and of every path the commits changed, which
+ * HEAD may no longer have. Relative to the repository's root, which can be above `cwd`.
+ */
+async function linkedRevertFolders(cwd: string, shas: string[]): Promise<string[]> {
+  const root = (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim();
+  const tracked = await git(cwd, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD']);
+  // A merge against its first parent, as `revert -m 1` undoes it. --no-renames lists a
+  // rename's old path too.
+  const changed = await git(
+    cwd,
+    [
+      'diff-tree',
+      '--stdin',
+      '-r',
+      '--root',
+      '--diff-merges=first-parent',
+      '--no-commit-id',
+      '--no-renames',
+      '--no-relative',
+      '--name-only',
+      '-z',
+    ],
+    { input: shas.map((sha) => `${sha}\n`).join('') }
+  );
+  // Unreadable is never "no links": the reverts would go ahead.
+  if (!root || tracked === null || changed === null) {
+    throw new TrackDeleteError('Could not read which files the reverts would change — try again', 503);
+  }
+  return linkedFolders(root, `${tracked}\0${changed}`.split('\0').filter(Boolean));
 }
 
 /** Step 3. Every unit's refusal before any cancel, so a refused delete changes nothing. */
