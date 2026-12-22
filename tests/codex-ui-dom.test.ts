@@ -86,13 +86,18 @@ describe('a Codex row', () => {
     return document.querySelector<HTMLElement>('.session-item')!;
   }
 
-  it('has its own dot, and says when its status is unknown', () => {
+  it('has its own dot, and says it waits for a prompt before Codex has reported anything', () => {
     const li = row(info({}));
     const dot = li.querySelector('.session-account-dot');
     expect(dot?.classList.contains('codex')).toBe(true);
-    expect(dot?.getAttribute('title')).toBe('Codex session · status unknown');
+    expect(dot?.getAttribute('title')).toBe('Codex session · no prompt reported yet');
     expect(li.querySelector('.session-line')?.textContent).not.toMatch(/codex/i);
-    expect(li.querySelector('.session-detail')?.textContent).toContain('status unknown');
+    expect(li.querySelector('.session-detail')?.textContent).toContain('no prompt reported yet');
+    expect(li.querySelector('.session-detail')?.innerHTML).toContain('/hooks');
+    // Resumed: its hooks ran before, so there is nothing to fix.
+    const resumed = row(info({ codexSessionId: 'x' })).querySelector('.session-detail')!;
+    expect(resumed.textContent).toContain('waiting for its next prompt');
+    expect(resumed.innerHTML).not.toContain('/hooks');
     expect(li.querySelector('.session-detail')?.textContent).not.toContain('personal');
   });
 

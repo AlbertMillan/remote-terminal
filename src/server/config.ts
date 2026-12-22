@@ -70,6 +70,9 @@ export interface Config {
     // agent-sessions API (docs/session-orchestration.md). Checked before
     // sessions.maxSessions, which still applies.
     maxPerParent: number;
+    // A Claude session may start Codex ones, and a Codex session Claude ones: it spends the
+    // other subscription (docs/codex-sessions.md). Off unless `true`.
+    crossAgent?: boolean;
   };
   /** Say It Right, the Alt+W panel (project/say-it-right.md). */
   sayItRight?: {
@@ -227,6 +230,7 @@ type LimitSection = (typeof LIMIT_SETTINGS)[LimitKey]['section'];
  */
 export const FLAG_SETTINGS = {
   crossAccountMessaging: { section: 'sessions', label: 'Cross-account messaging' },
+  crossAgent: { section: 'agentSessions', label: 'Starting sessions across agents' },
   drawPictures: { section: 'sayItRight', label: 'Draw missing pictures' },
   underlineWords: { section: 'sayItRight', label: 'Underline vague words' },
 } as const;

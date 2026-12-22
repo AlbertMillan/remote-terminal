@@ -588,6 +588,13 @@
               <input type="number" id="setting-max-concurrent-runs" step="1" disabled>
             </div>
             <div class="setting-item">
+              <input type="checkbox" id="setting-cross-agent" disabled>
+              <label for="setting-cross-agent">
+                Start sessions across agents
+                <div class="setting-description">A Claude session may start Codex sessions, and a Codex session Claude ones. Each spends its own subscription: Codex your ChatGPT plan, Claude the project's Claude login. A started Codex can reach claude-remote and the internet: trust it as you trust a Claude session.</div>
+              </label>
+            </div>
+            <div class="setting-item">
               <input type="checkbox" id="setting-cross-account-messaging" disabled>
               <label for="setting-cross-account-messaging">
                 Cross-account messaging

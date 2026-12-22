@@ -1,4 +1,5 @@
 import { claudeJsonPath, findTranscript } from '../accounts.js';
+import { promptDelivery } from '../agent/prompt-delivery.js';
 import { isSafeQuotedText } from '../utils/shell-quote.js';
 import type { SessionAgent } from './agents.js';
 import { launchFlags, type LaunchProfile } from './launch-profile.js';
@@ -34,6 +35,7 @@ export function claudeResumeLine(
 export const claudeAgent: SessionAgent = {
   conversationOf: (row) => row.claudeSessionId ?? null,
   conversationMissing: (row) => !!row.claudeSessionId && !findTranscript(row.cwd, row.claudeSessionId, row.account),
+  promptDelivery: (row) => promptDelivery(row),
   resumeLine: (session, row, conversation) =>
     claudeResumeLine(session, conversation, {
       permissionMode: row.permissionMode ?? null,

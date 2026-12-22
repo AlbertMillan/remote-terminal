@@ -113,7 +113,8 @@ reboot). Spec: `project/revive-after-build-restart.md`.
   `configureSessionEnv()` (or the revived PTYs lack the server URL and CLI) and before it
   listens, so the reloading browser finds them live. A list older than 10 minutes is
   dropped: the restart it was written for never happened. A per-session refusal leaves that
-  row stale with its Play button. Never on an isolated boot or under vitest.
+  row stale with its Play button. Never on an isolated boot or under vitest. Read-only Codex
+  peers, whose MCP check can wait on `codex`, are revived after it listens instead.
 - If `restart-server.vbs` fails to spawn, or this process is still alive
   `RESTART_WATCHDOG_MS` (60s) after launching it (the script ran but could not stop the
   server), the old server deletes the list, revives the sessions it parked and allows a

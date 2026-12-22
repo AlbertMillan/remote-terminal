@@ -2,6 +2,8 @@ import { createLogger } from '../utils/logger.js';
 import { isInside, pathKey } from '../utils/paths.js';
 import { sessionManager } from '../sessions/manager.js';
 import type { SessionMetadata } from '../sessions/types.js';
+import { refuseUpdateHooks } from '../codex/commit.js';
+import { agentKindOf } from '../sessions/agent-kind.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
 import { pushLandResult } from '../push/wire.js';
 import { broadcastLandResult } from '../websocket/connections.js';
@@ -160,6 +162,11 @@ function resolveCallerTrack(
  * reaches the agent while it is still running.
  */
 export async function requestLand(deps: AgentLandDeps, callerId: string, body: TrackBody = {}): Promise<AcceptedLand> {
+  const caller = deps.getSession(callerId);
+  if (caller?.spawnedBy && agentKindOf(caller) === 'codex') {
+    // It writes the main checkout, which the session itself is kept from.
+    throw new AgentSessionError(403, 'A Codex session that another session started does not land its track: tell the one that started you it is ready');
+  }
   const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'land');
   const key = landKey(project, branch.trackName);
   if (landsUnderWay.has(key)) {
@@ -248,8 +255,19 @@ export async function requestUpdate(deps: AgentUpdateDeps, callerId: string, bod
     throw new AgentSessionError(400, 'continue must be true or false');
   }
   const continueMerge = body.continue === true;
+  const caller = deps.getSession(callerId);
+  const codex = agentKindOf(caller) === 'codex';
+  // The merge would write, from outside its sandbox, the worktree it is kept from.
+  if (codex && caller?.access === 'read') throw new AgentSessionError(403, 'A read-only peer does not update the track: its builder does');
   const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'update');
-  const result = await deps.update(project, branch.trackName, continueMerge ? { continueMerge } : { keepConflict: closesCaller });
+  if (codex) await refuseUpdateHooks(branch);
+  // A started Codex session can't `git add` a resolution, nor abort (codex/commit.ts): a conflict
+  // left in progress would leave its worktree stuck.
+  const keepConflict = closesCaller && !(codex && caller?.spawnedBy);
+  const result = await deps.update(project, branch.trackName, {
+    ...(continueMerge ? { continueMerge } : { keepConflict }),
+    ...(codex ? { skipInstall: true } : {}),
+  });
   const track = branch.trackName;
   if (result.conflict) {
     logger.info({ callerId, track, paths: result.conflict.paths }, 'agent-sessions: session-requested update left conflicts');

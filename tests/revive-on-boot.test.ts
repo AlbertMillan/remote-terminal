@@ -68,28 +68,35 @@ describe('takeReviveList', () => {
 });
 
 describe('reviveListed', () => {
-  it('revives each in order, and a refusal does not stop the rest', () => {
-    const revive = vi.fn((id: string) => {
+  it('revives each in order, and a refusal does not stop the rest', async () => {
+    const revive = vi.fn(async (id: string) => {
       if (id === 'b') throw new Error('Failed to start shell in C:\\gone');
     });
-    expect(reviveListed(['a', 'b', 'c'], revive)).toEqual(['a', 'c']);
+    expect(await reviveListed(['a', 'b', 'c'], revive)).toEqual(['a', 'c']);
     expect(revive.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'c']);
   });
 });
 
 describe('reviveSessionsFromRestart', () => {
-  it('revives the listed sessions at boot', () => {
+  it('revives the listed sessions at boot', async () => {
     writeReviveList(dataDir, ['a']);
     const revive = vi.fn();
-    expect(reviveSessionsFromRestart(dataDir, revive, {})).toEqual(['a']);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, {})).toEqual([]);
     expect(revive).toHaveBeenCalledWith('a');
   });
 
-  it('never runs on an isolated boot or under vitest, and leaves the list alone', () => {
+  it('leaves the slow ones for once the server listens', async () => {
+    writeReviveList(dataDir, ['a', 'peer', 'b']);
+    const revive = vi.fn();
+    expect(await reviveSessionsFromRestart(dataDir, revive, (id) => id === 'peer', {})).toEqual(['peer']);
+    expect(revive.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+  });
+
+  it('never runs on an isolated boot or under vitest, and leaves the list alone', async () => {
     writeReviveList(dataDir, ['a']);
     const revive = vi.fn();
-    expect(reviveSessionsFromRestart(dataDir, revive, { CLAUDE_REMOTE_CONFIG: 'x.json' })).toEqual([]);
-    expect(reviveSessionsFromRestart(dataDir, revive, { VITEST: 'true' })).toEqual([]);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, { CLAUDE_REMOTE_CONFIG: 'x.json' })).toEqual([]);
+    expect(await reviveSessionsFromRestart(dataDir, revive, undefined, { VITEST: 'true' })).toEqual([]);
     expect(revive).not.toHaveBeenCalled();
     expect(existsSync(reviveListPath(dataDir))).toBe(true);
   });

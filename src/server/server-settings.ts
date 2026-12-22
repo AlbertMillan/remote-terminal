@@ -45,6 +45,8 @@ export function registerServerSettingsRoutes(app: FastifyInstance, deps: ServerS
     maxConcurrentRange: MAX_CONCURRENT_RANGE,
     // Copy every login's live Claude entries into the others' (sessions/registry-mirror.ts).
     crossAccountMessaging: getConfig().sessions.crossAccountMessaging === true,
+    // Claude sessions may start Codex ones and the reverse (agent/agent-common.ts).
+    crossAgent: getConfig().agentSessions.crossAgent === true,
     // Alt+W's cards offer to draw a missing picture (say/routes.ts).
     drawPictures: getConfig().sayItRight?.drawPictures === true,
     underlineWords: getConfig().sayItRight?.underlineWords === true,

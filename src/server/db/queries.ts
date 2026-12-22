@@ -160,7 +160,7 @@ export function getSession(id: string): SessionMetadata | null {
     SELECT id, name, shell, cwd, created_at as createdAt, last_accessed_at as lastAccessedAt,
            owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
            sort_order as sortOrder, claude_session_id as claudeSessionId,
-         agent_kind as agentKind, codex_session_id as codexSessionId,
+         agent_kind as agentKind, codex_session_id as codexSessionId, prompt_received_at as promptReceivedAt,
            is_fork as isFork, fork_jsonl_path as forkJsonlPath,
            spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account
@@ -190,6 +190,13 @@ export function setClaudeSessionId(sessionId: string, claudeSessionId: string, c
       (stmt) => stmt.run(claudeSessionId, sessionId)
     );
   }
+}
+
+/** A started Codex session got its opening prompt (agent/prompt-delivery.ts); the first time counts. */
+export function setPromptReceived(sessionId: string, at: string): void {
+  executeStatement('setPromptReceived', 'UPDATE sessions SET prompt_received_at = ? WHERE id = ? AND prompt_received_at IS NULL', (stmt) =>
+    stmt.run(at, sessionId)
+  );
 }
 
 /** The Codex conversation in a Codex session (codex/status.ts), for its resume. */
@@ -253,7 +260,7 @@ const SESSION_SELECT = `
   SELECT id, name, shell, cwd, created_at as createdAt, last_accessed_at as lastAccessedAt,
          owner_id as ownerId, status, cols, rows, tmux_session as tmuxSession, category_id as categoryId,
          sort_order as sortOrder, claude_session_id as claudeSessionId,
-         agent_kind as agentKind, codex_session_id as codexSessionId,
+         agent_kind as agentKind, codex_session_id as codexSessionId, prompt_received_at as promptReceivedAt,
          is_fork as isFork, fork_jsonl_path as forkJsonlPath,
          spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
            account

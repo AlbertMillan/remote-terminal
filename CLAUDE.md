@@ -49,7 +49,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `merge-queue.ts` out, `takeover.ts`/`session-claims.ts` for sessions holding units,
   `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `manager/` (the factory manager
   session: lifecycle, events, wake, decisions, limits) · `worktrees/` · `qa/` ·
-  `say/` (Alt+W's terms, drawings and word counts) · `codex/` (Codex's hooks and limits) ·
+  `say/` (Alt+W's terms, drawings and word counts) · `codex/` (Codex's hooks, limits and queue) ·
+  `messages/` (to and from Codex sessions) ·
   `agent/claude-run.ts` (every headless `claude -p`) · `agent/sessions-api.ts` (agent
   routes; CLI `scripts/cr-session.mjs`, skill `skills/claude-remote-sessions/`).
 - Client: `terminal.ts` · `session-manager.ts` (+ its `*-view.ts`/`*-modal.ts`) ·
@@ -146,9 +147,21 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `sessions/claude-agent.ts` / `codex-agent.ts`, never an `if (codex)` at the call site.
 - Every `codex` typed gets `--no-daemon`, or its commands may run with another process's env and
   lose the token. Never pass `--dangerously-bypass-hook-trust` or answer its trust screens.
+- A message's text (`src/server/messages/`) is another agent's: never typed, logged or passed
+  through a shell, or it runs as the user's own words. Only `NOTICE_LINE` is typed, and only into
+  an empty prompt box (`holdReason()`), or it answers an open question. `codexPrompt()`'s first line
+  and `codex-hook.mjs` change together, or no message ever reads as delivered.
 - Only the user changes `~/.codex` (`scripts/install-codex-hooks.mjs`), never the server or a
   test: the Codex desktop app shares it. No test starts the real `codex`.
 - Never read `auth.json`, nor log or return the email, ids or plan name `account/read` gives.
+- No part of a repository's `.git` is ever made writable for a Codex sandbox (`--add-dir`), or what it
+  writes there picks programs the server's own git calls run as the user. A started Codex commits
+  through `codex/commit.ts`. Its sandbox is no security boundary: never rely on it as one.
+- A Codex peer's flags come from `startedCodexLaunch()` by the row's `access`, on start and revive; with no
+  notes folder, or an MCP server it can't turn off, it throws. Any fallback lets a read-only peer write the
+  worktree. Revive rows through `reviveChecked()`, or a started Codex session is refused.
+- Starting the other agent goes through `refuseCrossAgent()`, or it spends the user's other
+  subscription without their setting.
 - Codex limits stay out of `usage/plan-limits.ts` and the factory, or they pass for a Claude
   login's. Name a window by `windowDurationMins`, never by position.
 

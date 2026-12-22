@@ -74,11 +74,11 @@ export function takeReviveList(dataDir: string, now = new Date()): string[] {
  * ready, row deleted) is logged and leaves that session stale with its Play
  * button, and never stops the rest. Returns the ids revived.
  */
-export function reviveListed(ids: string[], revive: (id: string) => void): string[] {
+export async function reviveListed(ids: string[], revive: (id: string) => Promise<void>): Promise<string[]> {
   const revived: string[] = [];
   for (const id of ids) {
     try {
-      revive(id);
+      await revive(id);
       revived.push(id);
     } catch (error) {
       logger.warn({ id, error: error instanceof Error ? error.message : String(error) }, 'Could not revive a session after Build & restart');
@@ -91,13 +91,18 @@ export function reviveListed(ids: string[], revive: (id: string) => void): strin
 /**
  * At boot: revive what the last Build & restart parked. Never on an isolated
  * boot (CLAUDE_REMOTE_CONFIG) or under vitest, which have their own data dir
- * and must not touch the live server's list.
+ * and must not touch the live server's list. Those `isSlow` names are left out and returned, for
+ * the caller to revive once the server listens: the user's browser would wait for each.
  */
-export function reviveSessionsFromRestart(
+export async function reviveSessionsFromRestart(
   dataDir: string,
-  revive: (id: string) => void,
+  revive: (id: string) => Promise<void>,
+  isSlow: (id: string) => boolean = () => false,
   env: NodeJS.ProcessEnv = process.env
-): string[] {
+): Promise<string[]> {
   if (env.CLAUDE_REMOTE_CONFIG || env.VITEST) return [];
-  return reviveListed(takeReviveList(dataDir), revive);
+  const ids = takeReviveList(dataDir);
+  const slow = new Set(ids.filter(isSlow));
+  await reviveListed(ids.filter((id) => !slow.has(id)), revive);
+  return [...slow];
 }

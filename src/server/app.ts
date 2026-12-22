@@ -40,6 +40,7 @@ import { projectCwdFor } from './projects/worktree-owner.js';
 import { sweepLeftoverWorktrees } from './worktrees/worktree.js';
 import { registerPlanUsageRoutes } from './usage/plan-routes.js';
 import { registerCodexRoutes } from './codex/routes.js';
+import { registerMessageRoutes } from './messages/routes.js';
 import { usesClaudeLogin } from './sessions/agent-kind.js';
 import { registerServerRestartRoutes } from './server-restart.js';
 import { registerServerSettingsRoutes } from './server-settings.js';
@@ -56,6 +57,7 @@ import { registerSayRoutes } from './say/routes.js';
 import { registerPushRoutes, startPush } from './push/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
+import { agentFor } from './sessions/agents.js';
 import { configureSessionEnv, loopbackUrl } from './sessions/session-env.js';
 import { installManager, isManagerSessionId, liveManagerDeps, managerHandling } from './manager/wire.js';
 import { registerManagerRoutes } from './manager/routes.js';
@@ -69,8 +71,14 @@ const __dirname = dirname(__filename);
 const logger = createLogger('app');
 
 /** Revive one parked session in place; throws its refusal (sessions/revivable.ts). */
-function reviveById(id: string): void {
-  sessionManager.reviveSession({ id });
+async function reviveById(id: string): Promise<void> {
+  await sessionManager.reviveChecked({ id });
+}
+
+/** Whether its revive waits on another program (sessions/agents.ts slowToResume). */
+function isSlowToRevive(id: string): boolean {
+  const row = getSessionFromDb(id);
+  return !!row && agentFor(row).slowToResume?.(row) === true;
 }
 
 export async function createApp(): Promise<FastifyInstance> {
@@ -212,7 +220,17 @@ export async function createApp(): Promise<FastifyInstance> {
   // Sessions the last Build & restart parked come back before the server listens, so the
   // browser's reload finds them live (project/revive-after-build-restart.md). After
   // configureSessionEnv, or every revived PTY lacks the server URL and its CLI.
-  reviveSessionsFromRestart(config.persistence.dataDir, reviveById);
+  // Those that wait on another program come after, each shown to the browsers as it is back.
+  const slowToRevive = await reviveSessionsFromRestart(config.persistence.dataDir, reviveById, isSlowToRevive);
+  if (slowToRevive.length > 0) {
+    app.addHook('onListen', async () => {
+      // Not awaited: listen() waits for this hook.
+      void reviveListed(slowToRevive, async (id) => {
+        await reviveById(id);
+        broadcastSessionRow(id);
+      });
+    });
+  }
   // The factory manager comes back at every boot, not only after Build & restart, and after
   // configureSessionEnv for the same reason (project/factory-manager.md).
   const managerInstructions = join(projectRoot, 'src', 'server', 'manager', 'manager-instructions.md');
@@ -275,6 +293,8 @@ export async function createApp(): Promise<FastifyInstance> {
   registerPlanUsageRoutes(app, { runningSessions: () => sessionManager.getRunningSessions().filter(usesClaudeLogin) });
   // Codex sessions: their hooks, and the sidebar's Codex limits (docs/codex-sessions.md).
   registerCodexRoutes(app);
+  // Messages between Codex sessions and any other: loopback and a session token, as below.
+  registerMessageRoutes(app);
   registerServerRestartRoutes(app, {
     projectRoot,
     port: config.server.port,
@@ -283,9 +303,9 @@ export async function createApp(): Promise<FastifyInstance> {
       targets: () => sessionManager.restartTargets(),
       park: (ids) => sessionManager.parkForRestart(ids),
       // A session that failed to park is still running: skip it, or its revive is refused.
-      revive: (ids) => {
+      revive: async (ids) => {
         const parked = ids.filter((id) => !sessionManager.isRunning(id));
-        for (const id of reviveListed(parked, reviveById)) broadcastSessionRow(id);
+        for (const id of await reviveListed(parked, reviveById)) broadcastSessionRow(id);
       },
     },
   });

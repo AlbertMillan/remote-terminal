@@ -556,6 +556,8 @@ class SessionManager {
         this.handleSessionAdded(message.payload);
         break;
       case 'session.updated':
+        // With an id it answers a revive whose user has opened another session since.
+        this.trackLaunchAnswered(message.id, message.payload.session.id);
         this.handleSessionUpdated(message.payload);
         break;
       case 'session.attached':

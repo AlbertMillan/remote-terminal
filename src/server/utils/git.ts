@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { killTree } from './kill-tree.js';
 import { createLogger } from './logger.js';
 
 const execFileAsync = promisify(execFile);
@@ -30,6 +31,8 @@ export interface GitResult {
   stderr: string;
   /** Exit code, or null when git never ran. */
   code: number | null;
+  /** Stopped by `timeoutMs`: what it was doing may be half done, its lock files left behind. */
+  timedOut?: true;
 }
 
 export interface GitOptions {
@@ -37,10 +40,17 @@ export interface GitOptions {
   env?: Record<string, string>;
   /** Written to git's stdin, which is then closed. */
   input?: string;
+  /** Stops git, and whatever it started, after this long. Left out, it may take for ever. */
+  timeoutMs?: number;
 }
+
+/** How long a stopped git gets to be gone. */
+const KILL_WAIT_MS = 5_000;
 
 /** git with everything it said, for callers that read stderr or a non-zero exit's stdout. */
 export async function runGit(cwd: string, args: string[], opts: GitOptions = {}): Promise<GitResult> {
+  let timer: NodeJS.Timeout | undefined;
+  let stopped: Promise<unknown> | undefined;
   try {
     const running = execFileAsync('git', args, {
       cwd,
@@ -53,9 +63,27 @@ export async function runGit(cwd: string, args: string[], opts: GitOptions = {})
       running.child.stdin?.on('error', () => {});
       running.child.stdin?.end(opts.input);
     }
-    const { stdout, stderr } = await running;
+    const { timeoutMs } = opts;
+    const late = new Promise<never>((_, reject) => {
+      if (timeoutMs === undefined) return;
+      timer = setTimeout(() => {
+        const { child } = running;
+        const gone = new Promise<void>((done) => {
+          child.once('exit', () => done());
+          setTimeout(done, KILL_WAIT_MS).unref();
+        });
+        stopped = Promise.all([killTree(child), gone]);
+        // Not left to `running`: a program git started can hold its output open.
+        void stopped.then(() => reject(new Error('stopped')));
+      }, timeoutMs);
+    });
+    const { stdout, stderr } = await Promise.race([running, late]);
     return { ok: true, stdout, stderr: stderr.trim(), code: 0 };
   } catch (error) {
+    if (stopped) {
+      await stopped;
+      return { ok: false, stdout: '', stderr: `git did not finish within ${(opts.timeoutMs ?? 0) / 1000} s and was stopped`, code: null, timedOut: true };
+    }
     const e = error as { code?: unknown; stdout?: unknown; stderr?: unknown; message?: string };
     return {
       ok: false,
@@ -63,6 +91,8 @@ export async function runGit(cwd: string, args: string[], opts: GitOptions = {})
       stderr: ((typeof e.stderr === 'string' && e.stderr) || e.message || '').trim(),
       code: typeof e.code === 'number' ? e.code : null,
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

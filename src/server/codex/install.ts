@@ -30,6 +30,25 @@ export function codexOnPath(pathValue: string | undefined, windows = process.pla
   return folderOf(windows ? WINDOWS_CODEX : ['codex'], folders, exists, windows ? win32.join : posix.join) !== null;
 }
 
+/**
+ * How to start the CLI without a shell, for a call that carries text somebody else wrote: a
+ * `.cmd` can only run through cmd.exe, which would read that text as shell. npm's `codex.cmd`
+ * runs a script beside it, so that is run directly. Null when it can't be found.
+ */
+export function codexProgram(
+  pathValue: string | undefined = process.env.PATH,
+  windows = process.platform === 'win32',
+  exists: Exists = onDisk
+): { file: string; args: string[] } | null {
+  const join = windows ? win32.join : posix.join;
+  const dir = folderOf(windows ? WINDOWS_CODEX : ['codex'], (pathValue ?? '').split(windows ? ';' : ':'), exists, join);
+  if (dir === null) return null;
+  if (!windows) return { file: join(dir, 'codex'), args: [] };
+  if (exists(join(dir, 'codex.exe'))) return { file: join(dir, 'codex.exe'), args: [] };
+  const script = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  return exists(script) ? { file: process.execPath, args: [script] } : null;
+}
+
 let cached: { at: number; installed: boolean } | null = null;
 const CACHE_MS = 60_000;
 

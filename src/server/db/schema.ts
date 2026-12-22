@@ -951,6 +951,35 @@ function runMigrations(database: Database.Database): void {
       ALTER TABLE sessions ADD COLUMN codex_session_id TEXT;
     `,
   });
+  // Messages between a Codex session and any other (messages/store.ts). `text` is null for one
+  // that went to Codex, which keeps it itself.
+  migrations.push({
+    name: '059_session_messages',
+    sql: `
+      CREATE TABLE session_messages (
+        id TEXT PRIMARY KEY,
+        from_session TEXT NOT NULL,
+        from_name TEXT NOT NULL,
+        from_agent TEXT NOT NULL,
+        to_session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        to_name TEXT NOT NULL,
+        text TEXT,
+        state TEXT NOT NULL,
+        announced_at TEXT,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      CREATE INDEX idx_session_messages_to ON session_messages(to_session, state);
+      CREATE INDEX idx_session_messages_from ON session_messages(from_session, created_at);
+      CREATE INDEX idx_session_messages_waiting ON session_messages(to_session, created_at) WHERE state = 'waiting';
+    `,
+  });
+
+  // When a started Codex session's agent got its opening prompt, from its hook (codex/routes.ts).
+  migrations.push({
+    name: '060_session_prompt_received',
+    sql: 'ALTER TABLE sessions ADD COLUMN prompt_received_at TEXT;',
+  });
 
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')

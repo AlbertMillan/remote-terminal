@@ -8,10 +8,12 @@ import { recordRunEnd, recordRunStart, type RunTag } from '../usage/store.js';
 import { emitRunSettled } from './run-events.js';
 import { accountEnv, assertAccountReady, defaultAccount, projectAccount } from '../accounts.js';
 import { git, gitStatusEntries, type GitStatusEntry } from '../utils/git.js';
+import { killTree } from '../utils/kill-tree.js';
 import { pathKey } from '../utils/paths.js';
 import { factorySeatSettings } from '../factory/seats.js';
 
 export type { RunTag } from '../usage/store.js';
+export { killTree } from '../utils/kill-tree.js';
 
 const logger = createLogger('claude-run');
 
@@ -330,28 +332,6 @@ export function runSeated<T>(task: () => Promise<T>, seat: SeatRequest, folder: 
 // ---------------------------------------------------------------------------
 // Headless generation
 // ---------------------------------------------------------------------------
-
-/**
- * Kill the spawned process tree. With shell:true the direct child is the shell
- * (cmd.exe on Windows); a plain kill() would leave the real `claude` grandchild
- * orphaned (and still burning quota), so on Windows we taskkill the whole tree.
- * Settles once taskkill has exited, for a caller that must not touch the
- * folder while a grandchild is still writing to it.
- */
-export function killTree(child: ReturnType<typeof spawn>): Promise<void> {
-  if (process.platform === 'win32' && child.pid) {
-    return new Promise((done) => {
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-      killer.on('error', () => {
-        child.kill();
-        done();
-      });
-      killer.on('close', () => done());
-    });
-  }
-  child.kill();
-  return Promise.resolve();
-}
 
 export interface ClaudeRunResult {
   isError: boolean; // claude's own `is_error` flag

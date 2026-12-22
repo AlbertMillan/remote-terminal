@@ -719,9 +719,11 @@ export class SessionListView {
     if (session.agentKind === 'codex') {
       const status = codexStatusText(session);
       const title =
-        session.agentStatus === 'unknown'
-          ? 'No Codex hook has run here yet. Install them once (node scripts/install-codex-hooks.mjs), then trust them in Codex with /hooks.'
-          : 'From its Codex hooks';
+        session.agentStatus !== 'unknown'
+          ? 'From its Codex hooks'
+          : session.codexSessionId
+            ? 'Codex says what it is doing from its next prompt on.'
+            : 'Codex says what it is doing from its first prompt on. If you already sent one, its hooks are missing or not trusted: install them once (node scripts/install-codex-hooks.mjs), then trust them in Codex with /hooks.';
       bits.push(html`<span>Codex</span>`);
       if (status) bits.push(html`<span title="${title}">${status}</span>`);
     } else {

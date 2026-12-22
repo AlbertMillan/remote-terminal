@@ -2,6 +2,7 @@ import headless from '@xterm/headless';
 import serialize from '@xterm/addon-serialize';
 import { getConfig } from '../config.js';
 import { resetWrapOnLineStart } from '../../client/wrap-reset.js';
+import type { Screen } from '../../client/prompt-box.js';
 
 /**
  * Marks a stored scrollback as a ScreenMirror snapshot. An OSC with an unknown number is
@@ -123,6 +124,11 @@ export class ScreenMirror {
   persistable(): string {
     const snap = this.snapshot();
     return snap ? SNAPSHOT_MARKER + snap : '';
+  }
+
+  /** The live screen, to read what is on it (prompt-box.ts). Null once disposed. */
+  view(): Screen | null {
+    return this.disposed ? null : this.terminal;
   }
 
   get cols(): number {

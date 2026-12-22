@@ -109,7 +109,9 @@ export function rowState(session: SessionInfo, notification: Notification): RowS
 export function codexStatusText(session: SessionInfo): string | null {
   switch (session.agentStatus) {
     case 'unknown':
-      return 'status unknown';
+      // Codex's hooks run from its next prompt on, SessionStart's included. An id on the row says
+      // they have run before, so nothing is wrong with them.
+      return session.codexSessionId ? 'waiting for its next prompt' : 'no prompt reported yet';
     case 'idle':
       return 'idle';
     case 'working':

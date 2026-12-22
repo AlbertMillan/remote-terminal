@@ -138,6 +138,11 @@ sends it early, PowerShell/bash/cmd quote differently, and the terminal would ec
 prompt. Pasting into `claude` after it starts would need the server to detect Claude's input
 box, and a guess made too early types the prompt into the shell, which runs it as commands.
 
+## Codex at either end
+
+`start --agent codex|claude`, its setting, what a started Codex runs under, how its prompt's
+arrival is known and how it commits: `docs/codex-sessions.md`, "Starting across agents".
+
 ## Permission modes
 
 Allowed: `auto` (the default), `manual`, `acceptEdits`, `plan`. A started session exists to
@@ -332,7 +337,8 @@ so an agent asked to message "the planner" can't find it. Spec: `project/peer-se
   without telling us, so the server polls the registry every 5 s and broadcasts
   `session.claudeNames` (the full map) whenever it changes. `sessionToInfo` fills
   `claudeName` from the last poll.
-- There is no claude-remote directory or mailbox. `SendMessage` already reaches every running
+- Between Claudes there is no claude-remote directory or mailbox (a Codex session at either end
+  uses `message`, `docs/codex-sessions.md`). `SendMessage` already reaches every running
   session regardless of project, so a directory would gate nothing, and typing a message into
   another session's terminal could answer a dialog or run in the shell. A session with no
   Claude running can't be messaged until it is revived.
@@ -395,8 +401,9 @@ server never sees `SendMessage`.
   - If the settings can't be written or quoted, `--disallowedTools Edit Write NotebookEdit`
     instead: the peer loses its notes, never its read-only.
 - **Bash is not fenced.** Permission patterns can't reliably stop a shell write, so the
-  Bash rule is the header's and nothing more. This is not a sandbox (an OS-level one, like
-  Codex CLI's `--sandbox read-only`, is out of scope).
+  Bash rule is the header's and nothing more. This is not a sandbox. A **Codex** peer has one
+  instead of all the launch flags above, and is refused where a Claude peer goes without notes:
+  `docs/codex-sessions.md`, "A read-only Codex peer".
 - **The notes folder** is keyed by the track branch, so a revived or replacement peer
   keeps the references and the findings ledger, and lives outside every project, so no
   `commitAll` sweeps it in. Land (`landTrack`) and Delete track remove it

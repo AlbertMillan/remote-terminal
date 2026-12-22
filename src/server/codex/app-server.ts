@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import { homedir } from 'os';
 import type { Readable, Writable } from 'stream';
-import { killTree } from '../agent/claude-run.js';
+import { killTree } from '../utils/kill-tree.js';
 
 /**
  * One question to `codex app-server` over stdio: who is signed in and what is left. It uses

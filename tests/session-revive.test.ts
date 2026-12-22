@@ -41,6 +41,11 @@ const writeToPty = vi.fn();
 const findTranscript = vi.fn(
   (_cwd: string, _id: string, _account?: string | null): { path: string; account: string } | null => null
 );
+// No track holds a row's folder here unless a test sets one: a read-only peer's was landed.
+vi.mock('../src/server/projects/track-store.js', async (actual) => ({ ...(await actual<object>()), trackBranchContaining: () => trackBranch }));
+let trackBranch: { id: string; projectCwd: string; landedAt: string | null } | null = null;
+const withoutMcp = vi.hoisted(() => vi.fn<(flags: string[], cwd: string) => Promise<string[]>>());
+vi.mock('../src/server/codex/mcp.js', () => ({ withoutMcp }));
 vi.mock('../src/server/accounts.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/server/accounts.js')>()),
   assertAccountReady: vi.fn(),
@@ -165,6 +170,7 @@ let manager: ReturnType<typeof createSessionManager>;
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
+  trackBranch = null;
   ptys.length = 0;
   ptySpawnError = null;
   rows.clear();
@@ -192,6 +198,26 @@ describe('reviveSession — a Codex session', () => {
     expect(createPty).toHaveBeenCalledWith(expect.objectContaining({ agentKind: 'codex' }));
     expect(assertAccountReady).not.toHaveBeenCalled();
     expect(await typed()).toEqual([`codex resume --no-daemon ${CODEX_ID}\r`]);
+  });
+
+  it('refuses a read-only Codex peer with no notes folder before any terminal opens', async () => {
+    // Its track is gone here, so its read-only sandbox can't be made; a builder's would let it write.
+    rows.set(STALE_ID, staleRow({ agentKind: 'codex', codexSessionId: CODEX_ID, access: 'read', spawnedBy: 'p' }));
+    await expect(manager.reviveChecked({ id: STALE_ID })).rejects.toThrow(/no notes folder/);
+    expect(() => manager.reviveSession({ id: STALE_ID })).toThrow(/reviveChecked/);
+    expect(createPty).not.toHaveBeenCalled();
+  });
+
+  it('revives a read-only Codex peer without MCP servers, and not at all when they can’t be turned off', async () => {
+    trackBranch = { id: 'tb-1', projectCwd: 'C:/p', landedAt: null };
+    rows.set(STALE_ID, staleRow({ agentKind: 'codex', codexSessionId: CODEX_ID, access: 'read', spawnedBy: 'p' }));
+    withoutMcp.mockRejectedValueOnce(new Error('codex mcp list timed out'));
+    await expect(manager.reviveChecked({ id: STALE_ID })).rejects.toThrow(/timed out/);
+    expect(createPty).not.toHaveBeenCalled();
+    withoutMcp.mockImplementationOnce(async (flags) => [...flags, '-c', 'mcp_servers.x.enabled=false']);
+    await manager.reviveChecked({ id: STALE_ID });
+    const [line] = await typed();
+    expect(line).toMatch(/--ask-for-approval never .*default_permissions=crpeer -c mcp_servers\.x\.enabled=false [0-9a-f-]{36}\r$/);
   });
 
   it('never resumes Claude from an id on a Codex row, and only respawns the shell without one', async () => {

@@ -138,7 +138,7 @@ beforeEach(async () => {
       ),
   };
   app = Fastify({ logger: false });
-  api.registerAgentSessionRoutes(app, { ...api.defaultDeps, sessionForToken }, landDeps, updateDeps);
+  api.registerAgentSessionRoutes(app, { ...api.defaultDeps, sessionForToken, getSession: landDeps.getSession }, landDeps, updateDeps);
   await app.ready();
 });
 
@@ -408,6 +408,61 @@ describe('one Land at a time, and the edges', () => {
  * A track's session asks to Update it from main (POST /api/agent/update):
  * the same caller scoping as Land, one phase, the outcome as the reply.
  */
+describe('a Codex session', () => {
+  const ask = (route: string, id: string) =>
+    app.inject({ method: 'POST', url: `/api/agent/${route}`, remoteAddress: '127.0.0.1', headers: { authorization: `Bearer ${sessionEnv(id).CLAUDE_REMOTE_TOKEN}` } });
+
+  it('does not land once started by another, and gets a conflict refused rather than left in its worktree', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex' });
+    const land = await ask('land', CALLER);
+    expect(land.statusCode).toBe(403);
+    expect(land.json().error).toMatch(/tell the one that started you/);
+    commitFile(worktreePath, 'shared.ts', 'track\n', 'track');
+    commitFile(repo, 'shared.ts', 'main\n', 'main');
+    const update = await ask('update', CALLER);
+    expect(update.statusCode).toBe(409);
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('');
+  });
+
+  it('a read-only one neither updates nor lands', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex', access: 'read' });
+    for (const route of ['land', 'update', 'commit']) expect((await ask(route, CALLER)).statusCode, route).toBe(403);
+  });
+
+  it('does not update where git would run a hook, which its own worktree can hold', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex' });
+    commitFile(worktreePath, '.husky/post-commit', '#!/bin/sh\ntouch ran\n', 'hook');
+    commitFile(repo, 'main.ts', 'main\n', 'main');
+    git(repo, 'config', 'core.hooksPath', '.husky');
+    const head = git(worktreePath, 'rev-parse', 'HEAD');
+    const refused = await ask('update', CALLER);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toMatch(/git hook \(post-commit\).*Ask the session that started you/);
+    expect(git(worktreePath, 'rev-parse', 'HEAD')).toBe(head);
+    expect(existsSync(join(worktreePath, 'ran'))).toBe(false);
+
+    // One that --no-verify skips is no reason to refuse.
+    git(worktreePath, 'mv', '.husky/post-commit', '.husky/pre-commit');
+    git(worktreePath, '-c', 'core.hooksPath=none', 'commit', '-qm', 'rename');
+    expect((await ask('update', CALLER)).statusCode).toBe(200);
+    expect(existsSync(join(worktreePath, 'main.ts'))).toBe(true);
+    expect(existsSync(join(worktreePath, 'ran'))).toBe(false);
+  });
+
+  it('updates without the reinstall, which would run its scripts outside the sandbox', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    commitFile(repo, 'package-lock.json', '{}', 'lock');
+    const install = vi.fn(async () => ({ ran: true, ok: true, detail: 'npm ci' }));
+    const result = await updateAndInstall({ cwd: repo }, 'Alpha', { install, announce: () => {} }, { skipInstall: true });
+    expect(install).not.toHaveBeenCalled();
+    expect(result.detail).toMatch(/does not run for a Codex session/);
+    expect(existsSync(join(worktreePath, 'package-lock.json'))).toBe(true);
+  });
+});
+
 describe('update from main', () => {
   async function update(
     opts: { as?: string; token?: string | null; remoteAddress?: string; track?: unknown; continue?: unknown } = {}

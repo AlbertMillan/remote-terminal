@@ -5,7 +5,8 @@ import { createLogger } from '../utils/logger.js';
 import { isInside } from '../utils/paths.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { findWorkspaceProject, listBoardCwds } from '../projects/workspace.js';
-import { usesClaudeLogin, type AgentKindRow } from '../sessions/agent-kind.js';
+import { getConfig } from '../config.js';
+import { agentKindOf, type AgentKind, type AgentKindRow } from '../sessions/agent-kind.js';
 import { trackBranchContaining } from '../projects/track-store.js';
 
 /** What every agent route shares: its error, its one guard, and which project a session is in. */
@@ -55,11 +56,18 @@ export function projectForCwd(cwd: string): RegistryProject | null {
 }
 
 /**
- * A Codex session may not start a Claude one yet: it would spend another subscription, which
- * needs a setting of its own (project/codex-sessions.md, decision 9).
+ * One agent starting a session of the other spends another subscription, so both directions
+ * need the user's setting (project/codex-sessions.md, decision 9). `factory take` starts a
+ * Claude session, so it counts too.
  */
-export function refuseCodexCaller(caller: AgentKindRow): void {
-  if (!usesClaudeLogin(caller)) throw new AgentSessionError(403, 'A Codex session cannot start Claude sessions');
+export function refuseCrossAgent(caller: AgentKindRow, started: AgentKind, allowed = getConfig().agentSessions.crossAgent === true): void {
+  const from = agentKindOf(caller);
+  if (from === started || allowed) return;
+  const name = { claude: 'Claude', codex: 'Codex' };
+  throw new AgentSessionError(
+    403,
+    `A ${name[from]} session may not start a ${name[started]} one: that spends another subscription, and the user has not turned it on (Settings → Sessions → Start sessions across agents). Ask them; don't change it yourself`
+  );
 }
 
 /** The calling session's id, or an error naming why the request is refused. */

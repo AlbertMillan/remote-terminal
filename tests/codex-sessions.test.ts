@@ -26,11 +26,12 @@ const { applyHookReport, codexStatusOf, parseHookReport, resetCodexStatus } = aw
 const { codexOnPath, codexTerminalEnv, codexInstalled, pathWithoutStorePwsh } = await import('../src/server/codex/install.js');
 const { CodexLimitsReader, parseLimits } = await import('../src/server/codex/limits.js');
 const { askLimits, readFromAppServer } = await import('../src/server/codex/app-server.js');
-const { codexResumeLine, CODEX_START_LINE } = await import('../src/server/sessions/codex-agent.js');
+const { codexAgent, codexPromptDelivery, codexResumeLine, CODEX_START_LINE } = await import('../src/server/sessions/codex-agent.js');
+const { agentFor } = await import('../src/server/sessions/agents.js');
 const { reviveRefusal } = await import('../src/server/sessions/revivable.js');
 const { moveBlockedReason } = await import('../src/server/sessions/account-move.js');
 const { sessionMessage } = await import('../src/server/push/push.js');
-const { refuseCodexCaller } = await import('../src/server/agent/agent-common.js');
+const { refuseCrossAgent } = await import('../src/server/agent/agent-common.js');
 
 const CODEX_ID = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const OTHER_ID = '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
@@ -56,6 +57,15 @@ function row(id: string, over: Record<string, unknown> = {}) {
 }
 
 describe('the stored row', () => {
+  it('takes its status with it when it is deleted', async () => {
+    const { sessionManager } = await import('../src/server/sessions/manager.js');
+    row('s-codex', { agentKind: 'codex' });
+    applyHookReport('s-codex', null, { event: 'UserPromptSubmit', codexSessionId: CODEX_ID, source: null, messageIds: [], opening: false });
+    expect(codexStatusOf('s-codex')).toBe('working');
+    await sessionManager.deleteSession('s-codex');
+    expect(codexStatusOf('s-codex')).toBe('unknown');
+  });
+
   it('is claude unless said otherwise, and keeps a Codex id out of claude_session_id', () => {
     expect(row('s-claude').agentKind).toBe('claude');
     row('s-codex', { agentKind: 'codex' });
@@ -96,6 +106,15 @@ describe('launch lines', () => {
       expect(line).not.toContain('dangerously');
     }
     expect(codexResumeLine(CODEX_ID)).toBe(`codex resume --no-daemon ${CODEX_ID}`);
+  });
+
+  it("give a started session its sandbox on resume too, and the user's own none", async () => {
+    const line = async (spawnedBy: string | null) => {
+      const row = { agentKind: 'codex' as const, cwd: 'C:/p', spawnedBy };
+      return codexAgent.resumeLine({ id: 's', name: 'n', cwd: 'C:/p', account: 'a' }, row, CODEX_ID, await codexAgent.prepareResume!(row));
+    };
+    expect(await line('parent')).toMatch(/^codex resume --no-daemon --sandbox workspace-write .*network_access=true [0-9a-f-]{36}$/);
+    expect(await line(null)).toBe(`codex resume --no-daemon ${CODEX_ID}`);
   });
 
   it('refuse to type anything that is not a plain id', () => {
@@ -191,6 +210,34 @@ describe('POST /api/agent/codex-hook', () => {
   });
 });
 
+describe('whether a started Codex got its prompt', () => {
+  const NOW = Date.parse('2026-12-22T12:00:00Z');
+  const screen = (...lines: string[]) => () =>
+    ({ cols: 80, rows: lines.length, buffer: { active: { baseY: 0, cursorX: 0, cursorY: 0, getLine: (y: number) => ({ translateToString: () => lines[y], getCell: () => undefined }) } } }) as never;
+  const ask = (over: object, on = screen('')) => codexPromptDelivery({ createdAt: '2026-12-22T11:50:00Z', ...over }, on, NOW);
+
+  it('believes its hook only, and words what is in the way from the screen', () => {
+    expect(ask({ promptReceivedAt: '2026-12-22T11:51:00Z' })).toEqual({ state: 'received' });
+    expect(ask({ createdAt: '2026-12-22T11:59:30Z' }, screen('  Trust this folder? Codex can read'))).toEqual({ state: 'pending' });
+    expect(ask({}, screen('  Trust this folder? Codex can read')).detail).toMatch(/trust this project’s folder.*by itself/);
+    expect(ask({}, screen('  Hooks need review', '  6 hooks are new')).detail).toMatch(/review its hooks/);
+    expect(ask({}, () => null)).toMatchObject({ state: 'not-received', detail: expect.stringMatching(/install-codex-hooks/) });
+    expect(ask({ codexSessionId: CODEX_ID }).detail).toMatch(/not on the prompt/);
+  });
+
+  it('is recorded from the opening prompt alone', async () => {
+    row('s-codex', { agentKind: 'codex' });
+    const app = Fastify();
+    registerCodexRoutes(app, { sessionForToken: () => 's-codex', getSession: q.getSession, setCodexSessionId: q.setCodexSessionId, notify: vi.fn(), rowChanged: vi.fn(), installed: () => true, limits: { current: vi.fn() } } as never);
+    const post = (extra: object) => app.inject({ method: 'POST', url: '/api/agent/codex-hook', remoteAddress: '127.0.0.1', headers: { authorization: 'Bearer t' }, payload: { event: 'UserPromptSubmit', codexSessionId: CODEX_ID, ...extra } });
+    await post({});
+    expect(q.getSession('s-codex')!.promptReceivedAt).toBeNull();
+    await post({ opening: true });
+    expect(q.getSession('s-codex')!.promptReceivedAt).toMatch(/^20/);
+    await app.close();
+  });
+});
+
 describe('scripts/codex-hook.mjs', () => {
   const run = (env: Record<string, string>, input: object) =>
     new Promise<{ code: number | null; stdout: string }>((resolve) => {
@@ -220,6 +267,28 @@ describe('scripts/codex-hook.mjs', () => {
     expect(got).toHaveLength(1);
     expect(got[0].auth).toBe('Bearer t');
     expect(JSON.parse(got[0].body)).toEqual({ event: 'Stop', codexSessionId: CODEX_ID });
+  });
+
+  it('names the claude-remote messages a prompt holds, and nothing else of it', async () => {
+    const bodies: string[] = [];
+    const server = createServer((req, res) => {
+      req.on('data', (d) => bodies.push(String(d)));
+      req.on('end', () => res.end('{}'));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const { codexPrompt } = await import('../src/server/messages/routes.js');
+    const prompt = codexPrompt({ id: OTHER_ID, fromSession: 's', fromName: 'n', fromAgent: 'claude' }, 'secret');
+    await run({ CLAUDE_REMOTE_URL: url, CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' }, { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID, prompt });
+    // The line a start types, for this session and for another one.
+    const { codexStartCommand } = await import('../src/server/sessions/codex-agent.js');
+    const opening = (id: string) => /-- "(.*)"$/.exec(codexStartCommand(`C:/d/prompts/${id}/prompt.md`, '--x'))![1];
+    for (const id of ['s', 'other']) {
+      await run({ CLAUDE_REMOTE_URL: url, CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' }, { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID, prompt: opening(id) });
+    }
+    server.close();
+    const base = { event: 'UserPromptSubmit', codexSessionId: CODEX_ID };
+    expect(bodies.map((b) => JSON.parse(b))).toEqual([{ ...base, messageIds: [OTHER_ID] }, { ...base, opening: true }, base]);
   });
 
   it('is a silent success outside claude-remote and with the server down', async () => {
@@ -381,8 +450,11 @@ describe('elsewhere', () => {
     expect(sessionMessage({ id: 's', name: 'n' }, 'completed').data.body).toBe('Claude finished in n.');
   });
 
-  it('a Codex session cannot start Claude ones', () => {
-    expect(() => refuseCodexCaller({ agentKind: 'codex' })).toThrow(/cannot start/);
-    expect(() => refuseCodexCaller({ agentKind: 'claude' })).not.toThrow();
+  it('starting the other agent needs the setting, the same one never does', () => {
+    for (const [from, to] of [['codex', 'claude'], ['claude', 'codex']] as const) {
+      expect(() => refuseCrossAgent({ agentKind: from }, to, false)).toThrow(/Start sessions across agents/);
+      expect(() => refuseCrossAgent({ agentKind: from }, to, true)).not.toThrow();
+      expect(() => refuseCrossAgent({ agentKind: from }, from, false)).not.toThrow();
+    }
   });
 });

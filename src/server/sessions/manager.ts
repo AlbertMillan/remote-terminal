@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { unlinkSync } from 'fs';
 import { createPty, resizePty, writeToPty, killPty, ptyExit } from './pty-handler.js';
 import { ScreenMirror, storedToReplay } from './screen-mirror.js';
+import type { Screen } from '../../client/prompt-box.js';
 import { generateSessionLog } from './project-log.js';
 import type { ActiveSession, SessionCreateOptions, SessionMetadata } from './types.js';
 import { getConfig } from '../config.js';
@@ -21,6 +22,7 @@ import {
   clearForkFlag,
   setSessionAccount,
 } from '../db/queries.js';
+import { resetCodexStatus } from '../codex/status.js';
 import { changeAccountRefusal, moveTranscript } from './account-move.js';
 import { assertSessionSlot } from './session-limit.js';
 import {
@@ -33,6 +35,7 @@ import {
 import {
   forkSession as forkSessionImpl,
   openClaudeSession as openClaudeSessionImpl,
+  prepareRevive,
   reviveSession as reviveSessionImpl,
   type SessionRegistry,
 } from './session-open.js';
@@ -567,6 +570,7 @@ class SessionManager {
 
     deletePromptFile(id);
     deleteUploads(id);
+    resetCodexStatus(id);
 
     // Log before deleting (foreign key constraint)
     logSessionEvent(id, 'deleted');
@@ -586,6 +590,11 @@ class SessionManager {
     const ids = sessionsInWorktree(getAllSessionsFromDb(), worktreePath).map((s) => s.id);
     for (const id of ids) await this.deleteSession(id);
     return ids;
+  }
+
+  /** A live session's screen, or null (messages/notice.ts reads its prompt box). */
+  screenOf(id: string): Screen | null {
+    return this.isRunning(id) ? (this.screens.get(id)?.view() ?? null) : null;
   }
 
   writeToSession(id: string, data: string): boolean {
@@ -891,11 +900,17 @@ class SessionManager {
    * counts toward countActiveSessions(). Re-checking the cap here would make every session
    * unrevivable after a restart at the limit.
    */
-  reviveSession(options: { id: string; cols?: number; rows?: number }): ActiveSession {
+  reviveSession(options: { id: string; cols?: number; rows?: number; resumeFlags?: string }): ActiveSession {
     if (this.movingAccount.has(options.id)) throw new Error('This session is moving to another account; try again in a moment');
     const session = reviveSessionImpl(this._registry(), killPty, options);
     this.emitLiveChange(options.id);
     return session;
+  }
+
+  /** Revive a row of any agent: a started Codex session's launch is checked first (codex-agent.ts). */
+  async reviveChecked(options: { id: string; cols?: number; rows?: number }): Promise<ActiveSession> {
+    const resumeFlags = await prepareRevive(options.id);
+    return this.reviveSession({ ...options, resumeFlags });
   }
 
   keepForkSession(id: string): boolean {

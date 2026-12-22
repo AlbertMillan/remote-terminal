@@ -40,6 +40,7 @@ import { revokeSessionToken, sessionEnv, sessionForToken } from '../src/server/s
 import { deletePromptFile, peerNotesDirFor, promptDirFor, promptPathFor, writePromptFile } from '../src/server/sessions/prompt-file.js';
 import type { ActiveSession, SessionMetadata } from '../src/server/sessions/types.js';
 import { launchFlags, type LaunchProfile } from '../src/server/sessions/launch-profile.js';
+import { startedCodexLaunch } from '../src/server/sessions/codex-agent.js';
 import { storedSessionFields } from '../src/server/websocket/connections.js';
 
 const PROJECT = 'C:\\p\\demo';
@@ -50,6 +51,7 @@ mkdirSync(FAKE_HOME, { recursive: true });
 writeFileSync(join(FAKE_HOME, '.claude.json'), JSON.stringify({ mcpServers: { playwright: { command: 'npx' }, everhour: { command: 'eh' } } }));
 const MAIN_ID = '11111111-1111-4111-8111-111111111111';
 const TRACK_ID = 'tb-split-view';
+const PEER_NOTES = 'C:/data/peers/tb-split-view';
 // The notes folder the stand-in launch grants a peer; null when it couldn't.
 let grantedNotes: string | null = null;
 
@@ -109,6 +111,7 @@ function makeDeps(): AgentSessionDeps {
           mcpServers: opts.mcpServers ?? null,
           access: opts.access ?? null,
           account: opts.account ?? 'personal',
+          agentKind: opts.agentKind ?? 'claude',
           createdAt: `2026-10-01T10:00:0${created}.000Z`,
         })
       );
@@ -129,6 +132,11 @@ function makeDeps(): AgentSessionDeps {
       return p.access === 'read' ? { ...flags, notesDir: grantedNotes } : flags;
     }),
     preflight: vi.fn((account: string) => ({ ok: true as const, account, configDir: 'C:\cfg', found: { accountUuid: 'a' } })),
+    projectAccount: vi.fn(() => 'work'),
+    crossAgent: () => false,
+    codexInstalled: () => true,
+    // A peer's real flags need its track's row and `codex mcp list`: launch-profile.test.ts, codex-mcp.test.ts.
+    codexLaunch: vi.fn(async (r: { access: string | null }) => (r.access === 'read' ? { flags: '--peer-flags', notesDir: PEER_NOTES } : startedCodexLaunch({ cwd: WORKTREE, access: null }))),
     setMcpServers: vi.fn((id: string, servers: string[]) => {
       const r = rows.get(id);
       if (r) r.mcpServers = servers;
@@ -179,10 +187,14 @@ describe('auth', () => {
     expect(deps.createSession).not.toHaveBeenCalled();
   });
 
-  it('refuses a Codex caller: it would spend the Claude login', async () => {
+  it('refuses a start across agents both ways until the user turns it on, naming the setting', async () => {
+    const codex = await start({ ...GOOD, agent: 'codex' });
     rows.set(MAIN_ID, row(MAIN_ID, { agentKind: 'codex' }));
-    const res = await start(GOOD);
-    expect(res.statusCode).toBe(403);
+    const claude = await start({ ...GOOD, agent: 'claude' });
+    for (const res of [codex, claude]) {
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toContain('Settings → Sessions → Start sessions across agents');
+    }
     expect(deps.createSession).not.toHaveBeenCalled();
   });
 
@@ -231,6 +243,118 @@ describe('auth', () => {
     expect(res.statusCode).toBe(403);
     const res2 = await app.inject({ method: 'GET', url: '/api/agent/sessions', remoteAddress: '127.0.0.1' });
     expect(res2.statusCode).toBe(401);
+  });
+});
+
+describe('starting across agents', () => {
+  const typed = () => (deps.injectCommand as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
+  const prompt = (id: string) => readFileSync(promptPathFor(id), 'utf-8');
+
+  it('starts Codex on the prompt file in its sandbox, with no Claude login, profile or text in the line', async () => {
+    deps.crossAgent = () => true;
+    deps.preflight = vi.fn(() => ({ ok: false }) as never);
+    const res = await start({ ...GOOD, agent: 'codex' });
+    expect(res.statusCode).toBe(200);
+    const { sessionId, agent, account } = res.json();
+    expect({ agent, account }).toEqual({ agent: 'codex', account: undefined });
+    expect(res.json().mcp.detail).toBe('Codex loads the MCP servers of its own config');
+    const sandbox = process.platform === 'win32' ? '-c windows.sandbox=mxc ' : '';
+    expect(typed()).toBe(
+      `codex --no-daemon --sandbox workspace-write --ask-for-approval on-request ${sandbox}-c sandbox_workspace_write.network_access=true ` +
+        `-- "Read ${promptPathFor(sessionId).replace(/\\/g, '/')} and follow it."`
+    );
+    expect(deps.preflight).not.toHaveBeenCalled();
+    expect(deps.launchFlags).not.toHaveBeenCalled();
+    expect(rows.get(sessionId)).toMatchObject({ agentKind: 'codex', permissionMode: null, mcpServers: null });
+    expect(prompt(sessionId)).toContain(`message ${MAIN_ID}`);
+    expect(prompt(sessionId)).toContain('commit --message-file');
+    expect(prompt(sessionId).endsWith(GOOD.prompt)).toBe(true);
+    const list = await app.inject({ method: 'GET', url: '/api/agent/sessions', remoteAddress: '127.0.0.1', headers: { authorization: `Bearer ${mainToken}` } });
+    expect(list.json().sessions[0]).toMatchObject({ agent: 'codex', account: null });
+  });
+
+  it("a Codex caller's Claude gets the project's login, checked first, and a way to answer", async () => {
+    deps.crossAgent = () => true;
+    rows.set(MAIN_ID, row(MAIN_ID, { agentKind: 'codex', account: 'personal' }));
+    expect((await start({ ...GOOD, agent: 'claude', account: 'personal' })).statusCode).toBe(403);
+    const res = await start({ ...GOOD, agent: 'claude' });
+    expect(res.json()).toMatchObject({ agent: 'claude', account: 'work' });
+    expect(deps.preflight).toHaveBeenCalledWith('work');
+    expect(typed()).toMatch(/^claude --permission-mode auto /);
+    expect(prompt(res.json().sessionId)).toContain(`message ${MAIN_ID}`);
+
+    rows.delete(res.json().sessionId);
+    deps.preflight = vi.fn((account: string) => ({ ok: false, account, configDir: 'x', message: 'wrong login' }) as never);
+    vi.mocked(deps.createSession).mockClear();
+    expect((await start({ ...GOOD, agent: 'claude' })).statusCode).toBeGreaterThanOrEqual(400);
+    expect(deps.createSession).not.toHaveBeenCalled();
+  });
+
+  it('with no agent named starts the same agent, which needs no setting', async () => {
+    expect((await start(GOOD)).json().agent).toBe('claude');
+    rows = new Map([[MAIN_ID, row(MAIN_ID, { agentKind: 'codex' })]]);
+    expect((await start(GOOD)).json().agent).toBe('codex');
+  });
+
+  it("refuses for Codex what is Claude's, a peer, and a machine without it", async () => {
+    deps.crossAgent = () => true;
+    const codex = (extra: object) => start({ ...GOOD, agent: 'codex', ...extra });
+    for (const extra of [{ permissionMode: 'plan' }, { mcpServers: ['playwright'] }, { account: 'personal' }]) {
+      expect((await codex(extra)).statusCode).toBe(400);
+    }
+    expect((await start({ ...GOOD, agent: 'gemini' })).statusCode).toBe(400);
+    rows.set(MAIN_ID, row(MAIN_ID, { role: 'manager' }));
+    expect((await codex({})).statusCode).toBe(403);
+    rows.set(MAIN_ID, row(MAIN_ID));
+    deps.codexInstalled = () => false;
+    expect((await codex({})).statusCode).toBe(409);
+    expect(deps.createSession).not.toHaveBeenCalled();
+  });
+
+  it('starts a Codex peer beside a Claude builder in its own sandbox, with facts true for it', async () => {
+    deps.crossAgent = () => true;
+    const peer = () => start({ ...GOOD, agent: 'codex', access: 'read' });
+    expect((await peer()).statusCode).toBe(409); // no builder yet
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE, name: 'builder' }));
+    deps.maxPerParent = () => 9;
+    const res = await peer();
+    expect(res.json()).toMatchObject({ agent: 'codex', access: 'read', notesPath: PEER_NOTES, name: 'builder peer' });
+    expect(typed()).toContain('codex --no-daemon --peer-flags -- "Read ');
+    expect(typed()).not.toMatch(/--sandbox|workspace/);
+    // None, not null: null reads as the user's whole roster.
+    expect(rows.get(res.json().sessionId)).toMatchObject({ agentKind: 'codex', access: 'read', mcpServers: [] });
+    expect(res.json().mcp).toEqual({ ok: true, servers: [], detail: 'A read-only Codex session has no MCP servers' });
+    const text = prompt(res.json().sessionId);
+    expect(text).toContain('not a security boundary');
+    expect(text).toContain('message b1');
+    expect(text).toContain(`message ${MAIN_ID}`);
+    expect(text).not.toMatch(/SendMessage|NotebookEdit|commit --message-file/);
+
+    // Mixed agents share the limits: a Claude peer is the second, and a third of either is refused.
+    expect((await start({ ...GOOD, access: 'read' })).statusCode).toBe(200);
+    expect((await peer()).statusCode).toBe(409);
+    expect((await start({ ...GOOD, agent: 'codex' })).statusCode).toBe(409);
+  });
+
+  it('starts nothing when the sandbox of a Codex peer can’t be set up', async () => {
+    deps.crossAgent = () => true;
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE }));
+    deps.codexLaunch = async () => { throw new Error('no notes folder'); };
+    const res = await start({ ...GOOD, agent: 'codex', access: 'read' });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error).toContain('no notes folder');
+    expect(deps.createSession).not.toHaveBeenCalled();
+    expect(deps.injectCommand).not.toHaveBeenCalled();
+  });
+
+  it('a Claude peer beside a Codex builder reaches it with message, and its parent with SendMessage', async () => {
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE, name: 'builder', agentKind: 'codex' }));
+    const res = await start({ ...GOOD, access: 'read' });
+    expect(res.json()).toMatchObject({ agent: 'claude', access: 'read' });
+    const text = prompt(res.json().sessionId);
+    expect(text).toContain('message b1');
+    expect(text).toContain('Message the other with SendMessage');
+    expect(text).toContain('Edit, Write and NotebookEdit are denied');
   });
 });
 
@@ -580,8 +704,8 @@ describe('list', () => {
     const res = await app.inject({ method: 'GET', url: '/api/agent/sessions', remoteAddress: '127.0.0.1', headers: { authorization: `Bearer ${mainToken}` } });
     expect(res.statusCode).toBe(200);
     expect(res.json().sessions).toEqual([
-      { id: 'c1', name: 'c1', track: 'Split view', status: 'active', attachable: true, permissionMode: 'plan', mcpServers: ['playwright'], account: 'personal', access: 'write', notification: { type: 'needs-input', at: at.toISOString() }, prompt: { state: 'pending' } },
-      { id: 'c2', name: 'c2', track: 'Split view', status: 'terminated', attachable: false, permissionMode: null, mcpServers: null, account: 'personal', access: 'write', notification: null, prompt: { state: 'pending' } },
+      { id: 'c1', name: 'c1', track: 'Split view', status: 'active', attachable: true, permissionMode: 'plan', mcpServers: ['playwright'], agent: 'claude', account: 'personal', access: 'write', notification: { type: 'needs-input', at: at.toISOString() }, prompt: { state: 'pending' } },
+      { id: 'c2', name: 'c2', track: 'Split view', status: 'terminated', attachable: false, permissionMode: null, mcpServers: null, agent: 'claude', account: 'personal', access: 'write', notification: null, prompt: { state: 'pending' } },
     ]);
   });
 });
