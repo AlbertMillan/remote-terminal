@@ -13,7 +13,7 @@ import { callerProject, isManager, knownProjects, projectName } from './caller.j
 import { listManagerEvents, markManagerEventsHandled, type ManagerEvent } from './events.js';
 import { reportManagerActivity } from './activity.js';
 import { managerSettings } from './settings.js';
-import { escalate } from './limits.js';
+import { chainNeeds, escalate } from './limits.js';
 import { dayBefore, managerSpendDays, MAX_SPEND_DAYS, parseDay } from './spend.js';
 import type { Decision } from './decisions.js';
 import { ClaimError, resolveTarget } from '../factory/takeover.js';
@@ -77,7 +77,9 @@ export function eventNeeds(event: ManagerEvent): string {
   try {
     if (event.kind === 'triage') {
       const item = getItem(event.projectCwd, featureId);
-      return item?.status === 'triage' ? TRIAGE_NEEDS : `nothing now: it is ${item?.status ?? 'gone'} (someone settled it)`;
+      if (item?.status !== 'triage') return `nothing now: it is ${item?.status ?? 'gone'} (someone settled it)`;
+      const chained = chainNeeds(event.projectCwd, featureId);
+      return chained ? `${TRIAGE_NEEDS}. ${chained.text}` : TRIAGE_NEEDS;
     }
     const stop = unitStop(event.projectCwd, featureId);
     if (!stop || !stop.parked) return `nothing now: it is no longer parked (someone acted)`;

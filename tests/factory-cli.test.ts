@@ -370,8 +370,16 @@ describe('factory resolve|accept|backlog|dismiss|merge (project/triage-resolve.m
     expect(bodyOf(add.fetchImpl)).toEqual({ text: WORK, discoveredFrom: ['f-aaaaaa'], size: 'small' });
   });
 
+  it('sends --sweep and --one-off as the chain of an accept', async () => {
+    expect(bodyOf((await run(['factory', 'accept', 'f-aaaaaa', '--sweep'])).fetchImpl)).toEqual({ action: 'accept', chain: 'sweep' });
+    expect(bodyOf((await run(['factory', 'accept', 'f-aaaaaa', '--one-off', '--small'])).fetchImpl)).toEqual({ action: 'accept', size: 'small', chain: 'one-off' });
+  });
+
   it('refuses both sizes together, and a size on what takes none (f-ms3dlb)', async () => {
     for (const argv of [
+      ['factory', 'accept', 'f-aaaaaa', '--sweep', '--one-off'],
+      ['factory', 'accept', 'f-aaaaaa', '--sweep', '--small'],
+      ['factory', 'backlog', 'f-aaaaaa', '--sweep'],
       ['factory', 'accept', 'f-aaaaaa', '--small', '--full'],
       ['factory', 'followup', '--from', 'f-aaaaaa', '--title', 'T', '--small', '--full'],
       ['factory', 'followup', '--from', 'f-aaaaaa', '--json', '--small'],

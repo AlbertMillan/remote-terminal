@@ -104,6 +104,15 @@ can't settle, as one question with its suggested answer. Spec and approved desig
   release, so an item the manager could settle went to the user. Past the
   cap every acting agent route refuses it with 409 "escalate instead", before acting
   (`refuseOverCap()`). Any action of the user's on the item starts the count again.
+- **Late follow-ups** (`refuseChained()`, `factory/follow-up-chain.ts`): each review files what
+  it noticed nearby, and accepted one by one those never end (2026-12-22: one unchecked link
+  path became six items in a row, one more place each). From the third follow-up in a row,
+  counted back along `discovered-from`, the manager's `accept` is 409 without `--sweep` or
+  `--one-off`; `factory events` says so first. `--sweep` sizes the item normal, so it is
+  shaped, and adds "find and fix every such place" to its requirements, which its build report
+  must answer. A chain takes one sweep; more of the same goes to the backlog. Whether two
+  problems are the same kind is the manager's judgement, so `--one-off` always passes and its
+  reason is in the log. Other sessions and the board are never refused.
 - **`factory escalate <id> "<question>" [--suggest "<answer>"]`**: an `asked` decision on the
   unit. Manager only; never capped; allowed while paused (it is talking, not acting). It puts
   the unit in the board's needs-you (`FactoryUnitSummary.managerAsks`, card "manager asks

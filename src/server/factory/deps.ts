@@ -25,12 +25,13 @@ import {
 import { getRunState } from './run-state.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { readProjectPlan, worktreeProject } from '../projects/project-plan.js';
-import { mutateProjectDoc, readProjectDoc } from '../projects/project-store.js';
+import { mutateProjectDoc } from '../projects/project-store.js';
 import { featuresOf, findFeature, updateFeature } from '../projects/project-doc-format.js';
 import { withProjectLock } from '../projects/project-lock.js';
 import { LOCKFILES, installDependencies, markInstallStale, needsInstall } from '../projects/project-deps.js';
 import { getActiveTrackBranch } from '../projects/track-store.js';
 import { reattachIfMissing } from '../projects/track-branches.js';
+import { declaredCommands } from '../qa/declared-commands.js';
 import { getMergeSink, type MergeSink } from './merge-sink.js';
 import { hasLaneBranchShape, isLaneBranchOf, laneBranchName, laneFolderName, laneKeyFeature } from './lanes.js';
 import { getIntake, type IntakeOrigin } from './intake-store.js';
@@ -425,10 +426,7 @@ export function defaultEngineDeps(): EngineDeps {
       return [...inOrder.map((f) => ({ id: f.id, title: f.title, spec: spec(f) })), ...missing];
     },
 
-    verifyCommands(worktreePath) {
-      const state = readProjectDoc({ cwd: worktreePath });
-      return state.exists ? state.doc.frontmatter.verify : [];
-    },
+    verifyCommands: declaredCommands,
 
     runCommand,
 

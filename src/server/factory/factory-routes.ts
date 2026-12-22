@@ -37,7 +37,8 @@ import { OWN_PROJECT_ONLY, actionReason, callerProject, isManager, knownProjects
 import { projectAccount } from '../accounts.js';
 import { recordDecision } from '../manager/decisions.js';
 import { managerSpendOn } from '../manager/spend.js';
-import { refuseOverCap, refuseUserCall } from '../manager/limits.js';
+import { refuseChained, refuseOverCap, refuseUserCall } from '../manager/limits.js';
+import { CHAIN_CHOICES, type ChainChoice } from './follow-up-chain.js';
 import { unitFeatureIds } from '../manager/events.js';
 
 const logger = createLogger('factory-routes');
@@ -822,7 +823,12 @@ export function registerFactoryRoutes(app: FastifyInstance, deps: FactoryRouteDe
     // Agents must not close another agent's work (as `factory cancel`).
     if (caller.session.spawnedBy) throw new AgentSessionError(403, 'A started session cannot settle triage; ask the session that started it');
     refuseOverCap(caller.session, caller.project.cwd, request.params.featureId);
-    const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason, body.size);
+    const chain = body.chain as ChainChoice | undefined;
+    if (chain !== undefined && (body.action !== 'accept' || !CHAIN_CHOICES.includes(chain))) {
+      throw new FactoryRouteError(400, `chain goes with accept, and is ${CHAIN_CHOICES.join(' or ')}`);
+    }
+    if (body.action === 'accept') refuseChained(caller.session, caller.project.cwd, request.params.featureId, chain);
+    const result = await triageItem(caller.project, request.params.featureId, body.action, body.others, body.note, caller.id, caller.reason, body.size, chain);
     if (result.action === 'accept') void getDispatcher()?.tick();
     return result;
   });

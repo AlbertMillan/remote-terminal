@@ -313,6 +313,50 @@ describe('a merge', () => {
   });
 });
 
+describe('the base moves while an item is verified', () => {
+  /** Commit `rel` to main during the first verify only. */
+  function movesOnce(rel: string, content: string) {
+    verify = async (cwd) => {
+      verified.push(cwd);
+      if (verified.length === 1) commitFile(repo, rel, content, `main moves: ${rel}`);
+      return { ok: true, detail: 'ok' };
+    };
+  }
+  const PLAN_LINE = `${DOC}\n- [ ] \`f-newone\` Filed meanwhile\n`;
+
+  it('by a plan commit alone: merges on the checks it passed, keeping that commit', async () => {
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    movesOnce('PROJECT.md', PLAN_LINE);
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status, outcome.detail).toBe('merged');
+    expect(verified).toHaveLength(1);
+    expect(text(join(repo, 'PROJECT.md'))).toContain('f-newone');
+    expect(text(join(repo, 'a.ts'))).toBe('a\n');
+  });
+
+  it('by code: verified again', async () => {
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    movesOnce('other.ts', 'other\n');
+    expect((await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done).status).toBe('merged');
+    expect(verified).toHaveLength(2);
+  });
+
+  it('by a plan commit that changes the verify commands: verified again', async () => {
+    const a = itemWorktree('a', 'a.ts', 'a\n');
+    movesOnce('PROJECT.md', `---\nverify:\n  - npm run other\n---\n\n${DOC.replace(/^---\n[\s\S]*?\n---\n/, '')}`);
+    expect((await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done).status).toBe('merged');
+    expect(verified).toHaveLength(2);
+  });
+
+  it('by a plan commit when the item edits the plan too: updated and verified again', async () => {
+    const a = itemWorktree('a', 'PROJECT.md', `Note from the item\n\n${DOC}`);
+    movesOnce('PROJECT.md', PLAN_LINE);
+    const outcome = await queue.enqueueMerge(entry(a, ['f-aaaaaa'])).done;
+    expect(outcome.status, outcome.detail).toBe('merged');
+    expect(verified).toHaveLength(2);
+  });
+});
+
 describe('conflicts', () => {
   /** An item and main that both changed shared.ts's middle line. */
   function conflicting() {

@@ -739,6 +739,19 @@ QA stage's precedence (failed > skipped > passed, so a trivial pass cannot mask 
 that never ran) applies again only if a step starts running flows. Nothing declared is
 not a failure.
 
+Both read the commands through `declaredCommands()` (`qa/declared-commands.ts`). The step
+used to read `PROJECT.md` alone, so a project declaring its checks in QA.md, this one
+included, had every unit marked `verify: pass` in about a second with nothing run, and the
+summary told the reviewer the project declares no checks.
+
+**A plan commit doesn't void a passed verify** (`onlyPlanMoved()` in `merge-queue.ts`).
+Filing and settling triage commit `PROJECT.md` to main, and every such commit during a
+verify used to start it again: on 2026-12-21/22, 12 finished rounds over 13 merges, half of
+all merge-check time, with four items on their last allowed round. The item now merges on
+the checks it passed when the plan doc is all that moved. It is verified again when anything
+else moved, when the plan's `verify:` commands changed, or when the item's branch edits the
+plan too: that merge can conflict, and only a new round's update has the resolver.
+
 **Merge verify retries and live counts** (spec `project/factory-verify-retries.md`).
 `runCommand` streams each output line to `onLine` while still keeping only the 64 KB
 tail; `qa/test-progress.ts` reads `cargo test` and vitest lines into counts and named

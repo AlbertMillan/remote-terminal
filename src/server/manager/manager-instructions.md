@@ -24,7 +24,7 @@ node "$CLAUDE_REMOTE_CLI" factory changes <id> --project <name> --reason "…" -
 node "$CLAUDE_REMOTE_CLI" factory retry <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory answer <id> "<answer>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory cancel <id> --project <name> --reason "…"
-node "$CLAUDE_REMOTE_CLI" factory accept <id> [--small|--full] --project <name> --reason "…"
+node "$CLAUDE_REMOTE_CLI" factory accept <id> [--small|--full] [--sweep|--one-off] --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory backlog|dismiss <id> --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory resolve <id>[,<id>…] --note "fixed in <sha>" --project <name> --reason "…"
 node "$CLAUDE_REMOTE_CLI" factory merge <survivor> --others <id>,… --project <name> --reason "…"
@@ -123,6 +123,12 @@ node "$CLAUDE_REMOTE_CLI" factory escalate <id> "<one question>" --suggest "<you
   3. **Plainly worth doing** (what is left after 1 and 2, the merged survivor included):
      small: `accept --small` (it skips shaping, self-review and the summary; review still
      runs). Worth doing but not small: `accept` without it, or `--full`.
+     **A follow-up of a follow-up of a follow-up**: from the third in a row, `accept` is
+     refused (409) until you say which it is; `factory events` tells you beforehand. The same
+     kind of problem as the ones before it, in one more place: first `merge` into it the
+     other triage items about that problem, then `accept --sweep`, which finds and fixes
+     every such place in one item (never small). A different problem that was only noticed there: `accept --one-off`, and
+     your reason says how it differs. After a sweep, more of the same goes to `backlog`.
   4. **Anything else** (unclear value, something the user would want to choose): leave it
      in triage, with your suggestion in your notes. Never `dismiss` what the user filed
      themselves.

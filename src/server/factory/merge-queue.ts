@@ -37,8 +37,8 @@ import { findFeature, parseProjectDoc, renderProjectDoc, updateFeature } from '.
 import { readProjectPlan } from '../projects/project-plan.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
 import { multiFeatureMergeMessageArgs } from '../projects/merge-trailers.js';
-import { readQaDoc } from '../qa/qa-doc.js';
-import { assertDocInProject, readProjectDoc } from '../projects/project-store.js';
+import { declaredCommands } from '../qa/declared-commands.js';
+import { assertDocInProject } from '../projects/project-store.js';
 import { runCommand, type QaCheck, type RunCommandOptions } from '../qa/run-command.js';
 import { failureInsideDiff, retryDecision, TestOutputParser, verifyTimeout, type TestCounts } from '../qa/test-progress.js';
 import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } from '../../shared/protocol.js';
@@ -78,6 +78,7 @@ const logger = createLogger('merge-queue');
  *     the entry with both sides named, and the worktree is as it was.
  *  3. re-verifies (QA.md commands and PROJECT.md `verify:`) whenever the code
  *     being merged changed, and parks on a failure: a red result never merges.
+ *     A base that moved meanwhile by plan commits alone needs no second run.
  *  4. merges with the Job-Id/Feature trailers, records the merge sha, ticks
  *     the features in the plan that holds them (through a temporary index,
  *     never `git add`), pushes main where there is a remote, and rebuilds.
@@ -833,7 +834,11 @@ async function mergeItem(lane: Lane, record: MergeRecord, laneMerge: boolean): P
       const reason = sessionHold() ?? (await holdReason(mergeCwd, base, docRel, clashBranch));
       if (reason !== null) return { retry: 'hold' as const };
       const baseNow = (await git(mergeCwd, ['rev-parse', base]))?.trim();
-      if (baseNow !== updated.baseSha) return { retry: 'moved' as const };
+      // Filing or settling triage commits the plan to the base every few seconds in a busy
+      // factory. Such a commit changes nothing the checks ran on, so their result stands.
+      if (baseNow !== updated.baseSha && !(baseNow && (await onlyPlanMoved(mergeCwd, record.branch, docRel, updated.baseSha, baseNow)))) {
+        return { retry: 'moved' as const };
+      }
       return { retry: null, ...(await mergeIntoBase(record, { mergeCwd, intoTrack: Boolean(track), docRel, title })) };
     });
     if (merged.retry === 'hold') continue;
@@ -851,6 +856,23 @@ async function mergeItem(lane: Lane, record: MergeRecord, laneMerge: boolean): P
     }
     return { mergeSha: merged.mergeSha, detail, land: null };
   }
+}
+
+/**
+ * Whether all that changed in the base between `from` (verified against) and `to` is the
+ * plan doc, so `branch` can merge on the checks it already passed. False (verify again)
+ * when git can't say, when the plan's `verify:` commands changed, and when the branch edits
+ * the plan too: that merge can conflict, and only a new round's update has the resolver.
+ */
+async function onlyPlanMoved(cwd: string, branch: string, docRel: string, from: string, to: string): Promise<boolean> {
+  const changed = await git(cwd, ['diff', '--name-only', '--no-renames', '-z', from, to]);
+  if (changed === null || changed.split('\0').some((path) => path !== '' && path !== docRel)) return false;
+  const own = await git(cwd, ['diff', '--name-only', '--no-renames', '-z', `${to}...${branch}`, '--', docRel]);
+  if (own === null || own !== '') return false;
+  const [before, after] = [await git(cwd, ['show', `${from}:${docRel}`]), await git(cwd, ['show', `${to}:${docRel}`])];
+  if (before === null || after === null) return false;
+  const commands = (text: string) => JSON.stringify(parseProjectDoc(text).frontmatter.verify);
+  return commands(before) === commands(after);
 }
 
 /**
@@ -1243,17 +1265,6 @@ RULES
 }
 
 // --- Verification ----------------------------------------------------------------
-
-/**
- * The project's declared commands (QA.md's and PROJECT.md's `verify:`), as
- * the QA stage runs them. Only commands: the QA flows need an agent and a
- * driver and stay with the factory's own verify step.
- */
-function declaredCommands(cwd: string): string[] {
-  const qa = readQaDoc(cwd);
-  const verify = readProjectDoc({ cwd }).doc.frontmatter.verify;
-  return [...new Set([...(qa?.commands ?? []), ...verify])];
-}
 
 async function diffFiles(cwd: string, base: string): Promise<string[] | null> {
   // -z: raw paths (a non-ASCII name is otherwise C-quoted). --no-renames: both sides of a rename count.
