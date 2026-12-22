@@ -12,7 +12,7 @@ import { MERGE_LOG_FORMAT, parseMergeLog, type MergeCommit } from './merge-trail
 import { listJobHistory, type JobHistoryRow } from './job-history.js';
 import { parsePhasesBlock, removePhaseGroup } from '../sessions/session-log-format.js';
 import type { RegistryProject } from './registry.js';
-import { mutateProjectDoc, resolveSpecForDelete, resolveSpecPath } from './project-store.js';
+import { mutateProjectDoc, resolveSpecForDelete, resolveSpecPath, specFile } from './project-store.js';
 import {
   featuresOf,
   findFeature,
@@ -94,7 +94,10 @@ export interface UnresolvedMerge {
 export type SpecState = 'committed' | 'draft' | 'late-draft' | 'edited';
 
 export interface PlannedSpec {
+  /** As the track's lines write it. */
   path: string;
+  /** The file it names (`specFile`): what is checked, deleted and committed. */
+  file: string;
   state: SpecState;
   /** Ticked by default. */
   defaultDelete: boolean;
@@ -182,6 +185,7 @@ export interface TrackDeleteResult {
   /** A track worktree that could not be removed; its row is kept so Delete can retry. */
   leftover: string | null;
   specsDeleted: string[];
+  /** The ticked guessed files that were restored; `detail` names any that were not. */
   restored: string[];
   detail: string;
 }
@@ -274,7 +278,7 @@ export async function planTrackDelete(
 
   const ours = new Set([
     docRel,
-    ...specs.map((s) => s.path),
+    ...specs.map((s) => s.file),
     ...guessedFiles.map((g) => g.path),
     getConfig().projectLog.fileName,
   ]);
@@ -285,6 +289,7 @@ export async function planTrackDelete(
     .update(
       JSON.stringify({
         revision: state.revision,
+        specFiles: specs.map((s) => [s.path, s.file]),
         copies: plan.copies.map((c) => c.state.revision),
         headSha,
         rows: rows.map((r) => [r.id, r.landedAt]),
@@ -449,38 +454,55 @@ async function planSpecs(opts: {
 
   const phaseSources = sessionLogGroups(cwd).filter((g) => g.group !== trackName);
 
-  const out: PlannedSpec[] = [];
+  // `specFile` costs two realpath calls, and every spec below is checked against
+  // every other link: resolve each link once per plan.
+  const resolved = new Map<string, string>();
+  const fileOf = (link: string): string => {
+    let file = resolved.get(link);
+    if (file === undefined) resolved.set(link, (file = specFile(project, link)));
+    return file;
+  };
+
+  // One entry per file: two links can name the same one.
+  const byFile = new Map<string, string[]>();
   for (const path of paths) {
+    const file = fileOf(path);
+    byFile.set(file, [...(byFile.get(file) ?? []), path]);
+  }
+
+  const out: PlannedSpec[] = [];
+  for (const [file, listed] of byFile) {
+    const path = listed[0];
+    const names = [...new Set([file, ...listed])];
     const abs = resolveSpecPath(project, path);
     if (!abs || !existsSync(abs)) continue; // nothing on main to delete
 
-    const tracked = (await git(cwd, ['ls-files', '--error-unmatch', '--', path])) !== null;
+    const tracked = (await git(cwd, ['ls-files', '--error-unmatch', '--', file])) !== null;
     // Unreadable counts as edited: never deleted by default.
-    const dirty = (await git(cwd, ['--no-optional-locks', 'status', '--porcelain', '--', path]))?.trim() !== '';
+    const dirty = (await git(cwd, ['--no-optional-locks', 'status', '--porcelain', '--', file]))?.trim() !== '';
 
     const referencedBy: string[] = [];
     for (const t of others.tracks) {
       if (t.name === trackName) continue;
       for (const f of featuresOf(t)) {
-        if (f.spec === path) referencedBy.push(`${f.id} in "${t.name}"`);
+        if (f.spec && fileOf(f.spec) === file) referencedBy.push(`${f.id} in "${t.name}"`);
       }
     }
     const grep = await git(cwd, [
       'grep',
       '-l',
       '-F',
-      '-e',
-      path,
+      ...names.flatMap((n) => ['-e', n]),
       '--',
       '.',
       `:(exclude)${docRel}`,
-      `:(exclude)${path}`,
+      `:(exclude)${file}`,
     ]);
-    for (const file of (grep ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
-      referencedBy.push(file);
+    for (const hit of (grep ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+      referencedBy.push(hit);
     }
     for (const g of phaseSources) {
-      if (g.source === path) referencedBy.push(`SESSION-LOG group "${g.group}"`);
+      if (g.source && fileOf(g.source) === file) referencedBy.push(`SESSION-LOG group "${g.group}"`);
     }
 
     let state: SpecState;
@@ -503,9 +525,11 @@ async function planSpecs(opts: {
     const outside = resolveSpecForDelete(project, path) === null;
     if (outside) note = 'kept — a linked folder puts it outside the project';
     else if (referencedBy.length > 0) note = `kept — still referenced by ${referencedBy.join(', ')}`;
+    if (!outside && file !== path) note += ` (the file is ${file})`;
     const offered = !outside && referencedBy.length === 0;
     out.push({
       path,
+      file,
       state,
       defaultDelete: offered && defaultDelete,
       offered,
@@ -598,11 +622,14 @@ export async function executeTrackDelete(
   const chosen = await choose(project.cwd, plan, choices);
   const pre = await preflight(project.cwd, plan, chosen); // 2.
   const cancelled = await cancelFactoryUnits(project.cwd, plan, deps); // 3.
-  await restoreAndRevert(project.cwd, chosen, pre); // 4.
+  const restored = await restoreAndRevert(project.cwd, chosen, pre); // 4.
   const torn = await tearDown(project.cwd, trackName, plan, sessions, deps); // 5.
   await sweepParkedLands(project.cwd); // its parked Lands go with it; never throws
-  const specsDeleted = applyEdits(project, trackName, plan, chosen.specs); // 6.
-  const committed = await commitDelete(project, trackName, chosen.reverts, specsDeleted); // 7.
+  const deletedSpecs = applyEdits(project, trackName, plan, chosen.specs); // 6.
+  const specsDeleted = deletedSpecs.map((s) => s.path);
+  const committed = await commitDelete(project, trackName, chosen.reverts, deletedSpecs.map((s) => s.file)); // 7.
+
+  const notRestored = chosen.restore.map((g) => g.path).filter((p) => !restored.includes(p));
 
   logger.info(
     {
@@ -614,6 +641,7 @@ export async function executeTrackDelete(
       leftover: torn.leftover,
       specsDeleted,
       committed,
+      notRestored,
     },
     'track deleted'
   );
@@ -622,6 +650,9 @@ export async function executeTrackDelete(
     ? ` Its worktree could not be fully removed (${torn.leftover}); it stays listed under ` +
       '“Branches with no matching track” so it can be deleted again.'
     : '';
+  const skipped = notRestored.length
+    ? ` These ticked files were not restored, so check them: ${notRestored.join(', ')}.`
+    : '';
   return {
     committed,
     reverted: chosen.reverts.map((m) => m.sha),
@@ -629,11 +660,13 @@ export async function executeTrackDelete(
     branchRemoved: torn.branchRemoved,
     leftover: torn.leftover,
     specsDeleted,
-    restored: chosen.restore.map((g) => g.path),
+    restored,
     detail:
       (committed
         ? `Deleted "${trackName}" and reverted ${chosen.reverts.length} commit(s) in one commit (${committed.slice(0, 8)}), not pushed.`
-        : `Deleted "${trackName}". The changes are left uncommitted.`) + leftover,
+        : `Deleted "${trackName}". The changes are left uncommitted.`) +
+      skipped +
+      leftover,
   };
 }
 
@@ -751,13 +784,25 @@ async function cancelFactoryUnits(cwd: string, plan: TrackDeletePlan, deps: Trac
   return plan.cancel.length;
 }
 
-/** Step 4. On a conflict, puts HEAD, index, tree and the ticked files back, then throws. */
-async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Promise<void> {
+/**
+ * Step 4. Returns the ticked files it really restored: one skipped behind a link, or that
+ * git could not restore, is left out. On a conflict, puts HEAD, index, tree and the ticked
+ * files back, then throws, naming any it could not write back.
+ */
+async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Promise<string[]> {
+  const restored: string[] = [];
   for (const g of chosen.restore) {
     // Asked again here and below: git can bring a tracked link back after preflight().
-    if (passesThroughLink(cwd, g.path)) logger.warn({ cwd, path: g.path }, 'track-delete: not restoring through a link');
-    else if (g.status === 'untracked') rmSync(join(cwd, g.path), { force: true });
-    else await git(cwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', g.path]);
+    if (passesThroughLink(cwd, g.path)) {
+      logger.warn({ cwd, path: g.path }, 'track-delete: not restoring through a link');
+      continue;
+    }
+    if (g.status === 'untracked') rmSync(join(cwd, g.path), { force: true });
+    else if ((await git(cwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', g.path])) === null) {
+      logger.warn({ cwd, path: g.path }, 'track-delete: git could not restore the file');
+      continue;
+    }
+    restored.push(g.path);
   }
   for (const commit of chosen.reverts) {
     const parents =
@@ -771,8 +816,10 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
       .filter(Boolean);
     await git(cwd, ['revert', '--abort']);
     await git(cwd, ['reset', '--hard', pre.head as string]);
+    const notWritten: string[] = [];
     for (const s of pre.snapshots) {
       if (passesThroughLink(cwd, s.path)) {
+        notWritten.push(s.path);
         logger.warn({ cwd, path: s.path }, 'track-delete: not writing a snapshot back through a link');
       } else if (s.content === null) {
         rmSync(s.abs, { force: true });
@@ -781,13 +828,18 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
         writeFileSync(s.abs, s.content);
       }
     }
+    const outcome = notWritten.length
+      ? `and was undone, but these ticked files are now reached through a link and were not restored ` +
+        `to what they held, so check them: ${notWritten.join(', ')}. `
+      : 'so nothing was changed. ';
     throw new TrackDeleteError(
-      `Reverting ${commit.subject || commit.sha.slice(0, 8)} conflicts with later work, so nothing was changed. ` +
+      `Reverting ${commit.subject || commit.sha.slice(0, 8)} conflicts with later work, ${outcome}` +
         'Revert it by hand, then delete the track again.',
       409,
       conflicts
     );
   }
+  return restored;
 }
 
 /**
@@ -832,16 +884,18 @@ async function tearDown(
 }
 
 /** Step 6: PROJECT.md, the ticked specs, the SESSION-LOG group. Returns the specs deleted. */
-function applyEdits(project: RegistryProject, trackName: string, plan: TrackDeletePlan, specs: PlannedSpec[]): string[] {
+function applyEdits(project: RegistryProject, trackName: string, plan: TrackDeletePlan, specs: PlannedSpec[]): PlannedSpec[] {
   const docRel = project.doc || 'PROJECT.md';
   if (plan.inDoc) mutateProjectDoc(project, null, (doc) => removeTrack(doc, trackName));
-  const deleted: string[] = [];
+  const deleted: PlannedSpec[] = [];
   for (const spec of specs) {
     // Checked again: the teardown and the reverts since the plan can change the tree.
-    const abs = resolveSpecForDelete(project, spec.path);
+    // A listed path that now leads outside keeps the spec; otherwise what goes is the
+    // file the plan checked, not wherever the link points by now.
+    const abs = resolveSpecForDelete(project, spec.path) && resolveSpecForDelete(project, spec.file);
     if (abs && existsSync(abs)) {
       rmSync(abs, { force: true });
-      deleted.push(spec.path);
+      deleted.push(spec);
     }
   }
   if (plan.sessionLogGroup) {
@@ -857,14 +911,14 @@ async function commitDelete(
   project: RegistryProject,
   trackName: string,
   reverts: { sha: string }[],
-  specsDeleted: string[]
+  specFiles: string[]
 ): Promise<string | null> {
   if (reverts.length === 0) return null;
   const cwd = project.cwd;
   // One path at a time: `git add` rejects the whole call when any pathspec
   // matches nothing, which a deleted never-committed spec does — and
   // PROJECT.md would silently drop out of the commit with it.
-  for (const path of [project.doc || 'PROJECT.md', ...specsDeleted]) {
+  for (const path of [project.doc || 'PROJECT.md', ...specFiles]) {
     await git(cwd, ['add', '-A', '--', path]);
   }
   const ok = await git(cwd, [

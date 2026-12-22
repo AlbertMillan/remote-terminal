@@ -642,6 +642,10 @@ feature's line, a tracked file (`git grep -F`), or another SESSION-LOG group's `
 Nor is one that a linked folder (symlink, junction) puts outside the project
 (`resolveSpecForDelete`, checked again at the delete): `rmSync` would follow the link.
 
+A spec listed through a linked folder (symlink, junction) inside the project is checked,
+deleted and committed as the file it names (`specFile`): git tracks nothing under the link,
+so by the listed path a committed spec reads as never committed and a shared one as unused.
+
 **Linked folders.** With commits to revert, Delete track refuses (409, naming the folders)
 when a folder the reverts could write into is a symlink or junction, before any unit is
 cancelled. `git restore` was seen writing through a junction to files outside the
@@ -733,6 +737,10 @@ only where the repository tracks one.
 **In Delete track**, ticked guessed files are snapshotted, then restored to HEAD (or
 deleted, if untracked) *before* the reverts. They don't block the clean-checkout check.
 If a revert conflicts, the snapshots are written back after the `reset --hard`.
+A ticked file reached through a link (symlink or junction) refuses the delete with a 409
+before anything is touched: git lists what is behind a junction as the checkout's own
+files, so a restore would change files elsewhere. A link that appears after that check
+gets the file skipped, and the result's `restored` lists only the files really restored.
 
 ## The agent rule (global CLAUDE.md)
 

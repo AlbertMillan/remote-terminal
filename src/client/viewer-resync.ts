@@ -6,12 +6,23 @@
  * is drawn for its width and lands in our scrollback in the wrong cells. So we are marked
  * *outsized*, and on our next use (focus, click, scroll, key) the session is re-attached:
  * the snapshot replays the server's ScreenMirror and the attach sends our size back. Never
- * at once, or two open viewers would take the size from each other forever.
+ * at once, or two open viewers would take the size from each other forever. For the same
+ * reason a terminal's replies and mouse motion are not a use (isTerminalReply).
  */
+
+import { terminalInputKind } from '../shared/terminal-input.js';
 
 export interface Size {
   cols: number;
   rows: number;
+}
+
+/**
+ * Whether xterm.js sent this input by itself: a reply, a focus report or mouse motion, but not
+ * a click or wheel. The patterns live only in shared/terminal-input.ts.
+ */
+export function isTerminalReply(data: string): boolean {
+  return terminalInputKind(data) === 'auto';
 }
 
 export class ViewerResync {

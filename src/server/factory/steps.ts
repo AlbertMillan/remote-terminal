@@ -102,7 +102,9 @@ export interface StepContext {
   /**
    * Store this step's check verdict as data (check-results.ts), under the
    * step and `unitFeatureOf()`. A `changes` result is what the runner's loop
-   * check compares with the step's previous round. Never throws.
+   * check compares with the step's previous round. Never fails on its bookkeeping;
+   * like `agent`, `commit` and `saveProgress` it throws RunAbortedError once a newer
+   * run holds the unit (runner.ts `supplanted`): let it through.
    */
   recordCheck(check: { verdict: FactoryCheckResult['verdict']; findings: FactoryCheckFinding[]; sessionId: string | null }): void;
 }
