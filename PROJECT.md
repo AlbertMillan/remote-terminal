@@ -310,6 +310,7 @@ status: active
 - [x] `f-3ixcku` Manager keystroke filter misses some terminal replies
 - [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
 - [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
+- [ ] `f-r5bnow` Three separate patterns for terminal automatic replies
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
