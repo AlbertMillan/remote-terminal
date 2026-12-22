@@ -242,7 +242,8 @@ class SessionStore(
         // Not attached on this socket yet: the server would only answer "Not attached".
         if (reattaching == sessionId) return
         connection.send(ClientType.TERMINAL_DATA, Protocol.encode(TerminalDataPayload(sessionId, data)))
-        resyncIfOutsized()
+        // The emulator's replies still reach the program, but an idle phone sends them too.
+        if (!TerminalInput.isAutomatic(data)) resyncIfOutsized()
     }
 
     /** The app came back to the foreground: a use, as input is. */

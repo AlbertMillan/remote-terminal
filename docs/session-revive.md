@@ -34,7 +34,9 @@ was the alternative (reusing `session.open`) and it leaves a dead row behind eve
   (`notifyResized()`). A viewer of another size marks itself outsized and **re-attaches on
   its next use** (web: focus, visible, pointerdown, wheel, keystroke; app: input, back to
   the foreground), which replays the mirror and sends its own size back. Never at once, or
-  two open viewers take the size from each other forever. The state lives in
+  two open viewers take the size from each other forever. For the same reason a terminal's
+  automatic replies and mouse-motion reports are not a use (`shared/terminal-input.ts`, the
+  app's `TerminalInput.kt`): an idle viewer sends them too. The state lives in
   `src/client/viewer-resync.ts` and the app's `ViewerResync.kt`; a fresh snapshot clears it.
 - **Snapshots are replayed at the size they were drawn at, then reflowed** (web client and
   app alike). On the web the fit waits for the write's callback: xterm parses writes later

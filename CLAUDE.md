@@ -61,6 +61,9 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - Server → client payloads live in `src/shared/protocol.ts` (`ServerPayloads`), read by the
   client and checked on every `createMessage()`. It imports nothing, or the client's
   type-check pulls in server modules; never re-declare a payload on either side.
+- Whether terminal input is something the user did comes only from `terminalInputKind()`
+  (`shared/terminal-input.ts`, copied in the app's `TerminalInput.kt`), never a local pattern,
+  or a query reply or mouse hover counts as typing in one place and not another.
 - `cols`/`rows` from **any** message pass `websocket/validation.ts` before reaching a PTY.
 - `attachToSession()` detaches first; keep it there, or the old session's listener leaks
   and keystrokes arrive twice. Output goes only through the connection's `TerminalOutput`
