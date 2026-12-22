@@ -229,6 +229,28 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aSessionStoppedElsewhereTakesNoKeys() {
+        val v = Viewer()
+        val terminal = onMain { v.store.open.value!!.terminal }
+        received.clear()
+
+        v.updated(session(false))
+        waitFor("the terminal stopped") { !terminal.isRunning }
+        v.send("""{"type":"session.terminated","payload":{"sessionId":"s1"}}""")
+        v.updated(session(false))
+        onMain {
+            v.store.type("x")
+            v.store.paste("pasted")
+        }
+        v.settle()
+
+        assertTrue(received.none { it.type == ClientType.TERMINAL_DATA })
+        val screen = onMain { terminal.getEmulator().screen.getSelectedText(0, 0, 47, 29) }
+        assertEquals("told once: $screen", 1, screen.split("[process exited]").size - 1)
+        v.close()
+    }
+
+    @Test
     fun anExitedSessionRevivedElsewhereTakesKeysAgain() {
         val v = Viewer()
         v.send("""{"type":"terminal.exit","payload":{"sessionId":"s1","exitCode":0}}""")

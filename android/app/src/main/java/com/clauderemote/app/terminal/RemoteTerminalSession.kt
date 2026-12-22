@@ -94,6 +94,8 @@ class RemoteTerminalSession(
     }
 
     fun markExited() {
+        // A stop can be told twice (its row, then `session.terminated`): one notice.
+        if (!running) return
         running = false
         feed("\r\n\u001b[2m[process exited]\u001b[0m\r\n")
     }
