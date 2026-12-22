@@ -14,7 +14,7 @@ import { guardedRoutes, replyWithError } from '../utils/http-errors.js';
 import { createLogger } from '../utils/logger.js';
 import { pathKey } from '../utils/paths.js';
 import { MessageNotifier, holdReason, noticeBase, type NoticeDeps } from './notice.js';
-import { countBetween, deleteMessage, insertMessage, readUnread, recentReceived, recentSent, type SessionMessage } from './store.js';
+import { countBetween, deleteMessage, expireMessages, insertMessage, readUnread, recentReceived, recentSent, type SessionMessage } from './store.js';
 
 /**
  * Messages between a Codex session and any other, in one project (docs/codex-sessions.md,
@@ -175,7 +175,7 @@ export async function sendMessage(deps: MessageDeps, callerId: string, body: { t
     detail = 'Queued in Codex, not delivered yet: it starts on it when its current turn ends. Run messages to see when it did.';
   } else {
     const hold = holdReason(deps.notice, receiver.id);
-    detail = `Waiting for its agent to read it, not delivered yet${hold ? ` (${hold})` : ''}. It is told once it is idle. Run messages to see when it read it.`;
+    detail = `Waiting for its agent to read it, not delivered yet${hold ? ` (${hold})` : ''}. It is told once it is idle, and the message expires after a day unread. Run messages to see when it read it.`;
     deps.notifier.poke();
   }
   logger.info({ id: message.id, from: caller.id, to: receiver.id, state: message.state }, 'session-messages: sent');
@@ -184,6 +184,7 @@ export async function sendMessage(deps: MessageDeps, callerId: string, body: { t
 
 export function readMessages(deps: Pick<MessageDeps, 'getSession'>, callerId: string, body: { all?: unknown }) {
   if (!deps.getSession(callerId)) throw new AgentSessionError(401, 'The calling session no longer exists');
+  expireMessages(Date.now());
   const unread = readUnread(callerId, new Date().toISOString());
   // `all` is for an agent whose first read was cut short: the text of what it already read.
   const received = body.all === true ? recentReceived(callerId, RECENT).filter((m) => m.text !== null) : unread;

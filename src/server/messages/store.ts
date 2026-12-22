@@ -7,8 +7,14 @@ import type { AgentKind } from '../sessions/agent-kind.js';
  * - `waiting`: for a Claude session; the text is here until its agent reads it.
  * - `queued`: handed to `codex queue`; Codex has the text, this row doesn't.
  * - `delivered`: the agent read it, or Codex's hook named it in the prompt it started on.
+ * - `expired`: nobody read it within UNREAD_MS. Without an end, a session revived weeks later
+ *   would be told of it, and it would be checked for all that time.
  */
-export type MessageState = 'waiting' | 'queued' | 'delivered';
+export type MessageState = 'waiting' | 'queued' | 'delivered' | 'expired';
+
+export const UNREAD_MS = 24 * 3600_000;
+/** A read message's text is kept this long, for `messages --all`. */
+export const KEEP_TEXT_MS = 30 * 24 * 3600_000;
 
 export interface SessionMessage {
   id: string;
@@ -54,6 +60,14 @@ export function countBetween(a: string, b: string, since: string): number {
     )
     .get(since, a, b, b, a) as { n: number };
   return row.n;
+}
+
+/** Ends what waited too long and drops old texts. Before anything reads or announces. */
+export function expireMessages(now: number): void {
+  const before = (ms: number) => new Date(now - ms).toISOString();
+  const db = getDatabase();
+  db.prepare("UPDATE session_messages SET state = 'expired', text = NULL WHERE state = 'waiting' AND created_at <= ?").run(before(UNREAD_MS));
+  db.prepare('UPDATE session_messages SET text = NULL WHERE text IS NOT NULL AND created_at <= ?').run(before(KEEP_TEXT_MS));
 }
 
 /** Sessions with a message whose notice hasn't been typed. */

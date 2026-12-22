@@ -82,7 +82,8 @@ either end; between two Claudes it is refused, since `SendMessage` does it. Code
 - **To Claude**: the text is stored, and one fixed line is typed telling the agent to run
   `messages`. Only when Claude's registry says idle, nobody typed there for 30 s, and the screen
   shows an empty prompt box (`readPrompt()`), so never over a draft, a question or a shell. Each
-  message is announced once. If the user types before the line's Enter, the Enter is left out.
+  message is announced once, and is `expired` after 24 h unread, or a session revived weeks
+  later would be told of it. A read one's text is dropped after 30 days. If the user types before the line's Enter, the Enter is left out.
 - **Delivered is never assumed.** `message` answers `queued` or `waiting`; `messages` shows
   `delivered` once Claude's agent read it, or once Codex's `UserPromptSubmit` names it: the
   header's first line has the message's id, and the hook sends back only the ids it finds. A

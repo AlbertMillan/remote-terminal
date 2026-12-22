@@ -3,7 +3,7 @@ import { lastKeystroke } from '../manager/activity.js';
 import { claudeIdleSince } from '../sessions/claude-registry.js';
 import { holdFor, typeLine } from '../sessions/idle-typing.js';
 import { createLogger } from '../utils/logger.js';
-import { markAnnounced, sessionsToNotify } from './store.js';
+import { expireMessages, markAnnounced, sessionsToNotify } from './store.js';
 
 /**
  * Telling a Claude session it has a message: one fixed line typed into its prompt, never the
@@ -58,6 +58,7 @@ export class MessageNotifier {
     this.polling = false;
     let waiting: string[] = [];
     try {
+      expireMessages(this.deps.now());
       waiting = sessionsToNotify();
       for (const id of waiting) if (holdReason(this.deps, id) === null) this.announce(id);
     } catch (error) {

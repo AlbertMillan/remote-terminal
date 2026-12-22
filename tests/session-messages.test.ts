@@ -267,6 +267,34 @@ describe('to a Claude session', () => {
     expect(written).toEqual([NOTICE_LINE]);
   });
 
+  it('expires after a day unread: never announced later, and no longer checked', async () => {
+    // The notifier's clock and the row's are the same one here.
+    now = Date.now();
+    idle = null;
+    await send('codex', 'claude');
+    advance(23 * 3600_000);
+    expect(timers).toHaveLength(1);
+    advance(2 * 3600_000);
+    expect(timers).toEqual([]);
+    idle = now - 60_000; // revived later
+    advance(60_000);
+    expect(written).toEqual([]);
+    expect((await read('claude')).received).toEqual([]);
+    expect((await read('codex')).sent[0]).toMatchObject({ state: 'expired', deliveredAt: null });
+    expect(getDatabase().prepare('SELECT text FROM session_messages').get()).toEqual({ text: null });
+  });
+
+  it('keeps a read message’s text for 30 days', async () => {
+    await send('codex', 'claude');
+    await read('claude');
+    const age = (days: number) => getDatabase().prepare('UPDATE session_messages SET created_at = ?').run(new Date(Date.now() - days * 86_400_000).toISOString());
+    age(29);
+    expect((await read('claude', true)).received).toHaveLength(1);
+    age(31);
+    expect((await read('claude', true)).received).toEqual([]);
+    expect((await read('codex')).sent[0].state).toBe('delivered');
+  });
+
   it('types nothing for a message its agent already read', async () => {
     idle = null;
     await send('codex', 'claude');

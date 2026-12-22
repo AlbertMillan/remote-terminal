@@ -115,6 +115,7 @@ In PowerShell (Codex on Windows) the path is `"$env:CLAUDE_REMOTE_CLI"`.
 - It answers `queued` or `waiting`: **not delivered yet**. Don't say the other session got it until
   `messages` shows `delivered`, and don't poll: check when you need to know. One can stay queued
   until the user next types in that Codex session, if they interrupted a question there.
+  `expired` means a Claude session didn't read it within a day: nobody will.
 - `messages` shows each received message once; `messages --all` repeats the last ones.
 - Answer only when the message needs one. Two sessions can exchange 20 messages an hour, 8 KB
   each; put anything longer in a file and name it.
