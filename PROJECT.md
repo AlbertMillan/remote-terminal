@@ -278,6 +278,7 @@ status: active
 - [x] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
 - [ ] `f-zm5hf6` park() repeats save()'s supplanted check and log line
 - [ ] `f-u9mlt8` A superseded run still writes step onto a newer run's items and can hand off or requeue the unit
+- [ ] `f-4pzvd4` A supplanted run must not write anything for the unit: guard every write in runUnit with one supplanted() rule
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
