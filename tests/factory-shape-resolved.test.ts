@@ -26,7 +26,7 @@ const managerEvents = await import('../src/server/manager/events.js');
 const { MAX_RESOLUTION_NOTE } = await import('../src/server/factory/triage.js');
 const { ProjectBusyError } = await import('../src/server/projects/project-lock.js');
 const { runUnit } = await import('../src/server/factory/runner.js');
-const { openParkOf } = await import('../src/server/factory/parks.js');
+const { openParkOf, parkHistory } = await import('../src/server/factory/parks.js');
 type EngineDeps = import('../src/server/factory/deps.js').EngineDeps;
 type RunOptions = import('../src/server/agent/claude-run.js').RunOptions;
 type MergeEntry = import('../src/server/factory/merge-sink.js').MergeEntry;
@@ -47,7 +47,7 @@ afterAll(() => closeDatabase());
 
 beforeEach(() => {
   getDatabase().exec(
-    'DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges; DELETE FROM manager_events'
+    'DELETE FROM factory_runs; DELETE FROM factory_intake; DELETE FROM factory_deps; DELETE FROM factory_items; DELETE FROM factory_merges; DELETE FROM factory_parks; DELETE FROM manager_events'
   );
   board.clearPlanTitles();
 });
@@ -464,13 +464,13 @@ describe('the runner on a resolved shaping', () => {
     );
     const end = await runUnit(claimed(), e.deps, { signal: signal() });
 
-    expect(end.kind).toBe('parked');
+    expect(end.kind).toBe('lost');
     expect(progressOf()?.notes.newer).toBe('kept');
     expect(progressOf()?.parked).toBeNull();
-    const reason = (end as { reason: string }).reason;
-    expect(runState.getRunState(CWD, ID)?.parkReason).toBe(reason);
-    expect(openParkOf(CWD, ID)).toMatchObject({ reason, step: 'shape' });
-    expect(events).toContainEqual({ kind: 'parked', projectCwd: CWD, unitId: ID, reason });
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
+    expect(runState.getRunState(CWD, ID)?.parkReason ?? null).toBeNull();
+    expect(parkHistory(CWD, ID)).toEqual([]);
+    expect(events).toEqual([]);
   });
 
   it.each([
