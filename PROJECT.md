@@ -285,6 +285,9 @@ status: active
 - [ ] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
 - [x] `f-1um4vh` Close f-38vtsl, f-zm5hf6 and f-u9mlt8 as covered by f-4pzvd4
 - [ ] `f-j3ibke` Delete track's guessed-file restore can delete or write through a linked folder
+- [ ] `f-j3y39s` Android: exited session revived elsewhere ignores typing
+- [ ] `f-8ffbnn` Android auto re-attach takes the terminal size from the reviving client
+- [ ] `f-bsj646` Docs omit what viewers see when a stopped session is revived elsewhere
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
