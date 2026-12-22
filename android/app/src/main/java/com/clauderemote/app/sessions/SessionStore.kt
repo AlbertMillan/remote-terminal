@@ -86,6 +86,9 @@ class SessionStore(
     /** Another viewer resized the open session: re-attach on the next use here ([ViewerResync]). */
     private val viewerResync = ViewerResync()
 
+    /** The session being re-attached because another viewer revived it: that attach takes no size. */
+    private var quietAttach: String? = null
+
     /** Whether `session.list` has answered since the last connect (rows before it are stale). */
     private var listFresh = false
 
@@ -120,7 +123,7 @@ class SessionStore(
                 _open.value = null
                 settings.lastSessionId = null
             }
-            row.attachable && row.status != "terminated" -> attach(sessionId, force = true)
+            row.isLive -> attach(sessionId, force = true)
             else -> {
                 open.terminal.markExited()
                 _open.value = open.copy(session = row)
@@ -132,13 +135,16 @@ class SessionStore(
 
     fun attach(sessionId: String, force: Boolean = false) {
         if (!force && _open.value?.session?.id == sessionId) return
+        quietAttach = null
+        // Another session's re-attach is superseded: the server drops its answer.
+        if (reattaching != sessionId) reattaching = null
         _pending.value = sessionId
         connection.send(ClientType.SESSION_ATTACH, Protocol.encode(SessionIdPayload(sessionId)))
     }
 
     /** Open a row from the drawer: attach a live one, revive a stale one. */
     fun openRow(session: SessionInfo) {
-        if (session.attachable && session.status != "terminated") attach(session.id)
+        if (session.isLive) attach(session.id)
         else if (session.revivable) revive(session.id)
         else _messages.tryEmit("${session.name} can't be revived")
     }
@@ -242,20 +248,28 @@ class SessionStore(
         // Not attached on this socket yet: the server would only answer "Not attached".
         if (reattaching == sessionId) return
         connection.send(ClientType.TERMINAL_DATA, Protocol.encode(TerminalDataPayload(sessionId, data)))
-        resyncIfOutsized()
+        // Focus and mouse-motion reports still reach the program, but nobody used the phone.
+        if (!TerminalInput.isAutomatic(data)) used()
+    }
+
+    override fun reply(sessionId: String, data: String) {
+        if (reattaching == sessionId) return
+        connection.send(ClientType.TERMINAL_DATA, Protocol.encode(TerminalDataPayload(sessionId, data)))
     }
 
     /** The app came back to the foreground: a use, as input is. */
-    fun resumed() = resyncIfOutsized()
+    fun resumed() = used()
 
     /**
-     * Re-attach the open session if another viewer resized it: the snapshot replays the
-     * server's screen and show() sends this grid back.
+     * The phone was used. Re-attach the open session if another viewer resized it: the snapshot
+     * replays the server's screen and show() sends this grid back. Else push a held size.
      */
-    private fun resyncIfOutsized() {
+    private fun used() {
         val onScreen = _open.value?.session?.id
         val canAttach = _pending.value == null && reattaching == null
-        viewerResync.take(onScreen, canAttach)?.let { attach(it, force = true) }
+        val outsized = viewerResync.take(onScreen, canAttach)
+        if (outsized != null) attach(outsized, force = true)
+        else if (canAttach) _open.value?.terminal?.releaseSize()
     }
 
     override fun resize(sessionId: String, columns: Int, rows: Int) {
@@ -310,9 +324,12 @@ class SessionStore(
                 val open = _open.value ?: return
                 if (open.session.id != p.session.id) return
                 _open.value = open.copy(session = p.session)
-                // Revived elsewhere: the server detached this socket when it stopped, so attach again.
-                if (!open.session.attachable && p.session.attachable && p.session.status != "terminated") {
+                // Revived elsewhere: a stop detached this socket, and an exit stopped the terminal's
+                // keys, so attach again. The size stays the reviver's until the phone is used.
+                if (!open.session.isLive && p.session.isLive) {
                     attach(p.session.id, force = true)
+                    reattaching = p.session.id
+                    quietAttach = p.session.id
                 }
             }
             ServerType.SESSION_RENAMED -> refreshOpen()
@@ -359,6 +376,9 @@ class SessionStore(
         }
     }
 
+    /** Has a running shell: a stopped row is not attachable, an exited one is but is terminated. */
+    private val SessionInfo.isLive: Boolean get() = attachable && status != "terminated"
+
     private fun refreshOpen() {
         val open = _open.value ?: return
         val row = _state.value.sessions.firstOrNull { it.id == open.session.id } ?: return
@@ -368,6 +388,8 @@ class SessionStore(
     private fun show(session: SessionInfo, scrollback: String?) {
         _pending.value = null
         if (reattaching == session.id) reattaching = null
+        val quiet = quietAttach == session.id
+        if (quiet) quietAttach = null
         val current = _open.value
         // Reviving the open session answers `session.created` with no scrollback: keep the
         // screen it had and carry on below it, instead of a blank terminal.
@@ -390,7 +412,16 @@ class SessionStore(
             _state.value = SessionsReducer.clearNotice(_state.value, session.id)
             connection.send(ClientType.NOTIFICATION_DISMISS, Protocol.encode(SessionIdPayload(session.id)))
         }
-        // The server's PTY takes this phone's grid, as the web client does on attach.
+        // The server's PTY takes this phone's grid, as the web client does on attach. Not when
+        // another viewer just revived the session: its size stands until the phone is used.
+        if (quiet) {
+            terminal.holdSize()
+            if (session.cols >= 4 && session.rows >= 4) {
+                viewerResync.resized(
+                    session.id, ViewerResync.Size(session.cols, session.rows), session.id, ViewerResync.Size(columns, rows),
+                )
+            }
+        }
         terminal.updateSize(columns, rows)
         pendingPaste?.let { (id, text) ->
             if (id == session.id) {

@@ -717,6 +717,10 @@ would rewrite main); Delete offers them instead.
 **In Delete track**, ticked guessed files are snapshotted, then restored to HEAD (or
 deleted, if untracked) *before* the reverts. They don't block the clean-checkout check.
 If a revert conflicts, the snapshots are written back after the `reset --hard`.
+A ticked file reached through a link (symlink or junction) refuses the delete with a 409
+before anything is touched: git lists what is behind a junction as the checkout's own
+files, so a restore would change files elsewhere. A link that appears after that check
+gets the file skipped, and the result's `restored` lists only the files really restored.
 
 ## The agent rule (global CLAUDE.md)
 
