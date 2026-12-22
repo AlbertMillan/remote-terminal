@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'fs';
 import { dirname, isAbsolute, join, resolve } from 'path';
 import { createLogger } from '../utils/logger.js';
 import { relativeInside } from '../utils/paths.js';
@@ -65,20 +65,69 @@ function mtimeOf(path: string): number {
   }
 }
 
+// The board reads every project's index on each poll, so a refusal is logged once.
+const warnedEscapes = new Set<string>();
+
+/**
+ * True when the index, with links followed, lies outside the project: a symlink or
+ * junction on the way to it would take the read or write anywhere on disk.
+ *
+ * Judged on the deepest part of the path that exists, since a file not written yet
+ * lands wherever its folders really are. A link that leads nowhere counts as outside.
+ */
+export function docEscapesProject(project: RegistryProject): boolean {
+  const { cwd } = project;
+  const path = docPathFor(project);
+  const escapes = (): boolean => {
+    let at = path;
+    // `''` is the project folder itself: links in the way to *it* are the user's own.
+    while (relativeInside(cwd, at)) {
+      if (lstatSync(at, { throwIfNoEntry: false })) {
+        return relativeInside(realpathSync(cwd), realpathSync(at)) === null;
+      }
+      at = dirname(at);
+    }
+    return relativeInside(cwd, at) === null;
+  };
+
+  let outside: boolean;
+  try {
+    outside = escapes();
+  } catch {
+    outside = true;
+  }
+  if (outside && !warnedEscapes.has(path)) {
+    warnedEscapes.add(path);
+    logger.warn({ cwd, path }, 'project-store: refusing index path outside project');
+  }
+  return outside;
+}
+
+/** Throws when the index may not be written; see docEscapesProject(). */
+export function assertDocInProject(project: RegistryProject): void {
+  if (docEscapesProject(project)) {
+    throw new ProjectStoreError(
+      `${project.doc || 'PROJECT.md'} leads outside the project folder through a link.`,
+      403
+    );
+  }
+}
+
 /**
  * Load a project's index. A missing file yields an empty-but-valid doc with
  * revision 'absent', so callers can treat "no PROJECT.md yet" and "empty
- * PROJECT.md" through one code path.
+ * PROJECT.md" through one code path. An index outside the project reads as missing.
  */
 export function readProjectDoc(project: RegistryProject): ProjectDocState {
   const path = docPathFor(project);
-  const content = readFileOrNull(path);
+  const outside = docEscapesProject(project);
+  const content = outside ? null : readFileOrNull(path);
   return {
     cwd: project.cwd,
     path,
     exists: content !== null,
     revision: revisionOf(content),
-    mtimeMs: mtimeOf(path),
+    mtimeMs: outside ? 0 : mtimeOf(path),
     doc: parseProjectDoc(content ?? ''),
   };
 }
@@ -97,6 +146,7 @@ export function writeProjectDoc(
   doc: ProjectDoc,
   expectedRevision: string | null
 ): ProjectDocState {
+  assertDocInProject(project);
   const path = docPathFor(project);
 
   if (expectedRevision !== null) {
@@ -246,5 +296,5 @@ export function ensureReviewsIgnored(project: RegistryProject): boolean {
 
 /** True when the project already has a canonical index. */
 export function hasProjectDoc(project: RegistryProject): boolean {
-  return existsSync(docPathFor(project));
+  return !docEscapesProject(project) && existsSync(docPathFor(project));
 }
