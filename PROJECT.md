@@ -305,6 +305,7 @@ status: active
 - [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 - [ ] `f-dk14f8` Held size survives the phone's own Revive
 - [ ] `f-umoe9w` Grid change while the size is held is not marked outsized
+- [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
