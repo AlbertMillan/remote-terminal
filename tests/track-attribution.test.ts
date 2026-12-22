@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 
 /**
  * Guessing a track's work on main from its sessions' transcripts, and the two
@@ -143,8 +144,8 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(FAKE_HOME, { recursive: true, force: true });
+  removeTemp(dataDir);
+  removeTemp(FAKE_HOME);
 });
 
 beforeEach(() => {
@@ -166,9 +167,8 @@ beforeEach(() => {
   mkdirSync(transcripts, { recursive: true });
 });
 
-afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
-});
+// Windows can hold a file git just wrote for a moment, and a plain rmSync fails the test (EPERM).
+afterEach(() => removeTemp(repo));
 
 describe('guessTrackWork', () => {
   it('attributes the session that created the track from a shell, and takes its still-dirty files', async () => {
@@ -480,7 +480,7 @@ describe('guesses in Delete track', () => {
     beforeEach(() => {
       outside = mkdtempSync(join(tmpdir(), 'cr-attr-outside-'));
     });
-    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+    afterEach(() => removeTemp(outside));
 
     // A junction needs no privilege on Windows; the type is ignored elsewhere.
     const linkOutside = (rel: string) => symlinkSync(outside, join(repo, rel), 'junction');
