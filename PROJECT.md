@@ -298,6 +298,7 @@ status: active
 - [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
 - [ ] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [ ] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
+- [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
