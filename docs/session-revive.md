@@ -38,6 +38,8 @@ was the alternative (reusing `session.open`) and it leaves a dead row behind eve
   does not count xterm's automatic replies (focus in/out, answers to the program's queries,
   `isTerminalReply()`) as input: an idle tab sends them too. The state lives in
   `src/client/viewer-resync.ts` and the app's `ViewerResync.kt`; a fresh snapshot clears it.
+  The app does nothing on use while the open session is not live (an attach would be refused
+  over its Revive screen), and keeps the mark while another session's request is in flight.
 - **Snapshots are replayed at the size they were drawn at, then reflowed** (web client and
   app alike). On the web the fit waits for the write's callback: xterm parses writes later
   but resizes at once, so a fit right after `write()` parses the snapshot at the wrong size.

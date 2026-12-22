@@ -271,6 +271,50 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aStoppedSessionIsNotReattachedOnUse() {
+        val v = Viewer()
+        val shown = Collections.synchronizedList(mutableListOf<String>())
+        scope.launch { v.store.messages.collect { shown += it } }
+        // The reviver's 80x24 is not the phone's grid: marked outsized.
+        v.revivedElsewhere()
+        s1Live = false
+        v.updated(session(false))
+        waitFor("the stop shown") { v.store.open.value?.session?.attachable == false }
+        received.clear()
+
+        onMain {
+            v.store.onViewSize(48, 20)
+            v.store.resumed()
+        }
+        v.settle()
+        assertEquals(0, v.attaches())
+        assertEquals(0, v.resizes())
+        assertTrue("nothing to say over the Revive screen: $shown", shown.isEmpty())
+        v.close()
+    }
+
+    @Test
+    fun anOutsizedMarkOutlastsAnotherSessionsFailedRequest() {
+        val v = Viewer()
+        v.send("""{"type":"terminal.resized","payload":{"sessionId":"s1","cols":268,"rows":50}}""")
+        // The fake server leaves session.create unanswered: it is in flight until the error below.
+        onMain { v.store.create("two", null) }
+        v.settle()
+        received.clear()
+
+        onMain { v.store.resumed() }
+        v.settle()
+        assertEquals(0, v.attaches())
+        assertEquals(0, v.resizes())
+
+        v.send("""{"type":"session.error","payload":{"message":"no such folder"}}""")
+        waitFor("the create refused") { v.store.pending.value == null }
+        onMain { v.store.resumed() }
+        waitFor("the screen replayed") { v.attaches() == 1 }
+        v.close()
+    }
+
+    @Test
     fun aLastSessionThatIsGoneStartsOnTheList() {
         s1Live = false
         val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))
