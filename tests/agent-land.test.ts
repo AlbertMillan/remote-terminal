@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -82,7 +83,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(async () => {
@@ -143,7 +144,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close();
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 /** A started session (spawned by an orchestrator) in the track's worktree, as the usual caller is. */

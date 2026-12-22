@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -33,7 +34,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 afterEach(async () => {
@@ -122,8 +123,8 @@ describe('the factory merge sink', () => {
       expect(await boot.sweepMergedWorktrees(f.deps)).toEqual([left]);
       expect(f.tornDown.map((e) => e.branch)).toEqual(['factory/left']);
     } finally {
-      rmSync(left, { recursive: true, force: true });
-      rmSync(parkedDir, { recursive: true, force: true });
+      removeTemp(left);
+      removeTemp(parkedDir);
     }
   });
 
@@ -146,8 +147,8 @@ describe('the factory merge sink', () => {
       expect(existsSync(wt)).toBe(false);
       expect(git(repo, 'branch', '--list', 'factory/*')).toBe('');
     } finally {
-      rmSync(repo, { recursive: true, force: true });
-      rmSync(scratch, { recursive: true, force: true });
+      removeTemp(repo);
+      removeTemp(scratch);
     }
   });
 });

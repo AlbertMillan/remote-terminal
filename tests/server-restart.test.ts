@@ -4,6 +4,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import {
   BOOT_ID,
   BUILD_INPUTS,
@@ -40,7 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  rmSync(root, { recursive: true, force: true });
+  removeTemp(root);
 });
 
 function deps(overrides: Partial<ServerRestartDeps> = {}): ServerRestartDeps & {
@@ -344,7 +345,7 @@ describe('build state (server behind its build)', () => {
   });
 
   afterEach(() => {
-    rmSync(repo, { recursive: true, force: true });
+    removeTemp(repo);
   });
 
   const built = (builtAt = '2026-10-03T10:00:00.000Z') => {
@@ -488,7 +489,7 @@ describe('build state cache', () => {
     stamp(root, running.sha, running.builtAt);
   });
   afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
+    removeTemp(root);
   });
 
   it('shares one git between checks that overlap', async () => {
