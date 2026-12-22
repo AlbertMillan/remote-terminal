@@ -203,8 +203,14 @@ describe('activity', () => {
     activity.noteKeystroke('s', '\x1b[I', 1);
     activity.noteKeystroke('s', '\x1b[?1;2c\x1b[12;40R', 2);
     expect(activity.lastKeystroke('s')).toBeNull();
+    // Mode, colour and setting answers, and the mouse moving.
+    for (const data of ['\x1b[?2004;1$y', '\x1b]11;rgb:0000/0000/0000\x07', '\x1bP1$r0m\x1b\\', '\x1b[<35;10;5M']) activity.noteKeystroke('s', data, 2);
+    expect(activity.lastKeystroke('s')).toBeNull();
     activity.noteKeystroke('s', 'h', 3);
     expect(activity.lastKeystroke('s')).toBe(3);
+    // A click is a person there.
+    activity.noteKeystroke('s', '\x1b[<0;10;5M', 4);
+    expect(activity.lastKeystroke('s')).toBe(4);
   });
 });
 

@@ -50,6 +50,18 @@ vi.mock('../src/server/utils/git.js', async (importOriginal) => {
   };
 });
 
+// A link that appears after preflight(): the first check of `path` passes, every later one does
+// not. Nothing a test can time creates a real one between those two reads.
+const lateLink = vi.hoisted(() => ({ path: '', checks: 0 }));
+vi.mock('../src/server/worktrees/resolve.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/server/worktrees/resolve.js')>();
+  return {
+    ...actual,
+    passesThroughLink: (root: string, rel: string) =>
+      rel === lateLink.path ? ++lateLink.checks > 1 : actual.passesThroughLink(root, rel),
+  };
+});
+
 // The logger writes under homedir() — the fake one — and holds the file open,
 // which is what kept FAKE_HOME from being removed.
 vi.mock('../src/server/utils/logger.js', () => ({
@@ -314,6 +326,52 @@ describe('branchNow', () => {
     await tracks.ensureTrackBranch(project(), 'Usage');
     await expect(tracks.branchNow(project(), 'Usage', ['src/schema.ts'])).rejects.toMatchObject({ status: 409 });
   });
+
+  describe('a chosen file reached through a linked folder (f-qo8ljw)', () => {
+    let outside: string;
+    beforeEach(() => {
+      outside = mkdtempSync(join(tmpdir(), 'cr-attr-outside-'));
+    });
+    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+
+    /** Refused, naming only `path`, with no branch made and main as it was. */
+    async function expectRefused(files: string[], path: string): Promise<void> {
+      const head = git('rev-parse', 'HEAD');
+      const before = git('status', '--porcelain', '--untracked-files=all');
+
+      const error = await tracks.branchNow(project(), 'Usage', files).catch((e: Error) => e);
+
+      expect(error).toBeInstanceOf(tracks.TrackBranchError);
+      expect(error).toMatchObject({ status: 409, message: expect.stringContaining(`elsewhere: ${path}.`) });
+      expect(tracks.listTrackBranches(repo)).toEqual([]);
+      expect(git('branch', '--format=%(refname:short)')).toBe('main');
+      expect(git('worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+      expect(git('rev-parse', 'HEAD')).toBe(head);
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe(before);
+      expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toBe(PLAN);
+    }
+
+    it('moves nothing when one of the files is untracked behind a link', async () => {
+      rmSync(join(repo, 'src', 'usage'), { recursive: true });
+      writeFileSync(join(outside, 'pricing.ts'), 'not ours\n');
+      symlinkSync(outside, join(repo, 'src', 'usage'), 'junction');
+
+      await expectRefused(['src/schema.ts', 'src/usage/pricing.ts'], 'src/usage/pricing.ts');
+
+      expect(readFileSync(join(outside, 'pricing.ts'), 'utf-8')).toBe('not ours\n');
+      expect(readFileSync(join(repo, 'src', 'schema.ts'), 'utf-8')).toBe('b\n');
+    });
+
+    it('moves nothing when a tracked file’s folder was replaced by a link', async () => {
+      writeFileSync(join(outside, 'schema.ts'), 'not ours\n');
+      rmSync(join(repo, 'src'), { recursive: true });
+      symlinkSync(outside, join(repo, 'src'), 'junction');
+
+      await expectRefused(['src/schema.ts'], 'src/schema.ts');
+
+      expect(readFileSync(join(outside, 'schema.ts'), 'utf-8')).toBe('not ours\n');
+    });
+  });
 });
 
 describe('guesses in Delete track', () => {
@@ -415,6 +473,59 @@ describe('guesses in Delete track', () => {
     expect(error?.message).not.toContain('later work');
     expect(text(join(repo, 'src', 'schema.ts'))).toBe('c\n');
     expect(git('rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  describe('a ticked file that is not restored (f-s4v7dd)', () => {
+    afterEach(() => Object.assign(lateLink, { path: '', checks: 0 }));
+
+    /** Two ticked untracked files; `late.ts` turns into a link after preflight(). */
+    function twoTicked(): string[] {
+      mkdirSync(join(repo, 'src', 'usage'));
+      writeFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'x\n');
+      writeFileSync(join(repo, 'src', 'usage', 'late.ts'), 'mine\n');
+      lateLink.path = 'src/usage/late.ts';
+      return ['src/usage/pricing.ts', 'src/usage/late.ts'];
+    }
+    const session = () => usageSession([toolLine('Write', { file_path: join(repo, 'src', 'usage', 'late.ts'), content: 'x' })]);
+
+    it('names it in the success message, and does not count it as restored', async () => {
+      session();
+      const restoreFiles = twoTicked();
+      const plan = await planTrackDelete(project(), 'Usage', []);
+
+      const result = await executeTrackDelete(
+        project(),
+        'Usage',
+        { token: plan.token, revert: [], deleteSpecs: [], restoreFiles },
+        deps()
+      );
+
+      expect(result.restored).toEqual(['src/usage/pricing.ts']);
+      expect(result.detail).toContain('not restored, so check them: src/usage/late.ts.');
+      expect(result.detail).not.toContain('pricing.ts');
+    });
+
+    it('names it in the 409 of a conflicting revert, instead of saying nothing was changed', async () => {
+      session();
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+      git('commit', '-q', '-am', 'session commit');
+      const sha = git('rev-parse', 'HEAD');
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'c\n');
+      commitAt(3600, 'later edit, outside the session window');
+      const restoreFiles = twoTicked();
+      const plan = await planTrackDelete(project(), 'Usage', []);
+
+      const error = await executeTrackDelete(
+        project(),
+        'Usage',
+        { token: plan.token, revert: [], deleteSpecs: [], restoreFiles, revertGuessed: [sha] },
+        deps()
+      ).catch((e: Error) => e);
+
+      expect(error).toMatchObject({ status: 409, message: expect.stringContaining('src/usage/late.ts') });
+      expect((error as Error).message).not.toMatch(/nothing was changed/i);
+      expect((error as Error).message).not.toContain('pricing.ts');
+    });
   });
 
   /** Delete with `restoreFiles` ticked, running `meanwhile` after preflight, before the restore. */

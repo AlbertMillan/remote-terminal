@@ -1,6 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
@@ -46,7 +57,7 @@ const tracks = {
 };
 /** Land with no running sessions anywhere. */
 const NO_SESSIONS = { sessions: [], terminateSession: async () => true, removeSessions: async () => undefined };
-const { planTrackDelete, executeTrackDelete } = await import('../src/server/projects/track-delete.js');
+const { planTrackDelete, executeTrackDelete, TrackDeleteError } = await import('../src/server/projects/track-delete.js');
 const factory = await import('../src/server/factory/store.js');
 const { peerNotesDirFor } = await import('../src/server/sessions/prompt-file.js');
 const { jobMergeMessageArgs, multiFeatureMergeMessageArgs } = await import('../src/server/projects/merge-trailers.js');
@@ -497,6 +508,124 @@ describe('a spec behind a linked folder', () => {
     expect(plan.specs[0].offered).toBe(true);
     expect(result.specsDeleted).toEqual([]);
     expect(existsSync(join(outside, 'alpha.md'))).toBe(true);
+  });
+});
+
+describe('reverting with a linked folder in the checkout (f-qo8ljw)', () => {
+  let base: string;
+  let outside: string;
+  let links: string[];
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'cr-tdel-outside-'));
+    outside = join(base, 'target');
+    mkdirSync(outside);
+    links = [];
+  });
+  // The links first, so removing the folders never goes through one.
+  afterEach(() => {
+    for (const l of links) unlinkSync(l);
+    rmSync(base, { recursive: true, force: true });
+  });
+  const linkTo = (target: string, path: string) => {
+    symlinkSync(target, path, 'junction');
+    links.push(path);
+  };
+  /** Moves the checkout's folder outside the repository and links to it from where it was. */
+  const moveOut = (rel: string) => {
+    rmSync(outside, { recursive: true });
+    renameSync(join(repo, rel), outside);
+    linkTo(outside, join(repo, rel));
+  };
+
+  /** Refused, naming `folder`, with the units, the track's branch, main and the files behind the link as they were. */
+  async function expectRefused(folder: string): Promise<void> {
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    const files = () => readdirSync(outside).map((f) => [f, readFileSync(join(outside, f), 'hex')]);
+    const state = () => ({
+      outside: files(),
+      head: git(repo, 'rev-parse', 'HEAD'),
+      status: git(repo, 'status', '--porcelain', '--untracked-files=all'),
+      doc: readFileSync(join(repo, 'PROJECT.md'), 'utf-8'),
+      branches: git(repo, 'branch', '--format=%(refname:short)'),
+      rows: tracks.listTrackBranches(repo),
+      worktrees: tracks.listTrackBranches(repo).map((r) => existsSync(r.worktreePath)),
+    });
+    const before = state();
+    const d = deps();
+
+    const error = await planAndRun({}, d).catch((e: Error) => e);
+
+    expect(error).toBeInstanceOf(TrackDeleteError);
+    expect(error).toMatchObject({ status: 409, message: expect.stringContaining(`elsewhere: ${folder}.`) });
+    expect(d.cancelFactoryUnit).not.toHaveBeenCalled();
+    expect(factory.getItem(repo, 'f-aaaaaa')?.status).toBe('open');
+    expect(state()).toEqual(before);
+  }
+
+  it('refuses when a tracked folder is a link, though the files behind it match HEAD', async () => {
+    mergeLikeAJob('First step', 'ñandú/first.ts', { jobId: 'job-1', featureId: 'f-aaaaaa' });
+    const t = await branchedTrack(project(), 'Alpha');
+    moveOut('ñandú');
+    // Elsewhere git sees the link itself, and the checkout is not clean.
+    if (process.platform === 'win32') expect(git(repo, 'status', '--porcelain')).toBe('');
+
+    await expectRefused('ñandú');
+
+    expect(existsSync(t.worktreePath)).toBe(true);
+  });
+
+  it('refuses for a tracked folder the commits never touched, which the reset would rewrite', async () => {
+    commitFile(repo, 'lib/other.ts', 'other\n', 'unrelated');
+    mergeLikeAJob('First step', 'src/first.ts', { jobId: 'job-1', featureId: 'f-aaaaaa' });
+    moveOut('lib');
+    await expectRefused('lib');
+  });
+
+  it('refuses for the old folder of a file the commit renamed, which HEAD no longer has', async () => {
+    commitFile(repo, 'old/first.ts', 'export const first = 1;\n', 'before');
+    git(repo, 'checkout', '-q', '-b', 'job/rename');
+    mkdirSync(join(repo, 'new'));
+    git(repo, 'mv', 'old/first.ts', 'new/first.ts');
+    git(repo, 'commit', '-q', '-m', 'rename');
+    git(repo, 'checkout', '-q', 'main');
+    git(repo, 'merge', '-q', '--no-ff', 'job/rename', ...jobMergeMessageArgs('First step', { jobId: 'job-1', featureId: 'f-aaaaaa' }));
+    rmSync(join(repo, 'old'), { recursive: true, force: true });
+    // Ignored, so the checkout is clean and only the link can refuse it.
+    mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'old\n');
+    linkTo(outside, join(repo, 'old'));
+    writeFileSync(join(outside, 'mine.ts'), 'not ours\n');
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+    await expectRefused('old');
+  });
+
+  it('goes ahead when nothing is reverted', async () => {
+    mergeLikeAJob('First step', 'src/first.ts', { jobId: 'job-1', featureId: 'f-aaaaaa' });
+    moveOut('src');
+    const { result } = await planAndRun({ revert: [], deleteSpecs: [] });
+    expect(result.reverted).toEqual([]);
+    expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).not.toContain('Alpha');
+    expect(existsSync(join(outside, 'first.ts'))).toBe(true);
+  });
+
+  it('ignores a link that holds nothing tracked, and one on the way to the project', async () => {
+    commitFile(repo, '.gitignore', 'node_modules\n', 'ignore');
+    mergeLikeAJob('First step', 'src/first.ts', { jobId: 'job-1', featureId: 'f-aaaaaa' });
+    writeFileSync(join(outside, 'dep.js'), 'dep\n');
+    linkTo(outside, join(repo, 'node_modules'));
+    const real = repo;
+    const via = join(base, 'via');
+    linkTo(real, via);
+    repo = via;
+    try {
+      const { plan, result } = await planAndRun();
+      expect(result.reverted).toEqual(plan.merges.map((m) => m.sha));
+      expect(result.reverted).toHaveLength(1);
+    } finally {
+      repo = real;
+    }
+    expect(existsSync(join(repo, 'src', 'first.ts'))).toBe(false);
+    expect(readFileSync(join(outside, 'dep.js'), 'utf-8')).toBe('dep\n');
   });
 });
 

@@ -144,7 +144,11 @@ class SessionStore(
 
     /** Open a row from the drawer: attach a live one, revive a stale one. */
     fun openRow(session: SessionInfo) {
-        if (session.isLive) attach(session.id)
+        if (session.isLive && _open.value?.session?.id == session.id) {
+            // Already on screen: asking for it is a use, and a quiet re-attach in flight is now ours.
+            quietAttach = null
+            used()
+        } else if (session.isLive) attach(session.id)
         else if (session.revivable) revive(session.id)
         else _messages.tryEmit("${session.name} can't be revived")
     }
@@ -170,6 +174,7 @@ class SessionStore(
     }
 
     fun revive(sessionId: String) {
+        quietAttach = null
         _pending.value = sessionId
         connection.send(ClientType.SESSION_REVIVE, Protocol.encode(SessionRevivePayload(sessionId, columns, rows)))
     }
@@ -239,8 +244,19 @@ class SessionStore(
     fun onViewSize(columns: Int, rows: Int) {
         this.columns = columns
         this.rows = rows
-        _open.value?.terminal?.updateSize(columns, rows)
+        val open = _open.value ?: return
+        val before = gridOf(open.terminal)
+        open.terminal.updateSize(columns, rows)
+        val after = gridOf(open.terminal)
+        // Held, so the PTY stays behind: unmarked, it is at the grid this one just left.
+        if (open.terminal.holdingSize && after != before) {
+            val id = open.session.id
+            viewerResync.resized(id, viewerResync.ptySize(id) ?: before, id, after)
+        }
     }
+
+    private fun gridOf(terminal: RemoteTerminalSession) =
+        ViewerResync.Size(terminal.getEmulator().columns, terminal.getEmulator().rows)
 
     // ---- Sink (the open terminal) ----
 
@@ -248,7 +264,8 @@ class SessionStore(
         // Not attached on this socket yet: the server would only answer "Not attached".
         if (reattaching == sessionId) return
         connection.send(ClientType.TERMINAL_DATA, Protocol.encode(TerminalDataPayload(sessionId, data)))
-        used()
+        // Focus and mouse-motion reports still reach the program, but nobody used the phone.
+        if (!TerminalInput.isAutomatic(data)) used()
     }
 
     override fun reply(sessionId: String, data: String) {
@@ -393,6 +410,8 @@ class SessionStore(
         // Reviving the open session answers `session.created` with no scrollback: keep the
         // screen it had and carry on below it, instead of a blank terminal.
         val terminal = if (scrollback == null && current != null && current.session.id == session.id) {
+            // Only the user's own revive gets here: its PTY is new, so no outsized mark survives.
+            viewerResync.attached(session.id)
             current.terminal.also { it.revived() }
         } else {
             // The snapshot is drawn at the session's size: replay it there, then updateSize()
