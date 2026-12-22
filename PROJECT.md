@@ -309,7 +309,7 @@ status: active
 - [x] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
 - [x] `f-3ixcku` Manager keystroke filter misses some terminal replies
 - [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
-- [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
+- [x] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
 - [x] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
 - [x] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
