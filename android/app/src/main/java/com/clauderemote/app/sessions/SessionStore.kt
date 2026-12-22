@@ -345,6 +345,10 @@ class SessionStore(
                 val open = _open.value ?: return
                 if (open.session.id != p.session.id) return
                 _open.value = open.copy(session = p.session)
+                // Stopped elsewhere: the server detached this socket, so keys would only draw
+                // "Not attached". An exited shell stays attachable: `terminal.exit` stops that
+                // one, after its last output.
+                if (!p.session.attachable) open.terminal.markExited()
                 // Revived elsewhere: a stop detached this socket, and an exit stopped the terminal's
                 // keys, so attach again. The size stays the reviver's until the phone is used.
                 if (!open.session.isLive && p.session.isLive) {
