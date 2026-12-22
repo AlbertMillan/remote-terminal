@@ -7,11 +7,12 @@ import { createLogger } from '../utils/logger.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, isGitRepo, requireStatus } from '../utils/git.js';
 import { sessionsInWorktree } from '../utils/paths.js';
 import { removeWorktree } from '../worktrees/worktree.js';
+import { passesThroughLink } from '../worktrees/resolve.js';
 import { MERGE_LOG_FORMAT, parseMergeLog, type MergeCommit } from './merge-trailers.js';
 import { listJobHistory, type JobHistoryRow } from './job-history.js';
 import { parsePhasesBlock, removePhaseGroup } from '../sessions/session-log-format.js';
 import type { RegistryProject } from './registry.js';
-import { mutateProjectDoc, resolveSpecPath, specFile } from './project-store.js';
+import { mutateProjectDoc, resolveSpecForDelete, resolveSpecPath, specFile } from './project-store.js';
 import {
   featuresOf,
   findFeature,
@@ -511,9 +512,11 @@ async function planSpecs(opts: {
       [state, defaultDelete, note] = ['edited', false, 'has uncommitted edits that would be lost'];
     }
 
-    const offered = referencedBy.length === 0;
-    if (!offered) note = `kept — still referenced by ${referencedBy.join(', ')}`;
-    if (file !== path) note += ` (the file is ${file})`;
+    const outside = resolveSpecForDelete(project, path) === null;
+    if (outside) note = 'kept — a linked folder puts it outside the project';
+    else if (referencedBy.length > 0) note = `kept — still referenced by ${referencedBy.join(', ')}`;
+    if (!outside && file !== path) note += ` (the file is ${file})`;
+    const offered = !outside && referencedBy.length === 0;
     out.push({
       path,
       file,
@@ -675,7 +678,7 @@ interface Preflight {
   /** HEAD to reset to if a revert conflicts; null when nothing is reverted. */
   head: string | null;
   /** What the ticked guessed files hold now, to put back if a revert fails. */
-  snapshots: { abs: string; content: Buffer | null }[];
+  snapshots: { path: string; abs: string; content: Buffer | null }[];
 }
 
 async function preflight(cwd: string, plan: TrackDeletePlan, chosen: Chosen): Promise<Preflight> {
@@ -692,9 +695,18 @@ async function preflight(cwd: string, plan: TrackDeletePlan, chosen: Chosen): Pr
     head = (await git(cwd, ['rev-parse', 'HEAD']))?.trim() ?? null;
     if (!head) throw new TrackDeleteError('Could not read the project’s HEAD', 500);
   }
+  // Before any read: a snapshot, the restore and the rollback would all follow the link.
+  const linked = chosen.restore.map((g) => g.path).filter((p) => passesThroughLink(cwd, p));
+  if (linked.length > 0) {
+    throw new TrackDeleteError(
+      `These files are reached through a link, so restoring them would change files elsewhere: ${linked.join(', ')}. ` +
+        'Untick them, or remove the link, then delete the track again.',
+      409
+    );
+  }
   const snapshots = chosen.restore.map((g) => {
     const abs = join(cwd, g.path);
-    return { abs, content: existsSync(abs) ? readFileSync(abs) : null };
+    return { path: g.path, abs, content: existsSync(abs) ? readFileSync(abs) : null };
   });
   return { head, snapshots };
 }
@@ -713,7 +725,9 @@ async function cancelFactoryUnits(cwd: string, plan: TrackDeletePlan, deps: Trac
 /** Step 4. On a conflict, puts HEAD, index, tree and the ticked files back, then throws. */
 async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Promise<void> {
   for (const g of chosen.restore) {
-    if (g.status === 'untracked') rmSync(join(cwd, g.path), { force: true });
+    // Asked again here and below: git can bring a tracked link back after preflight().
+    if (passesThroughLink(cwd, g.path)) logger.warn({ cwd, path: g.path }, 'track-delete: not restoring through a link');
+    else if (g.status === 'untracked') rmSync(join(cwd, g.path), { force: true });
     else await git(cwd, ['restore', '--source=HEAD', '--staged', '--worktree', '--', g.path]);
   }
   for (const commit of chosen.reverts) {
@@ -729,7 +743,9 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
     await git(cwd, ['revert', '--abort']);
     await git(cwd, ['reset', '--hard', pre.head as string]);
     for (const s of pre.snapshots) {
-      if (s.content === null) {
+      if (passesThroughLink(cwd, s.path)) {
+        logger.warn({ cwd, path: s.path }, 'track-delete: not writing a snapshot back through a link');
+      } else if (s.content === null) {
         rmSync(s.abs, { force: true });
       } else {
         mkdirSync(dirname(s.abs), { recursive: true });
@@ -792,8 +808,10 @@ function applyEdits(project: RegistryProject, trackName: string, plan: TrackDele
   if (plan.inDoc) mutateProjectDoc(project, null, (doc) => removeTrack(doc, trackName));
   const deleted: PlannedSpec[] = [];
   for (const spec of specs) {
-    // The file the plan checked, not wherever the link points by now.
-    const abs = resolveSpecPath(project, spec.file);
+    // Checked again: the teardown and the reverts since the plan can change the tree.
+    // A listed path that now leads outside keeps the spec; otherwise what goes is the
+    // file the plan checked, not wherever the link points by now.
+    const abs = resolveSpecForDelete(project, spec.path) && resolveSpecForDelete(project, spec.file);
     if (abs && existsSync(abs)) {
       rmSync(abs, { force: true });
       deleted.push(spec);

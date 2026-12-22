@@ -429,6 +429,52 @@ describe('the spec rule', () => {
   });
 });
 
+describe('a spec behind a linked folder', () => {
+  let outside: string;
+  const link = () => join(repo, 'linked');
+  beforeEach(() => {
+    outside = mkdtempSync(join(tmpdir(), 'cr-tdel-outside-'));
+    writeFileSync(join(outside, 'alpha.md'), 'not the project\n');
+    writeFileSync(join(repo, 'PROJECT.md'), DOC.replaceAll('project/alpha.md', 'linked/alpha.md'));
+  });
+  // The link first, so removing the folders never goes through it.
+  afterEach(() => {
+    unlinkSync(link());
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('never offers or deletes a file outside the project', async () => {
+    symlinkSync(outside, link(), 'junction');
+    const { plan, result } = await planAndRun({ deleteSpecs: ['linked/alpha.md'] });
+    expect(plan.specs[0]).toMatchObject({ offered: false, defaultDelete: false });
+    expect(plan.specs[0].note).toContain('outside the project');
+    expect(result.specsDeleted).toEqual([]);
+    expect(readFileSync(join(outside, 'alpha.md'), 'utf-8')).toBe('not the project\n');
+  });
+
+  it('deletes one whose link stays inside the project', async () => {
+    symlinkSync(join(repo, 'project'), link(), 'junction');
+    const { result } = await planAndRun({ deleteSpecs: ['linked/alpha.md'] });
+    expect(result.specsDeleted).toEqual(['linked/alpha.md']);
+    expect(existsSync(join(repo, 'project', 'alpha.md'))).toBe(false);
+  });
+
+  it('checks again at the delete, not only in the plan', async () => {
+    symlinkSync(join(repo, 'project'), link(), 'junction');
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    // Cancelling runs between the re-plan and the edits: repoint the link there.
+    const d = deps();
+    d.cancelFactoryUnit.mockImplementation(async () => {
+      unlinkSync(link());
+      symlinkSync(outside, link(), 'junction');
+    });
+    const { plan, result } = await planAndRun({ deleteSpecs: ['linked/alpha.md'] }, d);
+    expect(plan.specs[0].offered).toBe(true);
+    expect(result.specsDeleted).toEqual([]);
+    expect(existsSync(join(outside, 'alpha.md'))).toBe(true);
+  });
+});
+
 describe('staleness and the session log', () => {
   it('refuses a stale plan and changes nothing', async () => {
     const plan = await planTrackDelete(project(), 'Alpha', []);

@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'fs';
-import { dirname, isAbsolute, relative, resolve } from 'path';
+import { dirname, isAbsolute, join, relative, resolve } from 'path';
 import { relativeInside } from '../utils/paths.js';
 
 /**
@@ -37,16 +37,39 @@ export function resolveInWorktree(worktreePath: string, rel: string): string | n
   }
 }
 
+/**
+ * True when `rel` is reached through a link below `root`, or is one itself, wherever it
+ * leads. For deleting or rewriting a file git listed: git lists what is behind a junction
+ * as the checkout's own, so the lexical path would change files somewhere else.
+ * Unreadable counts as a link.
+ */
+export function passesThroughLink(root: string, rel: string): boolean {
+  let path = root;
+  for (const part of rel.split('/')) {
+    path = join(path, part);
+    try {
+      if (lstatSync(path).isSymbolicLink()) return true;
+    } catch (err) {
+      return !isAbsent(err);
+    }
+  }
+  return false;
+}
+
 function hasEntry(path: string): boolean {
   try {
     lstatSync(path);
     return true;
   } catch (err) {
-    const { code } = err as NodeJS.ErrnoException;
-    // ENOTDIR: a parent is a file.
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    if (isAbsent(err)) return false;
     throw err;
   }
+}
+
+function isAbsent(err: unknown): boolean {
+  const { code } = err as NodeJS.ErrnoException;
+  // ENOTDIR: a parent is a file.
+  return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 function contains(root: string, target: string): boolean {

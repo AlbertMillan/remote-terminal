@@ -4,6 +4,7 @@ import { git } from '../utils/git.js';
 import { pathKey } from '../utils/paths.js';
 import type { RegistryProject } from '../projects/registry.js';
 import { allFeatureIds, planFileFor, readProjectPlan } from '../projects/project-plan.js';
+import { assertDocInProject } from '../projects/project-store.js';
 import { commitOnHead, docRelOf } from '../projects/track-plan.js';
 import { withProjectLock } from '../projects/project-lock.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
@@ -77,6 +78,8 @@ async function editPlanFile(
   message: string,
   edit: (doc: ProjectDoc) => boolean
 ): Promise<boolean> {
+  // Before the commit: the working copy is written below, and would follow a link out.
+  assertDocInProject({ cwd, doc: docRel });
   const apply = (text: string): string | null => {
     const doc = parseProjectDoc(text);
     return edit(doc) ? renderProjectDoc(doc) : null;

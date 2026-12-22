@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { resolveInWorktree } from '../src/server/worktrees/resolve.js';
+import { passesThroughLink, resolveInWorktree } from '../src/server/worktrees/resolve.js';
 
 describe('resolveInWorktree', () => {
   let base: string;
@@ -64,5 +64,22 @@ describe('resolveInWorktree', () => {
   it('keeps the lexical path when the worktree is not there', () => {
     const missing = join(base, 'missing');
     expect(resolveInWorktree(missing, 'project/new.md')).toBe(join(missing, 'project', 'new.md'));
+  });
+
+  it('tells a path reached through a link, wherever the link leads', () => {
+    link(outside, join(root, 'out'));
+    link(join(root, 'project'), join(root, 'alias'));
+    for (const rel of ['out', 'out/there.md', 'alias/a.md', 'alias/new.md']) {
+      expect(passesThroughLink(root, rel), rel).toBe(true);
+    }
+    for (const rel of ['project/a.md', 'project/new.md', 'not/yet/new.md', 'project/a.md/under-a-file']) {
+      expect(passesThroughLink(root, rel), rel).toBe(false);
+    }
+  });
+
+  it('does not count the links on the way to the worktree itself', () => {
+    const via = join(base, 'via');
+    link(root, via);
+    expect(passesThroughLink(via, 'project/a.md')).toBe(false);
   });
 });

@@ -638,6 +638,8 @@ branch.
 
 A spec is never offered while something outside the track references it: another
 feature's line, a tracked file (`git grep -F`), or another SESSION-LOG group's `source`.
+Nor is one that a linked folder (symlink, junction) puts outside the project
+(`resolveSpecForDelete`, checked again at the delete): `rmSync` would follow the link.
 
 A spec listed through a linked folder (symlink, junction) inside the project is checked,
 deleted and committed as the file it names (`specFile`): git tracks nothing under the link,
