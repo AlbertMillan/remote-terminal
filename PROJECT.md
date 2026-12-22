@@ -345,7 +345,7 @@ status: active
 - [x] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
 - [x] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
 - [x] `f-976ybq` Exclude .tmp files from the recent projects dropdown and stop them being opened
-- [ ] `f-82anib` Dotless temp folders (tmp.XXXX) can still be listed as recent projects
+- [x] `f-82anib` Dotless temp folders (tmp.XXXX) can still be listed as recent projects
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
