@@ -75,6 +75,22 @@ describe('PUT /api/projects/registry', () => {
     expect(existsSync(registryPath)).toBe(false);
   });
 
+  it.each(['../OTHER.md', '..\\..\\OTHER.md', 'C:\\Windows\\win.ini'])(
+    'refuses the doc %s, which leaves the project, before saving',
+    async (doc) => {
+      const res = await put({ projects: [{ cwd: LOCAL, doc }] });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain('inside the project');
+      expect(existsSync(registryPath)).toBe(false);
+      expect(getWorkspaceBoard).not.toHaveBeenCalled();
+    }
+  );
+
+  it('saves a doc inside the project', async () => {
+    expect((await put({ projects: [{ cwd: LOCAL, doc: 'docs/INDEX.md' }] })).statusCode).toBe(200);
+    expect(stored()).toMatchObject({ projects: [{ cwd: LOCAL, doc: 'docs/INDEX.md' }] });
+  });
+
   it('saves local paths', async () => {
     const res = await put({ projects: [{ cwd: LOCAL }], splitChildren: ['C:\\ideas'] });
     expect(res.statusCode).toBe(200);
