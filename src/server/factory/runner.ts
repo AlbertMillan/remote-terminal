@@ -6,7 +6,7 @@ import { getItem, heartbeat, releaseClaim, updateItem } from './store.js';
 import { LEASE_RENEW_MS, type Claimant } from './types.js';
 import { unitJobId, type EngineDeps, type UnitRef, type UnitWorktree } from './deps.js';
 import { DEFAULT_FACTORY_LIMITS, type FactoryLimits } from './limits.js';
-import { getRunState, saveRunState, unitIdOf } from './run-state.js';
+import { getRunState, saveRunState, unitIdOf, type RunStatePatch } from './run-state.js';
 import type { TickedLine } from './plan-lines.js';
 import { checkSmallDiff, isSmallRun, SMALL_ITEM_MODEL, startRunState } from './small-item.js';
 import { optionalFeature, stepHandler, unitFeatureOf, type AgentRequest, type StepContext } from './steps.js';
@@ -208,8 +208,12 @@ export async function runUnit(
       const told = handback;
       const released = releaseNote && builderSteps.has(options.tag?.stage ?? currentStep ?? '') ? releaseNote : null;
       const brief = [told, released].filter((s): s is string => !!s).map((s) => `${s.trim()}\n\n`).join('');
+      // The agent works in the unit's worktree, and its step writes what it replied (intake,
+      // reports, handoff files) in the same turn: checked on both sides of the run.
+      stopIfSupplanted();
       try {
         const result = await runClaude(folder, `${brief}${prompt}`, globs, { ...options, seat: { holder: seat.holder, warm: chained } });
+        stopIfSupplanted();
         if (told && handback === told) {
           handback = null;
           delete progress.notes[HANDBACK_NOTE];
@@ -231,17 +235,47 @@ export async function runUnit(
   const startsOver = getRunState(cwd, ref.unitId) === null;
   const state = startRunState(cwd, ref, deps.now());
   const progress: Progress = state.progress;
-  // Never over a newer run's state: once another run claims the items (this lease expired),
-  // its progress is the unit's, and this run's (a shaping's RESOLVED_NOTE included) would
-  // replace it until that run saves again, or brief the next claim if it died first.
+
+  // One signal for every reason to stop: the dispatcher's, a lost claim, the guard.
+  const ac = new AbortController();
+  let stopReason: 'stopped' | 'lost' | 'runaway' | null = null;
+  const stop = (why: 'stopped' | 'lost' | 'runaway') => {
+    if (!stopReason) stopReason = why;
+    ac.abort();
+  };
+
+  /**
+   * Another run holds one of the unit's items (this lease expired): the unit is that run's
+   * now, and this one writes nothing more for it (state, items, parks, check results,
+   * commits, the merge queue) and ends as lost, as for a refused heartbeat, which may come
+   * up to LEASE_RENEW_MS later. A write after an `await` goes through stopIfSupplanted()
+   * (saveState() and save() do), or it lands on the newer run's. Not for a session's claim
+   * or a cancel: those abort this run and wait for it, and its finished step is kept.
+   */
   const supplanted = () =>
     ref.featureIds.some((id) => {
       const item = getItem(cwd, id);
       return item?.claimKind === 'run' && !!item.claimOwner && item.claimOwner !== unit.owner;
     });
-  const save = () => {
-    if (supplanted()) logger.info({ cwd, unit: ref.unitId }, 'factory: progress not saved: a newer run holds the unit');
-    else saveRunState(cwd, ref.unitId, { progress }, deps.now());
+  const stopIfSupplanted = () => {
+    if (!supplanted()) return;
+    stop('lost');
+    throw new RunAbortedError();
+  };
+  const saveState = (patch: RunStatePatch) => {
+    stopIfSupplanted();
+    saveRunState(cwd, ref.unitId, patch, deps.now());
+  };
+  const save = () => saveState({ progress });
+  /**
+   * Give back whatever this run still holds (a track's other features, when one was
+   * cancelled or reclaimed), or each keeps a seat until its lease expires. releaseClaim is
+   * owner-checked: a new holder is never touched.
+   */
+  const lost = (): RunEnd => {
+    releaseAll(cwd, ref.featureIds, claimant, deps.now());
+    logger.warn({ cwd, unit: ref.unitId }, 'factory: lost the claim; stopping without touching the unit');
+    return { kind: 'lost' };
   };
 
   // Claimed again: whatever held it (a wait on another item, a park a Take over
@@ -249,13 +283,11 @@ export async function runUnit(
   closePark(cwd, ref.unitId, 'resumed', deps.now());
 
   const park = (reason: string, step: string | null, kind?: FactoryParkKind, failure?: { detail: string | null; runId: number | null }): RunEnd => {
+    // Returned, not thrown: the catch below parks too, where a throw would escape runUnit.
+    if (supplanted()) return lost();
     progress.parked = step;
     progress.current = null;
-    // The reason is still recorded: the items are parked below, and the card shows it.
-    // Asked before that, which clears the newer run's claim.
-    const patchState = supplanted() ? { parkReason: reason } : { progress, parkReason: reason };
-    if (!('progress' in patchState)) logger.info({ cwd, unit: ref.unitId }, 'factory: progress not saved: a newer run holds the unit');
-    saveRunState(cwd, ref.unitId, patchState, deps.now());
+    saveState({ progress, parkReason: reason });
     // The park history (parks.ts): typed, with its start; its release closes it.
     openPark(cwd, ref.unitId, { kind: kind ?? parkKindOf(reason), step, reason, detail: failure?.detail ?? null, runId: failure?.runId ?? null }, deps.now());
     // The board shows the step it waits at, including one it never started (a loop cap).
@@ -269,13 +301,6 @@ export async function runUnit(
   const template: WorkflowTemplate | null = templateFor(unit.workflow);
   if (!template) return park(`unknown workflow "${unit.workflow}"`, null);
 
-  // One signal for every reason to stop: the dispatcher's, a lost claim, the guard.
-  const ac = new AbortController();
-  let stopReason: 'stopped' | 'lost' | 'runaway' | null = null;
-  const stop = (why: 'stopped' | 'lost' | 'runaway') => {
-    if (!stopReason) stopReason = why;
-    ac.abort();
-  };
   if (opts.signal.aborted) stop('stopped');
   else opts.signal.addEventListener('abort', () => stop('stopped'), { once: true });
 
@@ -436,12 +461,7 @@ export async function runUnit(
       }
     }
 
-    saveRunState(
-      cwd,
-      ref.unitId,
-      { worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, parkReason: null },
-      deps.now()
-    );
+    saveState({ worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, parkReason: null });
 
     // Work the current step's agent replies listed as discovered (triage.ts).
     let discovered: DiscoveredWork[] = [];
@@ -466,6 +486,8 @@ export async function runUnit(
     };
 
     const agent = async (stepId: string, req: AgentRequest): Promise<ClaudeRunResult> => {
+      // Before contextControls() writes the unit's compaction files.
+      stopIfSupplanted();
       let note = stepId === interruptedStep ? INTERRUPTED : '';
       if (note) interruptedStep = null;
       // A release note, on a builder step, after a handback waiting since before it.
@@ -542,20 +564,20 @@ export async function runUnit(
           // session (`current` stays set, so it is told the step was cut short).
           if (isFactoryPaused()) {
             sessionId = cut;
-            saveRunState(cwd, ref.unitId, { sessionId: cut }, deps.now());
+            saveState({ sessionId: cut });
             throw new FactoryPausedError();
           }
           logger.info({ cwd, unit: ref.unitId, step: stepId, piece: piece + 1, session: cut }, 'factory: run hit the step timeout; continuing it');
           note = timedOutNote(error.timeoutMs);
           sessionId = cut;
-          saveRunState(cwd, ref.unitId, { sessionId: cut }, deps.now());
+          saveState({ sessionId: cut });
           // The next piece resumes `cut` (never cold: it just ended) with the step's resume prompt.
           req = { ...req, fresh: false };
         }
       }
       if (req.work && result.sessionId) {
         sessionId = result.sessionId;
-        saveRunState(cwd, ref.unitId, { sessionId }, deps.now());
+        saveState({ sessionId });
       }
       // Each entry keeps the run that listed it (intake-store.ts IntakeOrigin).
       lastRunId = result.sessionId;
@@ -565,15 +587,18 @@ export async function runUnit(
 
     const commit = async (message: string, featureId?: string) => {
       const full = featureId ? `${message}\n\nFeature: ${featureId}` : message;
+      stopIfSupplanted();
       await deps.commit(worktree.path, full);
       const head = await deps.headCommit(worktree.path);
-      if (head) saveRunState(cwd, ref.unitId, { lastCommit: head }, deps.now());
+      if (head) saveState({ lastCommit: head });
     };
 
     for (;;) {
       if (ac.signal.aborted) throw new RunAbortedError();
       if (overBudget()) stop('runaway');
       if (ac.signal.aborted) throw new RunAbortedError();
+      // Covers every write from here to the handler: nothing is awaited in between.
+      stopIfSupplanted();
 
       // Paused from the board (pause.ts): the step it was in has finished; give the
       // claim back with the progress kept, and dispatch resumes it from here.
@@ -621,6 +646,7 @@ export async function runUnit(
         commit,
         saveProgress: save,
         recordCheck: (check) => {
+          stopIfSupplanted();
           checked.last = recordCheckResult(
             cwd,
             ref.unitId,
@@ -640,8 +666,9 @@ export async function runUnit(
       // Stopped while the step settled (a cancel, a Take over that moved the claim, or a
       // shutdown): a finished step's outcome is kept, so it is not paid for again, but nothing
       // else is acted on. A park or a hand-off now would clobber the cancel or the session's claim.
+      // A supplanted run stops here too, keeping nothing: see supplanted().
       const stopIfAborted = () => {
-        if (!ac.signal.aborted) return;
+        if (!ac.signal.aborted) return stopIfSupplanted();
         if ('outcome' in result && !result.requeue) {
           recordOutcome(template, progress, step.id, result.outcome);
           if (FIX_HANDLERS.has(step.handler)) progress.fixRounds++;
@@ -722,20 +749,15 @@ export async function runUnit(
       // first: a sink that throws parks the unit (below) instead of stranding it.
       deps.mergeSink().enqueue(result.handoff);
       save();
-      saveRunState(cwd, ref.unitId, { handedOffAt: new Date(deps.now()).toISOString() }, deps.now());
+      saveState({ handedOffAt: new Date(deps.now()).toISOString() });
       releaseAll(cwd, ref.featureIds, claimant, deps.now());
       deps.notify({ kind: 'handed-off', projectCwd: cwd, unitId: ref.unitId });
       return { kind: 'handed-off' };
     }
   } catch (error) {
-    if (stopReason === 'lost') {
-      // Give back whatever this run still holds (a track's other features, when
-      // one was cancelled or reclaimed), or each keeps a seat until its lease
-      // expires. releaseClaim is owner-checked: a new holder is never touched.
-      releaseAll(cwd, ref.featureIds, claimant, deps.now());
-      logger.warn({ cwd, unit: ref.unitId }, 'factory: lost the claim; stopping without touching the unit');
-      return { kind: 'lost' };
-    }
+    // Asked here for every error below (a pause, a busy lock, a failure): each of them writes.
+    // A stopped run only gives its claims back, so it stays stopped.
+    if (stopReason === 'lost' || (stopReason !== 'stopped' && supplanted())) return lost();
     if (stopReason === 'stopped') {
       // `current` stays set, so the next claimer knows the step was cut short.
       releaseAll(cwd, ref.featureIds, claimant, deps.now());

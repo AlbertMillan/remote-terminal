@@ -443,7 +443,7 @@ describe('the runner on a resolved shaping', () => {
     expect(unticks).toEqual([[ID]]);
   });
 
-  it('parks without saving its progress over a newer run that holds the item', async () => {
+  it('neither parks nor saves over a newer run that holds the item', async () => {
     item();
     const events: unknown[] = [];
     const e = engine(
@@ -464,13 +464,13 @@ describe('the runner on a resolved shaping', () => {
     );
     const end = await runUnit(claimed(), e.deps, { signal: signal() });
 
-    expect(end.kind).toBe('parked');
+    expect(end).toEqual({ kind: 'lost' });
     expect(progressOf()?.notes.newer).toBe('kept');
     expect(progressOf()?.parked).toBeNull();
-    const reason = (end as { reason: string }).reason;
-    expect(runState.getRunState(CWD, ID)?.parkReason).toBe(reason);
-    expect(openParkOf(CWD, ID)).toMatchObject({ reason, step: 'shape' });
-    expect(events).toContainEqual({ kind: 'parked', projectCwd: CWD, unitId: ID, reason });
+    expect(runState.getRunState(CWD, ID)?.parkReason).toBeNull();
+    expect(openParkOf(CWD, ID)).toBeNull();
+    expect(events).toEqual([]);
+    expect(store.getItem(CWD, ID)).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
   });
 
   it.each([
