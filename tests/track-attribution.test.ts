@@ -37,10 +37,14 @@ vi.mock('fs/promises', async (importOriginal) => {
 
 // A `git status` that failed: two at once in one checkout could (utils/git.ts).
 const status = vi.hoisted(() => ({ fails: false }));
+// A `git restore` that failed while the rest of git works (a file held open).
+const restore = vi.hoisted(() => ({ fails: false }));
 vi.mock('../src/server/utils/git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/server/utils/git.js')>();
   return {
     ...actual,
+    git: async (...args: Parameters<typeof actual.git>) =>
+      restore.fails && args[1][0] === 'restore' ? null : actual.git(...args),
     gitStatusEntries: async (...args: Parameters<typeof actual.gitStatusEntries>) =>
       status.fails ? null : actual.gitStatusEntries(...args),
   };
@@ -385,6 +389,32 @@ describe('guesses in Delete track', () => {
 
     expect(readFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'utf-8')).toBe('keep me\n');
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('Usage');
+  });
+
+  it('blames a file git could not restore, not later work, when the revert then refuses', async () => {
+    usageSession();
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+    git('commit', '-q', '-am', 'session commit');
+    const sha = git('rev-parse', 'HEAD');
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'c\n');
+    const plan = await planTrackDelete(project(), 'Usage', []);
+    const choices = { token: plan.token, revert: [], deleteSpecs: [], restoreFiles: ['src/schema.ts'], revertGuessed: [sha] };
+
+    restore.fails = true;
+    let error: (Error & { status?: number; conflicts?: string[] }) | null = null;
+    try {
+      await executeTrackDelete(project(), 'Usage', choices, deps());
+    } catch (e) {
+      error = e as Error;
+    } finally {
+      restore.fails = false;
+    }
+
+    expect(error).toMatchObject({ status: 409, conflicts: [] });
+    expect(error?.message).toContain('could not restore src/schema.ts');
+    expect(error?.message).not.toContain('later work');
+    expect(text(join(repo, 'src', 'schema.ts'))).toBe('c\n');
+    expect(git('rev-parse', 'HEAD')).toBe(sha);
   });
 
   /** Delete with `restoreFiles` ticked, running `meanwhile` after preflight, before the restore. */

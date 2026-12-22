@@ -607,7 +607,9 @@ ticked by default.
 4. `git revert --no-commit`, `-m 1` for merges, newest first by `rev-list --topo-order`.
    On a conflict: `revert --abort`, then `reset --hard` to the preflight HEAD, which is
    safe because step 2 guaranteed there was nothing uncommitted. Return 409 with the
-   conflicting files.
+   conflicting files. The 409 names the units step 3 cancelled, and blames later work only
+   when there are conflicting files: a ticked file git could not restore stays uncommitted,
+   git refuses the revert over it with none, and the message names that file instead.
 5. Close sessions in the track worktree, remove the worktree and
    branch, and delete the track's `track_branches` rows. If the worktree or branch can't
    be removed (on Windows a held file handle is enough), the unlanded row is **kept**.
