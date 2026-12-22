@@ -140,6 +140,9 @@ class SessionStore(
                 if (settleRetried != sessionId) {
                     settleRetried = sessionId
                     reattaching = sessionId
+                } else {
+                    // Refused twice: what was held is given up, not left waiting on a third answer.
+                    dropPaste(sessionId)
                 }
             }
             else -> {
@@ -242,12 +245,13 @@ class SessionStore(
         open.terminal.write(text)
     }
 
-    /** Paste into the open session (Paste key), bracketed when the program asked for it. */
+    /** Paste into the open session (Paste key): held or refused exactly as a share to it is. */
     fun paste(text: String) {
-        _open.value?.terminal?.paste(text)
+        val open = _open.value ?: return
+        shareTo(open.session.id, text)
     }
 
-    /** Text shared to the app, waiting for its session to be attached: session id to text. */
+    /** Text pasted or shared to the app, waiting for its session to be attached: session id to text. */
     private var pendingPaste: Pair<String, String>? = null
 
     /** The id of the last attach/revive sent for [pendingPaste]'s session; null when none went out. */

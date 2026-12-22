@@ -117,6 +117,8 @@ follow cursor-key mode and the sticky Ctrl applies. Ctrl stays on for exactly on
 Paste, the Paste key and share-to included, is bracketed when the program enabled
 bracketed paste (Claude Code does). Without it a multi-line paste submits at every line.
 ESC is stripped from pasted text, so a paste cannot end its own bracket.
+The Paste key goes the way of a share into the open session (see share-to below): held while
+that session is re-attaching, refused with a message once it has stopped.
 
 ## The drawer
 
