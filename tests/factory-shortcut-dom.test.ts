@@ -93,6 +93,7 @@ class FakeTerminal {
   dispose() {
     this.textarea.remove();
   }
+  onBinary() {}
   onResize() {}
   loadAddon() {}
   registerLinkProvider() {}

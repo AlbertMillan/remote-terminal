@@ -200,6 +200,7 @@ describe('terminal drag scrolling', () => {
         focus() {}
         dispose() {}
         onData() {}
+        onBinary() {}
         onResize() {}
         loadAddon() {}
         attachCustomKeyEventHandler() {}

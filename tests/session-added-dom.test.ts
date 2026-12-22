@@ -45,6 +45,7 @@ class FakeTerminal {
   open() {}
   attachCustomKeyEventHandler() {}
   onData() {}
+  onBinary() {}
   onResize() {}
   loadAddon() {}
   registerLinkProvider() {}
