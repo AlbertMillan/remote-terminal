@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { execFileSync } from 'child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -25,6 +26,13 @@ import {
 import { landPreflight } from '../src/server/projects/track-land-core.js';
 import { migrateProject } from '../src/server/projects/migrate.js';
 import { addFeature, allFeatures } from '../src/server/projects/project-doc-format.js';
+import { updateTrackFromMain } from '../src/server/projects/track-update.js';
+import { addPlanLines, tickPlanLines } from '../src/server/factory/plan-lines.js';
+import { tickFeatures } from '../src/server/factory/merge-queue.js';
+import { loadConfig } from '../src/server/config.js';
+import { closeDatabase, initDatabase } from '../src/server/db/schema.js';
+import { testRepo } from './helpers/test-repo.js';
+import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 const SAMPLE = '## Track: T\n- [ ] `f-aaa111` P1 Outside thing\n';
 const DOC = 'linked/INDEX.md';
@@ -35,6 +43,20 @@ let outside: string;
 
 /** A junction on Windows (no privilege needed), a directory symlink elsewhere. */
 const link = (target: string, path: string) => symlinkSync(target, path, 'junction');
+
+beforeAll(() => {
+  const dataDir = makeTmpDataDir('store-links');
+  const configPath = join(dataDir, 'config.json');
+  writeFileSync(configPath, JSON.stringify({ persistence: { dataDir } }));
+  vi.stubEnv('CLAUDE_REMOTE_CONFIG', configPath);
+  loadConfig();
+  initDatabase();
+});
+
+afterAll(() => {
+  closeDatabase();
+  vi.unstubAllEnvs();
+});
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'cr-store-links-'));
@@ -117,5 +139,56 @@ describe('links that stay inside', () => {
     link(dir, alias);
     mutateProjectDoc({ cwd: alias }, null, (d) => addFeature(d, { title: 'Via alias' }));
     expect(readFileSync(join(dir, 'PROJECT.md'), 'utf-8')).toContain('Via alias');
+  });
+});
+
+describe('git-backed plan writes behind a link that leaves the project', () => {
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf-8' }).trim();
+
+  /** HEAD tracks the index in a real folder, which a junction holding the same file then replaces. */
+  function linkedRepo(): string {
+    testRepo(dir, { [DOC]: SAMPLE });
+    rmSync(join(dir, 'linked'), { recursive: true });
+    writeFileSync(join(outside, 'INDEX.md'), SAMPLE);
+    link(outside, join(dir, 'linked'));
+    return git('rev-parse', 'HEAD');
+  }
+
+  const unchanged = (head: string) => {
+    expect(git('rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(outside, 'INDEX.md'), 'utf-8')).toBe(SAMPLE);
+  };
+
+  it('files and ticks nothing from the factory', async () => {
+    const head = linkedRepo();
+    const project = { cwd: dir, doc: DOC };
+    await expect(addPlanLines(project, 'Inbox', [{ title: 'x', priority: null }])).rejects.toThrow(/outside/);
+    await expect(tickPlanLines(project, ['f-aaa111'], 'tick')).rejects.toThrow(/outside/);
+    unchanged(head);
+  });
+
+  it('is not ticked by a merge', async () => {
+    const head = linkedRepo();
+    await expect(tickFeatures(dir, DOC, ['f-aaa111'], 't')).rejects.toThrow(/outside/);
+    unchanged(head);
+  });
+
+  it('is not written by Update from main, which aborts its merge', async () => {
+    testRepo(dir, { [DOC]: SAMPLE });
+    git('checkout', '-q', '-b', 'track');
+    git('checkout', '-q', 'main');
+    writeFileSync(join(dir, 'other.txt'), 'x');
+    git('add', 'other.txt');
+    git('commit', '-q', '-m', 'ahead');
+    git('checkout', '-q', 'track');
+    rmSync(join(dir, 'linked'), { recursive: true });
+    writeFileSync(join(outside, 'INDEX.md'), SAMPLE);
+    link(outside, join(dir, 'linked'));
+    const head = git('rev-parse', 'HEAD');
+    getActiveTrackBranch.mockReturnValue({ worktreePath: dir, baseBranch: 'main', branch: 'track' });
+
+    await expect(updateTrackFromMain({ cwd: dir, doc: DOC }, 'T')).rejects.toThrow(/outside/);
+    unchanged(head);
+    expect(existsSync(join(dir, '.git', 'MERGE_HEAD'))).toBe(false);
   });
 });
