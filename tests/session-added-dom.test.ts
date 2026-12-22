@@ -119,7 +119,8 @@ describe('session.updated for a revived session', () => {
     await flush();
 
     expect(prompt()?.textContent).toContain('is running again');
-    expect(sent.filter((m) => m.type === 'session.attach')).toEqual([]);
+    // Not attached yet: nothing typed or resized is sent for the server to refuse.
+    expect(sent).toEqual([]);
 
     prompt()?.querySelector('button')?.click();
 

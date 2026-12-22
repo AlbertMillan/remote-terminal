@@ -117,7 +117,7 @@ class SessionManager {
   private sayPanel = new SayPanel({
     // The board and the project views cover the terminal while its session stays attached.
     sessionId: () =>
-      this.currentIsLive() && !document.getElementById('terminal-container')?.classList.contains('hidden') ? this.currentSessionId : null,
+      this.isAttached() && !document.getElementById('terminal-container')?.classList.contains('hidden') ? this.currentSessionId : null,
     screen: () => this.terminalMgr.screen(),
     grid: () => this.terminalMgr.grid(),
     send: (data) => this.sendToSession(data),
@@ -932,7 +932,7 @@ class SessionManager {
    * so the PTY comes back to this browser with clean scrollback.
    */
   private resyncIfOutsized(): void {
-    const canAttach = !this.attachingSessionId && this.currentIsLive();
+    const canAttach = !this.attachingSessionId && this.isAttached();
     const sessionId = this.viewerResync.take(this.currentSessionId, canAttach, this.terminalMgr.linesFromBottom());
     if (!sessionId) return;
     this.attachingSessionId = sessionId;
@@ -1089,7 +1089,8 @@ class SessionManager {
   /** Detach the live terminal session (if any) so the project view can take over the main area. */
   private detachCurrentSession(): void {
     if (this.currentSessionId) {
-      this.send('session.detach', { sessionId: this.currentSessionId });
+      // A stopped one was detached by the server already, and a detach now would be refused.
+      if (this.isAttached()) this.send('session.detach', { sessionId: this.currentSessionId });
       this.sayPanel.leaveSession();
       this.terminalMgr?.dispose();
       this.currentSessionId = null;
@@ -1201,14 +1202,14 @@ class SessionManager {
   attachToSession(sessionId: string): void {
     // Revived elsewhere under the stopped prompt: live, but this connection is not attached,
     // so it is neither "already attached" nor something to detach from.
-    if (this.currentIsLive() && this.stoppedPrompt()) this.currentSessionId = null;
+    if (this.stoppedPrompt() && isLive(this.sessions.get(this.currentSessionId ?? ''))) this.currentSessionId = null;
     // Prevent duplicate attach requests (e.g., double-clicks, rapid navigation)
     if (this.currentSessionId === sessionId) return;
     if (this.attachingSessionId === sessionId) return;
 
     // Detach from current session (a stopped one was detached by the server already)
     if (this.currentSessionId) {
-      if (this.currentIsLive()) this.send('session.detach', { sessionId: this.currentSessionId });
+      if (this.isAttached()) this.send('session.detach', { sessionId: this.currentSessionId });
       if (this.terminalMgr) {
         this.terminalMgr.dispose();
       }
@@ -1255,9 +1256,12 @@ class SessionManager {
     this.send('session.rename', { sessionId, name });
   }
 
-  /** The session on screen still has a shell (a stopped one stays on screen without one). */
-  private currentIsLive(): boolean {
-    return !!this.currentSessionId && isLive(this.sessions.get(this.currentSessionId));
+  /**
+   * This connection is attached to the session on screen: it has a shell, and no stop detached
+   * us. Under the stopped prompt the row can be live again (revived elsewhere) without that.
+   */
+  private isAttached(): boolean {
+    return !!this.currentSessionId && isLive(this.sessions.get(this.currentSessionId)) && !this.stoppedPrompt();
   }
 
   /** What the user typed or pressed; Say It Right keeps it while its panel or an insert needs it. */
@@ -1266,14 +1270,14 @@ class SessionManager {
   }
 
   private sendToSession(data: string): void {
-    if (this.currentIsLive()) {
+    if (this.isAttached()) {
       this.send('terminal.data', { sessionId: this.currentSessionId, data });
       this.resyncIfOutsized();
     }
   }
 
   sendTerminalResize(cols: number, rows: number): void {
-    if (this.currentIsLive()) {
+    if (this.isAttached()) {
       this.send('terminal.resize', { sessionId: this.currentSessionId, cols, rows });
     }
   }
