@@ -444,3 +444,11 @@ status: active
 - [x] P2 Ready-made pictures — about 40 pictures by id on the cards, most reacting to the value → project/say-it-right.md
 - [x] P2 Draw a missing picture — icon button on a card without one, image or animation, saved for next time, on-off in Settings → project/say-it-right.md
 - [x] P3 The underline — marks a vague word while typing, at most once per session, its own setting, off at first → project/say-it-right.md
+
+## Track: Codex sessions
+- [x] P1 Test against a real Codex — queued messages to an open session, hooks on Windows, sandbox access to our CLI, resume, reading limits; findings go in the spec → project/codex-sessions.md
+- [ ] P1 Codex as a session type — agent kind on the session, New session choice, status from hooks, resume after a restart → project/codex-sessions.md
+- [ ] P1 Codex limits in the sidebar usage box — one line and one expanded section, stale and signed-out states, no tab → project/codex-sessions.md
+- [ ] P1 Messages between Claude and Codex sessions — a CLI command, delivery both ways, never typed over the user → project/codex-sessions.md
+- [ ] P2 Start sessions across agents — Claude starts Codex and the reverse, behind a setting, one level deep → project/codex-sessions.md
+- [ ] P2 Codex as a read-only peer — reviews beside a Claude builder in Codex's own read-only sandbox → project/codex-sessions.md
