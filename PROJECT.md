@@ -302,7 +302,7 @@ status: active
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 - [x] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
 - [x] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
-- [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
+- [x] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
 - [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
