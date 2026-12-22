@@ -334,6 +334,7 @@ status: active
 - [ ] `f-p7ietb` Other git-heavy test suites still clean up with a plain rmSync that can fail with EPERM on Windows
 - [ ] `f-frpiau` Android: sharing into a stopped session that isn't the open one revives it without asking
 - [ ] `f-3p2mq9` Android: a share arriving while the open session is re-attaching after a reconnect is silently dropped
+- [ ] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
