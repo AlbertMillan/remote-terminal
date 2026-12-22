@@ -281,11 +281,16 @@ class SessionStore(
      * replays the server's screen and show() sends this grid back. Else push a held size.
      */
     private fun used() {
-        val onScreen = _open.value?.session?.id
+        val open = _open.value ?: return
+        // Stopped: an attach would be refused over its Revive screen, and it has no PTY to size.
+        if (!open.session.isLive) return
+        val id = open.session.id
         val canAttach = _pending.value == null && reattaching == null
-        val outsized = viewerResync.take(onScreen, canAttach)
+        // An attach already in flight for this session replays its screen; another's does not.
+        val replaying = _pending.value == id || reattaching == id
+        val outsized = viewerResync.take(id, canAttach, replaying)
         if (outsized != null) attach(outsized, force = true)
-        else if (canAttach) _open.value?.terminal?.releaseSize()
+        else if (canAttach) open.terminal.releaseSize()
     }
 
     override fun resize(sessionId: String, columns: Int, rows: Int) {
