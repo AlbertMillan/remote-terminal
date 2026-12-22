@@ -344,6 +344,7 @@ status: active
 - [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
 - [x] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
 - [x] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
+- [ ] `f-976ybq` Exclude .tmp files from the recent projects dropdown and stop them being opened
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
