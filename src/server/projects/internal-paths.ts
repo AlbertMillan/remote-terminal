@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
 import { getConfig } from '../config.js';
-import { isInside } from '../utils/paths.js';
+import { isInside, relativeInside } from '../utils/paths.js';
 
 /**
  * A folder agents run in that is never a project of the user's. Claude Code records a
@@ -17,5 +17,14 @@ import { isInside } from '../utils/paths.js';
 export function isInternalPath(path: string): boolean {
   const dataDirs = [getConfig().persistence.dataDir, join(homedir(), '.claude-remote')];
   const roots = dataDirs.flatMap((dir) => ['worktrees', 'factory', 'prompts', 'say-it-right'].map((name) => join(dir, name)));
-  return [...roots, join(tmpdir(), 'claude')].some((root) => isInside(root, path));
+  return [...roots, join(tmpdir(), 'claude')].some((root) => isInside(root, path)) || isInMktempFolder(path);
+}
+
+/**
+ * In a `tmp.XXXXXXXXXX` folder directly under the temp folder: what `mktemp -d` makes. Only
+ * directly under it, as a folder of the user's own may be called `tmp.something` elsewhere,
+ * and the rest of the temp folder may hold real projects.
+ */
+function isInMktempFolder(path: string): boolean {
+  return /^tmp\./i.test(relativeInside(tmpdir(), path) ?? '');
 }
