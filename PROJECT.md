@@ -344,7 +344,7 @@ status: active
 - [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
 - [x] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
 - [x] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
-- [ ] `f-976ybq` Exclude .tmp files from the recent projects dropdown and stop them being opened
+- [x] `f-976ybq` Exclude .tmp files from the recent projects dropdown and stop them being opened
 - [ ] `f-82anib` Dotless temp folders (tmp.XXXX) can still be listed as recent projects
 
 ## Track: Factory page redesign
