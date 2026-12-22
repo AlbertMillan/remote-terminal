@@ -716,7 +716,7 @@ class SessionManager {
     this.syncPip();
   }
 
-  /** A row changed server-side (its shell exited): refresh it in place, never attach. */
+  /** A row changed server-side (its shell exited, or it was revived): refresh it in place, never attach. */
   private handleSessionUpdated(payload: { session: SessionInfo }): void {
     if (!this.sessions.has(payload.session.id)) return;
     this.sessions.set(payload.session.id, payload.session);
@@ -724,27 +724,37 @@ class SessionManager {
     this.syncPip();
     // Stopped under us (here or in another browser): the server already detached this
     // connection. Keep the last output on screen and offer to resume it.
-    if (payload.session.id === this.currentSessionId && !payload.session.attachable) {
-      this.showStoppedPrompt(payload.session);
-    }
+    if (payload.session.id !== this.currentSessionId) return;
+    // Revived elsewhere while the prompt was up: offer the new terminal instead of Resume.
+    if (!payload.session.attachable || this.stoppedPrompt()) this.showStoppedPrompt(payload.session);
   }
 
-  /** Over the stopped session's last output: its name and a Resume button. */
+  /** Up while the session on screen is one this connection was detached from by a stop. */
+  private stoppedPrompt(): Element | null {
+    return document.querySelector('#terminal-container .session-stopped-prompt');
+  }
+
+  /** Over the stopped session's last output: its name and a Resume (or, revived, Open) button. */
   private showStoppedPrompt(session: SessionInfo): void {
     const container = document.getElementById('terminal-container');
     if (!container) return;
-    container.querySelector('.session-stopped-prompt')?.remove();
+    this.stoppedPrompt()?.remove();
     const prompt = document.createElement('div');
     prompt.className = 'session-stopped-prompt';
     const text = document.createElement('p');
-    text.textContent = `${session.name} was stopped.`;
+    text.textContent = `${session.name} ${session.attachable ? 'is running again' : 'was stopped'}.`;
     prompt.appendChild(text);
-    if (session.revivable) {
+    if (session.attachable || session.revivable) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn-primary';
-      button.textContent = session.claudeSessionId ? 'Resume conversation' : 'Restart shell';
-      button.addEventListener('click', () => this.reviveSession(session.id));
+      if (session.attachable) {
+        button.textContent = 'Open terminal';
+        button.addEventListener('click', () => this.attachToSession(session.id));
+      } else {
+        button.textContent = session.claudeSessionId ? 'Resume conversation' : 'Restart shell';
+        button.addEventListener('click', () => this.reviveSession(session.id));
+      }
       prompt.appendChild(button);
     }
     container.appendChild(prompt);
@@ -1189,6 +1199,9 @@ class SessionManager {
   }
 
   attachToSession(sessionId: string): void {
+    // Revived elsewhere under the stopped prompt: live, but this connection is not attached,
+    // so it is neither "already attached" nor something to detach from.
+    if (this.currentIsLive() && this.stoppedPrompt()) this.currentSessionId = null;
     // Prevent duplicate attach requests (e.g., double-clicks, rapid navigation)
     if (this.currentSessionId === sessionId) return;
     if (this.attachingSessionId === sessionId) return;
