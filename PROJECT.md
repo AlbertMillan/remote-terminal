@@ -273,6 +273,7 @@ status: active
 - [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 - [ ] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
 - [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
+- [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
