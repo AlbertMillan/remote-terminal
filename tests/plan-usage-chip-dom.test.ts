@@ -250,10 +250,10 @@ describe('the chip in the sidebar', () => {
 
     visibility = 'visible';
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(fetchMock.mock.calls.length).toBe(afterAttach + 1);
+    expect(fetchMock.mock.calls.length).toBe(afterAttach + 2); // the Claude readings, and Codex's
 
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(fetchMock.mock.calls.length).toBe(afterAttach + 2);
+    expect(fetchMock.mock.calls.length).toBe(afterAttach + 4);
 
     chip.detach();
     vi.useRealTimers();
@@ -271,6 +271,27 @@ describe('the chip in the sidebar', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(fetchMock.mock.calls.length).toBe(before);
+    vi.useRealTimers();
+  });
+
+  it('asks Codex once more while it has no reading, but not after detach', async () => {
+    vi.useFakeTimers();
+    const none = { installed: true, state: 'unknown', windows: [], observedAt: null };
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify(none)));
+    vi.stubGlobal('fetch', fetchMock);
+    const asked = () => fetchMock.mock.calls.filter(([url]) => url === '/api/codex/limits').length;
+
+    const chip = new PlanUsageChip();
+    chip.attach();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked()).toBe(2);
+    chip.detach();
+
+    const gone = new PlanUsageChip();
+    gone.attach();
+    gone.detach(); // its first answer is still on the way
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked()).toBe(3);
     vi.useRealTimers();
   });
 

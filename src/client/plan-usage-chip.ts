@@ -2,6 +2,7 @@ import { html, joinHtml, setHtml, type SafeHtml } from './html-utils.js';
 import { formatTokens } from './format.js';
 import { openDialog } from './dialog.js';
 import { BrowserNotifier } from './browser-notifier.js';
+import type { CodexLimits, CodexWindow } from '../shared/codex-limits.js';
 
 /**
  * The plan-usage chip: how much of each Claude login's 5-hour and weekly
@@ -83,6 +84,8 @@ export function levelOf(pct: number): Level {
 export const STALE_MS = 10 * 60 * 1000;
 const POLL_MS = 60 * 1000;
 const TICK_MS = 30 * 1000;
+/** A Codex read takes 2 to 3 seconds. */
+const CODEX_RETRY_MS = 5 * 1000;
 /** Account colours (styles.css `--account-0…3`), by position in the config. */
 const ACCOUNT_COLOURS = 4;
 
@@ -325,17 +328,110 @@ function section(v: AccountView, now: number): SafeHtml {
   return html`<section class="pu-section">${head}${loginRow(d, now)}${content}${held}</section>`;
 }
 
+// --- Codex (docs/codex-sessions.md): the ChatGPT account's own limits, from /api/codex/limits ---
+
+/** A window is named by its length; Codex's order says nothing. */
+export function codexWindowName(mins: number | null): { label: string; short: string } {
+  if (mins === null || mins <= 0) return { label: 'Limit', short: 'limit' };
+  if (mins === 7 * 24 * 60) return { label: 'Weekly', short: 'wk' };
+  const [n, unit, short] = mins % 1440 === 0 ? [mins / 1440, 'day', 'd'] : mins % 60 === 0 ? [mins / 60, 'hour', 'h'] : [mins, 'minute', 'm'];
+  return { label: `${n}-${unit} window`, short: `${n}${short}` };
+}
+
+interface CodexWindowView {
+  label: string;
+  short: string;
+  weekly: boolean;
+  used: number;
+  resetsMs: number | null;
+  reset: boolean;
+  level: Level;
+}
+
+function codexWindowView(w: CodexWindow, now: number): CodexWindowView {
+  const resetsMs = w.resetsAt === null ? null : w.resetsAt * 1000;
+  const reset = resetsMs !== null && resetsMs <= now;
+  return {
+    ...codexWindowName(w.durationMins),
+    weekly: (w.durationMins ?? 0) >= 1440,
+    used: w.usedPercent,
+    resetsMs,
+    reset,
+    level: reset ? 'ok' : levelOf(w.usedPercent),
+  };
+}
+
+function codexWindowRow(w: CodexWindowView, now: number): SafeHtml {
+  const detail =
+    w.resetsMs === null
+      ? 'reset time not provided'
+      : w.reset
+        ? `reset at ${clock(w.resetsMs, w.weekly)} — no reading since`
+        : `resets in ${formatCountdown(w.resetsMs - now)} (${clock(w.resetsMs, w.weekly)})`;
+  return html`
+        <div class="pu-row">
+          <div class="pu-row-head">
+            <span>${w.label}</span>
+            <span class="pu-pct ${w.level}">${w.reset ? '—' : `${Math.round(w.used)}%`}</span>
+          </div>
+          <div class="pu-bar"><div class="pu-fill ${w.level}" style="width: ${w.reset ? 0 : w.used}%"></div></div>
+          <div class="pu-detail">${detail}</div>
+        </div>`;
+}
+
+const CODEX_WORDS: Record<Exclude<CodexLimits['state'], 'limits'>, { short: string; detail: string }> = {
+  'signed-out': { short: 'signed out', detail: 'Codex is not signed in. Run codex login in a terminal.' },
+  'no-allowance': { short: 'no allowance', detail: 'Codex is not using a ChatGPT login (an API key, say), so it has no plan allowance to show.' },
+  unknown: { short: 'no reading', detail: 'No reading from Codex yet.' },
+};
+
+/** Codex's summary line and section, or null when it isn't installed. */
+function codexView(codex: CodexLimits | null | undefined, now: number): { line: SafeHtml; section: SafeHtml; level: Level } | null {
+  if (!codex?.installed) return null;
+  const name = html`<span class="pu-acct">Codex</span>`;
+  const observed = codex.observedAt ? Date.parse(codex.observedAt) : NaN;
+  const age = Number.isFinite(observed) ? now - observed : 0;
+  const stale = age > STALE_MS;
+  const foot = Number.isFinite(observed)
+    ? html`<p class="pu-foot${stale ? ' stale' : ''}">${`As of ${clock(observed, age > DAY_MS)}${stale ? ` (${formatCountdown(age)} ago)` : ''}`}</p>`
+    : '';
+  const windows = codex.windows.map((w) => codexWindowView(w, now));
+  let figures: SafeHtml;
+  let content: SafeHtml;
+  if (codex.state !== 'limits') {
+    figures = html`<span class="pu-muted">${CODEX_WORDS[codex.state].short}</span>`;
+    content = html`<p class="pu-detail">${CODEX_WORDS[codex.state].detail}</p>`;
+  } else if (windows.length === 0) {
+    figures = html`<span class="pu-muted">no limits given</span>`;
+    content = html`<p class="pu-detail">Codex returned no limits for this account.</p>`;
+  } else {
+    figures = joinHtml(
+      windows.map((w) => html`<span class="pu-window ${w.level}">${w.short} ${w.reset ? 'reset' : `${Math.round(w.used)}%`}</span>`),
+      html`<span class="pu-sep">·</span>`
+    );
+    content = html`${windows.map((w) => codexWindowRow(w, now))}`;
+  }
+  const tag = stale ? html`<span class="pu-tag" title="Not read since">${formatCountdown(age)} old</span>` : '';
+  return {
+    line: html`<span class="pu-line pu-codex${stale ? ' stale' : ''}">${name}${figures}${tag}</span>`,
+    section: html`<section class="pu-section"><div class="pu-section-head">${name}</div>${content}${foot}</section>`,
+    level: worst(windows.map((w) => w.level)),
+  };
+}
+
 /** The chip's summary lines and popover for `data` at time `now`. Pure, for tests. */
-export function renderPlanUsage(data: PlanUsage, now: number): Rendered {
+export function renderPlanUsage(data: PlanUsage, now: number, codexLimits?: CodexLimits | null): Rendered {
   const views = data.accounts.map((a, i) => accountView(a, i, data.attached, now));
-  const level = worst(views.flatMap((v) => [...v.windows.map((w) => w.level), loginLevel(v.data.login)]));
-  // Dimmed only when every account with readings is stale: one fresh line is news.
+  const codex = codexView(codexLimits, now);
+  const level = worst([...views.flatMap((v) => [...v.windows.map((w) => w.level), loginLevel(v.data.login)]), codex?.level ?? 'ok']);
+  // Codex's line shows its own age. The rest is dimmed only when every account with readings is stale: one fresh line is news.
   const withReadings = views.filter((v) => v.latest !== null);
   const stale = withReadings.length > 0 && withReadings.every((v) => now - (v.latest ?? 0) > STALE_MS);
 
-  const summary =
+  const claudeLines =
     views.length > 0 ? joinHtml(views.map((v) => summaryLine(v, now))) : html`<span class="pu-label">Plan usage</span> <span class="pu-muted">no accounts</span>`;
-  const body = html`${views.map((v) => section(v, now))}<p class="pu-foot">Readings arrive while a Claude Code session is open; factory runs do not send them.</p><button type="button" class="pu-breakdown" data-action="account-usage">Per-account breakdown →</button>`;
+  const summary = html`${claudeLines}${codex?.line}`;
+  const body = html`${views.map((v) => section(v, now))}${codex?.section}<p class="pu-foot">Claude readings arrive while a Claude Code session is open; factory runs do not send them.</p><button type="button" class="pu-breakdown" data-action="account-usage">Per-account breakdown →</button>`;
   return { summary, body, level, stale };
 }
 
@@ -358,12 +454,13 @@ function normalise(raw: unknown): PlanUsage | null {
 /** Polls the server and keeps the sidebar chip current. */
 export class PlanUsageChip {
   private data: PlanUsage | null = null;
+  private codex: CodexLimits | null = null;
   private pollTimer: number | null = null;
   private tickTimer: number | null = null;
   /** Kept so detach() can remove exactly what attach() added. */
-  private readonly onFocus = () => void this.refresh();
+  private readonly onFocus = () => this.poll();
   private readonly onVisibility = () => {
-    if (document.visibilityState === 'visible') void this.refresh();
+    if (document.visibilityState === 'visible') this.poll();
   };
   private readonly onClick = (event: MouseEvent) => {
     const el = (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-action]');
@@ -489,10 +586,10 @@ export class PlanUsageChip {
     const root = document.getElementById('plan-usage');
     if (!root) return;
     root.addEventListener('click', this.onClick);
-    void this.refresh();
+    this.poll();
     // A hidden tab skips its polls and catches up the moment it is shown.
     this.pollTimer = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') void this.refresh();
+      if (document.visibilityState !== 'hidden') this.poll();
     }, POLL_MS);
     // Countdowns and staleness move without a new reading.
     this.tickTimer = window.setInterval(() => this.render(), TICK_MS);
@@ -503,6 +600,7 @@ export class PlanUsageChip {
   detach(): void {
     if (this.pollTimer !== null) window.clearInterval(this.pollTimer);
     if (this.tickTimer !== null) window.clearInterval(this.tickTimer);
+    if (this.codexRetry !== null) window.clearTimeout(this.codexRetry);
     this.pollTimer = this.tickTimer = null;
     document.getElementById('plan-usage')?.removeEventListener('click', this.onClick);
     window.removeEventListener('focus', this.onFocus);
@@ -527,6 +625,35 @@ export class PlanUsageChip {
     return this.data;
   }
 
+  private poll(): void {
+    void this.refresh();
+    void this.refreshCodex();
+  }
+
+  /**
+   * Codex's limits, apart from the Claude readings: neither waits for the other, and a
+   * failure keeps the last rendering. The server reads Codex in the background, so the
+   * first answer has no reading yet: ask once more shortly after.
+   */
+  async refreshCodex(retry = true): Promise<void> {
+    try {
+      const res = await fetch('/api/codex/limits');
+      if (!res.ok) return;
+      const codex = (await res.json()) as CodexLimits;
+      if (typeof codex?.installed !== 'boolean' || !Array.isArray(codex.windows)) return;
+      this.codex = codex;
+      this.render();
+      // No poll timer: detached while this answer was on its way, so nothing would clear a retry.
+      if (retry && this.pollTimer !== null && codex.installed && codex.observedAt === null) {
+        if (this.codexRetry !== null) window.clearTimeout(this.codexRetry);
+        this.codexRetry = window.setTimeout(() => void this.refreshCodex(false), CODEX_RETRY_MS);
+      }
+    } catch {
+      // The next poll tries again.
+    }
+  }
+  private codexRetry: number | null = null;
+
   async refresh(): Promise<void> {
     try {
       const query = [
@@ -549,7 +676,7 @@ export class PlanUsageChip {
   render(now = Date.now()): void {
     const root = document.getElementById('plan-usage');
     if (!root || !this.data) return;
-    const view = renderPlanUsage(this.data, now);
+    const view = renderPlanUsage(this.data, now, this.codex);
     const summary = root.querySelector('.plan-usage-summary');
     const body = root.querySelector('.plan-usage-body');
     if (summary) setHtml(summary, view.summary);
