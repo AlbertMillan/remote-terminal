@@ -327,9 +327,10 @@ one line and cut to `MAX_RESOLUTION_NOTE`.
   the next claim resolve again, and its own progress saves would overwrite a hand-over
   stored on its run state. The holder is judged by its own in-memory progress while it
   runs, never the saved state (f-nxt0n0).
-- A run never saves its progress once another run claims its items (runner.ts `save`),
-  and one that finds them held when shaping resolves ticks nothing and ends as lost: its
-  progress, RESOLVED_NOTE included, would replace the holder's saved state.
+- A run never saves its progress once another run claims its items (runner.ts `save` and
+  `park`; a park still records its reason, park row and notification), and one that finds
+  them held when shaping resolves ticks nothing and ends as lost: its progress,
+  RESOLVED_NOTE included, would replace the holder's saved state.
 - A Take over and a return drop `RESOLVED_NOTE` (takeover.ts; on a Take over only after
   the displaced run unwound, or it saves over that): finished under a later claim, the
   old resolution would remove the worktree and branch with the session's commits.
@@ -754,14 +755,26 @@ by hand only re-runs the same checks on the same code, so on 2026-12-16 it faile
 17 s later, and the item waited 30 min for someone to notice that another item's merge
 had fixed the test. A commit to the base made outside the queue triggers nothing.
 
-## Reading files in a worktree
+## Reading and writing files in a worktree
 
-`resolveInWorktree()` (`worktrees/resolve.ts`) resolves a browser-supplied path inside a
-checkout. The path is untrusted: absolute paths and NULs are refused, and symlinks are
-resolved **before** the containment check, so a link inside the worktree cannot read the
-rest of the disk. A path that does not exist yet is not a containment failure; the caller
-reports it as missing. Callers: the project spec viewer (`project-store.ts`) and track
-branches.
+`resolveInWorktree()` (`worktrees/resolve.ts`) resolves a caller-supplied path inside a
+checkout, for a read or a write. The path is untrusted: absolute paths and NULs are
+refused, and symlinks are resolved **before** the containment check, so a link inside the
+worktree cannot read or write the rest of the disk.
+
+A path that does not exist yet is not a containment failure (the caller reports it as
+missing, or creates it), but it is not returned unchecked either. The deepest part of it
+that is there is resolved and the missing tail is kept. It is refused when that part is a
+link leaving the worktree, or a link whose target is missing. Never short-cut this with
+`if (!existsSync(abs)) return abs`: a new file under a linked folder then passes and a
+write lands outside the worktree, and `existsSync` follows a link with no target as
+"missing", so a write creates the target. Only when the worktree itself is not there is
+the lexical path returned, there being no link to follow.
+
+Writes: `track-plan.ts` copies a track's specs into its worktree through the result,
+usually to a file that does not exist yet. Reads and checks: the project spec viewer
+(`project-store.ts`), track branches (`track-branches.ts`), `track-plan.ts`,
+`track-update.ts` and `build-report.ts`.
 
 ## Cancel (`factory/cancel.ts`)
 

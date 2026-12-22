@@ -249,9 +249,21 @@ export async function runUnit(
   closePark(cwd, ref.unitId, 'resumed', deps.now());
 
   const park = (reason: string, step: string | null, kind?: FactoryParkKind, failure?: { detail: string | null; runId: number | null }): RunEnd => {
+    // Parking over a newer run would clear its claim (updateItem with a status), so it
+    // stops at its next heartbeat, and would report as waiting a unit it is working on.
+    // This run ends as lost instead. No await from this check to the writes below.
+    if (supplanted()) {
+      releaseAll(cwd, ref.featureIds, claimant, deps.now());
+      logger.warn({ cwd, unit: ref.unitId, reason }, 'factory: not parked: a newer run holds the unit');
+      return { kind: 'lost' };
+    }
     progress.parked = step;
     progress.current = null;
-    saveRunState(cwd, ref.unitId, { progress, parkReason: reason }, deps.now());
+    // The reason is still recorded: the items are parked below, and the card shows it.
+    // Asked before that, which clears the newer run's claim.
+    const patchState = supplanted() ? { parkReason: reason } : { progress, parkReason: reason };
+    if (!('progress' in patchState)) logger.info({ cwd, unit: ref.unitId }, 'factory: progress not saved: a newer run holds the unit');
+    saveRunState(cwd, ref.unitId, patchState, deps.now());
     // The park history (parks.ts): typed, with its start; its release closes it.
     openPark(cwd, ref.unitId, { kind: kind ?? parkKindOf(reason), step, reason, detail: failure?.detail ?? null, runId: failure?.runId ?? null }, deps.now());
     // The board shows the step it waits at, including one it never started (a loop cap).
@@ -739,7 +751,8 @@ export async function runUnit(
     }
     if (stopReason === 'runaway') {
       const tokens = deps.tokensUsed(jobId);
-      deps.notify({ kind: 'runaway', projectCwd: cwd, unitId: ref.unitId, tokens });
+      // Not for a unit a newer run holds: park() below leaves that one alone too.
+      if (!supplanted()) deps.notify({ kind: 'runaway', projectCwd: cwd, unitId: ref.unitId, tokens });
       return park(`runaway: ${tokens.toLocaleString('en-US')} tokens (guard ${limits.runawayTokens.toLocaleString('en-US')})`, currentStep);
     }
     if (error instanceof FactoryPausedError) {

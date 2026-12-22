@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { dirname, isAbsolute, join } from 'path';
 import { getConfig } from '../config.js';
 import { createLogger } from '../utils/logger.js';
-import { pathKey } from '../utils/paths.js';
+import { pathKey, relativeInside } from '../utils/paths.js';
 import { isNetworkPath } from '../sessions/project-root.js';
 
 const logger = createLogger('project-registry');
@@ -20,7 +20,7 @@ const logger = createLogger('project-registry');
  */
 export interface RegistryProject {
   cwd: string;
-  /** Path to the canonical index, relative to cwd. Defaults to PROJECT.md. */
+  /** Path to the canonical index, relative to cwd and inside it. Defaults to PROJECT.md. */
   doc?: string;
   /** Override the display name (defaults to the directory basename). */
   name?: string;
@@ -72,6 +72,44 @@ export function loadRegistry(): Registry {
   }
 }
 
+/**
+ * True when `doc` names a file below `cwd`. The index is read and written through
+ * this path (and handed to git as a repo-relative one), so `..` or an absolute path
+ * would point the board at a file outside the project. Lexical only.
+ */
+function isConfinedDoc(cwd: string, doc: string): boolean {
+  // Judged on join(), as docPathFor() builds it; `''` is the project folder itself.
+  return !isAbsolute(doc) && !!relativeInside(cwd, join(cwd, doc));
+}
+
+/**
+ * The first `doc` in an unnormalized registry that leaves its project, or null.
+ * Asked before normalizeRegistry() drops it, so a save through the API can say so.
+ */
+export function escapingDoc(raw: unknown): string | null {
+  const projects = (raw as { projects?: unknown } | null | undefined)?.projects;
+  if (!Array.isArray(projects)) return null;
+  for (const entry of projects) {
+    const e = entry as Record<string, unknown> | null;
+    if (typeof e?.cwd !== 'string' || typeof e.doc !== 'string' || !e.doc) continue;
+    if (!isConfinedDoc(e.cwd, e.doc)) return e.doc;
+  }
+  return null;
+}
+
+// loadRegistry() runs on every board poll, so a bad hand-written `doc` is logged once.
+const warnedDocs = new Set<string>();
+
+function confinedDoc(cwd: string, doc: string): boolean {
+  if (isConfinedDoc(cwd, doc)) return true;
+  const key = `${cwd}\0${doc}`;
+  if (!warnedDocs.has(key)) {
+    warnedDocs.add(key);
+    logger.warn({ cwd, doc }, 'registry: ignoring doc outside the project');
+  }
+  return false;
+}
+
 /** Coerce arbitrary parsed JSON into a valid Registry, dropping junk entries. */
 export function normalizeRegistry(raw: unknown): Registry {
   if (!raw || typeof raw !== 'object') return emptyRegistry();
@@ -85,7 +123,7 @@ export function normalizeRegistry(raw: unknown): Registry {
       if (typeof e.cwd !== 'string' || !e.cwd.trim()) continue;
       projects.push({
         cwd: e.cwd,
-        ...(typeof e.doc === 'string' && e.doc ? { doc: e.doc } : {}),
+        ...(typeof e.doc === 'string' && e.doc && confinedDoc(e.cwd, e.doc) ? { doc: e.doc } : {}),
         ...(typeof e.name === 'string' && e.name ? { name: e.name } : {}),
         ...(typeof e.account === 'string' && e.account ? { account: e.account } : {}),
       });
@@ -221,7 +259,8 @@ export function setProjectAccount(cwd: string, account: string | null): void {
 
 /** Absolute path to a project's canonical index document. */
 export function docPathFor(project: RegistryProject): string {
-  return join(project.cwd, project.doc || DEFAULT_DOC);
+  const { cwd, doc } = project;
+  return join(cwd, doc && confinedDoc(cwd, doc) ? doc : DEFAULT_DOC);
 }
 
 // --- Roll-up ---------------------------------------------------------------

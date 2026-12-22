@@ -307,7 +307,13 @@ class SessionStore(
             }
             ServerType.SESSION_UPDATED -> {
                 val p = Protocol.decode<SessionPayload>(env.payload) ?: return
-                _open.value?.let { if (it.session.id == p.session.id) _open.value = it.copy(session = p.session) }
+                val open = _open.value ?: return
+                if (open.session.id != p.session.id) return
+                _open.value = open.copy(session = p.session)
+                // Revived elsewhere: the server detached this socket when it stopped, so attach again.
+                if (!open.session.attachable && p.session.attachable && p.session.status != "terminated") {
+                    attach(p.session.id, force = true)
+                }
             }
             ServerType.SESSION_RENAMED -> refreshOpen()
             ServerType.TERMINAL_EXIT -> {

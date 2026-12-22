@@ -161,6 +161,26 @@ class SessionStoreTest {
     }
 
     @Test
+    fun aStoppedSessionRevivedElsewhereIsAttachedAgain() {
+        val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))
+        val store = onMain { SessionStore(connection, memory, scope) }
+        onMain { connection.connect(server.url("/ws").toString()) }
+        waitFor("the last session attached") { store.open.value?.session?.attachable == true }
+        val socket = sockets.poll(5, TimeUnit.SECONDS)!!
+        fun updated(live: Boolean) = socket.send("""{"type":"session.updated","payload":{"session":${session(live)}}}""")
+
+        updated(false)
+        waitFor("the stop shown") { store.open.value?.session?.attachable == false }
+        received.clear()
+
+        updated(true)
+        waitFor("attached again") { received.any { it.type == ClientType.SESSION_ATTACH } }
+        waitFor("the attach answered") { store.pending.value == null }
+        assertTrue(onMain { store.open.value!!.terminal.isRunning })
+        onMain { connection.disconnect() }
+    }
+
+    @Test
     fun aLastSessionThatIsGoneStartsOnTheList() {
         s1Live = false
         val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))

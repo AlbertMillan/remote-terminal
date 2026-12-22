@@ -4,6 +4,7 @@ import {
   rollUpProjects,
   isDescendantOf,
   docPathFor,
+  escapingDoc,
   type Registry,
 } from '../src/server/projects/registry.js';
 import { capabilitiesFor } from '../src/server/projects/vcs.js';
@@ -107,12 +108,39 @@ describe('normalizeRegistry', () => {
     expect(out.splitChildren).toEqual([IDEAS]);
     expect(out.favorites).toEqual([UNITY]);
   });
+
+  it.each([
+    '..',
+    '../OTHER.md',
+    '..\\OTHER.md',
+    'docs/../../OTHER.md',
+    '.',
+    'docs/..',
+    'C:\\Windows\\win.ini',
+    '/etc/passwd',
+    '\\\\host\\share\\PROJECT.md',
+  ])('drops the doc override %s but keeps the project', (doc) => {
+    expect(normalizeRegistry({ projects: [{ cwd: UNITY, doc }] }).projects).toEqual([{ cwd: UNITY }]);
+    expect(escapingDoc({ projects: [{ cwd: UNITY, doc }] })).toBe(doc);
+  });
+
+  it.each(['docs/INDEX.md', './INDEX.md', '..notes.md', 'docs/../INDEX.md'])(
+    'keeps the doc override %s',
+    (doc) => {
+      expect(normalizeRegistry({ projects: [{ cwd: UNITY, doc }] }).projects).toEqual([{ cwd: UNITY, doc }]);
+      expect(escapingDoc({ projects: [{ cwd: UNITY, doc }] })).toBeNull();
+    }
+  );
 });
 
 describe('docPathFor', () => {
   it('defaults to PROJECT.md and honours an override', () => {
     expect(docPathFor({ cwd: UNITY })).toBe(UNITY + '\\PROJECT.md');
     expect(docPathFor({ cwd: UNITY, doc: 'docs/INDEX.md' })).toBe(UNITY + '\\docs\\INDEX.md');
+  });
+
+  it('never leaves the project folder', () => {
+    expect(docPathFor({ cwd: UNITY, doc: '..\\..\\OTHER.md' })).toBe(UNITY + '\\PROJECT.md');
   });
 });
 
