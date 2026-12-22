@@ -37,6 +37,7 @@ const tracks = {
 };
 const { updateAndInstall } = await import('../src/server/projects/track-land.js');
 const api = await import('../src/server/agent/sessions-api.js');
+const { ProjectStoreError } = await import('../src/server/projects/project-store.js');
 const { sessionEnv, sessionForToken } = await import('../src/server/sessions/session-env.js');
 type LandNotificationPayload = import('../src/server/websocket/protocol.js').LandNotificationPayload;
 type SessionMetadata = import('../src/server/sessions/types.js').SessionMetadata;
@@ -269,6 +270,20 @@ describe('phase 1: refusals reach the agent', () => {
     expect(sessions.has(CALLER)).toBe(true);
     expect(events).toEqual(['reply 409']);
     expect(tracks.getActiveTrackBranch(repo, 'Alpha')).not.toBeNull();
+  });
+
+  it('answers a refused plan file with its own status (403), and closes nobody', async () => {
+    await trackSession();
+    landDeps.preflight = async () => {
+      throw new ProjectStoreError('PROJECT.md leads outside the project folder through a link.', 403);
+    };
+
+    const res = await land();
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: 'PROJECT.md leads outside the project folder through a link.' });
+    expect(events).toEqual(['reply 403']);
+    expect(sessions.has(CALLER)).toBe(true);
   });
 
   it('refuses a merge that would conflict, naming the file', async () => {

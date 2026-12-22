@@ -722,9 +722,13 @@ async function withErrors<T>(
   }
 }
 
-/** The track-branch errors that carry their own status, for any route that starts track work. */
+/**
+ * The track-branch and plan-file errors that carry their own status, for any route that
+ * starts track work or writes a plan.
+ */
 export function isTrackError(error: unknown): error is StatusError {
   return (
+    error instanceof ProjectStoreError ||
     error instanceof TrackBranchError ||
     error instanceof ProjectBusyError ||
     error instanceof WorktreeError ||

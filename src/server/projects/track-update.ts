@@ -9,6 +9,7 @@ import { listItems } from '../factory/store.js';
 import { isTrackWorkflow } from '../factory/templates.js';
 import { loadRegistry, type RegistryProject } from './registry.js';
 import { parseProjectDoc, renderProjectDoc, replaceTrack, type Track } from './project-doc-format.js';
+import { assertDocInProject } from './project-store.js';
 import type { WorkspaceProject } from './workspace.js';
 import { getActiveTrackBranch, type TrackBranch } from './track-store.js';
 import { LOCKFILES, isInstalling } from './project-deps.js';
@@ -568,6 +569,8 @@ async function restorePlan(wt: string, docRel: string, baseSha: string, plan: Pl
     const doc = parseProjectDoc(mainText ?? '');
     if (section) replaceTrack(doc, section);
     const abs = join(wt, docRel);
+    // Here, not in a preflight: the merge itself can bring the link in.
+    assertDocInProject({ cwd: wt, doc: docRel });
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, renderProjectDoc(doc), 'utf-8');
     if ((await git(wt, ['add', '--', docRel])) === null) throw new Error(`Could not stage ${docRel}`);

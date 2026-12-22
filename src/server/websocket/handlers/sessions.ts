@@ -425,20 +425,9 @@ export async function handleSessionFork(connection: ClientConnection, message: C
 
     const forkMetadata = getSessionFromDb(forkedSession.id);
 
-    connection.ws.send(
-      createMessage(
-        'session.forked',
-        {
-          session: sessionToInfo({
-            ...forkedSession,
-            categoryId: forkMetadata?.categoryId ?? null,
-            sortOrder: forkMetadata?.sortOrder ?? 0,
-            isFork: true,
-          }),
-        },
-        message.id
-      )
-    );
+    const info = sessionToInfo({ ...forkedSession, ...storedSessionFields(forkMetadata), isFork: true });
+    connection.ws.send(createMessage('session.forked', { session: info }, message.id));
+    broadcastSessionAdded(info, connection.id);
 
     // Auto-attach to the fork (attachToSession detaches from the source first).
     attachToSession(connection, forkedSession.id);
@@ -483,16 +472,10 @@ export async function handleSessionOpen(connection: ClientConnection, message: C
 
     const sessionMetadata = getSessionFromDb(session.id);
 
-    connection.ws.send(
-      createMessage(
-        'session.created',
-        {
-          // A Resume of a read-only peer's transcript stays read-only: chip it at once.
-          session: sessionToInfo({ ...session, ...storedSessionFields(sessionMetadata), isFork: payload.mode === 'fork' }),
-        },
-        message.id
-      )
-    );
+    // A Resume of a read-only peer's transcript stays read-only: chip it at once.
+    const info = sessionToInfo({ ...session, ...storedSessionFields(sessionMetadata), isFork: payload.mode === 'fork' });
+    connection.ws.send(createMessage('session.created', { session: info }, message.id));
+    broadcastSessionAdded(info, connection.id);
 
     attachToSession(connection, session.id);
   } catch (error) {
@@ -530,6 +513,8 @@ export function handleSessionRevive(connection: ClientConnection, message: Clien
         message.id
       )
     );
+    // The others already list the row, as stale: refresh it.
+    broadcastSessionRow(session.id, connection.id);
 
     attachToSession(connection, session.id);
   } catch (error) {

@@ -7,7 +7,7 @@ import { posixKey, toPosix } from '../utils/paths.js';
 import { COMMIT_IDENTITY, git, gitStatusEntries, runGit } from '../utils/git.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
 import type { RegistryProject } from './registry.js';
-import { readProjectDoc, writeProjectDoc } from './project-store.js';
+import { assertDocInProject, readProjectDoc, writeProjectDoc } from './project-store.js';
 import {
   cloneTrack,
   ensureTrack,
@@ -396,6 +396,10 @@ export async function moveSectionOffMain(opts: {
   const cwd = project.cwd;
   const docRel = docRelOf(project);
   const wtProject: RegistryProject = { ...project, cwd: worktreePath };
+
+  // Before either side is written: a main doc that reads as missing would leave
+  // the worktree an empty section while step 2 takes the real one out of HEAD.
+  assertDocInProject(project);
 
   // 1. Into the worktree.
   const mainSection = readProjectDoc(project).doc.tracks.find((t) => t.name === trackName);
