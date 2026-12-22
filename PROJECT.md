@@ -276,8 +276,8 @@ status: active
 - [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
 - [x] `f-yvnb6g` A supplanted run's review or mockup park cannot be approved
 - [x] `f-zyc5y0` A supplanted run's park still takes the items from the newer run
-- [ ] `f-zm5hf6` park() repeats save()'s supplanted check and log line
-- [ ] `f-u9mlt8` A superseded run still writes step onto a newer run's items and can hand off or requeue the unit
+- [x] `f-zm5hf6` park() repeats save()'s supplanted check and log line
+- [x] `f-u9mlt8` A superseded run still writes step onto a newer run's items and can hand off or requeue the unit
 - [ ] `f-4pzvd4` A supplanted run must not write anything for the unit: guard every write in runUnit with one supplanted() rule
 - [ ] `f-5v3chy` resolveInWorktree() allows a not-yet-existing file under a linked folder that leaves the worktree
 
