@@ -156,4 +156,25 @@ describe('getRecentPaths', () => {
 
     expect(getRecentPaths().map((p) => p.cwd)).toEqual([submodule, remote]);
   });
+
+  it('leaves out mktemp folders directly under the temp folder, without spending the limit on them', () => {
+    const made = Array.from({ length: 21 }, () => mkdtempSync(join(tmpdir(), 'tmp.')));
+    // Still on disk, so the deleted-folder rule isn't what drops them.
+    const inside = join(made[0], 'workspace');
+    // Only the folder directly under the temp folder counts, and only with the dot.
+    const nested = join(dataDir, 'tmp.notes');
+    const dotless = mkdtempSync(join(tmpdir(), 'tmp-project-'));
+    for (const dir of [inside, nested]) mkdirSync(dir, { recursive: true });
+    rows = [
+      ...[inside, ...made].map((cwd) => ({ cwd, lastAccessedAt: new Date(2000).toISOString() })),
+      { cwd: nested, lastAccessedAt: new Date(1000).toISOString() },
+      { cwd: dotless, lastAccessedAt: new Date(0).toISOString() },
+    ];
+
+    try {
+      expect(getRecentPaths().map((p) => p.cwd)).toEqual([nested, dotless]);
+    } finally {
+      for (const dir of [...made, dotless]) rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
