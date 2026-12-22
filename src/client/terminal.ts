@@ -36,6 +36,8 @@ interface ITerminal {
   focus(): void;
   dispose(): void;
   onData(callback: (data: string) => void): void;
+  /** Input that is bytes, one per char: mouse reports in the non-SGR encoding, and only those. */
+  onBinary(callback: (data: string) => void): void;
   onResize(callback: (size: { cols: number; rows: number }) => void): void;
   loadAddon(addon: ITerminalAddon): void;
   attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean): void;
@@ -243,12 +245,15 @@ export class TerminalManager {
 
     this.setupTouchScroll();
 
-    // Handle terminal input
-    this.terminal.onData((data: string) => {
+    // Handle terminal input. A program that tracks the mouse without SGR mode gets its
+    // reports on onBinary only; the server writes them as bytes (pty-handler.ts).
+    const input = (data: string) => {
       if (this.onDataCallback) {
         this.onDataCallback(data);
       }
-    });
+    };
+    this.terminal.onData(input);
+    this.terminal.onBinary(input);
 
     // Handle resize
     this.terminal.onResize(({ cols, rows }: { cols: number; rows: number }) => {

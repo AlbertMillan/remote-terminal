@@ -51,6 +51,7 @@ describe('terminal file paste and drop', () => {
         focus() {}
         dispose() {}
         onData() {}
+        onBinary() {}
         onResize() {}
         loadAddon() {}
         attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean) {

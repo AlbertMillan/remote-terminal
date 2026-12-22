@@ -787,7 +787,7 @@ export class ProjectWorkspace {
     if (this.planning.has(key)) return;
     this.planning.add(key);
     this.refreshDetail(cwd);
-    const detail = await openTrackDeleteDialog(
+    const deleted = await openTrackDeleteDialog(
       cwd,
       track,
       (m) => this.flash(m),
@@ -796,9 +796,10 @@ export class ProjectWorkspace {
         this.refreshDetail(cwd);
       }
     );
-    if (detail === null) return;
+    if (deleted === null) return;
     await this.reload();
-    this.flash(detail);
+    // The only list of files to check is in this message: it must not time out.
+    this.flash(deleted.detail, deleted.unrestored ? 0 : undefined);
   }
 
   /** Move the lines main still has for a branched track into its worktree. */

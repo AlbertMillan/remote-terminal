@@ -31,11 +31,13 @@ class ViewerResync {
     fun ptySize(onScreen: String?): Size? = if (outsizedId != null && outsizedId == onScreen) ptySize else null
 
     /**
-     * The phone was used. Returns the session to re-attach, or null. The mark is dropped even
-     * when [canAttach] is false: the attach already in flight replaces the terminal anyway.
+     * The phone was used. Returns the session to re-attach, or null. When [canAttach] is false
+     * the mark stays for a later use, unless [replaying]: the attach in flight is for the open
+     * session and replaces its terminal anyway.
      */
-    fun take(onScreen: String?, canAttach: Boolean): String? {
+    fun take(onScreen: String?, canAttach: Boolean, replaying: Boolean = false): String? {
         val id = outsizedId ?: return null
+        if (id == onScreen && !canAttach && !replaying) return null
         clear()
         return if (id == onScreen && canAttach) id else null
     }
