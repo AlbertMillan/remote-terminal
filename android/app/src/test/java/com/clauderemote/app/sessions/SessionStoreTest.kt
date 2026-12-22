@@ -243,17 +243,72 @@ class SessionStoreTest {
     }
 
     @Test
-    fun aHeldSizeIsSentOnUseEvenWhenTheReviversMatchedAtFirst() {
+    fun aHeldSizeIsSentOnUseWhenTheGridNeverChanged() {
         val v = Viewer()
         onMain { v.store.onViewSize(80, 24) }
         waitFor("the size sent") { v.resizes() == 2 }
         v.revivedElsewhere()
-        onMain {
-            v.store.onViewSize(80, 12)
-            v.store.resumed()
-        }
+        v.settle()
+        assertEquals(0, v.resizes())
+        onMain { v.store.resumed() }
         waitFor("the grid sent") { v.resizes() == 1 }
         assertEquals("no other viewer resized it: no re-attach", 1, v.attaches())
+        v.close()
+    }
+
+    @Test
+    fun aGridChangeWhileHeldReattachesOnTheNextUse() {
+        val v = Viewer()
+        onMain { v.store.onViewSize(80, 24) }
+        waitFor("the size sent") { v.resizes() == 2 }
+        v.revivedElsewhere()
+
+        // The keyboard opens and closes: what was drawn meanwhile may be in the wrong cells.
+        onMain {
+            v.store.onViewSize(80, 12)
+            v.store.onViewSize(80, 24)
+            v.store.onViewSize(80, 12)
+        }
+        v.settle()
+        assertEquals(0, v.resizes())
+        assertEquals(1, v.attaches())
+
+        onMain { v.store.resumed() }
+        waitFor("the screen replayed") { v.attaches() == 2 }
+        waitFor("the size sent") { v.resizes() == 1 }
+        v.close()
+    }
+
+    @Test
+    fun thePhonesOwnReviveTakesTheSizeAtOnce() {
+        val v = Viewer()
+        v.revivedElsewhere()
+        v.updated(session(false))
+        waitFor("the stop shown") { v.store.open.value?.session?.attachable == false }
+        val terminal = onMain { v.store.open.value!!.terminal }
+        received.clear()
+
+        onMain { v.store.revive("s1") }
+        waitFor("the revive answered") { v.store.pending.value == null }
+        v.settle()
+        assertSame(terminal, onMain { v.store.open.value!!.terminal })
+        assertEquals("sent although the phone sent this grid before", 1, v.resizes())
+
+        onMain { v.store.onViewSize(48, 20) }
+        waitFor("the keyboard's grid sent") { v.resizes() == 2 }
+        onMain { v.store.type("y") }
+        v.settle()
+        assertEquals("no stale outsized mark: no re-attach", 0, v.attaches())
+        v.close()
+    }
+
+    @Test
+    fun tappingTheOpenSessionsRowTakesAHeldSize() {
+        val v = Viewer()
+        v.revivedElsewhere()
+        onMain { v.store.openRow(v.store.open.value!!.session) }
+        waitFor("attached for the size") { v.attaches() == 2 }
+        waitFor("the size sent") { v.resizes() == 1 }
         v.close()
     }
 
