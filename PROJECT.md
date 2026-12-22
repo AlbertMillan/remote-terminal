@@ -296,8 +296,8 @@ status: active
 - [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
 - [ ] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
 - [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
-- [ ] `f-zsgkva` Delete track reports files it skipped behind a link as restored
-- [ ] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
+- [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
+- [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
 - [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
 
 ## Track: Factory page redesign
