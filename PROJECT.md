@@ -312,6 +312,7 @@ status: active
 - [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
 - [ ] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
+- [ ] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
