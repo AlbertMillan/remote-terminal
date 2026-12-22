@@ -338,6 +338,7 @@ status: active
 - [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
 - [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
+- [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
