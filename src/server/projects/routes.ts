@@ -9,6 +9,7 @@ import {
   addedNetworkPath,
   loadRegistry,
   normalizeRegistry,
+  escapingDoc,
   saveRegistry,
   setFavorite,
   setProjectAccount,
@@ -159,6 +160,12 @@ export function registerProjectRoutes(app: FastifyInstance): void {
   // Replace the registry wholesale. It is a small, hand-editable file, so the
   // UI edits it as a document rather than patching individual entries.
   app.put<{ Body?: unknown }>('/api/projects/registry', async (request, reply) => {
+    const outside = escapingDoc(request.body);
+    if (outside !== null) {
+      return reply.status(400).send({
+        error: `doc "${outside}" must be a relative path to a file inside the project folder.`,
+      });
+    }
     const registry = normalizeRegistry(request.body);
     const network = addedNetworkPath(registry, loadRegistry());
     if (network !== null) {
