@@ -7,6 +7,7 @@ import { git, isGitRepo } from '../utils/git.js';
 import { docPathFor, type RegistryProject } from './registry.js';
 import {
   COMPANION_DIR,
+  assertDocInProject,
   ensureReviewsIgnored,
   readProjectDoc,
   writeProjectDoc,
@@ -125,6 +126,8 @@ export async function migrateProject(project: RegistryProject): Promise<MigrateR
   });
 
   try {
+    // Before the agent runs: it writes the index itself, and would follow the link.
+    assertDocInProject(project);
     if (existsSync(docPath)) {
       // Never overwrite an existing index — it is authoritative once written.
       return { cwd, outcome: 'skipped', featureCount: 0, detail: 'Project index already exists' };
