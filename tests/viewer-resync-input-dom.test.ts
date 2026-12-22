@@ -16,6 +16,8 @@ const sent: { type: string; payload?: { data?: string } }[] = [];
 let socket: FakeSocket;
 /** What the page's terminal hands to its onData listener. */
 let emit: (data: string) => void;
+/** And to its onBinary one. */
+let emitBinary: (data: string) => void;
 
 class FakeSocket {
   static OPEN = 1;
@@ -42,6 +44,9 @@ class FakeTerminal {
   attachCustomKeyEventHandler() {}
   onData(callback: (data: string) => void) {
     emit = callback;
+  }
+  onBinary(callback: (data: string) => void) {
+    emitBinary = callback;
   }
   onResize() {}
   loadAddon() {}
@@ -80,6 +85,10 @@ describe('automatic input after another viewer resized', () => {
     for (const data of automatic) emit(data);
 
     expect(sent.filter((m) => m.type === 'terminal.data').map((m) => m.payload?.data)).toEqual(automatic);
+    expect(attaches()).toBe(0);
+
+    // The pointer moving, as a program without SGR mode is told it.
+    emitBinary('\x1b[MC*%');
     expect(attaches()).toBe(0);
 
     emit('\x1b[<0;10;5M');

@@ -253,17 +253,23 @@ class SessionStore(
      * Share-to: paste [text] into [sessionId], opening it first when it is not the open one.
      * Never presses Enter: what was shared is left in the prompt to read and send. A stopped
      * session is not revived for it (that relaunches `claude`): the user is told instead.
+     * The open session may have stopped while the upload ran or the picker was up: say so, or
+     * the text vanishes without a word.
      * While the session is not attached yet (re-attaching, no socket) the text is held.
      */
     fun shareTo(sessionId: String, text: String) {
         val open = _open.value?.takeIf { it.session.id == sessionId }
+        // The row first: a stop by another viewer sends no exit for the terminal to see.
         val row = _state.value.sessions.firstOrNull { it.id == sessionId } ?: open?.session
-        if (row != null && !row.isLive) return notPasted(sessionId)
+        if (row != null && !row.isLive) {
+            if (open != null) openWasStopped(open) else notPasted(sessionId)
+            return
+        }
         // A share held for another session means its attach is on the way, which leaves this one.
         val leaving = holdsShareForOther(sessionId)
         if (open != null && !leaving && connection.isConnected && reattaching != sessionId && settleWhenListed != sessionId) {
             // An exited shell's terminal takes no keys, whatever its row still says.
-            if (open.terminal.isRunning) open.terminal.paste(text) else notPasted(sessionId)
+            if (open.terminal.isRunning) open.terminal.paste(text) else openWasStopped(open)
             return
         }
         val held = pendingPaste?.takeIf { it.first == sessionId }?.second.orEmpty()
@@ -278,6 +284,10 @@ class SessionStore(
         if (pendingPaste?.first != sessionId) return
         pendingPaste = null
         notPasted(sessionId)
+    }
+
+    private fun openWasStopped(open: Open) {
+        _messages.tryEmit("${open.session.name} was stopped: nothing was pasted")
     }
 
     private fun notPasted(sessionId: String) {
@@ -326,11 +336,16 @@ class SessionStore(
      * replays the server's screen and show() sends this grid back. Else push a held size.
      */
     private fun used() {
-        val onScreen = _open.value?.session?.id
+        val open = _open.value ?: return
+        // Stopped: an attach would be refused over its Revive screen, and it has no PTY to size.
+        if (!open.session.isLive) return
+        val id = open.session.id
         val canAttach = _pending.value == null && reattaching == null
-        val outsized = viewerResync.take(onScreen, canAttach)
+        // An attach already in flight for this session replays its screen; another's does not.
+        val replaying = _pending.value == id || reattaching == id
+        val outsized = viewerResync.take(id, canAttach, replaying)
         if (outsized != null) attach(outsized, force = true)
-        else if (canAttach) _open.value?.terminal?.releaseSize()
+        else if (canAttach) open.terminal.releaseSize()
     }
 
     override fun resize(sessionId: String, columns: Int, rows: Int) {
@@ -385,6 +400,10 @@ class SessionStore(
                 val open = _open.value ?: return
                 if (open.session.id != p.session.id) return
                 _open.value = open.copy(session = p.session)
+                // Stopped elsewhere: the server detached this socket, so keys would only draw
+                // "Not attached". An exited shell stays attachable: `terminal.exit` stops that
+                // one, after its last output.
+                if (!p.session.attachable) open.terminal.markExited()
                 // Revived elsewhere: a stop detached this socket, and an exit stopped the terminal's
                 // keys, so attach again. The size stays the reviver's until the phone is used.
                 if (!open.session.isLive && p.session.isLive) {

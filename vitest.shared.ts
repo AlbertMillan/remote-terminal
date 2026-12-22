@@ -42,7 +42,11 @@ export const baseTest = {
   environment: 'node' as const,
   exclude: [...configDefaults.exclude],
   globalSetup: ['./scripts/full-speed.mjs', './tests/helpers/run-temp.ts'],
-  setupFiles: ['./tests/helpers/cheap-processes.ts', './tests/helpers/process-count.ts'],
+  setupFiles: [
+    './tests/helpers/retry-remove.ts',
+    './tests/helpers/cheap-processes.ts',
+    './tests/helpers/process-count.ts',
+  ],
   // Node 25+ defines its own global `localStorage`, undefined without
   // --localstorage-file, and it shadows happy-dom's: DOM tests then fail on
   // `localStorage.clear()`. Turning Node's off lets happy-dom install its own.
