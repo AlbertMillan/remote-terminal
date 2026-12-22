@@ -52,6 +52,9 @@ class SessionStoreTest {
     /** Leave `session.attach` unanswered, for the test to answer itself. */
     @Volatile private var holdAttach = false
 
+    /** A second session, s2: not listed while null, else live or stopped. */
+    @Volatile private var s2Live: Boolean? = null
+
     private val memory = object : SessionMemory {
         override var lastSessionId: String? = "s1"
     }
@@ -62,6 +65,8 @@ class SessionStoreTest {
         "categoryId":null,"sortOrder":0,"isFork":false,"claudeSessionId":null,"spawnedBy":null,
         "permissionMode":null,"access":null,"claudeName":null,"account":"work","accountWarning":null,
         "revivable":${!live}}""".replace("\n", "").replace("  ", "")
+
+    private fun second(live: Boolean) = session(live).replace("\"id\":\"s1\"", "\"id\":\"s2\"").replace("\"one\"", "\"two\"")
 
     private fun upgrade() = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -76,11 +81,20 @@ class SessionStoreTest {
             val id = env.id
             when (env.type) {
                 ClientType.SESSION_LIST ->
-                    webSocket.send("""{"type":"session.list","id":"$id","payload":{"sessions":[${session(s1Live)}]}}""")
-                ClientType.SESSION_ATTACH -> if (!holdAttach) webSocket.send(
-                    if (s1Live) """{"type":"session.attached","id":"$id","payload":{"session":${session(true)},"scrollback":"hello"}}"""
-                    else """{"type":"session.error","id":"$id","payload":{"message":"Session not found"}}""",
-                )
+                    webSocket.send(
+                        """{"type":"session.list","id":"$id","payload":{"sessions":[${
+                            listOfNotNull(session(s1Live), s2Live?.let(::second)).joinToString(",")
+                        }]}}""",
+                    )
+                ClientType.SESSION_ATTACH -> if (!holdAttach) {
+                    val other = (env.payload as JsonObject)["sessionId"]?.jsonPrimitive?.content == "s2"
+                    val live = if (other) s2Live == true else s1Live
+                    val row = if (other) second(true) else session(true)
+                    webSocket.send(
+                        if (live) """{"type":"session.attached","id":"$id","payload":{"session":$row,"scrollback":"hello"}}"""
+                        else """{"type":"session.error","id":"$id","payload":{"message":"Session not found"}}""",
+                    )
+                }
                 ClientType.SESSION_REVIVE -> {
                     s1Live = true
                     webSocket.send("""{"type":"session.created","id":"$id","payload":{"session":${session(true)}}}""")
@@ -243,8 +257,7 @@ class SessionStoreTest {
     @Test
     fun aShareIntoAStoppedSessionThatIsNotOpenNeverRevivesIt() {
         val v = Viewer()
-        val other = session(false).replace("\"id\":\"s1\"", "\"id\":\"s2\"").replace("\"one\"", "\"two\"")
-        v.send("""{"type":"session.added","payload":{"session":$other}}""")
+        v.send("""{"type":"session.added","payload":{"session":${second(false)}}}""")
         waitFor("the row listed") { v.store.state.value.sessions.any { it.id == "s2" } }
         received.clear()
 
@@ -295,6 +308,74 @@ class SessionStoreTest {
             v.store.shareTo("s1", "hi")
             v.connection.connect(server.url("/ws").toString())
         }
+        waitFor("the share pasted") { v.typed() == listOf("hi") }
+        v.close()
+    }
+
+    /** s2 listed and live beside the open s1, the socket down, and a share made into s2. */
+    private fun Viewer.sharedIntoSecondWithNoSocket() {
+        s2Live = true
+        send("""{"type":"session.added","payload":{"session":${second(true)}}}""")
+        waitFor("the row listed") { store.state.value.sessions.any { it.id == "s2" } }
+        onMain { connection.disconnect() }
+        received.clear()
+        onMain { store.shareTo("s2", "hi") }
+    }
+
+    private fun Viewer.reconnect() = onMain { connection.connect(server.url("/ws").toString()) }
+
+    @Test
+    fun aShareIntoAnotherLiveSessionWithNoSocketIsPastedAfterTheReconnect() {
+        val v = Viewer()
+        v.sharedIntoSecondWithNoSocket()
+        v.reconnect()
+
+        waitFor("the share pasted") { v.typed() == listOf("hi") }
+        assertEquals("s2", onMain { v.store.open.value!!.session.id })
+        assertTrue("${v.shown}", v.shown.isEmpty())
+        v.close()
+    }
+
+    @Test
+    fun aShareIntoASessionGoneAfterTheReconnectLeavesTheOpenOneAttached() {
+        val v = Viewer()
+        v.sharedIntoSecondWithNoSocket()
+        s2Live = false
+        v.reconnect()
+
+        waitFor("the open session attached again") { v.attaches() == 2 && v.store.pending.value == null }
+        assertEquals("s1", onMain { v.store.open.value!!.session.id })
+        onMain { v.store.type("y") }
+        waitFor("a key sent") { v.typed() == listOf("y") }
+        assertTrue("${v.shown}", "Not pasted: two is not running" in v.shown)
+        v.close()
+    }
+
+    @Test
+    fun aShareGivenUpForAnotherSessionDoesNotSayItStopped() {
+        val v = Viewer()
+        v.sharedIntoSecondWithNoSocket()
+        onMain { v.store.attach("s1", force = true) }
+
+        waitFor("the user told") { v.shown.toList() == listOf("Not pasted: another session was opened") }
+        v.close()
+    }
+
+    @Test
+    fun aShareDuringTheSecondReattachOfARefusedSessionIsHeld() {
+        val v = Viewer()
+        val (id, socket) = v.reattachHeld()
+        // The list has answered by now, and says live: the refusal is retried at once.
+        v.settle()
+        socket.send("""{"type":"session.error","id":"$id","payload":{"message":"Session not found"}}""")
+        waitFor("attached once more") { v.attaches() == 2 }
+        val again = received.toList().last { it.type == ClientType.SESSION_ATTACH }.id!!
+
+        onMain { v.store.shareTo("s1", "hi") }
+        v.settle()
+        assertEquals(emptyList<String>(), v.typed())
+
+        v.attached(again to socket)
         waitFor("the share pasted") { v.typed() == listOf("hi") }
         v.close()
     }

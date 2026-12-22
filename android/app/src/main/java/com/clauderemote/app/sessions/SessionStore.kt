@@ -95,16 +95,23 @@ class SessionStore(
     /** The open session's re-attach was refused before the fresh list came: settle it then. */
     private var settleWhenListed: String? = null
 
+    /** The session [settleStale] re-attached once more on this socket: once, or a refusal loops. */
+    private var settleRetried: String? = null
+
     private fun onConnected() {
         listFresh = false
         settleWhenListed = null
+        settleRetried = null
         // The re-attach below replays the screen anyway.
         viewerResync.reset()
         connection.send(ClientType.SESSION_LIST)
         connection.send(ClientType.CATEGORY_LIST)
-        reattaching = _open.value?.session?.id
-        val reattach = reattaching ?: settings.lastSessionId
+        val openId = _open.value?.session?.id
+        // A held share's session comes first: attaching another would drop the share.
+        val reattach = pendingPaste?.first ?: openId ?: settings.lastSessionId
         if (reattach != null) attach(reattach, force = true)
+        // Also while another session is attached: the open one takes no keys meanwhile.
+        reattaching = openId
     }
 
     /**
@@ -124,7 +131,14 @@ class SessionStore(
                 _open.value = null
                 settings.lastSessionId = null
             }
-            row.isLive -> attach(sessionId, force = true)
+            row.isLive -> {
+                attach(sessionId, force = true)
+                // Held and keys blocked until answered, as for any re-attach.
+                if (settleRetried != sessionId) {
+                    settleRetried = sessionId
+                    reattaching = sessionId
+                }
+            }
             else -> {
                 open.terminal.markExited()
                 _open.value = open.copy(session = row)
@@ -137,7 +151,10 @@ class SessionStore(
     fun attach(sessionId: String, force: Boolean = false) {
         if (!force && _open.value?.session?.id == sessionId) return
         // A share held for another session would otherwise land whenever that one is next shown.
-        pendingPaste?.let { (id, _) -> if (id != sessionId) dropPaste(id) }
+        if (holdsShareForOther(sessionId)) {
+            pendingPaste = null
+            _messages.tryEmit("Not pasted: another session was opened")
+        }
         quietAttach = null
         // Another session's re-attach is superseded: the server drops its answer.
         if (reattaching != sessionId) reattaching = null
@@ -242,16 +259,20 @@ class SessionStore(
         val open = _open.value?.takeIf { it.session.id == sessionId }
         val row = _state.value.sessions.firstOrNull { it.id == sessionId } ?: open?.session
         if (row != null && !row.isLive) return notPasted(sessionId)
-        if (open != null && connection.isConnected && reattaching != sessionId && settleWhenListed != sessionId) {
+        // A share held for another session means its attach is on the way, which leaves this one.
+        val leaving = holdsShareForOther(sessionId)
+        if (open != null && !leaving && connection.isConnected && reattaching != sessionId && settleWhenListed != sessionId) {
             // An exited shell's terminal takes no keys, whatever its row still says.
             if (open.terminal.isRunning) open.terminal.paste(text) else notPasted(sessionId)
             return
         }
         val held = pendingPaste?.takeIf { it.first == sessionId }?.second.orEmpty()
         // The open session's re-attach is on its way already, or comes with the next connect.
-        if (open == null) attach(sessionId, force = true)
+        if (open == null || leaving) attach(sessionId, force = true)
         pendingPaste = sessionId to held + text
     }
+
+    private fun holdsShareForOther(sessionId: String) = pendingPaste.let { it != null && it.first != sessionId }
 
     private fun dropPaste(sessionId: String) {
         if (pendingPaste?.first != sessionId) return
@@ -412,6 +433,9 @@ class SessionStore(
                 }
                 if (failed != null && failed == reattaching) reattaching = null
                 _messages.tryEmit(p?.message ?: "Session error")
+                // A share's session was attached in place of the open one, which still needs it.
+                val waiting = reattaching
+                if (failed != null && waiting != null) attach(waiting, force = true)
             }
             ServerType.ERROR -> Protocol.decode<MessagePayload>(env.payload)?.let {
                 // A server older than the app answers `app.state` this way; nothing to tell the user.
@@ -431,7 +455,9 @@ class SessionStore(
 
     private fun show(session: SessionInfo, scrollback: String?) {
         _pending.value = null
-        if (reattaching == session.id) reattaching = null
+        // This connection is on [session] now, whichever one was waiting to be re-attached.
+        reattaching = null
+        if (settleRetried == session.id) settleRetried = null
         val quiet = quietAttach == session.id
         if (quiet) quietAttach = null
         val current = _open.value
