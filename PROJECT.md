@@ -318,8 +318,8 @@ status: active
 - [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
 - [ ] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
 - [ ] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
-- [ ] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
-- [ ] `f-gp8p4m` Android: using the phone on a stopped session with an outsized mark shows "Session not found"
+- [x] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
+- [x] `f-gp8p4m` Android: using the phone on a stopped session with an outsized mark shows "Session not found"
 - [ ] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
 - [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
 
