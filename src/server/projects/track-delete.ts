@@ -453,10 +453,19 @@ async function planSpecs(opts: {
 
   const phaseSources = sessionLogGroups(cwd).filter((g) => g.group !== trackName);
 
+  // `specFile` costs two realpath calls, and every spec below is checked against
+  // every other link: resolve each link once per plan.
+  const resolved = new Map<string, string>();
+  const fileOf = (link: string): string => {
+    let file = resolved.get(link);
+    if (file === undefined) resolved.set(link, (file = specFile(project, link)));
+    return file;
+  };
+
   // One entry per file: two links can name the same one.
   const byFile = new Map<string, string[]>();
   for (const path of paths) {
-    const file = specFile(project, path);
+    const file = fileOf(path);
     byFile.set(file, [...(byFile.get(file) ?? []), path]);
   }
 
@@ -475,7 +484,7 @@ async function planSpecs(opts: {
     for (const t of others.tracks) {
       if (t.name === trackName) continue;
       for (const f of featuresOf(t)) {
-        if (f.spec && specFile(project, f.spec) === file) referencedBy.push(`${f.id} in "${t.name}"`);
+        if (f.spec && fileOf(f.spec) === file) referencedBy.push(`${f.id} in "${t.name}"`);
       }
     }
     const grep = await git(cwd, [
@@ -492,7 +501,7 @@ async function planSpecs(opts: {
       referencedBy.push(hit);
     }
     for (const g of phaseSources) {
-      if (g.source && specFile(project, g.source) === file) referencedBy.push(`SESSION-LOG group "${g.group}"`);
+      if (g.source && fileOf(g.source) === file) referencedBy.push(`SESSION-LOG group "${g.group}"`);
     }
 
     let state: SpecState;
