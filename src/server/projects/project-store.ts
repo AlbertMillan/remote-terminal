@@ -1,8 +1,8 @@
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
-import { dirname, isAbsolute, join, resolve } from 'path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import { createLogger } from '../utils/logger.js';
-import { relativeInside } from '../utils/paths.js';
+import { relativeInside, toPosix } from '../utils/paths.js';
 import { docPathFor, type RegistryProject } from './registry.js';
 import { resolveInWorktree } from '../worktrees/resolve.js';
 import {
@@ -181,6 +181,26 @@ export function resolveSpecPath(project: RegistryProject, spec: string): string 
   if (!spec || isAbsolute(spec)) return null;
   const abs = resolve(project.cwd, spec);
   return relativeInside(project.cwd, abs) === null ? null : abs;
+}
+
+/**
+ * The repo-relative path of the file a spec link names, with any linked folder
+ * (symlink, junction) on the way resolved: git, `git grep` and other references
+ * know the file by that path. Only the parent is resolved, so a spec that is
+ * itself a link stays that link. The listed path when the folder is missing or
+ * leads outside the project.
+ */
+export function specFile(project: RegistryProject, spec: string): string {
+  const abs = resolveSpecPath(project, spec);
+  if (!abs) return spec;
+  try {
+    // `.native` also gives the folders their on-disk case, which git pathspecs need.
+    const folder = relativeInside(realpathSync.native(project.cwd), realpathSync.native(dirname(abs)));
+    if (folder !== null) return toPosix(join(folder, basename(abs)));
+  } catch {
+    // No such folder: there is no link to follow.
+  }
+  return toPosix(spec);
 }
 
 /** Read a feature's spec file, or null when it is missing/unsafe/unreadable. */
