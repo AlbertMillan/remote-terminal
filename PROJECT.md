@@ -272,6 +272,7 @@ status: active
 - [x] `f-tayntu` session.rename does not check the name's type or length
 - [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 - [ ] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
+- [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
