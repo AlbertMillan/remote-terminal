@@ -323,6 +323,8 @@ status: active
 - [ ] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
 - [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
 - [ ] `f-szzs9t` Delete track's 409 blames git for a file skipped behind a link
+- [ ] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
+- [ ] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
