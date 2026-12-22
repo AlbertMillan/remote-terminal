@@ -288,6 +288,7 @@ status: active
 - [ ] `f-j3y39s` Android: exited session revived elsewhere ignores typing
 - [ ] `f-8ffbnn` Android auto re-attach takes the terminal size from the reviving client
 - [ ] `f-bsj646` Docs omit what viewers see when a stopped session is revived elsewhere
+- [ ] `f-eh370p` Android re-attach on a remote revive: judge by liveness, don't push the phone's size until it is used, and document the revive broadcast
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
