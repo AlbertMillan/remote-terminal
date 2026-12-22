@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
 import '../src/client/session-manager.js';
 import type { SessionInfo } from '../src/client/session-types.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * A browser that did not create a session gets `session.added`: it lists the row and
@@ -59,7 +60,6 @@ class FakeTerminal {
   }
 }
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const push = (type: string, payload: unknown) => socket.onmessage?.({ data: JSON.stringify({ type, payload }) });
 const text = (id: string) => document.getElementById(id)!.textContent;
 

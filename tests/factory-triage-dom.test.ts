@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { FactoryBoardView } from '../src/client/factory-board.js';
 import { triageGroupLabel, triageGroups, UNDO_MS } from '../src/client/factory-triage.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryFiled } from '../src/shared/protocol.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Triage on the board (project/factory-triage-list.md): the column folded into counts
@@ -66,9 +67,6 @@ let view: FactoryBoardView;
 const drawer = () => document.getElementById('factory-drawer')!;
 const undo = () => document.getElementById('factory-undo')!;
 const column = () => document.querySelector<HTMLElement>('[data-column="triage"]')!;
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(0);
-};
 async function click(selector: string, within: ParentNode = document) {
   const el = within.querySelector<HTMLElement>(selector);
   if (!el) throw new Error(`no ${selector}`);

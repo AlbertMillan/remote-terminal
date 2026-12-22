@@ -7,6 +7,7 @@ import type { FactoryBoard, FactoryBoardUnit } from '../src/shared/protocol.js';
 import type { SessionInfo } from '../src/client/session-types.js';
 import { FakeCapture } from './helpers/fake-capture.js';
 import { trackBugReportWork } from './helpers/bug-report-work.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Alt+F and the header's Factory button (project/factory-board-shortcut.md), through the
@@ -100,9 +101,6 @@ class FakeTerminal {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const shown = (id: string) => !$(id).classList.contains('hidden');
-const flush = async () => {
-  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
-};
 const push = (type: string, payload: unknown) => socket.onmessage?.({ data: JSON.stringify({ type, payload }) });
 const summary = (b: FactoryBoard) => {
   current = b;

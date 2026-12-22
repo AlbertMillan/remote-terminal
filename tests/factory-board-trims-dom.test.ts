@@ -6,6 +6,7 @@ import { FactoryBoardView, needsYouList, sinceLabel } from '../src/client/factor
 import { SettingsModal } from '../src/client/settings-modal.js';
 import { unitLogLines } from '../src/server/factory/unit-log.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryMergeSummary, FactoryUnitMetrics } from '../src/shared/protocol.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Factory board trims (project/factory-board-trims.md): the header's agents chip, token
@@ -142,7 +143,6 @@ let host: {
 };
 let view: FactoryBoardView;
 let report: unknown;
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const drawer = () => document.getElementById('factory-drawer')!;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 async function click(selector: string) {

@@ -4,6 +4,7 @@ import { FactoryBoardView } from '../src/client/factory-board.js';
 import { frameSrc, isMockupPark, type MockupInfo } from '../src/client/factory-mockup.js';
 import type { FactoryBoard, FactoryBoardUnit } from '../src/shared/protocol.js';
 import { silenceIframePageLoads } from './helpers/happy-dom-iframe.js';
+import { flush } from './helpers/page-work.js';
 
 silenceIframePageLoads();
 
@@ -85,9 +86,6 @@ let info: MockupInfo;
 let calls: { url: string; method: string; body: unknown }[];
 let view: FactoryBoardView;
 
-const flush = async () => {
-  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
-};
 const drawer = () => document.getElementById('factory-drawer')!;
 const posts = () => calls.filter((c) => c.method === 'POST');
 

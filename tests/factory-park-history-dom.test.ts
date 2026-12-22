@@ -4,6 +4,7 @@ import { FactoryBoardView, hasDecision, needsYouList } from '../src/client/facto
 import { renderRuns } from '../src/client/factory-metrics.js';
 import { ageText, pauseBarText } from '../src/client/factory-status.js';
 import type { FactoryBoard, FactoryBoardUnit, FactoryDispatchState, FactoryRunMetrics, FactoryUnitMetrics } from '../src/shared/protocol.js';
+import { flush } from './helpers/page-work.js';
 
 /**
  * Park history on the board (project/factory-park-history.md): each card's status
@@ -159,7 +160,6 @@ const METRICS: FactoryUnitMetrics = {
 let posts: { url: string; body: unknown }[];
 let replies: Record<string, unknown>;
 let view: FactoryBoardView;
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const drawer = () => document.getElementById('factory-drawer')!;
 const card = (key: string) => document.querySelector<HTMLElement>(`[data-unit-key="${key}"]`)!;
 
