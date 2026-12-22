@@ -12,7 +12,7 @@ import { MERGE_LOG_FORMAT, parseMergeLog, type MergeCommit } from './merge-trail
 import { listJobHistory, type JobHistoryRow } from './job-history.js';
 import { parsePhasesBlock, removePhaseGroup } from '../sessions/session-log-format.js';
 import type { RegistryProject } from './registry.js';
-import { mutateProjectDoc, resolveSpecPath } from './project-store.js';
+import { mutateProjectDoc, resolveSpecForDelete, resolveSpecPath } from './project-store.js';
 import {
   featuresOf,
   findFeature,
@@ -500,13 +500,16 @@ async function planSpecs(opts: {
       [state, defaultDelete, note] = ['edited', false, 'has uncommitted edits that would be lost'];
     }
 
-    const offered = referencedBy.length === 0;
+    const outside = resolveSpecForDelete(project, path) === null;
+    if (outside) note = 'kept — a linked folder puts it outside the project';
+    else if (referencedBy.length > 0) note = `kept — still referenced by ${referencedBy.join(', ')}`;
+    const offered = !outside && referencedBy.length === 0;
     out.push({
       path,
       state,
       defaultDelete: offered && defaultDelete,
       offered,
-      note: offered ? note : `kept — still referenced by ${referencedBy.join(', ')}`,
+      note,
       referencedBy,
     });
   }
@@ -790,7 +793,8 @@ function applyEdits(project: RegistryProject, trackName: string, plan: TrackDele
   if (plan.inDoc) mutateProjectDoc(project, null, (doc) => removeTrack(doc, trackName));
   const deleted: string[] = [];
   for (const spec of specs) {
-    const abs = resolveSpecPath(project, spec.path);
+    // Checked again: the teardown and the reverts since the plan can change the tree.
+    const abs = resolveSpecForDelete(project, spec.path);
     if (abs && existsSync(abs)) {
       rmSync(abs, { force: true });
       deleted.push(spec.path);

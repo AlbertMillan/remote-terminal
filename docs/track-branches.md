@@ -638,6 +638,8 @@ branch.
 
 A spec is never offered while something outside the track references it: another
 feature's line, a tracked file (`git grep -F`), or another SESSION-LOG group's `source`.
+Nor is one that a linked folder (symlink, junction) puts outside the project
+(`resolveSpecForDelete`, checked again at the delete): `rmSync` would follow the link.
 
 **Branches with no matching track.** An unlanded row whose heading is gone (renamed or
 removed by hand) is listed under "Branches with no matching track" on the board, with

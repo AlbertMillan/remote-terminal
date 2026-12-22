@@ -38,7 +38,7 @@ import { readProjectPlan } from '../projects/project-plan.js';
 import { invalidateProjectCache } from '../projects/project-discovery.js';
 import { multiFeatureMergeMessageArgs } from '../projects/merge-trailers.js';
 import { readQaDoc } from '../qa/qa-doc.js';
-import { readProjectDoc } from '../projects/project-store.js';
+import { assertDocInProject, readProjectDoc } from '../projects/project-store.js';
 import { runCommand, type QaCheck, type RunCommandOptions } from '../qa/run-command.js';
 import { failureInsideDiff, retryDecision, TestOutputParser, verifyTimeout, type TestCounts } from '../qa/test-progress.js';
 import type { FactoryVerifyFailure, FactoryVerifyProgress, FactoryVerifyStep } from '../../shared/protocol.js';
@@ -1474,6 +1474,8 @@ export async function tickFeatures(cwd: string, docRel: string, featureIds: stri
   };
   const head = tick(headText);
   if (head.ids.length === 0) return [];
+  // Before the commit: the working copy is written below, and would follow a link out.
+  assertDocInProject({ cwd, doc: docRel });
   await commitOnHead(cwd, [{ path: docRel, content: head.text }], `chore: mark "${title}" done`);
 
   const abs = join(cwd, docRel);

@@ -174,16 +174,17 @@ export function broadcastSessionUpdate(sessionId: string, event: 'terminated' | 
 }
 
 /**
- * A session's row changed under every sidebar (its shell exited on its own): send each open
+ * A session's row changed under every sidebar (its shell exited on its own, or another
+ * client revived it, then `excludeClientId`): send each open
  * browser the row as the list would, so its status and play button are current. Not
  * `session.terminated`, which also closes the terminal of whoever is watching it.
  */
-export function broadcastSessionRow(sessionId: string): void {
+export function broadcastSessionRow(sessionId: string, excludeClientId?: string): void {
   const row = sessionManager.getSessionList().find((s) => s.id === sessionId);
   if (!row) return;
   const message = createMessage('session.updated', { session: sessionToInfo(row) });
   for (const conn of connections.values()) {
-    if (conn.ws.readyState === WS_OPEN) conn.ws.send(message);
+    if (conn.id !== excludeClientId && conn.ws.readyState === WS_OPEN) conn.ws.send(message);
   }
 }
 
