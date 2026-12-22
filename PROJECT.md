@@ -266,7 +266,7 @@ status: active
 - [x] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [x] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 - [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
-- [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
+- [x] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [x] `f-ip7oul` Sync session renames to other connected clients
 - [x] `f-tayntu` session.rename does not check the name's type or length
