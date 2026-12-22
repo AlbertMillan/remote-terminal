@@ -585,7 +585,8 @@ function liveFactoryUnits(cwd: string, trackName: string, titles: Map<string, st
  *     and awaited, so no agent writes into the worktree being removed). Every
  *     unit is checked first (a session holding one, a merge under way) so a
  *     refusal cancels nothing; a cancelled unit stays cancelled if a later
- *     step fails, which loses no work (its commits stay on its branch);
+ *     step fails, which loses no work (its commits stay on its branch), and
+ *     the failed revert's 409 names it;
  *  4. restore the ticked guessed files, then revert with --no-commit, newest
  *     first; on a conflict abort, `reset --hard` to the preflight HEAD and
  *     write the snapshots back (safe: step 2 left no other uncommitted work);
@@ -622,7 +623,7 @@ export async function executeTrackDelete(
   const chosen = await choose(project.cwd, plan, choices);
   const pre = await preflight(project.cwd, plan, chosen); // 2.
   const cancelled = await cancelFactoryUnits(project.cwd, plan, deps); // 3.
-  const restored = await restoreAndRevert(project.cwd, chosen, pre); // 4.
+  const restored = await restoreAndRevert(project.cwd, chosen, pre, plan.cancel); // 4.
   const torn = await tearDown(project.cwd, trackName, plan, sessions, deps); // 5.
   await sweepParkedLands(project.cwd); // its parked Lands go with it; never throws
   const deletedSpecs = applyEdits(project, trackName, plan, chosen.specs); // 6.
@@ -786,10 +787,16 @@ async function cancelFactoryUnits(cwd: string, plan: TrackDeletePlan, deps: Trac
 
 /**
  * Step 4. Returns the ticked files it really restored: one skipped behind a link, or that
- * git could not restore, is left out. On a conflict, puts HEAD, index, tree and the ticked
- * files back, then throws, naming any it could not write back.
+ * git could not restore, is left out. When a revert fails, puts HEAD, index, tree and the
+ * ticked files back, then throws, naming any it could not write back. `cancelled` (step 3)
+ * stays cancelled, so the error names it too.
  */
-async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Promise<string[]> {
+async function restoreAndRevert(
+  cwd: string,
+  chosen: Chosen,
+  pre: Preflight,
+  cancelled: PlannedUnit[]
+): Promise<string[]> {
   const restored: string[] = [];
   for (const g of chosen.restore) {
     // Asked again here and below: git can bring a tracked link back after preflight().
@@ -828,18 +835,52 @@ async function restoreAndRevert(cwd: string, chosen: Chosen, pre: Preflight): Pr
         writeFileSync(s.abs, s.content);
       }
     }
-    const outcome = notWritten.length
-      ? `and was undone, but these ticked files are now reached through a link and were not restored ` +
-        `to what they held, so check them: ${notWritten.join(', ')}. `
-      : 'so nothing was changed. ';
+    // A file behind a link was skipped, not failed by git: `notWritten` names it.
+    const notRestored = chosen.restore
+      .map((g) => g.path)
+      .filter((p) => !restored.includes(p) && !notWritten.includes(p));
     throw new TrackDeleteError(
-      `Reverting ${commit.subject || commit.sha.slice(0, 8)} conflicts with later work, ${outcome}` +
-        'Revert it by hand, then delete the track again.',
+      revertFailure(commit.subject || commit.sha.slice(0, 8), { conflicts, notRestored, notWritten, cancelled }),
       409,
       conflicts
     );
   }
   return restored;
+}
+
+/**
+ * What the 409 of a failed revert says. Only real conflicts are blamed on later work: a file
+ * git could not restore stays uncommitted, and git then refuses the revert with none.
+ * "Nothing was changed" only when every ticked file was put back and no unit was cancelled.
+ */
+function revertFailure(
+  commit: string,
+  outcome: { conflicts: string[]; notRestored: string[]; notWritten: string[]; cancelled: PlannedUnit[] }
+): string {
+  const { conflicts, notRestored, notWritten, cancelled } = outcome;
+  let why = `Git could not revert ${commit}.`;
+  let next = 'Revert it by hand, then delete the track again.';
+  if (conflicts.length > 0) {
+    why = `Reverting ${commit} conflicts with later work.`;
+  } else if (notRestored.length > 0) {
+    why = `Git could not restore ${notRestored.join(', ')}, and reverting ${commit} then failed.`;
+    next = 'Check that no other git command is running and nothing holds the file open, then delete the track again.';
+  }
+  const left: string[] = [];
+  if (notWritten.length > 0) {
+    left.push(
+      'these ticked files are now reached through a link and were not restored to what they held, ' +
+        `so check them: ${notWritten.join(', ')}.`
+    );
+  }
+  if (cancelled.length > 0) {
+    left.push(
+      'this factory work had already been cancelled and stays cancelled: ' +
+        `${cancelled.map((u) => `"${u.title}" (${u.featureId})`).join(', ')}.`
+    );
+  }
+  const state = left.length === 0 ? 'Nothing was changed.' : `The checkout was put back, but ${left.join(' Also, ')}`;
+  return `${why} ${state} ${next}`;
 }
 
 /**

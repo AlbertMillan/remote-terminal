@@ -254,12 +254,37 @@ describe('a landed track', () => {
     const docBefore = readFileSync(join(repo, 'PROJECT.md'), 'utf-8');
     const d = deps();
 
-    await expect(planAndRun({}, d)).rejects.toMatchObject({ status: 409, conflicts: ['shared.ts'] });
+    await expect(planAndRun({}, d)).rejects.toMatchObject({
+      status: 409,
+      conflicts: ['shared.ts'],
+      message: expect.stringMatching(/conflicts with later work\. Nothing was changed\./),
+    });
 
     expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(repo, 'status', '--porcelain')).toBe('');
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toBe(docBefore);
     expect(tracks.listTrackBranches(repo)).toHaveLength(1);
+  });
+
+  it('names the factory units it had already cancelled when the revert conflicts', async () => {
+    const t = await branchedTrack(project(), 'Alpha');
+    commitFile(t.worktreePath, 'shared.ts', 'line 1\nline 2 by the track\nline 3\n', 'work');
+    await tracks.landTrack(project(), 'Alpha', NO_SESSIONS);
+    commitFile(repo, 'shared.ts', 'line 1\nline 2 rewritten later\nline 3\n', 'later edit');
+    factory.createItem({ projectCwd: repo, featureId: 'f-aaaaaa', trackName: 'Alpha', workflow: 'track' });
+    factory.createItem({ projectCwd: repo, featureId: 'f-bbbbbb', trackName: 'Alpha', workflow: 'feature' });
+    const d = deps();
+
+    const error = await planAndRun({}, d).then(
+      () => null,
+      (e: Error) => e
+    );
+
+    expect(d.cancelFactoryUnit).toHaveBeenCalledTimes(2);
+    expect(error?.message).toContain('stays cancelled');
+    expect(error?.message).toContain('"Alpha" (f-aaaaaa)');
+    expect(error?.message).toContain('"Second step" (f-bbbbbb)');
+    expect(error?.message).not.toContain('Nothing was changed');
   });
 
   it('refuses while the uncommitted files cannot be read, and keeps them', async () => {
