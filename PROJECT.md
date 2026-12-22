@@ -312,7 +312,7 @@ status: active
 - [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
 - [x] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
-- [ ] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
+- [x] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
 - [x] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
 - [x] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
 - [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
