@@ -3,6 +3,7 @@ import { html, patchHtml, raw, setHtml, type SafeHtml } from './html-utils.js';
 import { findWord, insertAfterWord, KeyHold, readPrompt, type PromptBox, type Screen } from './prompt-box.js';
 import { SayUnderline } from './say-underline.js';
 import { playPicture, sayPicture } from './say-pictures.js';
+import { terminalInputKind } from '../shared/terminal-input.js';
 import { MAX_OWN_WORDS, pictureUrl, termSlug, type SayOption, type SaySuggestion } from '../shared/say-it-right.js';
 
 /**
@@ -42,10 +43,6 @@ const DRAW_TIMEOUT_MS = 200_000;
 
 const PENCIL = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M14 6l4 4"/></svg>');
 const AGAIN = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.300 6.300"/><path d="M20 4v7h-7"/></svg>');
-
-/** Terminal input no person typed: focus and mouse reports, and answers to the program's queries. */
-// eslint-disable-next-line no-control-regex
-const REPORT = /^\x1b(\[[IO]$|\[<|\[M|\[\?|\[>|\]|P)/;
 
 type State =
   | { at: 'closed' }
@@ -399,7 +396,8 @@ export class SayPanel {
   takeInput(data: string): boolean {
     if (this.pasting) return false;
     if (this.keys.take(data)) return true;
-    if (REPORT.test(data)) return false;
+    // Replies and mouse reports are not typing: they pass, and the panel stays.
+    if (terminalInputKind(data) !== 'typed') return false;
     if (this.state.at === 'closed') {
       this.underline.typed(data);
       return false;

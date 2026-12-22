@@ -31,7 +31,10 @@ class RemoteTerminalSession(
     private var sentColumns = -1
     private var sentRows = -1
     private var feeding = false
-    private var holdingSize = false
+
+    /** Grid changes stay local ([holdSize]): the PTY is at another viewer's size. */
+    var holdingSize = false
+        private set
 
     private val output = object : TerminalOutput() {
         // Answers the emulator itself gives (cursor position reports, DA) go to the PTY, and so
@@ -98,9 +101,15 @@ class RemoteTerminalSession(
         feed("\r\n\u001b[2m[process exited]\u001b[0m\r\n")
     }
 
-    /** Revived in place (same id): keys go to the new process. */
+    /**
+     * Revived in place (same id) by this phone: keys go to the new process, and the next
+     * updateSize() reaches its PTY, whatever was held or sent to the old one.
+     */
     fun revived() {
         running = true
+        holdingSize = false
+        sentColumns = -1
+        sentRows = -1
     }
 
     override fun getEmulator(): TerminalEmulator = emulator

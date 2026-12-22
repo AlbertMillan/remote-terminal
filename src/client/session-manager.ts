@@ -1272,7 +1272,7 @@ class SessionManager {
   private sendToSession(data: string): void {
     if (this.isAttached()) {
       this.send('terminal.data', { sessionId: this.currentSessionId, data });
-      // xterm's answers to the program still reach it, but an idle browser sends them too.
+      // Replies and mouse motion still reach the program, but an idle browser sends them too.
       if (!isTerminalReply(data)) this.resyncIfOutsized();
     }
   }
