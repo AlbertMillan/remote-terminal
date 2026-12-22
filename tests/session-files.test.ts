@@ -5,10 +5,12 @@ import { realpath as realpathSpy } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
+  claudeTempDir,
   cleanLinkText,
   registerSessionFileRoutes,
   resolveSessionFile,
   servingFor,
+  sessionRoots,
   viewUrlPath,
 } from '../src/server/sessions/session-files.js';
 
@@ -113,6 +115,23 @@ describe('resolveSessionFile', () => {
     const alias = join(dir, 'alias');
     symlinkSync(cwd, alias, 'junction');
     expect(await resolveSessionFile([alias], 'NUANCES.md')).not.toBeNull();
+  });
+});
+
+describe("Claude Code's scratchpads", () => {
+  it('opens a file in one by its full path, and nothing beside the folder', async () => {
+    mkdirSync(claudeTempDir(), { recursive: true });
+    const scratch = mkdtempSync(join(claudeTempDir(), 'cr-test-'));
+    try {
+      const shot = join(scratch, 'godot.png');
+      writeFileSync(shot, 'png');
+      const roots = sessionRoots('1fe8fd4e-b5d8-41fc-ac07-ea0637eee00d', cwd);
+      expect(await resolveSessionFile(roots, shot)).toMatch(/godot\.png$/);
+      // `outside` is in the temp folder too, but not in Claude Code's part of it.
+      expect(await resolveSessionFile(roots, join(outside, 'key.txt'))).toBeNull();
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { open, realpath, stat, type FileHandle } from 'fs/promises';
-import { basename, extname, isAbsolute, resolve } from 'path';
+import { tmpdir } from 'os';
+import { basename, extname, isAbsolute, join, resolve } from 'path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { extractIpFromRequest, verifyTailscaleConnection } from '../auth/tailscale.js';
 import { getSession as getSessionFromDb } from '../db/queries.js';
@@ -18,8 +19,8 @@ const logger = createLogger('session-files');
  * copied; the browser shows what it can and downloads the rest. → project/clickable-file-paths.md
  *
  * The path comes from terminal text, so it is untrusted input: it resolves only inside the
- * session's cwd or its uploads folders, after symlinks and junctions are resolved, or a link
- * inside the cwd could read the rest of the disk.
+ * session's cwd, its uploads folders or Claude Code's temp folder, after symlinks and
+ * junctions are resolved, or a link inside the cwd could read the rest of the disk.
  */
 
 /** Longer than any real path; keeps a pathological line from costing a stat per character. */
@@ -30,14 +31,25 @@ const MAX_CHECK_PATHS = 50;
 const AUTH_CACHE_MS = 60_000;
 
 /**
+ * Claude Code's temp folder, where every session's scratchpad is: agents put screenshots and
+ * reports there and print the full path. The whole folder rather than this session's own part,
+ * as the short form (`claude/s/<number>/scratchpad`) doesn't name the session it belongs to.
+ * Never the temp folder itself, which holds every other program's files.
+ */
+export function claudeTempDir(): string {
+  const uid = process.getuid?.();
+  return uid === undefined ? join(tmpdir(), 'claude') : `/tmp/claude-${uid}`;
+}
+
+/**
  * The folders a session's links may open files from: its cwd, the folder its conversation
- * started in (when known and different), and its uploads (pasted files). The first two are
- * also where relative paths resolve: Claude prints paths relative to its project folder,
+ * started in (when known and different), its uploads (pasted files) and Claude Code's
+ * temp folder (scratchpads). The first two are also where relative paths resolve: Claude prints paths relative to its project folder,
  * and a session's stored cwd can sit below that (an old `$PWD` hook recorded Claude's `cd`).
  */
 export function sessionRoots(sessionId: string, cwd: string, projectDir?: string | null): string[] {
   const extra = projectDir && pathKey(projectDir) !== pathKey(cwd) ? [projectDir] : [];
-  return [cwd, ...extra, uploadDirFor(sessionId, 'uploads'), uploadDirFor(sessionId, 'images')];
+  return [cwd, ...extra, uploadDirFor(sessionId, 'uploads'), uploadDirFor(sessionId, 'images'), claudeTempDir()];
 }
 
 /** How many leading `sessionRoots()` entries relative paths resolve against. */

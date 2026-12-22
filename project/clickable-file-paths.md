@@ -31,8 +31,9 @@ and the viewer's device opens it with its own default app. There is no viewer of
    exist inside the allowed roots, and only those are underlined. Results are cached per session
    (a hit for 60 s, a miss until the next prompt line), so scrolling never floods the server.
 4. **Allowed roots:** the session's cwd and its uploads folder (`<dataDir>/uploads/<id>/`, so
-   pasted and dropped files open too). An absolute path outside those roots is not a link. A
-   relative path resolves against the cwd only, and `..` that escapes the cwd is refused.
+   pasted and dropped files open too), and Claude Code's temp folder (`<tmp>/claude/`, added
+   2026-12-22: agents print full paths to files in their scratchpad). An absolute path outside
+   those roots is not a link. A relative path resolves against the cwd only, and `..` that escapes the cwd is refused.
    Containment is checked lexically **before any filesystem call**, and UNC/device paths are
    refused outright: a printed `\\host\share\x.png` reaching `realpath` would make Windows
    offer the user's NTLM credentials to that host just because the line was hovered
