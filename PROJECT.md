@@ -291,9 +291,9 @@ status: active
 - [ ] `f-eh370p` Android re-attach on a remote revive: judge by liveness, don't push the phone's size until it is used, and document the revive broadcast
 - [ ] `f-tsh7sl` Factory and agent routes answer a refused index path with 500
 - [ ] `f-4b47az` Delete track misjudges a spec reached through a linked folder inside the project
-- [ ] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
-- [ ] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
-- [ ] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
+- [x] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
+- [x] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
+- [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
 - [ ] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
 
 ## Track: Factory page redesign
