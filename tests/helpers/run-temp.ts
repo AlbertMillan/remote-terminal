@@ -18,8 +18,8 @@ export default function setup(): () => void {
   const runs = join(tmpdir(), 'cr-v1-runs');
   const mine = join(runs, String(process.pid));
   mkdirSync(runs, { recursive: true });
-  for (const name of readdirSync(runs)) if (!running(Number(name))) remove(join(runs, name));
-  remove(mine); // a dead run's with this pid
+  for (const name of readdirSync(runs)) if (!running(Number(name))) removeTemp(join(runs, name));
+  removeTemp(mine); // a dead run's with this pid
   mkdirSync(mine, { recursive: true });
 
   // Set before the workers start: they, and all they start, inherit it.
@@ -30,7 +30,7 @@ export default function setup(): () => void {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    remove(mine);
+    removeTemp(mine);
   };
 }
 
@@ -43,8 +43,11 @@ function running(pid: number): boolean {
   }
 }
 
-/** Never throws: a folder still held is left for the next run, and fails no test. */
-function remove(dir: string): void {
+/**
+ * Never throws: a folder still held is left behind, and fails no test. For a test's own cleanup
+ * too: what it leaves is in the run's folder, which goes when the run ends or the next one starts.
+ */
+export function removeTemp(dir: string): void {
   try {
     rmSync(dir, REMOVE);
   } catch {

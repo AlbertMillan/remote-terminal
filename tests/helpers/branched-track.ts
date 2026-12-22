@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { afterAll } from 'vitest';
 import type { RegistryProject } from '../../src/server/projects/registry.js';
 import type { TrackBranch } from '../../src/server/projects/track-store.js';
+import { removeTemp } from './run-temp.js';
 import { untouchedCopyOf } from './test-repo.js';
 
 interface Branched {
@@ -86,7 +87,7 @@ function relink(file: string, target: string, prefix = ''): void {
 }
 
 afterAll(() => {
-  if (saved) rmSync(saved, { recursive: true, force: true });
+  if (saved) removeTemp(saved);
   saved = null;
   made.clear();
 });

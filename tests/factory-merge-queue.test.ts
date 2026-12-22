@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows.
@@ -105,7 +106,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -139,8 +140,8 @@ afterEach(async () => {
   // before the repository goes, so it never writes into the next test's rows.
   await waitFor(() => expect(queue.mergeQueueBusy(repo)).toBeNull()).catch(() => undefined);
   queue.resetMergeQueue();
-  rmSync(repo, { recursive: true, force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  removeTemp(repo);
+  removeTemp(scratch);
 });
 
 const mainLog = () => git(repo, 'log', '--first-parent', '--format=%s', 'main').split('\n');

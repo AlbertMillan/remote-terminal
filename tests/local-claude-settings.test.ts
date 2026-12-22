@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { ensureLocalClaudeSettings } from '../src/server/projects/local-claude-settings.js';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  removeTemp(root);
 });
 
 describe('ensureLocalClaudeSettings', () => {

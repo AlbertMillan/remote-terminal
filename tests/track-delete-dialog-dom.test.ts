@@ -140,7 +140,7 @@ describe('openTrackDeleteDialog', () => {
     second.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector<HTMLButtonElement>('.td-confirm')!.click();
 
-    expect(await done).toBe('Deleted "Alpha".');
+    expect(await done).toEqual({ detail: 'Deleted "Alpha".', unrestored: false });
     const [, init] = fetchMock.mock.calls.find(([u]) => u === '/api/projects/track')!;
     expect(JSON.parse(init.body)).toEqual({
       cwd: 'C:\\p',
@@ -152,6 +152,25 @@ describe('openTrackDeleteDialog', () => {
       revertGuessed: [],
     });
     expect(document.querySelector('.td-modal')).toBeNull();
+  });
+
+  it.each([
+    { restored: ['src/a.ts'], unrestored: true },
+    { restored: ['src/a.ts', 'src/b.ts'], unrestored: false },
+  ])('reports unrestored=$unrestored when the server restored $restored of two ticked files', async (c) => {
+    const guessedFiles = ['src/a.ts', 'src/b.ts'].map((path) => ({ path, status: 'untracked' }));
+    fetchMock.mockImplementation(async (url: string) =>
+      url.startsWith('/api/projects/track/delete-plan')
+        ? new Response(JSON.stringify({ plan: plan({ guessedFiles }) }), { status: 200 })
+        : new Response(JSON.stringify({ detail: 'Deleted.', restored: c.restored }), { status: 200 })
+    );
+    const done = openTrackDeleteDialog('C:\\p', 'Alpha', () => {});
+    await opened();
+
+    document.querySelectorAll<HTMLInputElement>('input.td-restore').forEach((i) => (i.checked = true));
+    document.querySelector<HTMLButtonElement>('.td-confirm')!.click();
+
+    expect(await done).toEqual({ detail: 'Deleted.', unrestored: c.unrestored });
   });
 
   it('shows a conflict in the dialog and keeps it open', async () => {

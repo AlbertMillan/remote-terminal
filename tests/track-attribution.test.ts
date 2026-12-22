@@ -3,6 +3,7 @@ import { execFileSync } from 'child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 
 /**
  * Guessing a track's work on main from its sessions' transcripts, and the two
@@ -37,12 +38,28 @@ vi.mock('fs/promises', async (importOriginal) => {
 
 // A `git status` that failed: two at once in one checkout could (utils/git.ts).
 const status = vi.hoisted(() => ({ fails: false }));
+// A `git restore` that failed while the rest of git works (a file held open).
+const restore = vi.hoisted(() => ({ fails: false }));
 vi.mock('../src/server/utils/git.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/server/utils/git.js')>();
   return {
     ...actual,
+    git: async (...args: Parameters<typeof actual.git>) =>
+      restore.fails && args[1][0] === 'restore' ? null : actual.git(...args),
     gitStatusEntries: async (...args: Parameters<typeof actual.gitStatusEntries>) =>
       status.fails ? null : actual.gitStatusEntries(...args),
+  };
+});
+
+// A link that appears after preflight(): the first check of `path` passes, every later one does
+// not. Nothing a test can time creates a real one between those two reads.
+const lateLink = vi.hoisted(() => ({ path: '', checks: 0 }));
+vi.mock('../src/server/worktrees/resolve.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/server/worktrees/resolve.js')>();
+  return {
+    ...actual,
+    passesThroughLink: (root: string, rel: string) =>
+      rel === lateLink.path ? ++lateLink.checks > 1 : actual.passesThroughLink(root, rel),
   };
 });
 
@@ -68,6 +85,7 @@ const tracks = {
 };
 const { planTrackDelete, executeTrackDelete } = await import('../src/server/projects/track-delete.js');
 const sessionClaims = await import('../src/server/factory/session-claims.js');
+const factory = await import('../src/server/factory/store.js');
 
 const PLAN = `## Track: Usage
 - [ ] \`f-u11111\` Step 1
@@ -130,8 +148,8 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(FAKE_HOME, { recursive: true, force: true });
+  removeTemp(dataDir);
+  removeTemp(FAKE_HOME);
 });
 
 beforeEach(() => {
@@ -153,9 +171,8 @@ beforeEach(() => {
   mkdirSync(transcripts, { recursive: true });
 });
 
-afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
-});
+// Windows can hold a file git just wrote for a moment, and a plain rmSync fails the test (EPERM).
+afterEach(() => removeTemp(repo));
 
 describe('guessTrackWork', () => {
   it('attributes the session that created the track from a shell, and takes its still-dirty files', async () => {
@@ -309,6 +326,52 @@ describe('branchNow', () => {
     await tracks.ensureTrackBranch(project(), 'Usage');
     await expect(tracks.branchNow(project(), 'Usage', ['src/schema.ts'])).rejects.toMatchObject({ status: 409 });
   });
+
+  describe('a chosen file reached through a linked folder (f-qo8ljw)', () => {
+    let outside: string;
+    beforeEach(() => {
+      outside = mkdtempSync(join(tmpdir(), 'cr-attr-outside-'));
+    });
+    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+
+    /** Refused, naming only `path`, with no branch made and main as it was. */
+    async function expectRefused(files: string[], path: string): Promise<void> {
+      const head = git('rev-parse', 'HEAD');
+      const before = git('status', '--porcelain', '--untracked-files=all');
+
+      const error = await tracks.branchNow(project(), 'Usage', files).catch((e: Error) => e);
+
+      expect(error).toBeInstanceOf(tracks.TrackBranchError);
+      expect(error).toMatchObject({ status: 409, message: expect.stringContaining(`elsewhere: ${path}.`) });
+      expect(tracks.listTrackBranches(repo)).toEqual([]);
+      expect(git('branch', '--format=%(refname:short)')).toBe('main');
+      expect(git('worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+      expect(git('rev-parse', 'HEAD')).toBe(head);
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe(before);
+      expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toBe(PLAN);
+    }
+
+    it('moves nothing when one of the files is untracked behind a link', async () => {
+      rmSync(join(repo, 'src', 'usage'), { recursive: true });
+      writeFileSync(join(outside, 'pricing.ts'), 'not ours\n');
+      symlinkSync(outside, join(repo, 'src', 'usage'), 'junction');
+
+      await expectRefused(['src/schema.ts', 'src/usage/pricing.ts'], 'src/usage/pricing.ts');
+
+      expect(readFileSync(join(outside, 'pricing.ts'), 'utf-8')).toBe('not ours\n');
+      expect(readFileSync(join(repo, 'src', 'schema.ts'), 'utf-8')).toBe('b\n');
+    });
+
+    it('moves nothing when a tracked file’s folder was replaced by a link', async () => {
+      writeFileSync(join(outside, 'schema.ts'), 'not ours\n');
+      rmSync(join(repo, 'src'), { recursive: true });
+      symlinkSync(outside, join(repo, 'src'), 'junction');
+
+      await expectRefused(['src/schema.ts'], 'src/schema.ts');
+
+      expect(readFileSync(join(outside, 'schema.ts'), 'utf-8')).toBe('not ours\n');
+    });
+  });
 });
 
 describe('guesses in Delete track', () => {
@@ -356,6 +419,7 @@ describe('guesses in Delete track', () => {
     );
 
     expect(result.committed).not.toBeNull();
+    expect(result.restored).toEqual(['src/usage/pricing.ts']);
     expect(text(join(repo, 'src', 'schema.ts'))).toBe('a\n');
     expect(existsSync(join(repo, 'src', 'usage', 'pricing.ts'))).toBe(false);
     expect(git('status', '--porcelain')).toBe('');
@@ -385,12 +449,115 @@ describe('guesses in Delete track', () => {
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('Usage');
   });
 
+  it('blames a file git could not restore, not later work, when the revert then refuses', async () => {
+    usageSession();
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+    git('commit', '-q', '-am', 'session commit');
+    const sha = git('rev-parse', 'HEAD');
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'c\n');
+    const plan = await planTrackDelete(project(), 'Usage', []);
+    const choices = { token: plan.token, revert: [], deleteSpecs: [], restoreFiles: ['src/schema.ts'], revertGuessed: [sha] };
+
+    restore.fails = true;
+    let error: (Error & { status?: number; conflicts?: string[] }) | null = null;
+    try {
+      await executeTrackDelete(project(), 'Usage', choices, deps());
+    } catch (e) {
+      error = e as Error;
+    } finally {
+      restore.fails = false;
+    }
+
+    expect(error).toMatchObject({ status: 409, conflicts: [] });
+    expect(error?.message).toContain('could not restore src/schema.ts');
+    expect(error?.message).not.toContain('later work');
+    expect(text(join(repo, 'src', 'schema.ts'))).toBe('c\n');
+    expect(git('rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  describe('a ticked file that is not restored (f-s4v7dd)', () => {
+    afterEach(() => Object.assign(lateLink, { path: '', checks: 0 }));
+
+    /** Two ticked untracked files; `late.ts` turns into a link after preflight(). */
+    function twoTicked(): string[] {
+      mkdirSync(join(repo, 'src', 'usage'));
+      writeFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'x\n');
+      writeFileSync(join(repo, 'src', 'usage', 'late.ts'), 'mine\n');
+      lateLink.path = 'src/usage/late.ts';
+      return ['src/usage/pricing.ts', 'src/usage/late.ts'];
+    }
+    const session = () => usageSession([toolLine('Write', { file_path: join(repo, 'src', 'usage', 'late.ts'), content: 'x' })]);
+
+    it('names it in the success message, and does not count it as restored', async () => {
+      session();
+      const restoreFiles = twoTicked();
+      const plan = await planTrackDelete(project(), 'Usage', []);
+
+      const result = await executeTrackDelete(
+        project(),
+        'Usage',
+        { token: plan.token, revert: [], deleteSpecs: [], restoreFiles },
+        deps()
+      );
+
+      expect(result.restored).toEqual(['src/usage/pricing.ts']);
+      expect(result.detail).toContain('not restored, so check them: src/usage/late.ts.');
+      expect(result.detail).not.toContain('pricing.ts');
+    });
+
+    it('names it in the 409 of a conflicting revert, instead of saying nothing was changed', async () => {
+      session();
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+      git('commit', '-q', '-am', 'session commit');
+      const sha = git('rev-parse', 'HEAD');
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'c\n');
+      commitAt(3600, 'later edit, outside the session window');
+      const restoreFiles = twoTicked();
+      const plan = await planTrackDelete(project(), 'Usage', []);
+
+      const error = await executeTrackDelete(
+        project(),
+        'Usage',
+        { token: plan.token, revert: [], deleteSpecs: [], restoreFiles, revertGuessed: [sha] },
+        deps()
+      ).catch((e: Error) => e);
+
+      expect(error).toMatchObject({ status: 409, message: expect.stringContaining('src/usage/late.ts') });
+      expect((error as Error).message).not.toMatch(/nothing was changed/i);
+      expect((error as Error).message).not.toContain('pricing.ts');
+    });
+  });
+
+  /** Delete with `restoreFiles` ticked, running `meanwhile` after preflight, before the restore. */
+  async function deleteAfter(restoreFiles: string[], meanwhile: () => void) {
+    factory.createItem({ projectCwd: repo, featureId: 'f-u11111', trackName: 'Usage', workflow: 'track' });
+    const d = deps();
+    d.cancelFactoryUnit.mockImplementation(async () => meanwhile());
+    const plan = await planTrackDelete(project(), 'Usage', []);
+    const choices = { token: plan.token, revert: [], deleteSpecs: [], restoreFiles };
+    const result = await executeTrackDelete(project(), 'Usage', choices, d);
+    expect(d.cancelFactoryUnit).toHaveBeenCalled();
+    return result;
+  }
+
+  it('leaves a file git could not restore out of `restored`', async () => {
+    usageSession();
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+
+    // A held index lock fails `git restore`.
+    const result = await deleteAfter(['src/schema.ts'], () => writeFileSync(join(repo, '.git', 'index.lock'), ''));
+
+    expect(result.restored).toEqual([]);
+    expect(result.detail).toContain('not restored, so check them: src/schema.ts.');
+    expect(readFileSync(join(repo, 'src', 'schema.ts'), 'utf-8')).toBe('b\n');
+  });
+
   describe('a ticked file reached through a linked folder (f-j3ibke)', () => {
     let outside: string;
     beforeEach(() => {
       outside = mkdtempSync(join(tmpdir(), 'cr-attr-outside-'));
     });
-    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+    afterEach(() => removeTemp(outside));
 
     // A junction needs no privilege on Windows; the type is ignored elsewhere.
     const linkOutside = (rel: string) => symlinkSync(outside, join(repo, rel), 'junction');
@@ -429,6 +596,22 @@ describe('guesses in Delete track', () => {
       await expectRefused('src/schema.ts', 'modified');
 
       expect(readFileSync(join(outside, 'schema.ts'), 'utf-8')).toBe('not ours\n');
+    });
+
+    it('leaves a file skipped behind a late link out of `restored`', async () => {
+      usageSession();
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+      mkdirSync(join(repo, 'src', 'usage'));
+      writeFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'x\n');
+      writeFileSync(join(outside, 'pricing.ts'), 'not ours\n');
+
+      const result = await deleteAfter(['src/schema.ts', 'src/usage/pricing.ts'], () => {
+        rmSync(join(repo, 'src', 'usage'), { recursive: true });
+        linkOutside(join('src', 'usage'));
+      });
+
+      expect(result.restored).toEqual(['src/schema.ts']);
+      expect(readFileSync(join(outside, 'pricing.ts'), 'utf-8')).toBe('not ours\n');
     });
   });
 });

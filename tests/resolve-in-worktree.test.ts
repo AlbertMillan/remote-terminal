@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { passesThroughLink, resolveInWorktree } from '../src/server/worktrees/resolve.js';
+import { linkedFolders, passesThroughLink, resolveInWorktree } from '../src/server/worktrees/resolve.js';
 
 describe('resolveInWorktree', () => {
   let base: string;
@@ -81,5 +81,18 @@ describe('resolveInWorktree', () => {
     const via = join(base, 'via');
     link(root, via);
     expect(passesThroughLink(via, 'project/a.md')).toBe(false);
+    expect(linkedFolders(via, ['project/a.md'])).toEqual([]);
+  });
+
+  it('names the outermost linked folders on the way to a list of paths, not a path that is a link', () => {
+    link(outside, join(root, 'out'));
+    link(outside, join(root, 'project', 'más'));
+    link(outside, join(root, 'unasked'));
+    const paths = ['out', 'project/a.md', 'project/new/b.md', 'top.md'];
+    expect(linkedFolders(root, paths)).toEqual([]);
+    expect(linkedFolders(root, [...paths, 'project/más/x.md', 'out/deep/er/y.md', 'out/z.md'])).toEqual([
+      'out',
+      'project/más',
+    ]);
   });
 });

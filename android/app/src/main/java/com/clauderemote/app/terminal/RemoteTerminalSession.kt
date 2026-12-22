@@ -18,6 +18,9 @@ class RemoteTerminalSession(
 
     interface Sink {
         fun input(sessionId: String, data: String)
+
+        /** An answer the emulator gave by itself to the program's query: not a use of the phone. */
+        fun reply(sessionId: String, data: String)
         fun resize(sessionId: String, columns: Int, rows: Int)
         fun screenUpdated()
         fun clipboard(text: String) {}
@@ -27,11 +30,18 @@ class RemoteTerminalSession(
     private var running = true
     private var sentColumns = -1
     private var sentRows = -1
+    private var feeding = false
+
+    /** Grid changes stay local ([holdSize]): the PTY is at another viewer's size. */
+    var holdingSize = false
+        private set
 
     private val output = object : TerminalOutput() {
-        // Answers the emulator itself gives (cursor position reports, DA) go to the PTY.
+        // Answers the emulator itself gives (cursor position reports, DA) go to the PTY, and so
+        // do its mouse reports and pastes. Only the former happen while output is being fed.
         override fun write(data: ByteArray, offset: Int, count: Int) {
-            sink.input(sessionId, String(data, offset, count, Charsets.UTF_8))
+            val text = String(data, offset, count, Charsets.UTF_8)
+            if (feeding) sink.reply(sessionId, text) else sink.input(sessionId, text)
         }
 
         override fun titleChanged(oldTitle: String?, newTitle: String?) {
@@ -55,7 +65,12 @@ class RemoteTerminalSession(
     fun feed(data: String) {
         if (data.isEmpty()) return
         val bytes = data.toByteArray(Charsets.UTF_8)
-        emulator.process(bytes, bytes.size)
+        feeding = true
+        try {
+            emulator.process(bytes, bytes.size)
+        } finally {
+            feeding = false
+        }
         sink.screenUpdated()
     }
 
@@ -82,13 +97,21 @@ class RemoteTerminalSession(
     }
 
     fun markExited() {
+        // A stop can be told twice (its row, then `session.terminated`): one notice.
+        if (!running) return
         running = false
         feed("\r\n\u001b[2m[process exited]\u001b[0m\r\n")
     }
 
-    /** Revived in place (same id): keys go to the new process. */
+    /**
+     * Revived in place (same id) by this phone: keys go to the new process, and the next
+     * updateSize() reaches its PTY, whatever was held or sent to the old one.
+     */
     fun revived() {
         running = true
+        holdingSize = false
+        sentColumns = -1
+        sentRows = -1
     }
 
     override fun getEmulator(): TerminalEmulator = emulator
@@ -101,11 +124,23 @@ class RemoteTerminalSession(
         if (running && data.isNotEmpty()) sink.input(sessionId, data)
     }
 
-    /** Resize the local grid and, when it changed, the server's PTY. */
+    /** Keep grid changes local until [releaseSize]: another viewer's size stands meanwhile. */
+    fun holdSize() {
+        holdingSize = true
+    }
+
+    /** The phone is used: the server's PTY takes this grid from now on. */
+    fun releaseSize() {
+        if (!holdingSize) return
+        holdingSize = false
+        updateSize(emulator.columns, emulator.rows)
+    }
+
+    /** Resize the local grid and, when it changed and is not held, the server's PTY. */
     override fun updateSize(columns: Int, rows: Int) {
         if (columns < 4 || rows < 4) return
         emulator.resize(columns, rows)
-        if (columns != sentColumns || rows != sentRows) {
+        if (!holdingSize && (columns != sentColumns || rows != sentRows)) {
             sentColumns = columns
             sentRows = rows
             sink.resize(sessionId, columns, rows)
