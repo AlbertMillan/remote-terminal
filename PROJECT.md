@@ -334,7 +334,7 @@ status: active
 - [ ] `f-p7ietb` Other git-heavy test suites still clean up with a plain rmSync that can fail with EPERM on Windows
 - [x] `f-frpiau` Android: sharing into a stopped session that isn't the open one revives it without asking
 - [x] `f-3p2mq9` Android: a share arriving while the open session is re-attaching after a reconnect is silently dropped
-- [ ] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
+- [x] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
 - [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
 - [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
