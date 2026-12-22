@@ -641,6 +641,10 @@ feature's line, a tracked file (`git grep -F`), or another SESSION-LOG group's `
 Nor is one that a linked folder (symlink, junction) puts outside the project
 (`resolveSpecForDelete`, checked again at the delete): `rmSync` would follow the link.
 
+A spec listed through a linked folder (symlink, junction) inside the project is checked,
+deleted and committed as the file it names (`specFile`): git tracks nothing under the link,
+so by the listed path a committed spec reads as never committed and a shared one as unused.
+
 **Branches with no matching track.** An unlanded row whose heading is gone (renamed or
 removed by hand) is listed under "Branches with no matching track" on the board, with
 Delete. The plan works without any features.
