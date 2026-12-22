@@ -295,7 +295,7 @@ status: active
 - [x] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
 - [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
 - [ ] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
-- [ ] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
+- [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
 - [ ] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [ ] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
 
