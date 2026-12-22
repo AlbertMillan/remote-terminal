@@ -284,7 +284,7 @@ status: active
 - [x] `f-4rqpxi` park() keeps a dead supplanted() branch and a stale comment after its new early return
 - [x] `f-x1hm0w` resolveInWorktree() doc omits the new rule for paths that do not exist yet
 - [x] `f-1um4vh` Close f-38vtsl, f-zm5hf6 and f-u9mlt8 as covered by f-4pzvd4
-- [ ] `f-j3ibke` Delete track's guessed-file restore can delete or write through a linked folder
+- [x] `f-j3ibke` Delete track's guessed-file restore can delete or write through a linked folder
 - [x] `f-j3y39s` Android: exited session revived elsewhere ignores typing
 - [x] `f-8ffbnn` Android auto re-attach takes the terminal size from the reviving client
 - [x] `f-bsj646` Docs omit what viewers see when a stopped session is revived elsewhere
