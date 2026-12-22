@@ -401,8 +401,9 @@ server never sees `SendMessage`.
   - If the settings can't be written or quoted, `--disallowedTools Edit Write NotebookEdit`
     instead: the peer loses its notes, never its read-only.
 - **Bash is not fenced.** Permission patterns can't reliably stop a shell write, so the
-  Bash rule is the header's and nothing more. This is not a sandbox (an OS-level one, like
-  Codex CLI's `--sandbox read-only`, is out of scope).
+  Bash rule is the header's and nothing more. This is not a sandbox. A **Codex** peer has one
+  instead of all the launch flags above, and is refused where a Claude peer goes without notes:
+  `docs/codex-sessions.md`, "A read-only Codex peer".
 - **The notes folder** is keyed by the track branch, so a revived or replacement peer
   keeps the references and the findings ledger, and lives outside every project, so no
   `commitAll` sweeps it in. Land (`landTrack`) and Delete track remove it

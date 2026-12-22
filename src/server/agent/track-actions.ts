@@ -254,9 +254,11 @@ export async function requestUpdate(deps: AgentUpdateDeps, callerId: string, bod
     throw new AgentSessionError(400, 'continue must be true or false');
   }
   const continueMerge = body.continue === true;
-  const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'update');
   const caller = deps.getSession(callerId);
   const codex = agentKindOf(caller) === 'codex';
+  // The merge would write, from outside its sandbox, the worktree it is kept from.
+  if (codex && caller?.access === 'read') throw new AgentSessionError(403, 'A read-only peer does not update the track: its builder does');
+  const { project, branch, closesCaller } = resolveCallerTrack(deps, callerId, body, 'update');
   // A started Codex session can't `git add` a resolution, nor abort (codex/commit.ts): a conflict
   // left in progress would leave its worktree stuck.
   const keepConflict = closesCaller && !(codex && caller?.spawnedBy);

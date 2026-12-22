@@ -340,6 +340,13 @@ export function reviveSession(
   const rows = options.rows || metadata.rows || 24;
   const now = new Date();
 
+  // No conversation means this row never reported one (a plain shell, or its hooks never ran).
+  // Respawning the shell in the right cwd is the whole job. The line is made before the
+  // terminal: a read-only Codex peer that can't be launched read-only is refused, not opened.
+  const agent = agentFor(metadata);
+  const conversation = agent.conversationOf(metadata);
+  const resume = conversation ? agent.resumeLine({ id, name: metadata.name, cwd: metadata.cwd, account: metadata.account }, metadata, conversation) : null;
+
   logger.info({ id, cwd: metadata.cwd, claudeSessionId: metadata.claudeSessionId, account: metadata.account }, 'Reviving stale session');
 
   resetCodexStatus(id);
@@ -420,10 +427,7 @@ export function reviveSession(
     throw error;
   }
 
-  // No conversation means this row never reported one (a plain shell, or its hooks never ran). Respawning the shell in the right cwd is the whole job.
-  const agent = agentFor(metadata);
-  const conversation = agent.conversationOf(metadata);
-  if (conversation) injectCommand(session, agent.resumeLine(session, metadata, conversation));
+  if (resume) injectCommand(session, resume);
 
   logger.info({ id, name: metadata.name, pid: ptyProcess.pid }, 'Session revived successfully');
   return session;

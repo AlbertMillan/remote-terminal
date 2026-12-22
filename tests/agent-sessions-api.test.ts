@@ -40,6 +40,7 @@ import { revokeSessionToken, sessionEnv, sessionForToken } from '../src/server/s
 import { deletePromptFile, peerNotesDirFor, promptDirFor, promptPathFor, writePromptFile } from '../src/server/sessions/prompt-file.js';
 import type { ActiveSession, SessionMetadata } from '../src/server/sessions/types.js';
 import { launchFlags, type LaunchProfile } from '../src/server/sessions/launch-profile.js';
+import { peerCodexFlags, startedCodexLaunch } from '../src/server/sessions/codex-agent.js';
 import { storedSessionFields } from '../src/server/websocket/connections.js';
 
 const PROJECT = 'C:\\p\\demo';
@@ -50,6 +51,7 @@ mkdirSync(FAKE_HOME, { recursive: true });
 writeFileSync(join(FAKE_HOME, '.claude.json'), JSON.stringify({ mcpServers: { playwright: { command: 'npx' }, everhour: { command: 'eh' } } }));
 const MAIN_ID = '11111111-1111-4111-8111-111111111111';
 const TRACK_ID = 'tb-split-view';
+const PEER_NOTES = 'C:/data/peers/tb-split-view';
 // The notes folder the stand-in launch grants a peer; null when it couldn't.
 let grantedNotes: string | null = null;
 
@@ -133,6 +135,7 @@ function makeDeps(): AgentSessionDeps {
     projectAccount: vi.fn(() => 'work'),
     crossAgent: () => false,
     codexInstalled: () => true,
+    codexLaunch: vi.fn((r: { access: string | null }) => (r.access === 'read' ? { flags: peerCodexFlags(PEER_NOTES), notesDir: PEER_NOTES } : startedCodexLaunch({ cwd: WORKTREE, access: null }))),
     setMcpServers: vi.fn((id: string, servers: string[]) => {
       const r = rows.get(id);
       if (r) r.mcpServers = servers;
@@ -294,7 +297,7 @@ describe('starting across agents', () => {
   it("refuses for Codex what is Claude's, a peer, and a machine without it", async () => {
     deps.crossAgent = () => true;
     const codex = (extra: object) => start({ ...GOOD, agent: 'codex', ...extra });
-    for (const extra of [{ permissionMode: 'plan' }, { mcpServers: ['playwright'] }, { account: 'personal' }, { access: 'read' }]) {
+    for (const extra of [{ permissionMode: 'plan' }, { mcpServers: ['playwright'] }, { account: 'personal' }]) {
       expect((await codex(extra)).statusCode).toBe(400);
     }
     expect((await start({ ...GOOD, agent: 'gemini' })).statusCode).toBe(400);
@@ -306,10 +309,50 @@ describe('starting across agents', () => {
     expect(deps.createSession).not.toHaveBeenCalled();
   });
 
-  it("a peer beside a Codex builder is told how to reach it", () => {
-    const header = peerHeader({ worktreePath: 'C:/w', mainCheckout: 'C:/m', notesPath: null, writer: 'b', parent: 'p', codexWriterId: 'id-b' });
-    expect(header).toContain('message id-b');
-    expect(header).toContain('Message the other with SendMessage');
+  it('starts a Codex peer beside a Claude builder in its own sandbox, with facts true for it', async () => {
+    deps.crossAgent = () => true;
+    const peer = () => start({ ...GOOD, agent: 'codex', access: 'read' });
+    expect((await peer()).statusCode).toBe(409); // no builder yet
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE, name: 'builder' }));
+    deps.maxPerParent = () => 9;
+    const res = await peer();
+    expect(res.json()).toMatchObject({ agent: 'codex', access: 'read', notesPath: PEER_NOTES, name: 'builder peer' });
+    expect(typed()).toContain(`--ask-for-approval never `);
+    expect(typed()).toContain(`"permissions.crpeer.filesystem={':root'='read','${PEER_NOTES}'='write'}"`);
+    expect(typed()).toContain('-c default_permissions=crpeer -- "Read ');
+    expect(typed()).not.toMatch(/--sandbox|workspace/);
+    expect(rows.get(res.json().sessionId)).toMatchObject({ agentKind: 'codex', access: 'read' });
+    const text = prompt(res.json().sessionId);
+    expect(text).toContain('not a security boundary');
+    expect(text).toContain('message b1');
+    expect(text).toContain(`message ${MAIN_ID}`);
+    expect(text).not.toMatch(/SendMessage|NotebookEdit|commit --message-file/);
+
+    // Mixed agents share the limits: a Claude peer is the second, and a third of either is refused.
+    expect((await start({ ...GOOD, access: 'read' })).statusCode).toBe(200);
+    expect((await peer()).statusCode).toBe(409);
+    expect((await start({ ...GOOD, agent: 'codex' })).statusCode).toBe(409);
+  });
+
+  it('starts nothing when the sandbox of a Codex peer can’t be set up', async () => {
+    deps.crossAgent = () => true;
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE }));
+    deps.codexLaunch = () => { throw new Error('no notes folder'); };
+    const res = await start({ ...GOOD, agent: 'codex', access: 'read' });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error).toContain('no notes folder');
+    expect(deps.createSession).not.toHaveBeenCalled();
+    expect(deps.injectCommand).not.toHaveBeenCalled();
+  });
+
+  it('a Claude peer beside a Codex builder reaches it with message, and its parent with SendMessage', async () => {
+    rows.set('b1', row('b1', { spawnedBy: MAIN_ID, cwd: WORKTREE, name: 'builder', agentKind: 'codex' }));
+    const res = await start({ ...GOOD, access: 'read' });
+    expect(res.json()).toMatchObject({ agent: 'claude', access: 'read' });
+    const text = prompt(res.json().sessionId);
+    expect(text).toContain('message b1');
+    expect(text).toContain('Message the other with SendMessage');
+    expect(text).toContain('Edit, Write and NotebookEdit are denied');
   });
 });
 

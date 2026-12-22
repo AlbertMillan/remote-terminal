@@ -157,6 +157,8 @@ project workspace over `PROJECT.md`, and a code factory running planned features
 - No part of a repository's `.git` is ever made writable for a Codex sandbox (`--add-dir`), or what it
   writes there picks programs the server's own git calls run as the user. A started Codex commits
   through `codex/commit.ts`. Its sandbox is no security boundary: never rely on it as one.
+- A Codex peer's flags come from `startedCodexLaunch()` by the row's `access`, on start and revive; with no
+  notes folder it throws. Any fallback to a builder's flags lets a read-only peer write the worktree.
 - Starting the other agent goes through `refuseCrossAgent()`, or it spends the user's other
   subscription without their setting.
 - Codex limits stay out of `usage/plan-limits.ts` and the factory, or they pass for a Claude

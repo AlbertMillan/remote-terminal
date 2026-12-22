@@ -76,7 +76,7 @@ naming the setting, until the user ticks Settings → Sessions → Start session
 the same whichever agent: one builder per track, two peers, `maxPerParent`, one level. The factory
 and its manager start Claude only.
 
-- **What a started Codex gets**, on start and on every revive (`startedCodexFlags()`):
+- **What a started Codex gets**, on start and on every revive (`startedCodexLaunch()`):
   `--sandbox workspace-write --ask-for-approval on-request`, `windows.sandbox=mxc` and network
   access. Its commands run without asking; leaving the sandbox asks. `--mode`, `--mcp` and
   `--account` are Claude's and refused; Codex loads the MCP servers of its own config.
@@ -98,6 +98,26 @@ and its manager start Claude only.
 - **The skill** is installed at boot in `~/.agents/skills` when Codex is installed, by
   `install-skill.mjs --shared-dest`: other tools use that folder, so only where nothing is, or over
   a copy the script made and nobody changed (its hashes are in `.claude-remote.json` beside it).
+
+### A read-only Codex peer
+
+`start --read-only --agent codex`, beside a Claude or a Codex builder, under the same limits as any
+peer (docs/session-orchestration.md, "Read-only peers beside a builder").
+
+- **Its sandbox** (`peerCodexFlags()`) is a Codex permission profile: everything can be read, only
+  the track's notes folder written, with network access for `message`. `default_permissions` picks it
+  and wins over a `sandbox_mode` in the user's config (tried). It holds for commands and for Codex's
+  own patch tool. Its Temp folder is a private one the sandbox makes.
+- **It can't ask to leave the sandbox** (`--ask-for-approval never`): a user's yes would write the
+  builder's worktree. `message` needs no approval, both ways.
+- **The flags follow the row's `access`, on every launch.** With no notes folder (a landed track, or a
+  path that can't be typed) the start or revive is refused, before any terminal opens: there is no
+  other sandbox to fall back to, since a builder's can write the worktree.
+- `commit`, `update` and `land` are refused to it: the server would write for it.
+- **It guards against mistakes; it is not a security boundary.** The `/ws` way out above is open to
+  it too. And Codex runs the MCP servers of the user's config outside every sandbox. With
+  approvals off it refuses their tools, except one that calls itself read-only, or one the user's
+  config approves: such a tool that writes anyway writes the worktree (tried with a test server).
 
 ### Commits
 

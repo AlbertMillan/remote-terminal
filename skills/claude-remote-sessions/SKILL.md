@@ -215,6 +215,22 @@ EOF
   header from the server: that it is read-only (Bash included: no git writes, builds or
   installs), its notes folder, the builder's name and yours. Your brief follows it.
 
+### A Codex reviewer
+
+Add `--agent codex` to the peer's start when a **second model's opinion** is worth it: work you and
+the builder, both Claude, may be blind to in the same way. It spends the user's ChatGPT plan, so
+only when they ask for it or agree. It takes no `--mode`, `--mcp` or `--account`. It needs:
+
+- the setting Start sessions across agents (the refusal names it);
+- claude-remote's Codex hooks, installed and trusted by the user. Without them its prompt reads
+  `not-received`, and messages to it can't be delivered.
+
+It can read everything and write only its notes folder, and can't ask for more, so it can't run a
+build or a test that writes files: have the builder run those and send the output. This guards
+against mistakes; it is not a security boundary. It has no `SendMessage`: in both prompts, replace it
+with `message`, by session id ("Messages to and from Codex sessions" above). The server's header gives the
+peer the builder's id and yours; send the builder the peer's id once it has started.
+
 ### The builder lines
 
 Add these to the builder's prompt, filling in the names:

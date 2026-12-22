@@ -41,6 +41,8 @@ const writeToPty = vi.fn();
 const findTranscript = vi.fn(
   (_cwd: string, _id: string, _account?: string | null): { path: string; account: string } | null => null
 );
+// No track holds a row's folder here: a read-only peer's was landed.
+vi.mock('../src/server/projects/track-store.js', async (actual) => ({ ...(await actual<object>()), trackBranchContaining: () => null }));
 vi.mock('../src/server/accounts.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/server/accounts.js')>()),
   assertAccountReady: vi.fn(),
@@ -192,6 +194,13 @@ describe('reviveSession — a Codex session', () => {
     expect(createPty).toHaveBeenCalledWith(expect.objectContaining({ agentKind: 'codex' }));
     expect(assertAccountReady).not.toHaveBeenCalled();
     expect(await typed()).toEqual([`codex resume --no-daemon ${CODEX_ID}\r`]);
+  });
+
+  it('refuses a read-only Codex peer with no notes folder before any terminal opens', () => {
+    // Its track is gone here, so its read-only sandbox can't be made; a builder's would let it write.
+    rows.set(STALE_ID, staleRow({ agentKind: 'codex', codexSessionId: CODEX_ID, access: 'read', spawnedBy: 'p' }));
+    expect(() => manager.reviveSession({ id: STALE_ID })).toThrow(/no notes folder/);
+    expect(createPty).not.toHaveBeenCalled();
   });
 
   it('never resumes Claude from an id on a Codex row, and only respawns the shell without one', async () => {

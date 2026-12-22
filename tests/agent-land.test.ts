@@ -425,6 +425,12 @@ describe('a Codex session', () => {
     expect(git(worktreePath, 'status', '--porcelain')).toBe('');
   });
 
+  it('a read-only one neither updates nor lands', async () => {
+    const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
+    sessions.set(CALLER, { id: CALLER, cwd: worktreePath, spawnedBy: ORCHESTRATOR, agentKind: 'codex', access: 'read' });
+    for (const route of ['land', 'update', 'commit']) expect((await ask(route, CALLER)).statusCode, route).toBe(403);
+  });
+
   it('updates without the reinstall, which would run its scripts outside the sandbox', async () => {
     const { worktreePath } = await branchedTrack({ cwd: repo }, 'Alpha');
     commitFile(repo, 'package-lock.json', '{}', 'lock');

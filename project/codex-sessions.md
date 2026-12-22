@@ -163,6 +163,21 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
   `account/rateLimits/updated`, which is partial: merge it into the last read, or read again.
   Windows, durations and reset times can each be null. There is no "observed at" time.
 
+From building feature 6 (2026-12-22, real Codex 0.179.0 with a stand-in model, a real Claude builder):
+
+- The TUI takes the profile with `-c default_permissions=crpeer`, on `codex` and `codex resume`, and
+  it wins over `sandbox_mode = "workspace-write"` in the config.
+- Under it, creating, changing, renaming and deleting files was denied in the worktree, the main
+  checkout and `.git` (hooks, config, the worktree's own folder); all of it worked in a control run
+  without the sandbox. The notes folder could be written, the worktree read, `git log`, `diff` and
+  `status` run. The same after a revive, and after a hard stop of the server.
+- Current models edit with `apply_patch`, which runs outside the command sandbox but is held to the
+  profile: refused in the worktree and the main checkout, allowed in the notes folder.
+- With `--ask-for-approval never`, asking to leave the sandbox is refused, and `message` still works.
+- MCP servers of the user's config run outside the sandbox. With approvals off, an ordinary tool is
+  refused; one annotated read-only runs, and a test one wrote into the worktree. `-c mcp_servers={}`
+  doesn't clear them; `-c mcp_servers.<name>.enabled=false` does, for each name.
+
 ## Design decisions
 
 1. **A session has an agent kind**, `claude` or `codex`, stored on its row. Existing rows are
@@ -218,6 +233,11 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 17. **`start` without `--agent` starts the caller's own agent**, so spending the other subscription
     is always asked for by name. A Claude started by Codex runs on the project's Claude login.
 
+18. **A read-only Codex peer runs under a permission profile where only its notes folder can be
+    written, and can't ask to leave it.** `mxc` read-only has no network, so no messages, and
+    `unelevated` has no writable notes. Without the profile or the folder it is refused, on start
+    and on revive, never given another sandbox.
+
 ## Features
 
 1. **Test against a real Codex** (P1). Done 2026-12-22; results under Findings.
@@ -232,10 +252,8 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
    the CLI, delivery both ways, and an answer that tells queued from delivered.
 5. **Starting sessions across agents** (P2). Done 2026-12-22. `start --agent codex|claude`, prompt file and
    arrival check for Codex, the setting from decision 9, the `commit` command, and the skill installed for Codex.
-6. **Codex as a read-only peer** (P2). `start --read-only --agent codex` beside a Claude
-   builder, using Codex's own read-only sandbox. `mxc` read-only can't reach our server, so
-   the peer can't send messages itself: decide first between `unelevated`, a permission
-   profile with network access, and the server passing on the peer's final answer.
+6. **Codex as a read-only peer** (P2). Done 2026-12-22. `start --read-only --agent codex` beside a Claude
+   or Codex builder, in the sandbox of decision 18, sending its own messages.
 
 ## Planned changes
 
@@ -252,14 +270,20 @@ From the official Codex docs (read 2026-12-22, through page summaries; not tried
 
 ## Verification
 
-- Feature 1: this spec's Findings are updated with the version and the observed results.
-- Unit: commands are quoted safely; a Codex id never reaches Claude's transcript or history
+- Done: Feature 1: this spec's Findings are updated with the version and the observed results.
+- Done: Unit: commands are quoted safely; a Codex id never reaches Claude's transcript or history
   code; a new reading replaces the last one; null windows and signed-out states render; message
   routes refuse a missing token, another project and an oversized text.
-- A message is never typed into a busy session, one with unknown status, or one the user
+- Done (unit tests): A message is never typed into a busy session, one with unknown status, or one the user
   typed into in the last 30 s.
 - By hand on the isolated boot (`project/QA.md`, Flow 3): Claude and Codex message each other
-  and get replies; each starts the other; both resume after a restart.
+  and get replies; each starts the other; both resume after a restart. Done for messages, starts and
+  revives. After a server restart, done for a started read-only Codex; not for a started Codex
+  builder, nor for a Claude that Codex started.
+- Done: a read-only Codex peer can't write the worktree, the main checkout or `.git`, before and after a
+  revive; it writes its notes and messages a Claude builder both ways.
+- Not done: the user's real Codex login and their `elevated` config; a peer beside a Codex builder
+  with both real; the setting in a browser; a project with real npm dependencies; Linux and macOS.
 
 ## Out of scope
 

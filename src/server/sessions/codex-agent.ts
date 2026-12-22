@@ -1,7 +1,9 @@
+import { mkdirSync } from 'fs';
 import type { Screen } from '../../client/prompt-box.js';
 import { PROMPT_GRACE_MS, type PromptDelivery } from '../agent/prompt-delivery.js';
 import { UNSAFE_IN_QUOTES } from '../utils/shell-quote.js';
 import type { SessionAgent } from './agents.js';
+import { peerPaths } from './launch-profile.js';
 
 /** A Codex thread id: a plain UUID. Checked where one arrives and again where one is typed. */
 const CODEX_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,7 +28,7 @@ export const CODEX_START_LINE = 'codex --no-daemon';
  * choice: `elevated` can stop at an administrator setup, and with none chosen every command
  * asks. A session the user opens keeps their settings.
  */
-export function startedCodexFlags(windows = process.platform === 'win32'): string {
+function builderFlags(windows = process.platform === 'win32'): string {
   return (
     '--sandbox workspace-write --ask-for-approval on-request ' +
     (windows ? '-c windows.sandbox=mxc ' : '') +
@@ -34,16 +36,54 @@ export function startedCodexFlags(windows = process.platform === 'win32'): strin
   );
 }
 
-/** Opens a started session on its prompt file. The hook knows the prompt by that path, so its form is `codex-hook.mjs`'s too. */
-export function codexStartCommand(promptPath: string): string {
-  if (UNSAFE_IN_QUOTES.test(promptPath)) throw new Error(`The prompt path ${promptPath} has a character no shell quotes safely`);
-  return `${CODEX_START_LINE} ${startedCodexFlags()} -- "Read ${promptPath} and follow it."`;
+/**
+ * A read-only peer's: Codex's own permission profile, where everything can be read and only the
+ * track's notes folder written, with the network its messages need. It can't ask to leave the
+ * sandbox either: a user's yes there would write the builder's worktree. `default_permissions`
+ * wins over a `sandbox_mode` in the user's config. Throws rather than run with anything wider.
+ */
+export function peerCodexFlags(notesDir: string, windows = process.platform === 'win32'): string {
+  const notes = notesDir.replace(/\\/g, '/');
+  // In a TOML string in single quotes, inside the shell's double quotes.
+  if (UNSAFE_IN_QUOTES.test(notes) || notes.includes("'")) throw new Error(`The notes folder ${notes} has a character that can't be typed safely`);
+  return (
+    '--ask-for-approval never ' +
+    (windows ? '-c windows.sandbox=mxc ' : '') +
+    `-c "permissions.crpeer.filesystem={':root'='read','${notes}'='write'}" ` +
+    '-c permissions.crpeer.network.enabled=true -c default_permissions=crpeer'
+  );
 }
 
-export function codexResumeLine(codexSessionId: string, started = false): string {
+export interface CodexLaunch {
+  flags: string;
+  /** A read-only peer's notes folder (forward slashes), created here; null for a builder. */
+  notesDir: string | null;
+}
+
+/**
+ * The flags of a started session, by its row's access, on every launch of it. A peer whose track
+ * has no notes folder (it was landed, or the folder can't be made) throws: it is never launched
+ * another way, since a builder's flags would make the worktree writable.
+ */
+export function startedCodexLaunch(row: { cwd: string; access?: string | null }): CodexLaunch {
+  if (row.access !== 'read') return { flags: builderFlags(), notesDir: null };
+  const { notesDir } = peerPaths(row.cwd);
+  if (!notesDir) throw new Error('This read-only Codex session has no notes folder: its track was landed or deleted. It can’t be started without one');
+  const flags = peerCodexFlags(notesDir);
+  mkdirSync(notesDir, { recursive: true });
+  return { flags, notesDir };
+}
+
+/** Opens a started session on its prompt file. The hook knows the prompt by that path, so its form is `codex-hook.mjs`'s too. */
+export function codexStartCommand(promptPath: string, flags: string): string {
+  if (UNSAFE_IN_QUOTES.test(promptPath)) throw new Error(`The prompt path ${promptPath} has a character no shell quotes safely`);
+  return `${CODEX_START_LINE} ${flags} -- "Read ${promptPath} and follow it."`;
+}
+
+export function codexResumeLine(codexSessionId: string, flags = ''): string {
   // Typed into a shell: an id that isn't one never gets there, whatever the row holds.
   if (!isCodexSessionId(codexSessionId)) throw new Error('Not a Codex session id');
-  return `codex resume --no-daemon ${started ? `${startedCodexFlags()} ` : ''}${codexSessionId}`;
+  return `codex resume --no-daemon ${flags && `${flags} `}${codexSessionId}`;
 }
 
 function screenText(screen: Screen | null): string {
@@ -83,5 +123,5 @@ export const codexAgent: SessionAgent = {
   // find: a deleted one makes `codex resume` say so in the terminal.
   conversationMissing: () => false,
   promptDelivery: (row, screen) => codexPromptDelivery(row, screen),
-  resumeLine: (_session, row, conversation) => codexResumeLine(conversation, !!row.spawnedBy),
+  resumeLine: (_session, row, conversation) => codexResumeLine(conversation, row.spawnedBy || row.access === 'read' ? startedCodexLaunch(row).flags : ''),
 };

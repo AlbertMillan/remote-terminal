@@ -270,7 +270,7 @@ describe('scripts/codex-hook.mjs', () => {
     await run({ CLAUDE_REMOTE_URL: url, CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' }, { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID, prompt });
     // The line a start types, for this session and for another one.
     const { codexStartCommand } = await import('../src/server/sessions/codex-agent.js');
-    const opening = (id: string) => /-- "(.*)"$/.exec(codexStartCommand(`C:/d/prompts/${id}/prompt.md`))![1];
+    const opening = (id: string) => /-- "(.*)"$/.exec(codexStartCommand(`C:/d/prompts/${id}/prompt.md`, '--x'))![1];
     for (const id of ['s', 'other']) {
       await run({ CLAUDE_REMOTE_URL: url, CLAUDE_REMOTE_TOKEN: 't', CLAUDE_REMOTE_SESSION_ID: 's' }, { hook_event_name: 'UserPromptSubmit', session_id: CODEX_ID, prompt: opening(id) });
     }
