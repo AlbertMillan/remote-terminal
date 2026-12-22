@@ -270,6 +270,8 @@ status: active
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [x] `f-ip7oul` Sync session renames to other connected clients
 - [ ] `f-tayntu` session.rename does not check the name's type or length
+- [ ] `f-czctv0` say-panel-dom still uses fixed sleeps
+- [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
