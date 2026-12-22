@@ -262,7 +262,7 @@ status: active
 - [ ] `f-0oydha` Registry `doc` override is not confined to the project folder
 - [x] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [x] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
-- [ ] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
+- [x] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
 - [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
 - [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 - [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
