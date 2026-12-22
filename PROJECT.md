@@ -298,7 +298,7 @@ status: active
 - [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
 - [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
-- [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
+- [x] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 - [x] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
 - [x] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
