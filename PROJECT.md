@@ -321,6 +321,7 @@ status: active
 - [ ] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
 - [ ] `f-gp8p4m` Android: using the phone on a stopped session with an outsized mark shows "Session not found"
 - [ ] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
+- [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
