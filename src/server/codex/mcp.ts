@@ -17,7 +17,8 @@ export interface McpEntry {
 /** `codex <flags> mcp list` in `cwd`. */
 export type ListMcp = (flags: string[], cwd: string) => Promise<McpEntry[]>;
 
-const TIMEOUT_MS = 10_000;
+/** Each list takes 0.1 s, and over 4 s was seen on a busy machine: too short would refuse a good launch. */
+const TIMEOUT_MS = 20_000;
 const MAX_OUTPUT = 4_000_000;
 /** What can be typed into a shell and into a dotted config key as it is. */
 const PLAIN_NAME = /^[A-Za-z0-9_-]+$/;
