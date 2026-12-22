@@ -992,6 +992,79 @@ describe('resume after a reclaim', () => {
     expect(store.getItem(ALPHA, 'f-aaa111')).toMatchObject({ status: 'in_progress', claimOwner: 'run:other' });
   });
 
+  describe('a superseded run parks nothing', () => {
+    const NEWER = { owner: 'run:other', kind: 'run' as const };
+
+    /** The lease expires and a newer run claims the item, before any heartbeat tells this one. */
+    function supersede(featureId: string) {
+      clock += LEASE_EXPIRY_MS + 1;
+      store.reclaimExpiredLeases(clock);
+      expect(store.claimItem(ALPHA, featureId, NEWER, clock).ok).toBe(true);
+    }
+
+    /** The newer run's claim and the unit's state are as it left them, and nobody was told of a park. */
+    function expectUntouched(featureId: string, unitId: string, f: ReturnType<typeof fake>) {
+      expect(store.getItem(ALPHA, featureId)).toMatchObject({ status: 'in_progress', claimOwner: NEWER.owner });
+      expect(runState.getRunState(ALPHA, unitId)?.parkReason ?? null).toBeNull();
+      expect(runState.getRunState(ALPHA, unitId)?.progress.parked ?? null).toBeNull();
+      expect(parks.parkHistory(ALPHA, unitId)).toEqual([]);
+      expect(f.events).toEqual([]);
+    }
+
+    beforeEach(() => {
+      getDatabase().exec('DELETE FROM factory_parks');
+    });
+
+    it('when its step fails', async () => {
+      loose('f-aaa111');
+      const f = fake({
+        reply: () => {
+          supersede('f-aaa111');
+          throw new Error('boom');
+        },
+      });
+      expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+      expectUntouched('f-aaa111', 'f-aaa111', f);
+    });
+
+    it('when the runaway guard trips, with no runaway notice either', async () => {
+      loose('f-aaa111');
+      const f = fake({
+        reply: () => {
+          supersede('f-aaa111');
+          f.state.tokens = DEFAULT_FACTORY_LIMITS.runawayTokens + 1;
+          return undefined;
+        },
+      });
+      expect(await runUnit(claimed('f-aaa111'), f.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+      expectUntouched('f-aaa111', 'f-aaa111', f);
+    });
+
+    it('when one feature of its track is held, giving back the others', async () => {
+      const ids = ['f-ttt001', 'f-ttt002'];
+      for (const id of ids) {
+        trackItem(id);
+        expect(store.claimItem(ALPHA, id, OWNER, clock).ok).toBe(true);
+      }
+      const f = fake();
+      // A dirty track worktree parks the unit; the second feature changed hands meanwhile.
+      f.deps.dirtyFiles = async () => {
+        store.updateItem(ALPHA, 'f-ttt002', { status: 'open' });
+        expect(store.claimItem(ALPHA, 'f-ttt002', NEWER, clock).ok).toBe(true);
+        return ['src/a.ts'];
+      };
+      const unit = {
+        ref: { projectCwd: ALPHA, unitId: 'track:Factory', trackName: 'Factory', isTrack: true, featureIds: ids },
+        workflow: 'track',
+        owner: OWNER.owner,
+        modelTier: null,
+      };
+      expect(await runUnit(unit, f.deps, { signal: signal() })).toEqual({ kind: 'lost' });
+      expectUntouched('f-ttt002', 'track:Factory', f);
+      expect(store.getItem(ALPHA, 'f-ttt001')).toMatchObject({ status: 'open', claimOwner: null });
+    });
+  });
+
   it('gives back the claims it still holds when one of a track’s features is taken from it', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     for (const id of ['f-ttt001', 'f-ttt002']) trackItem(id);
