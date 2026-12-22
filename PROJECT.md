@@ -323,7 +323,7 @@ status: active
 - [x] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
 - [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
 - [ ] `f-szzs9t` Delete track's 409 blames git for a file skipped behind a link
-- [ ] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
+- [x] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
 - [x] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
 - [x] `f-00f2xz` Android: outsized mark survives reviving the open session from the phone
 - [x] `f-wux06r` Android: foregrounding the app can re-attach a session another viewer stopped
