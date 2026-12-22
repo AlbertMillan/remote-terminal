@@ -6,6 +6,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
 // suites run in parallel, so the 5s default is too tight under load.
@@ -75,7 +76,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -90,7 +91,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 const project = () => ({ cwd: repo });
@@ -797,7 +798,7 @@ describe('POST /api/projects/track/abort-merge', () => {
 
     expect((await ticket.done).status).toBe('merged');
     expect(read(wt, 'item.ts')).toBe('item\n');
-    rmSync(join(itemPath, '..'), { recursive: true, force: true });
+    removeTemp(join(itemPath, '..'));
   });
 
   it('nor is `update --continue`, which the entry waits for', async () => {
@@ -810,6 +811,6 @@ describe('POST /api/projects/track/abort-merge', () => {
     queue.kickMergeQueue(repo);
 
     expect((await ticket.done).status).toBe('merged');
-    rmSync(join(itemPath, '..'), { recursive: true, force: true });
+    removeTemp(join(itemPath, '..'));
   });
 });

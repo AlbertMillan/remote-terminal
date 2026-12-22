@@ -1,7 +1,8 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { testRepo } from './helpers/test-repo.js';
 
 // `specFile`'s lookups, recorded: the only `realpathSync.native` calls on a linked folder.
@@ -34,8 +35,8 @@ const link = join(repo, 'linked');
 afterAll(() => {
   unlinkSync(link); // before the recursive delete, which must not go through it
   closeDatabase();
-  rmSync(repo, { recursive: true, force: true });
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(repo);
+  removeTemp(dataDir);
 });
 
 describe('Delete track, other references to its specs', () => {

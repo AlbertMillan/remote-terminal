@@ -45,6 +45,7 @@ class FakeTerminal {
   onData(callback: (data: string) => void) {
     emit = callback;
   }
+  onBinary() {}
   onResize() {}
   loadAddon() {}
   registerLinkProvider() {}

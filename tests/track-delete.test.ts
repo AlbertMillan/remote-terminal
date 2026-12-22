@@ -16,6 +16,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
 // suites run in parallel, so the 5s default is too tight under load.
@@ -156,7 +157,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -166,7 +167,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 describe('a track that was branched but never landed', () => {
@@ -476,7 +477,7 @@ describe('a spec behind a linked folder', () => {
   // The link first, so removing the folders never goes through it.
   afterEach(() => {
     unlinkSync(link());
-    rmSync(outside, { recursive: true, force: true });
+    removeTemp(outside);
   });
 
   it('never offers or deletes a file outside the project', async () => {
@@ -524,7 +525,7 @@ describe('reverting with a linked folder in the checkout (f-qo8ljw)', () => {
   // The links first, so removing the folders never goes through one.
   afterEach(() => {
     for (const l of links) unlinkSync(l);
-    rmSync(base, { recursive: true, force: true });
+    removeTemp(base);
   });
   const linkTo = (target: string, path: string) => {
     symlinkSync(target, path, 'junction');

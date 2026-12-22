@@ -315,7 +315,7 @@ status: active
 - [x] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
 - [x] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
 - [x] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
-- [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
+- [x] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
 - [x] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
 - [x] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
 - [x] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
@@ -331,18 +331,19 @@ status: active
 - [x] `f-iyyq1x` Android: files uploaded while a session is stopped elsewhere are dropped without a word
 - [x] `f-77brum` Android: the Revive bar blames a server restart for a session another viewer stopped
 - [x] `f-5qz808` Android, session stopped by another viewer: say so when a share or upload can't be pasted, and word the stopped bar neutrally
-- [ ] `f-p7ietb` Other git-heavy test suites still clean up with a plain rmSync that can fail with EPERM on Windows
+- [x] `f-p7ietb` Other git-heavy test suites still clean up with a plain rmSync that can fail with EPERM on Windows
 - [x] `f-frpiau` Android: sharing into a stopped session that isn't the open one revives it without asking
 - [x] `f-3p2mq9` Android: a share arriving while the open session is re-attaching after a reconnect is silently dropped
-- [ ] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
+- [x] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
 - [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
 - [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
-- [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
+- [x] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
 - [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
 - [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
-- [ ] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
-- [ ] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
+- [x] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
+- [x] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
 - [ ] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
+- [ ] `f-lnnlwz` Held-share code conflicts with f-p02rza on main: check the merged result
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md

@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, onTestFinished } from 'vitest';
+import { removeTemp } from './run-temp.js';
 
 /**
  * A fresh temp folder to stand in for `persistence.dataDir`, so a test never
@@ -18,11 +19,12 @@ import { afterAll, onTestFinished } from 'vitest';
  *
  * Made at file level, its afterAll is registered before the suite's own, so it
  * runs after them (hooks run as a stack): a suite's closeDatabase() comes
- * first, or Windows refuses to delete the open database (EBUSY).
+ * first, or Windows refuses to delete the open database and the folder stays
+ * until the run ends.
  */
 export function makeTmpDataDir(label: string): string {
   const dir = mkdtempSync(join(tmpdir(), `cr-${label}-`));
-  const remove = () => rmSync(dir, { recursive: true, force: true });
+  const remove = () => removeTemp(dir);
   try {
     onTestFinished(remove);
   } catch {
