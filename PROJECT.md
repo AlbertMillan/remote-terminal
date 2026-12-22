@@ -306,6 +306,9 @@ status: active
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
 - [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
+- [ ] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
+- [ ] `f-3ixcku` Manager keystroke filter misses some terminal replies
+- [ ] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
