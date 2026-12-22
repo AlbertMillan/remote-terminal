@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
@@ -80,7 +81,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -90,7 +91,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 describe('branch creation', () => {
@@ -411,7 +412,7 @@ describe('land', () => {
     const pushed = git(remote, 'show', 'main:PROJECT.md');
     expect(pushed).toContain('`f-aaaaaa`');
     expect(pushed).not.toContain('a backlog edit');
-    rmSync(remote, { recursive: true, force: true });
+    removeTemp(remote);
   });
 
   it('keeps a line written on main for the track after it branched', async () => {

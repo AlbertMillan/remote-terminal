@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { testRepo } from './helpers/test-repo.js';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -90,7 +91,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -102,7 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 describe('worktreeOwner', () => {
@@ -115,7 +116,7 @@ describe('worktreeOwner', () => {
   it('is null for the main checkout and for an unrecorded folder', () => {
     expect(worktreeOwner(repo)).toBeNull();
     const other = mkdtempSync(join(tmpdir(), 'cr-slog-other-'));
-    onTestFinished(() => rmSync(other, { recursive: true, force: true }));
+    onTestFinished(() => removeTemp(other));
     expect(worktreeOwner(other)).toBeNull();
   });
 });

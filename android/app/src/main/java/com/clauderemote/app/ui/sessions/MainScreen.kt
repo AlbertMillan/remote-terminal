@@ -255,13 +255,13 @@ fun MainScreen(app: App, onChangeServer: () -> Unit, extraScreens: ExtraScreens 
                 )
                 val stale = !current.session.attachable && current.session.status != "terminated"
                 if (stale) {
-                    // Parked by a server restart: its terminal is stopped, Revive relaunches it.
+                    // Stopped (by another viewer, or parked by a server restart): Revive relaunches it.
                     Row(
                         Modifier.fillMaxWidth().background(Palette.surface).padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (current.session.revivable) "Stopped by a server restart" else "This session has ended",
+                            if (current.session.revivable) "This session was stopped" else "This session has ended",
                             color = Palette.muted, modifier = Modifier.weight(1f),
                         )
                         if (current.session.revivable) {

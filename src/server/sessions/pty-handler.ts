@@ -75,9 +75,23 @@ export function resizePty(ptyProcess: IPty, cols: number, rows: number): void {
   }
 }
 
+/** One mouse report in xterm's default (non-SGR) encoding: button, column, row, a byte each. */
+// eslint-disable-next-line no-control-regex -- ESC is what a report starts with
+const BYTE_MOUSE_REPORT = /^\x1b\[M[\x20-\xff]{3}$/;
+
+/**
+ * What to write for `data`. A non-SGR mouse report's chars are bytes, and node-pty writes a
+ * string as UTF-8: past column or row 95 one byte becomes two and the program reads the wrong
+ * cell. Not on Windows: ConPTY reads its input as UTF-8 and turns a lone high byte into U+FFFD.
+ * Told by its shape, not flagged by the client, so a report held and replayed stays one.
+ */
+export function ptyInput(data: string, windows = isWindows()): string | Buffer {
+  return !windows && BYTE_MOUSE_REPORT.test(data) ? Buffer.from(data, 'latin1') : data;
+}
+
 export function writeToPty(ptyProcess: IPty, data: string): void {
   try {
-    ptyProcess.write(data);
+    ptyProcess.write(ptyInput(data));
   } catch (error) {
     logger.error({ error, pid: ptyProcess.pid }, 'Failed to write to PTY');
   }

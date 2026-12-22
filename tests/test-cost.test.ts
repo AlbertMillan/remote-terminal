@@ -1,8 +1,9 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { slowestFiles } from './helpers/test-cost-report.js';
 import { testRepo } from './helpers/test-repo.js';
 
@@ -20,7 +21,7 @@ describe('slowestFiles', () => {
 
 describe('testRepo', () => {
   const root = mkdtempSync(join(tmpdir(), 'cr-test-repo-'));
-  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  afterAll(() => removeTemp(root));
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 
   it('gives each caller a clean repository of its own', () => {

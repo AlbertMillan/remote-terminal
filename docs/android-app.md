@@ -117,9 +117,8 @@ follow cursor-key mode and the sticky Ctrl applies. Ctrl stays on for exactly on
 Paste, the Paste key and share-to included, is bracketed when the program enabled
 bracketed paste (Claude Code does). Without it a multi-line paste submits at every line.
 ESC is stripped from pasted text, so a paste cannot end its own bracket.
-A paste made while the open session is re-attaching (or with no socket) is held and pasted
-once attached. If that attach is refused, or the session is left first, a message says it was
-not pasted.
+The Paste key goes the way of a share into the open session (see share-to below): held while
+that session is re-attaching, refused with a message once it has stopped.
 
 ## The drawer
 
@@ -187,7 +186,10 @@ released for another round (`POST /api/factory/items/:featureId/release`,
 History reads `/api/project-logs`: every SESSION-LOG entry that names a conversation, with
 Resume and Fork through `session.open`. Share-to (Android's share sheet, `text/plain`) asks
 which running session to use, the open one first, and pastes into its prompt. It never
-presses Enter. Links are `claude-remote://session/<id>`, `unit?key=<url-encoded unit key>` (the factory
+presses Enter, and never revives: a session that stopped while the picker was open or a file
+was uploading gets nothing, and a message says so. A share made while its session is
+re-attaching is held and pasted once attached; a reconnect attaches that session first, and
+opening another one gives the share up, with a message. Links are `claude-remote://session/<id>`, `unit?key=<url-encoded unit key>` (the factory
 push opens it) and `project?cwd=<encoded>` (`links/Link.kt`). Anything else parses to nothing, and the app
 just opens.
 

@@ -4,8 +4,9 @@ import * as realFs from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 
-const { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } = realFs;
+const { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } = realFs;
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
 // suites run in parallel, so the 5s default is too tight under load.
@@ -86,8 +87,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
-  rmSync(dataDir, { recursive: true, force: true });
+  for (const dir of scratch) removeTemp(dir);
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -215,6 +216,6 @@ describe('sweepLeftoverWorktrees and node_modules', () => {
     expect(sweepLeftoverWorktrees('SESSION-LOG.md')).not.toContain(kept);
     expect(existsSync(join(kept, 'notes.txt'))).toBe(true);
     expect(existsSync(join(kept, 'node_modules', 'pkg'))).toBe(true);
-    rmSync(kept, { recursive: true, force: true });
+    removeTemp(kept);
   });
 });

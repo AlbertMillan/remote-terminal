@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterAll } from 'vitest';
+import { removeTemp } from './run-temp.js';
 
 /** Ready-made repositories of this test file, by their content. */
 const made = new Map<string, string>();
@@ -71,7 +72,7 @@ function filesIn(dir: string): string[] {
 }
 
 afterAll(() => {
-  if (templates) rmSync(templates, { recursive: true, force: true });
+  if (templates) removeTemp(templates);
   templates = null;
   made.clear();
   copies.clear();

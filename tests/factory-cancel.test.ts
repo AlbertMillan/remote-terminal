@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 // One test drives real git (a worktree created and torn down); a loaded machine needs the room.
@@ -261,7 +262,7 @@ describe('worktree teardown, for real', () => {
       expect(existsSync(wt.path)).toBe(false);
       expect(git('branch', '--list', wt.branch)).toBe('');
     } finally {
-      rmSync(repo, { recursive: true, force: true });
+      removeTemp(repo);
     }
   });
 });
