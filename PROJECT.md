@@ -290,7 +290,7 @@ status: active
 - [x] `f-bsj646` Docs omit what viewers see when a stopped session is revived elsewhere
 - [ ] `f-eh370p` Android re-attach on a remote revive: judge by liveness, don't push the phone's size until it is used, and document the revive broadcast
 - [x] `f-tsh7sl` Factory and agent routes answer a refused index path with 500
-- [ ] `f-4b47az` Delete track misjudges a spec reached through a linked folder inside the project
+- [x] `f-4b47az` Delete track misjudges a spec reached through a linked folder inside the project
 - [x] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
 - [x] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
 - [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
@@ -298,10 +298,10 @@ status: active
 - [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
 - [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
-- [ ] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
+- [x] `f-vsk4zw` Delete track: report only the files really restored, and document the 409 for a ticked file behind a link
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
-- [ ] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
-- [ ] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
+- [x] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
+- [x] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
 - [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
@@ -311,6 +311,8 @@ status: active
 - [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
 - [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 - [x] `f-r5bnow` Three separate patterns for terminal automatic replies
+- [x] `f-l8n235` Delete track dialog never tells the user a ticked file was not restored
+- [ ] `f-s4v7dd` Delete track tells you which ticked files it did not restore, in the success message and in the 409
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
