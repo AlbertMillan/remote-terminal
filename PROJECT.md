@@ -328,6 +328,8 @@ status: active
 - [x] `f-00f2xz` Android: outsized mark survives reviving the open session from the phone
 - [x] `f-wux06r` Android: foregrounding the app can re-attach a session another viewer stopped
 - [ ] `f-uie5j1` Other tests' temp cleanups can fail with EPERM on Windows too
+- [ ] `f-iyyq1x` Android: files uploaded while a session is stopped elsewhere are dropped without a word
+- [ ] `f-77brum` Android: the Revive bar blames a server restart for a session another viewer stopped
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
