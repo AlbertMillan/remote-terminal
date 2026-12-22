@@ -306,9 +306,9 @@ status: active
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
 - [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
-- [ ] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
-- [ ] `f-3ixcku` Manager keystroke filter misses some terminal replies
-- [ ] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
+- [x] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
+- [x] `f-3ixcku` Manager keystroke filter misses some terminal replies
+- [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
 - [ ] `f-8yy5vr` Treat terminal replies and mouse-motion reports as not typed everywhere: say panel, manager activity, viewer resync (one shared classifier)
 
 ## Track: Factory page redesign
