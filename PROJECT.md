@@ -263,14 +263,17 @@ status: active
 - [x] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [x] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
 - [x] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
-- [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
-- [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
+- [x] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
+- [x] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 - [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
 - [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [x] `f-ip7oul` Sync session renames to other connected clients
 - [x] `f-tayntu` session.rename does not check the name's type or length
-- [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
+- [x] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
+- [ ] `f-hyem8x` Apply the supplanted-run guard in park() too, and test the liveProgress lookup in resolvingRun
+- [ ] `f-38vtsl` A superseded run's park() still parks items a newer run holds
+- [ ] `f-ul9h0r` Registry doc path can still leave the project through a symlinked folder
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
