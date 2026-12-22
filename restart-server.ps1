@@ -43,6 +43,27 @@ if ($Detach) {
     exit 0
 }
 
+# The launcher runs this hidden, so its output is lost: each step also goes to a file.
+# Written line by line, not by Start-Transcript, which may lose its last lines if this
+# process is killed -- the case the log is for. Logging never stops a restart.
+$logFile = Join-Path $HOME '.claude-remote\logs\restart.log'
+function Write-Step([string]$Message) {
+    Write-Output $Message
+    try {
+        $dir = Split-Path -Parent $logFile
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+        $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $PID, $Message
+        Add-Content -Path $logFile -Value $line -Encoding UTF8
+    } catch { }
+}
+# Every terminating error, Write-Error included ($ErrorActionPreference is Stop).
+trap {
+    Write-Step "FAILED at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+    exit 1
+}
+
+Write-Step "Restart requested on port $Port."
+
 if (-not (Test-Path (Join-Path $root 'dist\server\index.js'))) {
     Write-Error "dist\server\index.js is missing -- run 'npm run build' first."
     exit 1
@@ -59,15 +80,16 @@ $servers = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Objec
 
 if ($servers) {
     foreach ($s in $servers) {
-        Write-Output "Stopping server (PID $($s.ProcessId))..."
+        Write-Step "Stopping server (PID $($s.ProcessId))..."
         try {
             Stop-Process -Id $s.ProcessId -Force -ErrorAction Stop
+            Write-Step "Stopped PID $($s.ProcessId)."
         } catch {
-            Write-Warning "Could not stop PID $($s.ProcessId): $($_.Exception.Message)"
+            Write-Step "WARNING: could not stop PID $($s.ProcessId): $($_.Exception.Message)"
         }
     }
 } else {
-    Write-Output 'No running server found; starting a fresh one.'
+    Write-Step 'No running server found; starting a fresh one.'
 }
 
 # Wait for the port to come free, so the new process is not refused the bind.
@@ -84,7 +106,7 @@ if (-not $freed) {
 
 # --- Start ------------------------------------------------------------------
 $vbs = Join-Path $root 'start-server-hidden.vbs'
-Write-Output 'Starting server...'
+Write-Step "Port $Port is free. Starting server..."
 Start-Process -FilePath 'wscript.exe' -ArgumentList ('"' + $vbs + '"') -WindowStyle Hidden
 
 # --- Verify -----------------------------------------------------------------
@@ -95,7 +117,7 @@ foreach ($i in 1..40) {
         $res = Invoke-WebRequest -Uri "http://localhost:$Port/api/sessions" `
             -UseBasicParsing -TimeoutSec 2
         if ($res.StatusCode -eq 200) {
-            Write-Output "Server is up on port $Port."
+            Write-Step "Server is up on port $Port."
             exit 0
         }
     } catch {

@@ -36,6 +36,11 @@ requires a same-origin request and a Tailscale identity. The client waits for a 
 `bootId` from `GET /api/server/status` before reloading, since the old server keeps answering
 for a moment after the 202. Sessions come back stale and revive from the sidebar.
 
+**A restart that never comes back:** the launcher runs hidden, so `restart-server.ps1` writes
+each step to `~/.claude-remote/logs/restart.log`. The last line is the step it reached; one
+ending at "Stopping server" means the script died with the server it stopped. Start it again
+with `wscript.exe start-server-hidden.vbs`.
+
 **When a restart is needed:** `npm run build` ends with `scripts/write-build-info.mjs`, which
 stamps `dist/build-info.json` with HEAD (`sha`), `builtAt`, and `inputsTree`: the git tree of
 the working copy it compiled, written through a throwaway index so nothing staged is touched.
