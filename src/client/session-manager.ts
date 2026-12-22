@@ -30,8 +30,7 @@ import { AccountMenu } from './account-menu.js';
 import { SessionListView, openMobileSidebar } from './session-list-view.js';
 import { MobileNav } from './mobile-nav.js';
 import { SayPanel } from './say-panel.js';
-import { ViewerResync } from './viewer-resync.js';
-import { terminalInputKind } from '../shared/terminal-input.js';
+import { ViewerResync, isTerminalReply } from './viewer-resync.js';
 import { CATCH_UP_RESET, type FactoryManagerInfo } from '../shared/protocol.js';
 import type {
   SessionInfo,
@@ -1274,7 +1273,7 @@ class SessionManager {
     if (this.isAttached()) {
       this.send('terminal.data', { sessionId: this.currentSessionId, data });
       // Replies and mouse motion still reach the program, but an idle browser sends them too.
-      if (terminalInputKind(data) !== 'auto') this.resyncIfOutsized();
+      if (!isTerminalReply(data)) this.resyncIfOutsized();
     }
   }
 
