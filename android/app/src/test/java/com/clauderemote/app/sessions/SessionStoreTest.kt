@@ -271,6 +271,26 @@ class SessionStoreTest {
     }
 
     @Test
+    fun theEmulatorsRepliesDoNotTakeTheSizeBackFromAnotherViewer() {
+        val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))
+        val store = onMain { SessionStore(connection, memory, scope) }
+        onMain { connection.connect(server.url("/ws").toString()) }
+        waitFor("the last session attached") { store.open.value?.session?.attachable == true }
+        val socket = sockets.poll(5, TimeUnit.SECONDS)!!
+        received.clear()
+
+        // Another viewer resizes, then the program asks where the cursor is.
+        socket.send("""{"type":"terminal.resized","payload":{"sessionId":"s1","cols":268,"rows":50}}""")
+        socket.send("""{"type":"terminal.data","payload":{"sessionId":"s1","data":"\u001b[6n"}}""")
+        waitFor("the cursor position answered") { received.any { it.type == ClientType.TERMINAL_DATA } }
+        assertTrue(received.none { it.type == ClientType.SESSION_ATTACH })
+
+        onMain { store.type("x") }
+        waitFor("a key re-attaches") { received.any { it.type == ClientType.SESSION_ATTACH } }
+        onMain { connection.disconnect() }
+    }
+
+    @Test
     fun aLastSessionThatIsGoneStartsOnTheList() {
         s1Live = false
         val connection = Connection(OkHttpClient(), scope, retryDelaysMs = listOf(50))

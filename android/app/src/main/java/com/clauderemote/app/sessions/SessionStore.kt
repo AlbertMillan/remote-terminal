@@ -248,7 +248,8 @@ class SessionStore(
         // Not attached on this socket yet: the server would only answer "Not attached".
         if (reattaching == sessionId) return
         connection.send(ClientType.TERMINAL_DATA, Protocol.encode(TerminalDataPayload(sessionId, data)))
-        used()
+        // Focus and mouse-motion reports still reach the program, but nobody used the phone.
+        if (!TerminalInput.isAutomatic(data)) used()
     }
 
     override fun reply(sessionId: String, data: String) {
