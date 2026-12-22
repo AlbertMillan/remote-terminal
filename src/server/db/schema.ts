@@ -924,6 +924,23 @@ function runMigrations(database: Database.Database): void {
       );
     `,
   });
+  // Which session owns a short-path scratchpad (`claude\s\<number>`), read from its transcript
+  // (usage/ledger.ts). Transcripts since 2026-11-01, before that form existed, are read once
+  // more from the start to find the owners already passed; message ids keep the usage
+  // from counting twice.
+  migrations.push({
+    name: '058_usage_scratchpads',
+    sql: `
+      CREATE TABLE usage_scratchpads (
+        scratch_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        PRIMARY KEY (scratch_id, session_id)
+      );
+      UPDATE usage_files SET offset = 0
+        WHERE project_cwd IS NOT NULL AND parent_session_id IS NULL
+          AND mtime_ms >= CAST(strftime('%s', '2026-11-01') AS INTEGER) * 1000;
+    `,
+  });
 
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')

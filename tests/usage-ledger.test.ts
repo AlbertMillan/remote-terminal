@@ -46,7 +46,7 @@ afterAll(() => {
 
 beforeEach(() => {
   const db = getDatabase();
-  db.exec('DELETE FROM usage_messages; DELETE FROM usage_files; DELETE FROM agent_runs; DELETE FROM jobs; DELETE FROM track_branches');
+  db.exec('DELETE FROM usage_messages; DELETE FROM usage_files; DELETE FROM usage_scratchpads; DELETE FROM agent_runs; DELETE FROM jobs; DELETE FROM track_branches');
   // Written behind the store's back, so its cache must be told.
   invalidateUsageCache();
   rmSync(projectsDir, { recursive: true, force: true });
@@ -260,6 +260,32 @@ describe('attribution', () => {
     expect(total()?.outputTokens).toBe(40);
   });
 
+  describe('a short-path scratchpad, whose number names no session', () => {
+    const scratchDir = (n: string) => `C:\\Users\\me\\AppData\\Local\\Temp\\claude\\s\\${n}\\scratchpad`;
+    const environment = (n: string) =>
+      JSON.stringify({ type: 'attachment', cwd: ALPHA, attachment: { type: 'environment', snapshot: { scratchpadDirectory: scratchDir(n) } } });
+
+    it('folds its sessions into the one whose transcript names it as its own', async () => {
+      transcript('scratch', S2, [line('msg_scratch', `${scratchDir('299136610152')}\\bare`)]);
+      const parent = transcript('alpha', S1, [line('msg_parent', ALPHA)]);
+      await ingest();
+      expect(total()?.outputTokens).toBe(20); // no owner known yet
+
+      // Claude Code can write the record long after the session's start.
+      appendFileSync(parent, `${environment('299136610152')}\n`);
+      await ingest();
+      expect(total()?.outputTokens).toBe(40);
+    });
+
+    it('is not claimed by a session that only mentions it', async () => {
+      const mention = JSON.stringify({ type: 'user', cwd: ALPHA, toolUseResult: { snapshot: { scratchpadDirectory: scratchDir('7') } } });
+      transcript('alpha', S1, [environment('8'), mention, line('msg_parent', ALPHA)]);
+      transcript('scratch', S2, [line('msg_scratch', scratchDir('7'))]);
+      await ingest();
+      expect(total()?.outputTokens).toBe(20);
+    });
+  });
+
   it('ignores projects without a PROJECT.md, then imports their history when they gain one', async () => {
     transcript('beta', S1, [line('msg_a', BETA), line('msg_b', BETA)]);
     await ingest([ALPHA]);
@@ -283,12 +309,15 @@ describe('attribution', () => {
     expect(usageByProject().get(ALPHA)?.pipeline.outputTokens).toBe(20);
   });
 
-  it('attributes a track worktree session to the track project, as a session', async () => {
+  it.each([
+    ['the first 8 characters of its id', TRACK.slice(0, 8)],
+    ['its whole id, as older ones are', TRACK],
+  ])('attributes a session in a track worktree named by %s to the track project', async (_name, folder) => {
     getDatabase()
       .prepare(`INSERT INTO track_branches (id, project_cwd, project_key, track_name, branch, worktree_path, base_branch, created_at)
                 VALUES (?, ?, ?, 'Usage', 'track/usage', 'x', 'main', '2026-09-20T09:00:00.000Z')`)
       .run(TRACK, ALPHA, ALPHA.toLowerCase());
-    transcript('track', S1, [line('msg_a', join(dataDir, 'worktrees', 'tracks', TRACK))]);
+    transcript('track', S1, [line('msg_a', join(dataDir, 'worktrees', 'tracks', folder))]);
     await ingest();
     expect(usageByProject().get(ALPHA)?.sessions.outputTokens).toBe(20);
   });

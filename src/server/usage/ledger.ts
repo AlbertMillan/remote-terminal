@@ -33,6 +33,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SCRATCHPAD =
   /[\\/]claude[\\/][^\\/]+[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[\\/]scratchpad(?:[\\/]|$)/i;
 /**
+ * The short form newer Claude Code versions use: `…\claude\s\<number>\scratchpad`. The number
+ * names no session, so its owner comes from `usage_scratchpads` (`scratchpadOwned()`).
+ */
+const SHORT_SCRATCHPAD = /[\\/]claude[\\/]s[\\/](\d+)[\\/]scratchpad(?:[\\/]|$)/i;
+/**
  * Bytes read per step. Small enough that no single step holds the event loop
  * for long — a first-boot import reads tens of megabytes, and every terminal
  * on the server stalls while a read is parsing.
@@ -103,8 +108,19 @@ function prepare(db: Database.Database) {
       `SELECT project_cwd, job_id, track_id FROM usage_files
         WHERE session_id = ? AND parent_session_id IS NULL AND project_cwd IS NOT NULL LIMIT 1`
     ),
+    /** A `/clear` keeps the scratchpad, so one can have several owners, all in one project. */
+    scratchpadAttribution: db.prepare(
+      `SELECT f.project_cwd, f.job_id, f.track_id FROM usage_scratchpads s
+         JOIN usage_files f ON f.session_id = s.session_id
+        WHERE s.scratch_id = ? AND f.parent_session_id IS NULL AND f.project_cwd IS NOT NULL
+        ORDER BY s.rowid LIMIT 1`
+    ),
+    ownScratchpad: db.prepare('INSERT OR IGNORE INTO usage_scratchpads (scratch_id, session_id) VALUES (?, ?)'),
     runOfSession: db.prepare('SELECT project_cwd, job_id FROM agent_runs WHERE session_id = ? ORDER BY id LIMIT 1'),
-    trackProject: db.prepare('SELECT project_cwd FROM track_branches WHERE id = ?'),
+    /** By the folder's name: the id's first 8 characters, or all of it for older worktrees. */
+    trackOfFolder: db.prepare(
+      'SELECT id, project_cwd FROM track_branches WHERE id = @folder OR substr(id, 1, 8) = @folder LIMIT 2'
+    ),
     jobProject: db.prepare('SELECT project_cwd FROM jobs WHERE id = ?'),
     jobRunProject: db.prepare('SELECT project_cwd FROM agent_runs WHERE job_id = ? LIMIT 1'),
     /**
@@ -282,12 +298,11 @@ function resolve(
   stmts: Statements
 ): Attribution | null {
   const inDocs = (cwd: string | null | undefined): string | null => (cwd ? docProjectOf(cwd, docs) : null);
-  const ofSession = (sessionId: string): Attribution | null => {
-    const row = stmts.parentAttribution.get(sessionId) as
-      | { project_cwd: string; job_id: string | null; track_id: string | null }
-      | undefined;
+  const ofRow = (found: unknown): Attribution | null => {
+    const row = found as { project_cwd: string; job_id: string | null; track_id: string | null } | undefined;
     return row ? { projectCwd: row.project_cwd, jobId: row.job_id, trackId: row.track_id } : null;
   };
+  const ofSession = (sessionId: string): Attribution | null => ofRow(stmts.parentAttribution.get(sessionId));
 
   // A subagent's spend is its parent session's.
   if (file.parentSessionId) return ofSession(file.parentSessionId);
@@ -307,10 +322,11 @@ function resolve(
   const root = pathKey(worktreeRoot());
   if (key.startsWith(root + SEP)) {
     const [first, second] = key.slice(root.length + 1).split(SEP);
-    if (first === 'tracks' && second && UUID.test(second)) {
-      const track = stmts.trackProject.get(second) as { project_cwd: string } | undefined;
-      const projectCwd = inDocs(track?.project_cwd);
-      return projectCwd ? { projectCwd, jobId: null, trackId: second } : null;
+    if (first === 'tracks' && second) {
+      const tracks = stmts.trackOfFolder.all({ folder: second }) as { id: string; project_cwd: string }[];
+      if (tracks.length !== 1) return null; // unknown, or two ids sharing 8 characters: don't guess
+      const projectCwd = inDocs(tracks[0].project_cwd);
+      return projectCwd ? { projectCwd, jobId: null, trackId: tracks[0].id } : null;
     }
     if (first && UUID.test(first)) {
       const job = (stmts.jobProject.get(first) ?? stmts.jobRunProject.get(first)) as
@@ -325,6 +341,8 @@ function resolve(
   // A scratchpad belongs to the session that created it.
   const scratch = SCRATCHPAD.exec(file.cwd);
   if (scratch) return ofSession(scratch[1]);
+  const short = SHORT_SCRATCHPAD.exec(file.cwd);
+  if (short) return ofRow(stmts.scratchpadAttribution.get(short[1]));
 
   const projectCwd = inDocs(file.cwd);
   return projectCwd ? { projectCwd, jobId: null, trackId: null } : null;
@@ -355,7 +373,7 @@ function docProjectOf(cwd: string, docs: Map<string, string>): string | null {
  */
 function passOf(c: { parentSessionId: string | null; cwd: string | null }): number {
   if (c.parentSessionId) return 2;
-  return c.cwd && SCRATCHPAD.test(c.cwd) ? 1 : 0;
+  return c.cwd && (SCRATCHPAD.test(c.cwd) || SHORT_SCRATCHPAD.test(c.cwd)) ? 1 : 0;
 }
 
 // --- Which login ran it ---------------------------------------------------------
@@ -483,12 +501,30 @@ function int(value: unknown): number {
 }
 
 /**
- * Read `[offset, size)` and store its usage lines, one transaction per step.
+ * The number of the short-form scratchpad this transcript line gives its session, or null.
+ * Only Claude Code's own `environment` record counts: any other line may just mention
+ * another session's scratchpad.
+ */
+function scratchpadOwned(line: string): string | null {
+  if (!line.includes('"scratchpadDirectory"')) return null;
+  try {
+    const { attachment } = JSON.parse(line) as {
+      attachment?: { type?: unknown; snapshot?: { scratchpadDirectory?: unknown } };
+    };
+    const dir = attachment?.type === 'environment' ? attachment.snapshot?.scratchpadDirectory : null;
+    return typeof dir === 'string' ? (SHORT_SCRATCHPAD.exec(dir)?.[1] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read `[offset, size)` and store its usage lines (and the scratchpad it owns), one transaction per step.
  * Resolves with the new offset — just past the last complete line — and how
  * many rows were written.
  */
 async function readFrom(
-  c: { path: string; size: number },
+  c: { path: string; size: number; parentSessionId: string | null },
   offset: number,
   sessionId: string,
   attr: Attribution,
@@ -499,6 +535,8 @@ async function readFrom(
   let inserted = 0;
   const store = getDatabase().transaction((lines: string[]) => {
     for (const line of lines) {
+      const scratchId = c.parentSessionId ? null : scratchpadOwned(line);
+      if (scratchId) stmts.ownScratchpad.run(scratchId, sessionId);
       if (!line.includes('"usage"')) continue;
       let j: UsageLine;
       try {

@@ -60,9 +60,12 @@ first, per `docs/change-provenance.md`):
 2. its session is in **`agent_runs`** (a run we tagged) → that run's project and job;
 3. its cwd is a **job worktree** (`<dataDir>/worktrees/<jobId>`) → that job — via the job
    row, or `agent_runs` when Discard has deleted the row;
-4. its cwd is a **track worktree** (`worktrees/tracks/<trackId>`) → the track's project;
+4. its cwd is a **track worktree** (`worktrees/tracks/<first 8 characters of
+   the track id>`, the whole id for older ones) → the track's project;
 5. its cwd is a **Claude scratchpad** (`…\claude\<slug>\<sessionId>\scratchpad`) → the
-   session that created it;
+   session that created it. The short form (`…\claude\s\<number>\scratchpad`) names no session:
+   its owner is the one whose transcript has it in an `environment` record, kept in
+   `usage_scratchpads` as transcripts are read;
 6. its cwd is **inside a project** — root or any subdirectory, longest match wins.
 
 A file that resolves to nothing is remembered and re-resolved on every pass, which is how a
