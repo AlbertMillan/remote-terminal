@@ -270,7 +270,6 @@ status: active
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
 - [x] `f-ip7oul` Sync session renames to other connected clients
 - [x] `f-tayntu` session.rename does not check the name's type or length
-- [ ] `f-czctv0` say-panel-dom still uses fixed sleeps
 - [ ] `f-pbnerb` say-panel-dom still waits with fixed real sleeps
 
 ## Track: Factory page redesign
