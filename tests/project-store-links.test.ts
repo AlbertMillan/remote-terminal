@@ -32,6 +32,7 @@ import { tickFeatures } from '../src/server/factory/merge-queue.js';
 import { loadConfig } from '../src/server/config.js';
 import { closeDatabase, initDatabase } from '../src/server/db/schema.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 import { makeTmpDataDir } from './helpers/tmp-data-dir.js';
 
 const SAMPLE = '## Track: T\n- [ ] `f-aaa111` P1 Outside thing\n';
@@ -68,7 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  removeTemp(root);
 });
 
 describe('an index behind a link that leaves the project', () => {

@@ -5,6 +5,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { branchedTrack } from './helpers/branched-track.js';
 import { testRepo } from './helpers/test-repo.js';
+import { removeTemp } from './helpers/run-temp.js';
 
 // Real repositories: every git spawn costs ~50-100ms on Windows, and the
 // suites run in parallel, so the 5s default is too tight under load.
@@ -63,7 +64,7 @@ beforeAll(() => {
 
 afterAll(() => {
   closeDatabase();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeTemp(dataDir);
 });
 
 beforeEach(() => {
@@ -73,7 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 const project = () => ({ cwd: repo });
@@ -177,7 +178,7 @@ describe('worktree creation', () => {
         expect(existsSync(path)).toBe(false);
         expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
       } finally {
-        rmSync(parent, { recursive: true, force: true });
+        removeTemp(parent);
       }
     }
   );
@@ -221,7 +222,7 @@ describe('worktree creation', () => {
       expect(sweepLeftoverWorktrees('SESSION-LOG.md')).toEqual([path]);
       expect(existsSync(path)).toBe(false);
       expect(existsSync(kept)).toBe(true);
-      rmSync(kept, { recursive: true, force: true });
+      removeTemp(kept);
     }
   );
 
@@ -494,7 +495,7 @@ describe('readSpecForTrack', () => {
       expect(tracks.readSpecForTrack(project(), 'Alpha', 'project/linked.md')).toBeNull();
     } finally {
       rmSync(link, { force: true });
-      rmSync(outside, { recursive: true, force: true });
+      removeTemp(outside);
     }
   });
 });

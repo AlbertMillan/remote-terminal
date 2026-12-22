@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { removeTemp } from './helpers/run-temp.js';
 import { testRepo } from './helpers/test-repo.js';
 import { gitStatusEntries, requireStatus } from '../src/server/utils/git.js';
 
@@ -12,7 +13,7 @@ beforeAll(() => {
   repo = join(root, 'repo');
   testRepo(repo, { 'a.ts': 'a\n' });
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => removeTemp(root));
 
 describe('gitStatusEntries', () => {
   it('never writes the index, or another git opening it at that moment fails on Windows', async () => {
