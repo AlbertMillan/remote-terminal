@@ -263,8 +263,8 @@ status: active
 - [x] `f-1mg5rb` Use fake timers for session-revive's 250 ms afterEach drain and 300 ms negative wait
 - [x] `f-57kj6d` A refused resolution's save overwrites the newer run's saved progress
 - [x] `f-1erfqv` Replace fixed flush() timers with deterministic waits in the remaining DOM tests
-- [ ] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
-- [ ] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
+- [x] `f-1wmx8j` park() still writes a supplanted run's progress over the newer run's state
+- [x] `f-hhl6tw` No test exercises the liveProgress lookup in resolvingRun
 - [x] `f-slopjv` Sync new normal sessions to other connected clients via session.added
 - [ ] `f-uqe339` Announce forked, resumed and revived sessions to other connected clients
 - [x] `f-zrumm4` Renaming a session is not sent to other connected clients
