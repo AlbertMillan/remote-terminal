@@ -72,6 +72,26 @@ describe('getRecentPaths', () => {
     expect(getRecentPaths().map((p) => p.cwd)).toEqual([project]);
   });
 
+  it('leaves out .tmp folders a program ran claude in, without spending the limit on them', () => {
+    const project = join(dataDir, 'my-project');
+    // Still on disk, so the deleted-folder rule isn't what drops them.
+    const temps = [
+      join(dataDir, '.tmp3nHXKu'),
+      join(dataDir, '.tmpYu8Hy9', 'workspace'),
+      ...Array.from({ length: 20 }, (_, i) => join(dataDir, `.tmpRun${i}`)),
+    ];
+    // Only the leading `.tmp` marks one.
+    const lookalike = join(dataDir, 'site.tmp');
+    for (const dir of [project, lookalike, ...temps]) mkdirSync(dir, { recursive: true });
+    rows = [
+      ...temps.map((cwd) => ({ cwd, lastAccessedAt: new Date(Date.UTC(2026, 0, 2)).toISOString() })),
+      { cwd: project, lastAccessedAt: new Date(1000).toISOString() },
+      { cwd: lookalike, lastAccessedAt: new Date(0).toISOString() },
+    ];
+
+    expect(getRecentPaths().map((p) => p.cwd)).toEqual([project, lookalike]);
+  });
+
   it('counts a linked worktree as its main checkout, ranked by the newest use', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
     const repo = join(dataDir, 'repo');
