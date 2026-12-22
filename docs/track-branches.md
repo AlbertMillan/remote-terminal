@@ -598,7 +598,8 @@ ticked by default.
 **Step order** (the comment on `executeTrackDelete` has the same list):
 
 1. Re-plan and compare tokens.
-2. Preflight: reverting needs a clean main checkout.
+2. Preflight: reverting needs a clean main checkout, and no linked folder it could write
+   through ("Linked folders" below).
 3. Cancel the track's live factory units (`factory/cancel.ts`: the run aborted and awaited).
    Every unit's refusal (a terminal session holds it, its merge is under way) is checked
    before any cancel, so a refusal cancels nothing. This is the only step before a revert
@@ -607,7 +608,9 @@ ticked by default.
 4. `git revert --no-commit`, `-m 1` for merges, newest first by `rev-list --topo-order`.
    On a conflict: `revert --abort`, then `reset --hard` to the preflight HEAD, which is
    safe because step 2 guaranteed there was nothing uncommitted. Return 409 with the
-   conflicting files.
+   conflicting files. The 409 names the units step 3 cancelled, and blames later work only
+   when there are conflicting files: a ticked file git could not restore stays uncommitted,
+   git refuses the revert over it with none, and the message names that file instead.
 5. Close sessions in the track worktree, remove the worktree and
    branch, and delete the track's `track_branches` rows. If the worktree or branch can't
    be removed (on Windows a held file handle is enough), the unlanded row is **kept**.
@@ -644,6 +647,21 @@ Nor is one that a linked folder (symlink, junction) puts outside the project
 A spec listed through a linked folder (symlink, junction) inside the project is checked,
 deleted and committed as the file it names (`specFile`): git tracks nothing under the link,
 so by the listed path a committed spec reads as never committed and a shared one as unused.
+
+**Linked folders.** With commits to revert, Delete track refuses (409, naming the folders)
+when a folder the reverts could write into is a symlink or junction, before any unit is
+cancelled. `git restore` was seen writing through a junction to files outside the
+repository; `git revert` and `reset --hard` were not tried, and are assumed to do the same.
+
+- It checks the parent folders of every path in HEAD (`reset --hard` rewrites them all) and
+  of every path the chosen commits changed, both sides of a rename included
+  (`linkedRevertFolders`). One git call each, `-z`, so a non-ASCII name matches.
+- `git status` can't stand in for it: a linked folder holding what HEAD holds reads clean.
+- Parents only: git replaces a symlink it tracks, and doesn't write through it.
+- A link holding nothing tracked and nothing the commits touch (a junctioned
+  `node_modules`), or one above the repository's root, doesn't count. Nor does any link
+  when nothing is reverted.
+- The whole delete is refused: skipping the linked files would leave the track half deleted.
 
 **Branches with no matching track.** An unlanded row whose heading is gone (renamed or
 removed by hand) is listed under "Branches with no matching track" on the board, with
@@ -712,7 +730,11 @@ per render of a project, and re-renders when the result arrives.
 **Branch now** (`POST /api/projects/track/branch-now`) moves only files in the server's
 own guess, so a request can't move an arbitrary path. Every file is copied into the new
 worktree before any is restored on main. Commits already on main aren't moved (that
-would rewrite main); Delete offers them instead.
+would rewrite main); Delete offers them instead. If any chosen file is reached through a
+linked folder, or is a link itself (`passesThroughLink`), the whole move is refused (409,
+naming the files) before the branch is created: the copy, the delete and `git restore`
+would all follow the link. Only main's paths are checked, since a new worktree has a link
+only where the repository tracks one.
 
 **In Delete track**, ticked guessed files are snapshotted, then restored to HEAD (or
 deleted, if untracked) *before* the reverts. They don't block the clean-checkout check.
