@@ -39,6 +39,8 @@ was the alternative (reusing `session.open`) and it leaves a dead row behind eve
   are not a use (`shared/terminal-input.ts`, the app's `TerminalInput.kt`): an idle viewer
   sends them too. The state lives in
   `src/client/viewer-resync.ts` and the app's `ViewerResync.kt`; a fresh snapshot clears it.
+  The app does nothing on use while the open session is not live (an attach would be refused
+  over its Revive screen), and keeps the mark while another session's request is in flight.
 - **Snapshots are replayed at the size they were drawn at, then reflowed** (web client and
   app alike). On the web the fit waits for the write's callback: xterm parses writes later
   but resizes at once, so a fit right after `write()` parses the snapshot at the wrong size.
@@ -92,6 +94,9 @@ What a viewer of the revived session then does depends on how its shell had ende
   the reviver's stands until the phone is used (input, back to the foreground), or opening
   the app on a desk would reshape the terminal under whoever just revived it. The emulator's
   own answers to the new program's queries are not a use.
+  The hold ends at once on the user's own attach, revive or tap on the open session's row. A
+  grid change while held (keyboard, rotation) marks the app outsized, as another viewer's
+  resize does: its screen no longer matches the PTY, so the next use re-attaches.
 
 ## Revived automatically after Build & restart
 

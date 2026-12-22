@@ -195,6 +195,12 @@ export function describeChoice(
   };
 }
 
+export interface TrackDeleted {
+  detail: string;
+  /** A ticked file was not restored: `detail` is where the user learns which, so it must stay up. */
+  unrestored: boolean;
+}
+
 /**
  * Fetch the plan, show it, and delete on confirm. Resolves with the server's
  * summary once deleted, or null if the user backed out or it failed to load.
@@ -205,7 +211,7 @@ export async function openTrackDeleteDialog(
   flash: (message: string) => void,
   /** Called once the plan has loaded (or failed to): the caller's loading state ends here. */
   onPlanned: () => void = () => {}
-): Promise<string | null> {
+): Promise<TrackDeleted | null> {
   const planned = await requestJson<{ plan?: TrackDeletePlan }>(
     `/api/projects/track/delete-plan?cwd=${encodeURIComponent(cwd)}&track=${encodeURIComponent(track)}`
   );
@@ -216,7 +222,7 @@ export async function openTrackDeleteDialog(
     return null;
   }
 
-  const { modal, close, closed } = openDialog<string | null>(
+  const { modal, close, closed } = openDialog<TrackDeleted | null>(
     'td-modal',
     html`
     <div class="modal-content td-content" role="dialog" aria-modal="true" aria-labelledby="td-title">
@@ -250,7 +256,8 @@ export async function openTrackDeleteDialog(
   confirmBtn.addEventListener('click', async () => {
     confirmBtn.disabled = true;
     confirmBtn.textContent = 'Deleting…';
-    const result = await requestJson<{ detail?: string; conflicts?: string[] }>('/api/projects/track', {
+    const restoreFiles = ticked('td-restore');
+    const result = await requestJson<{ detail?: string; conflicts?: string[]; restored?: string[] }>('/api/projects/track', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -259,7 +266,7 @@ export async function openTrackDeleteDialog(
         token: plan.token,
         revert: ticked('td-revert'),
         deleteSpecs: ticked('td-spec'),
-        restoreFiles: ticked('td-restore'),
+        restoreFiles,
         revertGuessed: ticked('td-revert-guess'),
       }),
     });
@@ -272,7 +279,11 @@ export async function openTrackDeleteDialog(
       confirmBtn.disabled = result.status === 409;
       return;
     }
-    close(result.data.detail || `Deleted “${track}”.`);
+    const restored = new Set(result.data.restored);
+    close({
+      detail: result.data.detail || `Deleted “${track}”.`,
+      unrestored: restoreFiles.some((f) => !restored.has(f)),
+    });
   });
   return closed;
 }

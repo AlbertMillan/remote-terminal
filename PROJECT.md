@@ -294,7 +294,7 @@ status: active
 - [x] `f-k8ttjd` Branch now can delete, copy or restore guessed files through a linked folder
 - [x] `f-0w04rl` Delete track's spec deletion can remove a file through a linked folder
 - [x] `f-0ddqfh` Delete track's revert and reset --hard may write through a junction that replaced a tracked folder
-- [ ] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
+- [x] `f-qo8ljw` Close the remaining link escapes: track-branches restore, track-plan spec removal, and git revert/reset through a junction in Delete track
 - [x] `f-mmuuey` Branch now deletes and restores guessed files through a linked folder
 - [x] `f-zsgkva` Delete track reports files it skipped behind a link as restored
 - [x] `f-jbk6ry` track-branches doc omits the linked-folder refusal in Delete track
@@ -302,10 +302,10 @@ status: active
 - [x] `f-9b9h5x` Close the three Inbox items this supplanted-run guard already covers
 - [x] `f-3c2hhy` Web viewer may count xterm's automatic replies as a use after another viewer resizes
 - [x] `f-19o6pd` Delete track says "nothing was changed" after a rollback that skipped a snapshot behind a link
-- [ ] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
+- [x] `f-2lpl1r` Delete track re-resolves every other track's spec link once per spec
 - [x] `f-dk14f8` Held size survives the phone's own Revive
 - [x] `f-umoe9w` Grid change while the size is held is not marked outsized
-- [ ] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
+- [x] `f-0dry0q` Android held size: a user's own attach or revive takes the size at once, and a grid change while held marks the session outsized
 - [x] `f-m4wb0r` Say It Right treats cursor-position and status replies as typing
 - [x] `f-3ixcku` Manager keystroke filter misses some terminal replies
 - [x] `f-yvk0k8` Mouse hover may re-attach an outsized web viewer
@@ -316,15 +316,29 @@ status: active
 - [x] `f-vxrlyt` Delete track's revert-conflict 409 says nothing was changed after factory units were cancelled
 - [x] `f-k1zhu3` A failed git restore in Delete track can surface as 'conflicts with later work'
 - [ ] `f-bnejjp` Web terminal may drop mouse reports for programs using the non-SGR mouse encoding
-- [ ] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
-- [ ] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
+- [x] `f-x4018t` Delete track's revert-conflict 409 tells the truth: names the units it already cancelled, and a failed restore instead of 'later work'
+- [x] `f-64yfhf` Delete track's list of files that were not restored disappears after 6 seconds
 - [x] `f-41v1zj` Android: a use while another session's attach is pending drops the outsized mark without replaying
 - [x] `f-gp8p4m` Android: using the phone on a stopped session with an outsized mark shows "Session not found"
-- [ ] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
+- [x] `f-opn4cp` Android SessionStore.used(): skip a session that isn't live, and keep the outsized mark unless the pending attach is for this session
 - [ ] `f-drmj1n` Delete track's revert rollback does not check that revert --abort and reset --hard succeeded
 - [ ] `f-szzs9t` Delete track's 409 blames git for a file skipped behind a link
 - [ ] `f-q527p1` track-attribution test cleanup can fail with EPERM on Windows
 - [ ] `f-x6s4j4` Android: typing into a session another viewer stopped still sends terminal.data
+- [x] `f-00f2xz` Android: outsized mark survives reviving the open session from the phone
+- [x] `f-wux06r` Android: foregrounding the app can re-attach a session another viewer stopped
+- [ ] `f-uie5j1` Other tests' temp cleanups can fail with EPERM on Windows too
+- [x] `f-iyyq1x` Android: files uploaded while a session is stopped elsewhere are dropped without a word
+- [x] `f-77brum` Android: the Revive bar blames a server restart for a session another viewer stopped
+- [ ] `f-5qz808` Android, session stopped by another viewer: say so when a share or upload can't be pasted, and word the stopped bar neutrally
+- [ ] `f-p7ietb` Other git-heavy test suites still clean up with a plain rmSync that can fail with EPERM on Windows
+- [x] `f-frpiau` Android: sharing into a stopped session that isn't the open one revives it without asking
+- [x] `f-3p2mq9` Android: a share arriving while the open session is re-attaching after a reconnect is silently dropped
+- [ ] `f-p02rza` Android shareTo(): never revive a stopped session to paste, and don't drop a share while the session is re-attaching
+- [x] `f-3c3508` Android: a share or upload into a stopped session that isn't the open one revives it and types ahead of `claude --resume`
+- [x] `f-lsakaw` Android: a share or upload finishing during a reconnect is still dropped silently
+- [ ] `f-hr3wfq` Held-folder test in retry-remove.test.ts races a 300 ms timer
+- [ ] `f-lv7usw` Android Paste key loses clipboard text while the open session is re-attaching
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
