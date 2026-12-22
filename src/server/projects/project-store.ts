@@ -233,6 +233,21 @@ export function resolveSpecPath(project: RegistryProject, spec: string): string 
   return relativeInside(project.cwd, abs) === null ? null : abs;
 }
 
+/**
+ * `resolveSpecPath` for deleting: also null when a linked folder on the way puts the
+ * file outside the project, or `rmSync` deletes a file that is not the project's.
+ * Only the parent is resolved: a spec that is itself a link is removed, not its target.
+ */
+export function resolveSpecForDelete(project: RegistryProject, spec: string): string | null {
+  const abs = resolveSpecPath(project, spec);
+  if (!abs) return null;
+  try {
+    return relativeInside(realpathSync(project.cwd), realpathSync(dirname(abs))) === null ? null : abs;
+  } catch {
+    return null;
+  }
+}
+
 /** Read a feature's spec file, or null when it is missing/unsafe/unreadable. */
 export function readSpec(project: RegistryProject, spec: string | null): string | null {
   if (!spec) return null;
