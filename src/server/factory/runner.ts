@@ -259,7 +259,11 @@ export async function runUnit(
     }
     progress.parked = step;
     progress.current = null;
-    saveRunState(cwd, ref.unitId, { progress, parkReason: reason }, deps.now());
+    // The reason is still recorded: the items are parked below, and the card shows it.
+    // Asked before that, which clears the newer run's claim.
+    const patchState = supplanted() ? { parkReason: reason } : { progress, parkReason: reason };
+    if (!('progress' in patchState)) logger.info({ cwd, unit: ref.unitId }, 'factory: progress not saved: a newer run holds the unit');
+    saveRunState(cwd, ref.unitId, patchState, deps.now());
     // The park history (parks.ts): typed, with its start; its release closes it.
     openPark(cwd, ref.unitId, { kind: kind ?? parkKindOf(reason), step, reason, detail: failure?.detail ?? null, runId: failure?.runId ?? null }, deps.now());
     // The board shows the step it waits at, including one it never started (a loop cap).
