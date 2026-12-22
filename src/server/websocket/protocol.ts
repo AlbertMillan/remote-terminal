@@ -128,6 +128,8 @@ export interface SessionCreatePayload {
   rows?: number;
   /** The Claude login to run under (accounts.ts); unset is the project's or configured default. */
   account?: string;
+  /** `codex` opens a Codex session, which runs on the user's Codex login; unset is `claude`. */
+  agent?: 'claude' | 'codex';
   /**
    * A Log in session for `account`: `claude` in its folder and clean env, with no preflight,
    * where the user runs `/login` (docs/accounts.md). Name and cwd are the server's.

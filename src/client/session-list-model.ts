@@ -95,6 +95,22 @@ export function rowState(session: SessionInfo, notification: Notification): RowS
   return 'live';
 }
 
+/** What a Codex session's hooks say, for its mark's tooltip and the detail line. */
+export function codexStatusText(session: SessionInfo): string | null {
+  switch (session.agentStatus) {
+    case 'unknown':
+      return 'status unknown';
+    case 'idle':
+      return 'idle';
+    case 'working':
+      return 'working';
+    case 'ended':
+      return 'Codex exited';
+    default:
+      return null;
+  }
+}
+
 /** The most urgent of several states (a track's members, a category's rows). */
 export function worstState(states: RowState[]): RowState {
   return states.reduce<RowState>((w, s) => (STATE_RANK[s] < STATE_RANK[w] ? s : w), 'stopped');
@@ -113,7 +129,7 @@ export function needsYou(
 /**
  * The sidebar filter: every whitespace-separated word must appear in the session's name,
  * its `@claudeName`, account, category, the name of the session that started it,
- * `read-only` for a peer, or `stopped` for a row with no live PTY.
+ * `codex` for a Codex session, `read-only` for a peer, or `stopped` for a row with no live PTY.
  */
 export function matchesFilter(
   session: SessionInfo,
@@ -128,6 +144,7 @@ export function matchesFilter(
     session.account ?? '',
     ctx.categoryName ?? '',
     ctx.parentName ?? '',
+    session.agentKind === 'codex' ? 'codex' : '',
     session.access === 'read' ? 'read-only' : '',
     session.attachable ? '' : 'stopped',
   ]

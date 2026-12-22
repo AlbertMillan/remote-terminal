@@ -27,7 +27,9 @@ import { MANAGER_ROLE } from '../../manager/launch.js';
 import { managerSettings } from '../../manager/settings.js';
 import { noteKeystroke } from '../../manager/activity.js';
 import { resolveCwdInput, type CreateFolderOptions } from '../../sessions/folder-picker.js';
-import type { ActiveSession } from '../../sessions/types.js';
+import type { ActiveSession, SessionCreateOptions } from '../../sessions/types.js';
+import { CODEX_START_LINE } from '../../sessions/codex-agent.js';
+import { codexInstalled } from '../../codex/install.js';
 import {
   updateSessionCategory,
   reorderSessions,
@@ -142,6 +144,10 @@ function validateSessionOptions(payload: SessionCreatePayload | undefined): {
     validated.createCwd = { git: git === true, projectDoc: projectDoc === true };
   }
 
+  if (payload?.agent !== undefined && payload.agent !== 'claude' && payload.agent !== 'codex') {
+    throw new Error('Agent must be "claude" or "codex"');
+  }
+
   // An unknown name is refused by createSession (resolveStartAccount), never swapped for another.
   if (payload?.account !== undefined) {
     if (typeof payload.account !== 'string') {
@@ -197,6 +203,14 @@ async function createLoginSession(
   return session;
 }
 
+/** A Codex session: a terminal that starts `codex`, under the user's own Codex login (docs/codex-sessions.md). */
+async function createCodexSession(connection: ClientConnection, options: SessionCreateOptions): Promise<ActiveSession> {
+  if (!codexInstalled()) throw new Error('Codex is not installed on this machine (no `codex` on the server’s PATH)');
+  const session = await sessionManager.createSession({ ...options, agentKind: 'codex', ownerId: connection.identity?.userId });
+  injectCommand(session, CODEX_START_LINE);
+  return session;
+}
+
 export async function handleSessionCreate(connection: ClientConnection, message: ClientMessage): Promise<void> {
   const payload = message.payload as SessionCreatePayload | undefined;
 
@@ -206,7 +220,9 @@ export async function handleSessionCreate(connection: ClientConnection, message:
 
     const session = payload?.login
       ? await createLoginSession(connection, payload, { cols: validatedOptions.cols, rows: validatedOptions.rows })
-      : await sessionManager.createSession({
+      : payload?.agent === 'codex'
+        ? await createCodexSession(connection, validatedOptions)
+        : await sessionManager.createSession({
           ...validatedOptions,
           ownerId: connection.identity?.userId,
         });
@@ -214,7 +230,7 @@ export async function handleSessionCreate(connection: ClientConnection, message:
     // Read back metadata from DB to get the actual sortOrder and categoryId
     const sessionMetadata = getSessionFromDb(session.id);
 
-    const info = sessionToInfo({ ...session, categoryId: sessionMetadata?.categoryId ?? null, sortOrder: sessionMetadata?.sortOrder ?? 0, isFork: false, claudeSessionId: sessionMetadata?.claudeSessionId ?? null });
+    const info = sessionToInfo({ ...session, ...storedSessionFields(sessionMetadata) });
     connection.ws.send(createMessage('session.created', { session: info }, message.id));
     // The others list it without attaching. Not a Log in session: a temporary
     // account-repair terminal that belongs to the client that asked for it.

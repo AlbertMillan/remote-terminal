@@ -140,7 +140,7 @@ class SessionManager {
 
   /** The "New Session" modal: name/cwd fields, recent-path suggestions, the Track picker. */
   private newSessionModal = new NewSessionModal({
-    createSession: (name, cwd, notice, account, createCwd) => this.createSession(name, cwd, notice, account, createCwd),
+    createSession: (...args) => this.createSession(...args),
   });
 
   /** A launch the account preflight refused: Log in / Clean up (docs/accounts.md). */
@@ -752,7 +752,7 @@ class SessionManager {
         button.textContent = 'Open terminal';
         button.addEventListener('click', () => this.attachToSession(session.id));
       } else {
-        button.textContent = session.claudeSessionId ? 'Resume conversation' : 'Restart shell';
+        button.textContent = session.claudeSessionId || session.codexSessionId ? 'Resume conversation' : 'Restart shell';
         button.addEventListener('click', () => this.reviveSession(session.id));
       }
       prompt.appendChild(button);
@@ -770,7 +770,8 @@ class SessionManager {
     this.attachingSessionId = null; // Clear in-flight flag
     this.sessions.set(payload.session.id, payload.session);
     // The plan chip tags this session's account, and its project's jobs account (docs/plan-usage.md).
-    this.planUsage.setAccount(payload.session.account, payload.session.cwd);
+    // A Codex session is on no Claude account: none is tagged "attached".
+    this.planUsage.setAccount(payload.session.agentKind === 'codex' ? null : payload.session.account, payload.session.cwd);
 
     this.notifications.dismiss(payload.session.id);
 
@@ -1170,16 +1171,17 @@ class SessionManager {
    * locally and never sent to the PTY: a track session whose dependency
    * install failed opens anyway and says so where the user is looking.
    */
-  createSession(name?: string, cwd?: string, notice?: string, account?: string, createCwd?: CreateCwd): void {
+  createSession(name?: string, cwd?: string, notice?: string, account?: string, createCwd?: CreateCwd, agent?: 'codex'): void {
     this.createNotice = notice && cwd ? { cwd, text: notice } : null;
     const id = this.send('session.create', {
       name,
       cwd,
       ...(account ? { account } : {}),
       ...(createCwd ? { createCwd } : {}),
+      ...(agent ? { agent } : {}),
     });
     // A retry may create again: the folder exists by then, and is simply opened.
-    this.launchRetries.set(id, () => this.createSession(name, cwd, notice, account, createCwd));
+    this.launchRetries.set(id, () => this.createSession(name, cwd, notice, account, createCwd, agent));
   }
 
   /**

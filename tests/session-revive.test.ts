@@ -178,6 +178,30 @@ beforeEach(() => {
   manager = createSessionManager();
 });
 
+describe('reviveSession — a Codex session', () => {
+  const CODEX_ID = '33333333-3333-4333-8333-333333333333';
+  const typed = async () => {
+    await vi.waitFor(() => expect(writeToPty).toHaveBeenCalled(), { timeout: 2000 });
+    return writeToPty.mock.calls.map((c) => c[1]);
+  };
+
+  it('resumes its own conversation, without asking for a Claude login', async () => {
+    const { assertAccountReady } = await import('../src/server/accounts.js');
+    rows.set(STALE_ID, staleRow({ agentKind: 'codex', codexSessionId: CODEX_ID }));
+    manager.reviveSession({ id: STALE_ID });
+    expect(createPty).toHaveBeenCalledWith(expect.objectContaining({ agentKind: 'codex' }));
+    expect(assertAccountReady).not.toHaveBeenCalled();
+    expect(await typed()).toEqual([`codex resume --no-daemon ${CODEX_ID}\r`]);
+  });
+
+  it('never resumes Claude from an id on a Codex row, and only respawns the shell without one', async () => {
+    rows.set(STALE_ID, staleRow({ agentKind: 'codex', claudeSessionId: CLAUDE_ID }));
+    manager.reviveSession({ id: STALE_ID });
+    await new Promise((r) => setTimeout(r, 150)); // past the 100 ms typing debounce: nothing to wait for
+    expect(writeToPty).not.toHaveBeenCalled();
+  });
+});
+
 describe('reviveSession — the row keeps its identity', () => {
   it('reuses the same id, name, cwd and shell rather than creating a new session', () => {
     rows.set(STALE_ID, staleRow());

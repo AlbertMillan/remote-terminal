@@ -5,6 +5,7 @@ import { createLogger } from '../utils/logger.js';
 import { isInside } from '../utils/paths.js';
 import { loadRegistry, type RegistryProject } from '../projects/registry.js';
 import { findWorkspaceProject, listBoardCwds } from '../projects/workspace.js';
+import { usesClaudeLogin, type AgentKindRow } from '../sessions/agent-kind.js';
 import { trackBranchContaining } from '../projects/track-store.js';
 
 /** What every agent route shares: its error, its one guard, and which project a session is in. */
@@ -51,6 +52,14 @@ export function projectForCwd(cwd: string): RegistryProject | null {
     if (isInside(target, c) || existsSync(join(project.cwd, project.doc ?? 'PROJECT.md'))) return project;
   }
   return null;
+}
+
+/**
+ * A Codex session may not start a Claude one yet: it would spend another subscription, which
+ * needs a setting of its own (project/codex-sessions.md, decision 9).
+ */
+export function refuseCodexCaller(caller: AgentKindRow): void {
+  if (!usesClaudeLogin(caller)) throw new AgentSessionError(403, 'A Codex session cannot start Claude sessions');
 }
 
 /** The calling session's id, or an error naming why the request is refused. */

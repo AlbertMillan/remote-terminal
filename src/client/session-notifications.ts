@@ -125,9 +125,10 @@ export class SessionNotifications {
       this.host.renderBadges();
     }
     const needsInput = payload.type === 'needs-input';
+    const agent = session.agentKind === 'codex' ? 'Codex' : 'Claude Code';
     this.showBrowserNotification(
       needsInput ? `Input Required: ${session.name}` : `Task Completed: ${session.name}`,
-      needsInput ? 'Claude Code is waiting for your input' : 'Claude Code has finished the task',
+      needsInput ? `${agent} is waiting for your input` : `${agent} has finished the task`,
       payload.sessionId
     );
   }

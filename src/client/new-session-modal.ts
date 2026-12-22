@@ -8,7 +8,7 @@ export interface CreateCwd {
 }
 
 export interface NewSessionModalHost {
-  createSession(name?: string, cwd?: string, notice?: string, account?: string, createCwd?: CreateCwd): void;
+  createSession(name?: string, cwd?: string, notice?: string, account?: string, createCwd?: CreateCwd, agent?: 'codex'): void;
 }
 
 /** GET /api/accounts: the accounts a session can run under (docs/accounts.md). */
@@ -196,6 +196,7 @@ export class NewSessionModal {
       this.hideCwdSuggestions();
       void this.refreshFolder();
       void this.loadAccounts();
+      void this.loadAgents();
       void this.trackPicker.refresh();
       document.getElementById('session-name-input')?.focus();
     }
@@ -204,6 +205,33 @@ export class NewSessionModal {
   hide(): void {
     document.getElementById('new-session-modal')?.classList.add('hidden');
     this.hideCwdSuggestions();
+  }
+
+  private get agentSelect(): HTMLSelectElement | null {
+    return document.getElementById('session-agent-select') as HTMLSelectElement | null;
+  }
+
+  /** Offer Codex only where the server can start it; back to the terminal at every opening. */
+  private async loadAgents(): Promise<void> {
+    const select = this.agentSelect;
+    if (!select) return;
+    select.value = '';
+    // One listener however often the dialog opens.
+    select.onchange = () => this.syncAgent();
+    this.syncAgent();
+    let installed = false;
+    try {
+      const res = await fetch('/api/codex');
+      if (res.ok) installed = ((await res.json()) as { installed?: boolean }).installed === true;
+    } catch {
+      // Not offered: the terminal still works.
+    }
+    document.getElementById('session-agent-group')?.classList.toggle('hidden', !installed);
+  }
+
+  /** A Codex session runs on the Codex login, so the Claude account isn't asked. */
+  private syncAgent(): void {
+    document.getElementById('session-account-group')?.classList.toggle('hidden', this.agentSelect?.value === 'codex');
   }
 
   private async loadAccounts(): Promise<void> {
@@ -507,7 +535,8 @@ export class NewSessionModal {
     if (this.creating) return;
     const nameInput = document.getElementById('session-name-input') as HTMLInputElement;
     const cwdInput = document.getElementById('session-cwd-input') as HTMLInputElement;
-    const account = (document.getElementById('session-account-select') as HTMLSelectElement | null)?.value || undefined;
+    const agent = this.agentSelect?.value === 'codex' ? ('codex' as const) : undefined;
+    const account = agent ? undefined : (document.getElementById('session-account-select') as HTMLSelectElement | null)?.value || undefined;
 
     // Disabled as well as guarded, so the wait doesn't look like a dead button.
     const confirm = document.getElementById('new-session-confirm') as HTMLButtonElement | null;
@@ -536,7 +565,7 @@ export class NewSessionModal {
       name = nameInput.value.trim() || picked.track;
     }
 
-    this.host.createSession(name, cwd, picked?.notice, account, createCwd);
+    this.host.createSession(name, cwd, picked?.notice, account, createCwd, agent);
     this.hide();
   }
 }

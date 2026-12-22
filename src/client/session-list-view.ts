@@ -4,6 +4,7 @@ import type { FactoryManagerInfo, FactoryManagerState } from '../shared/protocol
 import { SessionDrag } from './session-list-drag.js';
 import { copyText } from './clipboard.js';
 import {
+  codexStatusText,
   STATE_LABEL,
   STATE_RANK,
   groupStartedSessions,
@@ -675,8 +676,16 @@ export class SessionListView {
     return html`<span class="session-kids" title="${parts.join(' · ')}" aria-label="${parts.join(' · ')}">${dots}<span class="session-kids-count">${children.length}</span></span>`;
   }
 
+  /** The mark of a Codex session; its status is in the tooltip. */
+  private agentMark(session: SessionInfo): SafeHtml {
+    if (session.agentKind !== 'codex') return html``;
+    const status = codexStatusText(session);
+    return html`<span class="session-agent-mark" title="Codex session${status && ` · ${status}`}">codex</span>`;
+  }
+
   private accountDot(session: SessionInfo): SafeHtml {
-    if (!session.account || !this.multiAccount) return html``;
+    // A Codex session doesn't run on a Claude account.
+    if (!session.account || !this.multiAccount || session.agentKind === 'codex') return html``;
     const index = this.accountOrder?.indexOf(session.account) ?? -1;
     const colour = index >= 0 ? ` acct-c${index % ACCOUNT_COLOURS}` : '';
     return html`<span class="session-account-dot${colour}" title="Runs under the ${session.account} Claude account"></span>`;
@@ -685,7 +694,15 @@ export class SessionListView {
   /** The selected row's second line: what used to sit on every row. */
   private detailLine(session: SessionInfo, isChild: boolean): SafeHtml {
     const bits: SafeHtml[] = [];
-    if (session.account) bits.push(html`<span>${session.account}</span>`);
+    if (session.agentKind === 'codex') {
+      const status = codexStatusText(session);
+      const title =
+        session.agentStatus === 'unknown'
+          ? 'No Codex hook has run here yet. Install them once (node scripts/install-codex-hooks.mjs), then trust them in Codex with /hooks.'
+          : 'From its Codex hooks';
+      bits.push(html`<span>Codex</span>`);
+      if (status) bits.push(html`<span title="${title}">${status}</span>`);
+    } else if (session.account) bits.push(html`<span>${session.account}</span>`);
     const parts = session.cwd.split(/[\\/]+/).filter(Boolean);
     const shortCwd = parts.slice(-2).join('/') || session.cwd;
     bits.push(html`<span class="session-detail-cwd" title="${session.cwd}">${shortCwd}</span>`);
@@ -781,7 +798,7 @@ export class SessionListView {
       ? html`<button class="session-copy-btn${justCopied ? ' copied' : ''}" data-copy="@${session.claudeName}" title="Copy @${session.claudeName}: the name other agents message this session by" aria-label="Copy the name agents use for ${session.name}">${justCopied ? ICON.check : ICON.at}</button>`
       : html``;
     const reviveHtml = session.revivable
-      ? html`<button class="session-revive-btn" title="${session.claudeSessionId ? 'Resume conversation' : 'Restart shell'}" data-session-id="${session.id}">${ICON.play}</button>`
+      ? html`<button class="session-revive-btn" title="${session.claudeSessionId || session.codexSessionId ? 'Resume conversation' : 'Restart shell'}" data-session-id="${session.id}">${ICON.play}</button>`
       : html``;
     // Stop parks a live session to resume later, in the slot Play takes once it is stopped.
     // Not for a fork (it could not come back) or a shell that already exited.
@@ -805,7 +822,7 @@ export class SessionListView {
         ${glyphs}
         <span class="session-name">${session.name}</span>
         ${this.claimBadge(session.id)}${context}${warning}${chip}${trackChip}${tally}
-        ${this.accountDot(session)}
+        ${this.agentMark(session)}${this.accountDot(session)}
         <span class="session-actions">${copyHtml}${stopHtml}${reviveHtml}${deleteHtml}</span>
       </div>
       ${isActive && this.detailLine(session, isChild)}

@@ -1,4 +1,5 @@
 import type { IPty } from 'node-pty';
+import type { AgentKind } from './agent-kind.js';
 
 export interface Session {
   id: string;
@@ -13,6 +14,8 @@ export interface Session {
   rows: number;
   /** The Claude login it runs under (accounts.ts). */
   account: string;
+  /** The agent its terminal is for (docs/codex-sessions.md); unset is `claude`. */
+  agentKind?: AgentKind;
 }
 
 export type SessionStatus = 'active' | 'idle' | 'terminated';
@@ -45,6 +48,8 @@ export interface SessionCreateOptions {
   access?: SessionAccess | null;
   /** The account it runs under; unset is its project's default, else the configured one. */
   account?: string;
+  /** `codex` for a Codex session: no Claude preflight, and a PATH its sandbox can use. */
+  agentKind?: AgentKind;
   /** Only for a Log in session (accounts-routes.ts): it runs so the login can be fixed. */
   skipPreflight?: boolean;
   /**
@@ -71,6 +76,11 @@ export interface SessionMetadata {
   categoryId: string | null;
   sortOrder: number;
   claudeSessionId: string | null;
+  /** The agent its terminal is for; unset is `claude`. */
+  agentKind?: AgentKind;
+  /** The Codex conversation, never in `claudeSessionId`: everything that reads that looks for
+   *  Claude's files under it (transcripts, history, the usage ledger, SESSION-LOG). */
+  codexSessionId?: string | null;
   isFork: boolean;
   forkJsonlPath: string | null;
   /** The session that started this one (docs/session-orchestration.md); null for the user's own. */

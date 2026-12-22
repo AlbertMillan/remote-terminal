@@ -925,6 +925,16 @@ function runMigrations(database: Database.Database): void {
     `,
   });
 
+  // Codex sessions (docs/codex-sessions.md). The Codex id has its own column: everything that
+  // reads claude_session_id looks for Claude's files under it.
+  migrations.push({
+    name: '058_session_agent_kind',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN agent_kind TEXT NOT NULL DEFAULT 'claude';
+      ALTER TABLE sessions ADD COLUMN codex_session_id TEXT;
+    `,
+  });
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

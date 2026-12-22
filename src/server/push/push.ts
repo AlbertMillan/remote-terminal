@@ -3,6 +3,7 @@ import { join } from 'path';
 import { getConfig } from '../config.js';
 import { getDatabase } from '../db/schema.js';
 import { createLogger } from '../utils/logger.js';
+import { agentKindOf, type AgentKind } from '../sessions/agent-kind.js';
 import { FcmSender, parseServiceAccount, type PushMessage, type Transport } from './fcm.js';
 
 /**
@@ -104,9 +105,10 @@ export async function pushToDevices(message: PushMessage, isForeground: (deviceI
 // ---- Messages: data-only, every value a string (FCM's rule); the app builds the notification ----
 
 export function sessionMessage(
-  session: { id: string; name: string; claudeName?: string | null },
+  session: { id: string; name: string; claudeName?: string | null; agentKind?: AgentKind },
   type: 'needs-input' | 'completed'
 ): PushMessage {
+  const agent = agentKindOf(session) === 'codex' ? 'Codex' : 'Claude';
   const who = session.claudeName ? `${session.name} · ${session.claudeName}` : session.name;
   return {
     collapseKey: `session-${session.id}`,
@@ -115,7 +117,7 @@ export function sessionMessage(
       event: type,
       sessionId: session.id,
       title: type === 'needs-input' ? `${session.name} needs input` : `${session.name} finished`,
-      body: type === 'needs-input' ? `Claude is waiting for you in ${who}.` : `Claude finished in ${who}.`,
+      body: type === 'needs-input' ? `${agent} is waiting for you in ${who}.` : `${agent} finished in ${who}.`,
     },
   };
 }

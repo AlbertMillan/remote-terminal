@@ -36,6 +36,11 @@ data class SessionInfo(
     val sortOrder: Int,
     val isFork: Boolean,
     val claudeSessionId: String?,
+    /** `claude` or `codex` (docs/codex-sessions.md). */
+    val agentKind: String = "claude",
+    val codexSessionId: String? = null,
+    /** A running Codex session's: unknown, idle, working or ended; null for every other. */
+    val agentStatus: String? = null,
     val spawnedBy: String?,
     val permissionMode: String?,
     val access: String? = null,
@@ -290,6 +295,8 @@ data class SessionCreatePayload(
     val login: Boolean? = null,
     val cleanup: Boolean? = null,
     val createCwd: CreateCwd? = null,
+    /** `codex` opens a Codex session (the web dialog's; the app never sends it). */
+    val agent: String? = null,
 )
 
 /** `session.create`'s folder to make first (the web dialog's; the app never sends it). */
