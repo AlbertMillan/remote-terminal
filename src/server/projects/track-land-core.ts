@@ -4,6 +4,7 @@ import { deletePeerNotes } from '../sessions/prompt-file.js';
 import { sessionsInWorktree } from '../utils/paths.js';
 import { describeLinksLeft, removeWorktree } from '../worktrees/worktree.js';
 import { type RegistryProject } from './registry.js';
+import { assertDocInProject } from './project-store.js';
 import { getActiveTrackBranch, markLanded, type TrackBranch } from './track-store.js';
 import { isInstalling } from './project-deps.js';
 import {
@@ -202,6 +203,10 @@ export async function landPreflight(
   const track = getActiveTrackBranch(project.cwd, trackName);
   if (!track) throw new TrackBranchError('This track has no branch to land', 404);
   const docRel = docRelOf(project);
+  // Land writes main's doc itself (returnSectionToMain), and one that reads as
+  // missing in the worktree would land without the track's plan.
+  assertDocInProject(project);
+  assertDocInProject({ ...project, cwd: track.worktreePath });
 
   // An agent still writing in the worktree, or a factory merge into the track
   // still to run: landing now merges half-done work and removes the folder under it.
