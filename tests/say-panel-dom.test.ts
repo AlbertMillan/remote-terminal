@@ -75,6 +75,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   panel.close();
   vi.unstubAllGlobals();
 });
@@ -147,13 +148,18 @@ describe('SayPanel', () => {
 
   it('uses own words at once, and asks for one second set after a pause, never a third', async () => {
     await opened();
+    // Faked only from here, so the pause after typing takes no real time.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     type('like it stops dead');
     expect([selected(), addition()]).toEqual([null, ' (like it stops dead)']);
-    await vi.waitFor(() => expect(cards()).toEqual(['Snap']), { timeout: 3000 });
+    await vi.advanceTimersByTimeAsync(1099);
+    expect(asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(cards()).toEqual(['Snap']));
     expect(asked[1]).toMatchObject({ offered: ['Ease-out', 'OKLab', 'Spring'], notQuite: 'like it stops dead' });
     expect(addition()).toBe(' (like it stops dead)');
     type('like it stops dead now');
-    await new Promise((r) => setTimeout(r, 1300)); // past the pause that would ask again
+    await vi.advanceTimersByTimeAsync(1300); // past the pause that would ask again
     expect(asked).toHaveLength(2);
   });
 
@@ -211,7 +217,7 @@ describe('SayPanel', () => {
     key('Enter');
     panel.takeInput('a');
     session = 's2';
-    await new Promise((r) => setTimeout(r, 50));
+    // Held until the insert gives up; the release, which drops 'a', is what ends the hold.
     await vi.waitFor(() => expect(panel.takeInput('b')).toBe(false));
     expect(sent).not.toContain('a');
   });
