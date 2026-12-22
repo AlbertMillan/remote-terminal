@@ -342,6 +342,7 @@ status: active
 - [ ] `f-9d7jlm` Test suites without real git repositories still clean up with a plain rmSync
 - [ ] `f-kb629k` Held Android share survives create, fork, Resume, revive or delete and pastes later
 - [ ] `f-cktmhr` Android: a late refusal of the old re-attach drops a share meant for another session
+- [ ] `f-qglp5n` Android held share: give it up when another session is shown or the open one is deleted, and match SESSION_ERROR to its own request
 
 ## Track: Factory page redesign
 - [x] `f-5quljx` P1 Needs you and stage picker — decisions inline on cards, hidden when empty; six stage tabs with counts list the selected stage's units; side panel with capacity, report and merge queue → project/factory-page-redesign.md
