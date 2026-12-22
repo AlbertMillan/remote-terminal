@@ -68,6 +68,7 @@ const tracks = {
 };
 const { planTrackDelete, executeTrackDelete } = await import('../src/server/projects/track-delete.js');
 const sessionClaims = await import('../src/server/factory/session-claims.js');
+const factory = await import('../src/server/factory/store.js');
 
 const PLAN = `## Track: Usage
 - [ ] \`f-u11111\` Step 1
@@ -356,6 +357,7 @@ describe('guesses in Delete track', () => {
     );
 
     expect(result.committed).not.toBeNull();
+    expect(result.restored).toEqual(['src/usage/pricing.ts']);
     expect(text(join(repo, 'src', 'schema.ts'))).toBe('a\n');
     expect(existsSync(join(repo, 'src', 'usage', 'pricing.ts'))).toBe(false);
     expect(git('status', '--porcelain')).toBe('');
@@ -383,6 +385,29 @@ describe('guesses in Delete track', () => {
 
     expect(readFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'utf-8')).toBe('keep me\n');
     expect(readFileSync(join(repo, 'PROJECT.md'), 'utf-8')).toContain('Usage');
+  });
+
+  /** Delete with `restoreFiles` ticked, running `meanwhile` after preflight, before the restore. */
+  async function deleteAfter(restoreFiles: string[], meanwhile: () => void) {
+    factory.createItem({ projectCwd: repo, featureId: 'f-u11111', trackName: 'Usage', workflow: 'track' });
+    const d = deps();
+    d.cancelFactoryUnit.mockImplementation(async () => meanwhile());
+    const plan = await planTrackDelete(project(), 'Usage', []);
+    const choices = { token: plan.token, revert: [], deleteSpecs: [], restoreFiles };
+    const result = await executeTrackDelete(project(), 'Usage', choices, d);
+    expect(d.cancelFactoryUnit).toHaveBeenCalled();
+    return result;
+  }
+
+  it('leaves a file git could not restore out of `restored`', async () => {
+    usageSession();
+    writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+
+    // A held index lock fails `git restore`.
+    const result = await deleteAfter(['src/schema.ts'], () => writeFileSync(join(repo, '.git', 'index.lock'), ''));
+
+    expect(result.restored).toEqual([]);
+    expect(readFileSync(join(repo, 'src', 'schema.ts'), 'utf-8')).toBe('b\n');
   });
 
   describe('a ticked file reached through a linked folder (f-j3ibke)', () => {
@@ -429,6 +454,22 @@ describe('guesses in Delete track', () => {
       await expectRefused('src/schema.ts', 'modified');
 
       expect(readFileSync(join(outside, 'schema.ts'), 'utf-8')).toBe('not ours\n');
+    });
+
+    it('leaves a file skipped behind a late link out of `restored`', async () => {
+      usageSession();
+      writeFileSync(join(repo, 'src', 'schema.ts'), 'b\n');
+      mkdirSync(join(repo, 'src', 'usage'));
+      writeFileSync(join(repo, 'src', 'usage', 'pricing.ts'), 'x\n');
+      writeFileSync(join(outside, 'pricing.ts'), 'not ours\n');
+
+      const result = await deleteAfter(['src/schema.ts', 'src/usage/pricing.ts'], () => {
+        rmSync(join(repo, 'src', 'usage'), { recursive: true });
+        linkOutside(join('src', 'usage'));
+      });
+
+      expect(result.restored).toEqual(['src/schema.ts']);
+      expect(readFileSync(join(outside, 'pricing.ts'), 'utf-8')).toBe('not ours\n');
     });
   });
 });
