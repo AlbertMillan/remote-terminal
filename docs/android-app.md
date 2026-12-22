@@ -84,6 +84,9 @@ gets a Revive bar in place of the keys bar. It is never revived automatically, s
 relaunches `claude`. Revive answers `session.created` with no scrollback, so the same
 terminal carries on below what it showed. `SessionStoreTest` covers this path.
 
+When another viewer does the reviving, the app re-attaches by itself and leaves the PTY at the
+reviver's size until the phone is used (`docs/session-revive.md`, "Telling the other viewers").
+
 ## Terminal
 
 The terminal is Termux's `View` inside an `AndroidView`, so scrolling and fling are the View
