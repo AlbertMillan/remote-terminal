@@ -28,7 +28,9 @@
       "accountWarning": null,
       "revivable": false,
       "accountMoveBlocked": null,
-      "role": null
+      "role": null,
+      "alerts": false,
+      "alertsBlocked": null
     },
     "category": {
       "id": "c-1",

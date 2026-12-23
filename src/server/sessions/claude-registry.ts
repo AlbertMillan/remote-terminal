@@ -4,7 +4,8 @@
  * `ListAgents` shows and what other agents address with `SendMessage`, so the sidebar
  * shows it beside a session whose claude-remote name differs (docs/session-orchestration.md).
  * `status` is `busy` while it works on a turn, with `statusUpdatedAt` (epoch ms) saying since
- * when: the sidebar's working dot.
+ * when: the sidebar's working dot. The alerts (alerts/waits.ts) read every status, `waiting`
+ * and its `waitingFor` included.
  *
  * The registry is Claude Code's internal format: every read degrades to "no name" and "not
  * working", never throws. A killed Claude leaves its file behind, so an entry counts only while its pid is
@@ -42,6 +43,17 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/** One live entry's status as Claude wrote it: alerts/waits.ts gives it a meaning. */
+export interface ClaudeReading {
+  pid: number;
+  /** `busy`, `idle`, `waiting` (a dialog is open), `shell` (turn over, a background command still runs)… */
+  status: string;
+  /** What a `waiting` one waits for: `input needed`, `permission prompt`… */
+  waitingFor: string | null;
+  /** Since when (epoch ms). */
+  since: number;
+}
+
 /** What the registry says of the running Claudes, each map keyed by Claude session id. */
 export interface ClaudeRegistryState {
   /** Claude's name for the conversation. */
@@ -50,6 +62,8 @@ export interface ClaudeRegistryState {
   working: Map<string, string>;
   /** Since when it has said `idle` (epoch ms). Absent: working, or anything it didn't say. */
   idle: Map<string, number>;
+  /** The status itself, whatever it is. */
+  readings: Map<string, ClaudeReading>;
 }
 
 /** Names and working states of every live entry in `dirs`. */
@@ -58,7 +72,7 @@ export function readClaudeRegistry(
   isAlive: (pid: number) => boolean = pidAlive,
   skip: Set<string> = new Set()
 ): ClaudeRegistryState {
-  const state: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map() };
+  const state: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map(), readings: new Map() };
   for (const dir of Array.isArray(dirs) ? dirs : [dirs]) readRegistryDir(dir, isAlive, state, skip);
   return state;
 }
@@ -88,9 +102,17 @@ function readRegistryDir(
     if (isMirrorTarget(skip, join(dir, file))) continue;
     try {
       const entry = JSON.parse(readFileSync(join(dir, file), 'utf8')) as Record<string, unknown>;
-      const { pid, sessionId, name, status, statusUpdatedAt } = entry;
+      const { pid, sessionId, name, status, statusUpdatedAt, waitingFor } = entry;
       if (typeof pid !== 'number' || typeof sessionId !== 'string' || !isAlive(pid)) continue;
       if (typeof name === 'string' && name) state.names.set(sessionId, name);
+      if (typeof status === 'string' && typeof statusUpdatedAt === 'number' && !Number.isNaN(new Date(statusUpdatedAt).getTime())) {
+        state.readings.set(sessionId, {
+          pid,
+          status,
+          waitingFor: typeof waitingFor === 'string' ? waitingFor : null,
+          since: statusUpdatedAt,
+        });
+      }
       if (status === 'busy' && typeof statusUpdatedAt === 'number') {
         // Throws on a number no date holds, which leaves the entry as not working.
         state.working.set(sessionId, new Date(statusUpdatedAt).toISOString());
@@ -102,7 +124,7 @@ function readRegistryDir(
   }
 }
 
-let latest: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map() };
+let latest: ClaudeRegistryState = { names: new Map(), working: new Map(), idle: new Map(), readings: new Map() };
 
 /** The last read's name for a Claude session id, or null. */
 export function claudeNameFor(claudeSessionId: string | null | undefined): string | null {
@@ -117,8 +139,16 @@ export function claudeWorkingSince(claudeSessionId: string | null | undefined): 
 /** Since when that conversation's Claude has been idle, read now rather than at the last poll:
  *  whoever asks is about to type into it. Null when it is working, not running or unclear. */
 export function claudeIdleSince(claudeSessionId: string): number | null {
-  const copies = manifest ? mirrorTargets(manifest) : undefined;
-  return readClaudeRegistry(claudeRegistryDirs(), pidAlive, copies).idle.get(claudeSessionId) ?? null;
+  return readNow().idle.get(claudeSessionId) ?? null;
+}
+
+/** Every live Claude's status, read now (the alerts poll faster than the sidebar does). */
+export function claudeReadings(): Map<string, ClaudeReading> {
+  return readNow().readings;
+}
+
+function readNow(): ClaudeRegistryState {
+  return readClaudeRegistry(claudeRegistryDirs(), pidAlive, manifest ? mirrorTargets(manifest) : undefined);
 }
 
 const POLL_MS = 5000;

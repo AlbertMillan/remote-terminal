@@ -96,6 +96,8 @@ export interface SessionMetadata {
   account: string;
   /** `manager` for the factory manager (src/server/manager/, docs/factory-manager.md); null otherwise. */
   role?: string | null;
+  /** Carmille is alerted when it waits (alerts/wire.ts). Written only by setSessionAlerts. */
+  alerts?: boolean;
 }
 
 export interface CategoryMetadata {

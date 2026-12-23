@@ -709,4 +709,12 @@ describe('keyboard access (rows are Tab stops)', () => {
     v.render();
     expect((document.activeElement as HTMLElement).closest('.attention-section')).not.toBeNull();
   });
+
+  it('has a bell only on a row opted in to the alerts', () => {
+    sessions.set('on', info('on', { alerts: true }));
+    sessions.set('off', info('off', { alerts: false }));
+    view();
+    expect(rowOf('on').querySelector('.session-alerts-bell')).not.toBeNull();
+    expect(rowOf('off').querySelector('.session-alerts-bell')).toBeNull();
+  });
 });

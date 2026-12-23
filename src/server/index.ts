@@ -8,6 +8,7 @@ import { leaveEfficiencyMode } from './utils/full-speed.js';
 import { sweepParkedLands } from './factory/merge-sweep.js';
 import { resumeMergeQueues } from './factory/merge-queue.js';
 import { startFactoryAtBoot } from './factory/factory-boot.js';
+import { startAlerts } from './alerts/wire.js';
 
 const logger = createLogger('server');
 
@@ -56,6 +57,8 @@ async function main() {
 
     logger.info({ address, protocol }, 'Server started');
     void installSkillsAtBoot();
+    // Here, not in createApp: it may start the tunnel, which must come after leaveEfficiencyMode().
+    startAlerts();
     // Merges and Lands the last server left queued (a Land answered "queued" must happen).
     // Caught: an unhandled rejection here would shut the server down.
     // Then the factory: its sink hands passed units to that queue, and dispatch starts.

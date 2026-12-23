@@ -29,6 +29,7 @@ const { ManagerWaker, wakeLine, awakeId, SUBMIT_TIMEOUT_MS } = await import('../
 const { KEYSTROKE_QUIET_MS, IDLE_SETTLE_MS, ENTER_DELAY_MS } = await import('../src/server/sessions/idle-typing.js');
 const { waitsToPush } = await import('../src/server/push/wire.js');
 const { registerManagerAgentRoutes } = await import('../src/server/manager/agent-routes.js');
+const { projectNamed } = await import('../src/server/manager/caller.js');
 const { recordMergedEvent } = await import('../src/server/factory/merge-queue.js');
 const { writeManagerHooks, ACTIVITY_SCRIPT } = await import('../src/server/manager/launch.js');
 const { isInside } = await import('../src/server/utils/paths.js');
@@ -59,12 +60,17 @@ beforeEach(async () => {
     'sess-main': { id: 'sess-main', cwd: alpha, role: null, spawnedBy: null, account: 'personal' } as SessionMetadata,
   };
   const projectForCwd = (cwd: string) => (isInside(alpha, cwd) ? { cwd: alpha, name: 'alpha' } : isInside(beta, cwd) ? { cwd: beta, name: 'beta' } : null);
+  const known = () => [{ cwd: alpha, name: 'alpha' }, { cwd: beta, name: 'beta' }];
+  // Without it a project's name is looked up on this machine's real board: seconds, and more
+  // with every folder Claude has run in, until the test times out.
+  const byName = { projectNamed: (ref: string) => projectNamed(ref, { projectForCwd }, known) };
   app = Fastify();
   registerManagerAgentRoutes(app, {
+    ...byName,
     sessionForToken: (t) => TOKENS[t] ?? null,
     getSession: (id) => sessions[id] ?? null,
     projectForCwd,
-    knownProjects: () => [{ cwd: alpha, name: 'alpha' }, { cwd: beta, name: 'beta' }],
+    knownProjects: known,
   });
   await app.ready();
 });

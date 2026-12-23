@@ -55,6 +55,8 @@ import { stopFactory } from './factory/dispatcher.js';
 import { registerAgentSessionRoutes } from './agent/sessions-api.js';
 import { registerSayRoutes } from './say/routes.js';
 import { registerPushRoutes, startPush } from './push/wire.js';
+import { registerAlertRoutes } from './alerts/routes.js';
+import { alertService, stopAlerts } from './alerts/wire.js';
 import { registerUploadRoutes, sweepUploads } from './sessions/uploads.js';
 import { registerSessionFileRoutes } from './sessions/session-files.js';
 import { agentFor } from './sessions/agents.js';
@@ -324,6 +326,9 @@ export async function createApp(): Promise<FastifyInstance> {
   // Sessions that start sessions: loopback + per-session token, unlike the rest of /api/*.
   registerAgentSessionRoutes(app);
   registerPushRoutes(app);
+  // Settings → Alerts and each session's bell (docs/alerts.md). The alerts' own listener is
+  // another server on another port: nothing of this one may be reachable through it.
+  registerAlertRoutes(app, { service: alertService });
   // Alt+W: the professional term for a vague word in the prompt (project/say-it-right.md).
   registerSayRoutes(app);
 
@@ -531,6 +536,9 @@ export async function createApp(): Promise<FastifyInstance> {
 
     // Close all WebSocket connections
     closeAllConnections();
+
+    // Before the sessions: their parking is not a wait.
+    await stopAlerts();
 
     // Shutdown session manager
     await sessionManager.shutdown();

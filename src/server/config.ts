@@ -82,6 +82,11 @@ export interface Config {
     underlineWords: boolean;
   };
   /**
+   * Settings → Alerts, as written: read through `alertSettings()` (alerts/settings.ts), which
+   * fills defaults and drops bad values.
+   */
+  alerts?: Record<string, unknown>;
+  /**
    * Claude logins, by name (docs/accounts.md). Each is one Claude Code config
    * folder (`CLAUDE_CONFIG_DIR`) and the identity expected to be logged in there:
    * exactly one of `accountUuid` / `organizationUuid`. Every session runs under one.
@@ -354,6 +359,14 @@ export function setFactoryConfig(section: 'review' | 'limits' | 'lanes' | 'runs'
   patchConfigFile((onDisk) => ({ ...onDisk, factory: merge(onDisk.factory) }));
   currentConfig = { ...currentConfig, factory: merge(currentConfig.factory) as Config['factory'] };
   logger.info({ path: getConfigPath(), section, ...patch }, 'Saved factory settings');
+}
+
+/** Replace the given keys of `alerts` (Settings → Alerts). Values are the caller's to check. */
+export function setAlertsConfig(patch: Record<string, unknown>): void {
+  const merge = (alerts: unknown) => ({ ...(isPlainObject(alerts) ? alerts : {}), ...patch });
+  patchConfigFile((onDisk) => ({ ...onDisk, alerts: merge(onDisk.alerts) }));
+  currentConfig = { ...currentConfig, alerts: merge(currentConfig.alerts) };
+  logger.info({ path: getConfigPath(), keys: Object.keys(patch) }, 'Saved alert settings');
 }
 
 /** `factory.review` (Settings → Factory's review keys); see setFactoryConfig. */

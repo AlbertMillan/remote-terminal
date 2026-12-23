@@ -82,6 +82,21 @@ describe('readClaudeNames', () => {
     expect([...state.names.keys()]).toEqual(['s1', 's2', 's3', 's4']);
   });
 
+  it('gives every status as Claude wrote it, with what a waiting one waits for', () => {
+    const put = (pid: number, fields: object) =>
+      writeFileSync(join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: `s${pid}`, ...fields }));
+    put(1, { status: 'waiting', waitingFor: 'input needed', statusUpdatedAt: 5 });
+    put(2, { status: 'shell', statusUpdatedAt: 6 });
+    put(3, { status: 'waiting', waitingFor: 7, statusUpdatedAt: 8 });
+    put(4, { status: 'idle' });
+    put(5, { status: 'idle', statusUpdatedAt: 1e300 });
+    expect(Object.fromEntries(readClaudeRegistry(dir, () => true).readings)).toEqual({
+      s1: { pid: 1, status: 'waiting', waitingFor: 'input needed', since: 5 },
+      s2: { pid: 2, status: 'shell', waitingFor: null, since: 6 },
+      s3: { pid: 3, status: 'waiting', waitingFor: null, since: 8 },
+    });
+  });
+
   it('returns nothing for a missing folder', () => {
     expect(readClaudeNames(join(dir, 'nope'), () => true).size).toBe(0);
   });

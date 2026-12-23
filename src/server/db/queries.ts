@@ -142,7 +142,7 @@ export function accountForTranscript(claudeSessionId: string): string | null {
   `, (stmt) => (stmt.get(claudeSessionId) as { account: string } | undefined)?.account ?? null);
 }
 
-type RawRow = Omit<SessionMetadata, 'isFork' | 'mcpServers'> & { isFork: number; mcpServers: string | null };
+type RawRow = Omit<SessionMetadata, 'isFork' | 'mcpServers' | 'alerts'> & { isFork: number; mcpServers: string | null; alerts: number };
 
 /** `mcp_servers` is JSON text; anything unreadable is the full roster, as before the column. */
 function decodeMcpServers(raw: string | null | undefined): string[] | null {
@@ -162,7 +162,7 @@ export function getSession(id: string): SessionMetadata | null {
            sort_order as sortOrder, claude_session_id as claudeSessionId,
          agent_kind as agentKind, codex_session_id as codexSessionId, prompt_received_at as promptReceivedAt,
            is_fork as isFork, fork_jsonl_path as forkJsonlPath,
-           spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
+           spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role, alerts,
            account
     FROM sessions WHERE id = ?
   `, (stmt) => {
@@ -197,6 +197,11 @@ export function setPromptReceived(sessionId: string, at: string): void {
   executeStatement('setPromptReceived', 'UPDATE sessions SET prompt_received_at = ? WHERE id = ? AND prompt_received_at IS NULL', (stmt) =>
     stmt.run(at, sessionId)
   );
+}
+
+/** Opt a session in to Carmille's alerts, or out. Kept through a revive: only this writes it. */
+export function setSessionAlerts(sessionId: string, on: boolean): void {
+  executeStatement('setSessionAlerts', 'UPDATE sessions SET alerts = ? WHERE id = ?', (stmt) => stmt.run(on ? 1 : 0, sessionId));
 }
 
 /** The Codex conversation in a Codex session (codex/status.ts), for its resume. */
@@ -262,13 +267,13 @@ const SESSION_SELECT = `
          sort_order as sortOrder, claude_session_id as claudeSessionId,
          agent_kind as agentKind, codex_session_id as codexSessionId, prompt_received_at as promptReceivedAt,
          is_fork as isFork, fork_jsonl_path as forkJsonlPath,
-         spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role,
+         spawned_by as spawnedBy, permission_mode as permissionMode, mcp_servers as mcpServers, access, role, alerts,
            account
   FROM sessions
 `;
 
 function toSessionMetadata(row: RawRow): SessionMetadata {
-  return { ...row, isFork: row.isFork === 1, mcpServers: decodeMcpServers(row.mcpServers) };
+  return { ...row, isFork: row.isFork === 1, alerts: row.alerts === 1, mcpServers: decodeMcpServers(row.mcpServers) };
 }
 
 /**
