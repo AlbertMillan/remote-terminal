@@ -28,6 +28,15 @@ needed.
     was seen on screen;
   - permission prompt: `status: "waiting"`, `waitingFor: "permission prompt"`;
   - finished turn: `status: "idle"`, 0.1 s after the `Stop` hook.
+- **A turn that ends with work still running is not `idle`** (checked 2026-12-23 with two disposable
+  Haiku sessions, 2.1.357):
+  - background Bash command: `busy` → `shell` while it runs → `busy` when it ends (Claude picks
+    its result up by itself) → `idle`;
+  - background subagent: `busy` until it ends, then `idle` for 4 ms, `busy` for the wrap-up, `idle`.
+
+  So `idle` never reports a session that is still working. The other side of it: a session that
+  leaves something running for good (a dev server) stays `shell` when its turn ends, and gives no
+  `idle` alert. `shell` is taken as a known status, not a wait.
 - **Hooks can't do it.** Claude's `Notification` hook fires for all three, about 6 s late for a
   dialog, and `/api/notify/…/needs-input` drops the reason.
 - **ChatGPT renews subscriptions itself**: it calls `events/subscribe` again before
