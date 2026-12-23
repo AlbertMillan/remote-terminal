@@ -11,6 +11,7 @@ import { alertEvent } from './event.js';
 import { createMcpListener } from './mcp-listener.js';
 import type { AlertSettings } from './settings.js';
 import { Subscriptions } from './subscriptions.js';
+import type { Tunnel, TunnelStatus } from './tunnel.js';
 import { WaitDetector, stillWaiting, type Wait, type WaitType } from './waits.js';
 
 const logger = createLogger('alerts');
@@ -41,6 +42,8 @@ export interface AlertDeps {
   lastKeystroke: (sessionId: string) => number | null;
   /** Null: this instance may not listen (settings.ts alertInstance). */
   port: number | null;
+  /** Absent on an isolated boot and in tests: only the user's own server runs one. */
+  tunnel?: Pick<Tunnel, 'start' | 'stop' | 'status'>;
   callback?: Pick<CallbackOptions, 'testTarget' | 'resolve' | 'timeoutMs'>;
   now?: () => number;
   tickMs?: number;
@@ -62,6 +65,8 @@ export interface RecentAlert {
 
 export interface AlertStatus {
   listener: { state: 'off' | 'listening' | 'error'; port: number | null; error: string | null };
+  /** Null: this instance runs none. */
+  tunnel: TunnelStatus | null;
   /** The callback host of each subscription, never its URL. */
   subscriptions: { host: string; expiresAt: string }[];
   refusedHosts: string[];
@@ -69,17 +74,19 @@ export interface AlertStatus {
   hourly: { sent: number; max: number; /** Alerts are held back until then. */ cappedUntil: string | null };
 }
 
-/** The bearer token this listener asks for, made once. Kept as the whole header value, which is
- *  what the tunnel reads from the file. */
-export function bearerToken(dir: string): { token: string; file: string } {
-  const file = join(dir, 'authorization');
+/** Holds the whole header value, which is what the tunnel reads from it. */
+export const authorizationFile = (dir: string) => join(dir, 'authorization');
+
+/** The bearer token the listener asks for, made once. */
+export function bearerToken(dir: string): string {
+  const file = authorizationFile(dir);
   if (existsSync(file)) {
     const token = /^Bearer (\S{32,})$/.exec(readFileSync(file, 'utf8').trim())?.[1];
-    if (token) return { token, file };
+    if (token) return token;
   }
   const token = randomBytes(32).toString('hex');
   writeFileSync(file, `Bearer ${token}`, { mode: 0o600 });
-  return { token, file };
+  return token;
 }
 
 /**
@@ -124,6 +131,7 @@ export class AlertService {
   status(): AlertStatus {
     return {
       listener: this.listener,
+      tunnel: this.deps.tunnel?.status() ?? null,
       subscriptions: (this.running?.subscriptions.list() ?? []).map((s) => ({
         host: s.host,
         expiresAt: new Date(s.expiresAt).toISOString(),
@@ -236,7 +244,7 @@ export class AlertService {
   private async open(): Promise<void> {
     if (this.running || this.deps.port === null) return;
     mkdirSync(this.deps.dir, { recursive: true });
-    const { token } = bearerToken(this.deps.dir);
+    const token = bearerToken(this.deps.dir);
     const subscriptions = new Subscriptions({
       storeFile: join(this.deps.dir, 'subscriptions.json'),
       transport: createCallbackTransport({ ...this.deps.callback, allowedHosts: () => this.deps.settings().allowedHosts }),
@@ -272,6 +280,8 @@ export class AlertService {
       this.server = server;
       this.listener = { state: 'listening', port: (server.address() as AddressInfo).port, error: null };
       logger.info({ port: this.listener.port }, 'Alerts listening');
+      // Only once the port is ours: before that it would lead to whatever holds it.
+      this.deps.tunnel?.start(this.listener.port!);
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException;
       const reason = code === 'EADDRINUSE' ? `Port ${this.deps.port} is in use by another program` : message;
@@ -285,6 +295,7 @@ export class AlertService {
   private async close(): Promise<void> {
     if (this.listenRetry) clearTimeout(this.listenRetry);
     this.listenRetry = null;
+    await this.deps.tunnel?.stop();
     if (this.running) clearInterval(this.running.timer);
     this.running = null;
     const { server } = this;
