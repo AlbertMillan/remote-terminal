@@ -148,6 +148,13 @@
           <!-- The session's Claude account; moves its conversation to another (account-menu.ts). -->
           <button id="session-account-btn" type="button" class="account-chip hidden" aria-haspopup="menu" aria-expanded="false"></button>
           <div id="session-account-menu" class="account-menu hidden" role="menu" aria-label="Claude account"></div>
+          <!-- "Alert Carmille" (session-alerts.ts): hidden for a session that can't be opted in. -->
+          <button id="session-alerts-btn" type="button" class="btn-icon hidden" title="Alert Carmille" aria-label="Alert Carmille when this session waits" aria-pressed="false">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
+            </svg>
+          </button>
           <button id="keep-session-btn" class="btn-icon hidden" title="Keep this session (won't be deleted on close)">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
@@ -487,6 +494,7 @@
         <button type="button" class="settings-tab" role="tab" id="settings-tab-display" aria-controls="settings-panel-display" aria-selected="false" tabindex="-1">Display<span class="settings-tab-dirty hidden"></span><span class="sr-only settings-tab-dirty-label"></span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-sessions" aria-controls="settings-panel-sessions" aria-selected="false" tabindex="-1">Sessions<span class="settings-tab-scope" title="Saved on the server: applies to every device, without a restart">server</span><span class="settings-tab-dirty hidden"></span><span class="sr-only settings-tab-dirty-label"></span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-factory" aria-controls="settings-panel-factory" aria-selected="false" tabindex="-1">Factory<span class="settings-tab-scope" title="Saved on the server: applies to every device, without a restart">server</span><span class="settings-tab-dirty hidden"></span><span class="sr-only settings-tab-dirty-label"></span></button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-alerts" aria-controls="settings-panel-alerts" aria-selected="false" tabindex="-1">Alerts<span class="settings-tab-scope" title="Saved on the server: applies to every device, without a restart">server</span><span class="settings-tab-dirty hidden"></span><span class="sr-only settings-tab-dirty-label"></span></button>
         <button type="button" class="settings-tab" role="tab" id="settings-tab-server" aria-controls="settings-panel-server" aria-selected="false" tabindex="-1">Server<span id="settings-tab-server-dot" class="settings-tab-behind" hidden></span></button>
       </div>
 
@@ -881,6 +889,56 @@
             </div>
           </div>
           <div id="setting-factory-status" class="setting-error" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- Carmille's alerts (docs/alerts.md); see src/client/alerts-setting.ts. -->
+        <div class="settings-panel" role="tabpanel" id="settings-panel-alerts" aria-labelledby="settings-tab-alerts" hidden>
+          <div class="settings-section">
+            <div class="settings-section-title">Alert Carmille</div>
+            <div class="settings-panel-note">Tells Carmille's ChatGPT when a session you opted in waits for you. Opt a session in with the bell in its header. An alert holds the session's id and name, what kind of wait it is and since when: never the question, the command or any output.</div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-alerts-enabled" disabled>
+              <label for="setting-alerts-enabled">
+                Send alerts
+                <div class="setting-description">Runs the tunnel ChatGPT connects through. Off, nothing leaves this PC.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-alerts-question" disabled>
+              <label for="setting-alerts-question">Claude asks a question</label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-alerts-permission" disabled>
+              <label for="setting-alerts-permission">
+                Claude asks for permission
+                <div class="setting-description">For Carmille to report to you, not to approve. The connection Carmille answers through may be able to approve one: nothing here prevents that.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <input type="checkbox" id="setting-alerts-idle" disabled>
+              <label for="setting-alerts-idle">
+                Claude finished and nobody answered
+                <div class="setting-description">Not while something it started still runs: a session that leaves a dev server running gives no such alert.</div>
+              </label>
+            </div>
+            <div class="setting-item">
+              <label for="setting-alerts-idle-seconds">
+                Seconds before a finished turn counts
+                <div class="setting-description">Since it ended, or since you last typed there.</div>
+              </label>
+              <input type="number" id="setting-alerts-idle-seconds" step="1" disabled>
+            </div>
+            <div id="setting-alerts-error" class="setting-error" role="status" aria-live="polite"></div>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">Connection</div>
+            <div id="setting-alerts-connection" class="alerts-connection"></div>
+            <button type="button" id="setting-alerts-test" class="btn-secondary" disabled>Send a test alert</button>
+          </div>
+          <div class="settings-section">
+            <div class="settings-section-title">Last alerts</div>
+            <div id="setting-alerts-recent" class="alerts-recent"></div>
+          </div>
         </div>
 
         <!-- Restart / build & restart, acting on their own (no Save/Cancel on this tab); see

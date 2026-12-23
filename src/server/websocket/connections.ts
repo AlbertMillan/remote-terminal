@@ -24,6 +24,7 @@ import { defaultAccount } from '../accounts.js';
 import { accountWarningFor } from '../sessions/account-watch.js';
 import { reviveRefusal } from '../sessions/revivable.js';
 import { moveBlockedReason } from '../sessions/account-move.js';
+import { alertsBlockedReason } from '../alerts/eligible.js';
 import { createLogger } from '../utils/logger.js';
 import { notificationService } from '../notifications/service.js';
 import type { TailscaleIdentity } from '../auth/tailscale.js';
@@ -208,6 +209,7 @@ export function storedSessionFields(row: {
   permissionMode?: string | null;
   access?: string | null;
   role?: string | null;
+  alerts?: boolean;
 } | null): {
   categoryId: string | null;
   sortOrder: number;
@@ -219,6 +221,7 @@ export function storedSessionFields(row: {
   permissionMode: string | null;
   access: string | null;
   role: string | null;
+  alerts: boolean;
 } {
   return {
     categoryId: row?.categoryId ?? null,
@@ -231,10 +234,11 @@ export function storedSessionFields(row: {
     permissionMode: row?.permissionMode ?? null,
     access: row?.access ?? null,
     role: row?.role ?? null,
+    alerts: row?.alerts ?? false,
   };
 }
 
-export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; agentKind?: AgentKind; codexSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string; role?: string | null }): SessionInfo {
+export function sessionToInfo(session: { id: string; name: string; shell: string; cwd: string; createdAt: Date | string; lastAccessedAt: Date | string; status: string; cols: number; rows: number; attachable?: boolean; categoryId?: string | null; sortOrder?: number; isFork?: boolean; claudeSessionId?: string | null; agentKind?: AgentKind; codexSessionId?: string | null; spawnedBy?: string | null; permissionMode?: string | null; access?: string | null; account?: string; role?: string | null; alerts?: boolean }): SessionInfo {
   // A live session: attachable and not exited.
   const live = (session.attachable ?? true) && session.status !== 'terminated';
   return {
@@ -267,6 +271,8 @@ export function sessionToInfo(session: { id: string; name: string; shell: string
     revivable: reviveRefusal(session, live) === null,
     accountMoveBlocked: moveBlockedReason(session),
     role: session.role ?? null,
+    alerts: session.alerts ?? false,
+    alertsBlocked: alertsBlockedReason(session),
   };
 }
 

@@ -27,6 +27,7 @@ import { NewSessionModal, type CreateCwd } from './new-session-modal.js';
 import { AccountRefusalModal, LoginRetries } from './account-refusal-modal.js';
 import { StopRequests, currentAfterRevive, isLive } from './session-stop.js';
 import { AccountMenu } from './account-menu.js';
+import { SessionAlertsButton } from './session-alerts.js';
 import { SessionListView, openMobileSidebar } from './session-list-view.js';
 import { MobileNav } from './mobile-nav.js';
 import { SayPanel } from './say-panel.js';
@@ -154,6 +155,8 @@ class SessionManager {
   private stopRequests = new StopRequests();
   /** The header's account chip (project/move-conversation-account.md); null until bound. */
   private accountMenu: AccountMenu | null = null;
+  /** "Alert Carmille" for the session on screen (session-alerts.ts). */
+  private alertsButton: SessionAlertsButton | null = null;
   /** Moving a session's conversation to another account (account-moves.ts). */
   private accountMoves = new AccountMoves({
     send: (type, payload) => this.send(type, payload),
@@ -386,6 +389,12 @@ class SessionManager {
     document.getElementById('keep-session-btn')?.addEventListener('click', () => this.keepCurrentForkSession());
     this.factoryClaims.attach();
     this.factoryShortcut.attach();
+    const alertsBtn = document.getElementById('session-alerts-btn') as HTMLButtonElement | null;
+    if (alertsBtn) {
+      this.alertsButton = new SessionAlertsButton(alertsBtn, () =>
+        this.currentSessionId ? this.sessions.get(this.currentSessionId) : undefined
+      );
+    }
     const accountChip = document.getElementById('session-account-btn') as HTMLButtonElement | null;
     const accountMenu = document.getElementById('session-account-menu');
     if (accountChip && accountMenu) {
@@ -1040,6 +1049,7 @@ class SessionManager {
     this.sessionListView.render();
     // A row's account, shell or children may have changed: the header chip follows.
     this.accountMenu?.update();
+    this.alertsButton?.update();
   }
 
   private showTerminal(session: SessionInfo): void {
@@ -1055,6 +1065,7 @@ class SessionManager {
 
     this.updateForkControls(session);
     this.accountMenu?.update();
+    this.alertsButton?.update();
     this.syncFactoryOverlay();
     this.factoryClaims.syncHeader();
   }

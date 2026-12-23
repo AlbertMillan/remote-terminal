@@ -3,6 +3,7 @@ import { ServerRestartControl } from './server-restart.js';
 import { SessionLimitSetting } from './session-limit-setting.js';
 import { FactorySetting } from './factory-setting.js';
 import { ManagerSetting } from './manager-setting.js';
+import { AlertsSetting } from './alerts-setting.js';
 import type { NotificationPreferencesPayload } from './session-types.js';
 import { KEEP_STOPPED_IN_PLACE_KEY, readFlag, writeFlag } from './session-list-view.js';
 
@@ -22,16 +23,17 @@ export interface SettingsModalHost {
   buildBehind(): boolean;
 }
 
-export type SettingsTab = 'notifications' | 'display' | 'sessions' | 'factory' | 'server';
+export type SettingsTab = 'notifications' | 'display' | 'sessions' | 'factory' | 'alerts' | 'server';
 
 /** In strip order; ←/→ move through them. Each tab's button is `settings-tab-<id>`, its panel `settings-panel-<id>`. */
-const TABS: readonly SettingsTab[] = ['notifications', 'display', 'sessions', 'factory', 'server'];
+const TABS: readonly SettingsTab[] = ['notifications', 'display', 'sessions', 'factory', 'alerts', 'server'];
 /** How a tab is named in the unsaved-changes summary and the restart warning. */
 const TAB_LABELS: Record<SettingsTab, string> = {
   notifications: 'Notifications',
   display: 'Display',
   sessions: 'Sessions',
   factory: 'Factory',
+  alerts: 'Alerts',
   server: 'Server',
 };
 
@@ -47,6 +49,7 @@ export class SettingsModal {
   private factory = new FactorySetting();
   /** Settings → Factory → Manager (manager-setting.ts): saved with the rest of the Factory tab. */
   private manager = new ManagerSetting();
+  private alerts = new AlertsSetting();
   /** Bumped on every open and close: a save applies its local part only if it still matches. */
   private openId = 0;
   private saving = false;
@@ -114,7 +117,7 @@ export class SettingsModal {
 
     const openId = ++this.openId;
     // Until the limits reload, what their fields hold is the last open's: no dot for it.
-    for (const input of [...this.fields('sessions'), ...this.fields('factory')]) this.loaded.delete(input);
+    for (const input of [...this.fields('sessions'), ...this.fields('factory'), ...this.fields('alerts')]) this.loaded.delete(input);
     this.updateUI();
     this.updateSaveEnabled();
     this.select(tab, false);
@@ -129,6 +132,11 @@ export class SettingsModal {
     void Promise.all([this.factory.refresh(), this.manager.refresh()]).then(() => {
       if (openId !== this.openId) return;
       this.remember('factory');
+      this.refreshDirty();
+    });
+    void this.alerts.refresh().then(() => {
+      if (openId !== this.openId) return;
+      this.remember('alerts');
       this.refreshDirty();
     });
   }
@@ -300,14 +308,15 @@ export class SettingsModal {
     this.updateSaveEnabled();
     const saved = await this.sessionLimit.save();
     const factorySaved = saved && (await this.factory.save()) && (await this.manager.save());
+    const allSaved = factorySaved && (await this.alerts.save());
     this.saving = false;
     this.updateSaveEnabled();
     // Closed (or closed and reopened) while the server answered: Cancel means the
     // preferences below stay as they were. The limit is the server's either way.
-    if (!factorySaved || openId !== this.openId) {
+    if (!allSaved || openId !== this.openId) {
       // A refused setting keeps its dot; say which tab holds the reason.
-      const refused: SettingsTab = !saved ? 'sessions' : 'factory';
-      if (!factorySaved && openId === this.openId && this.tab !== refused) this.select(refused, false);
+      const refused: SettingsTab = !saved ? 'sessions' : !factorySaved ? 'factory' : 'alerts';
+      if (!allSaved && openId === this.openId && this.tab !== refused) this.select(refused, false);
       return;
     }
 

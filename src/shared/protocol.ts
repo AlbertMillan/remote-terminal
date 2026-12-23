@@ -70,6 +70,10 @@ export interface SessionInfo {
   accountMoveBlocked: string | null;
   /** `manager` for the factory manager (pinned above every category), null otherwise. */
   role: string | null;
+  /** The user opted it in to Carmille's alerts (docs/alerts.md): a bell on its row. */
+  alerts: boolean;
+  /** Why it can't be opted in (`alertsBlockedReason()`), or null. */
+  alertsBlocked: string | null;
 }
 
 export interface CategoryInfo {

@@ -480,5 +480,5 @@ status: active
 ## Track: Carmille alerts
 - [x] P1 Waiting detector — question, permission prompt or 10 s idle, read from Claude's own registry; parent sessions only, one alert per wait → project/carmille-alerts.md
 - [x] P1 Alert service — MCP Events listener on its own port inside the server, renewed subscriptions, signed delivery, payload of session id, name, request id, wait type and start time only → project/carmille-alerts.md
-- [ ] P1 Tunnel run by the server — starts with it, restarts itself, secrets as files, never points at 4220 → project/carmille-alerts.md
-- [ ] P2 Opt-in and Settings — a switch per session, wait types, idle seconds, connection state, last alerts, a test alert → project/carmille-alerts.md
+- [x] P1 Tunnel run by the server — starts with it, restarts itself, secrets as files, never points at 4220 → project/carmille-alerts.md
+- [x] P2 Opt-in and Settings — a switch per session, wait types, idle seconds, connection state, last alerts, a test alert → project/carmille-alerts.md

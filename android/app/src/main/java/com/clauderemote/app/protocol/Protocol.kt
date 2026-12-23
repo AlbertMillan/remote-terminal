@@ -53,6 +53,10 @@ data class SessionInfo(
     val accountMoveBlocked: String? = null,
     /** `manager` for the factory manager (pinned above every category), null otherwise. */
     val role: String? = null,
+    /** Opted in to Carmille's alerts (docs/alerts.md). */
+    val alerts: Boolean = false,
+    /** Why it can't be, or null. */
+    val alertsBlocked: String? = null,
 )
 
 @Serializable

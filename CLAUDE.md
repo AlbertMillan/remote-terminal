@@ -50,7 +50,7 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   `cancel.ts`, `track-work.ts`, `factory-boot.ts`) · `manager/` (the factory manager
   session: lifecycle, events, wake, decisions, limits) · `worktrees/` · `qa/` ·
   `say/` (Alt+W's terms, drawings and word counts) · `codex/` (Codex's hooks, limits and queue) ·
-  `messages/` (to and from Codex sessions) ·
+  `messages/` (to and from Codex sessions) · `alerts/` (Carmille's alerts, port 4391) ·
   `agent/claude-run.ts` (every headless `claude -p`) · `agent/sessions-api.ts` (agent
   routes; CLI `scripts/cr-session.mjs`, skill `skills/claude-remote-sessions/`).
 - Client: `terminal.ts` · `session-manager.ts` (+ its `*-view.ts`/`*-modal.ts`) ·
@@ -272,6 +272,17 @@ project workspace over `PROJECT.md`, and a code factory running planned features
   deleting files on it use `requireStatus()`, never `?? []`, or Delete track resets over the
   user's uncommitted work. Read status only with `--no-optional-locks`, or two at once fail on
   Windows. → `docs/track-branches.md`
+
+## Carmille alerts (`alerts/`) → `docs/alerts.md`
+
+- The alerts' listener (4391) answers `POST /mcp` only and shares no router with 4220; the tunnel
+  never points at 4220, which trusts loopback: either one hands the internet a shell.
+- An alert holds exactly `event.ts`'s five fields, `session_id` being `sessions.id`; another field
+  sends the user's work to ChatGPT.
+- The token, tunnel key and subscriptions are files in `<dataDir>/alerts/`, passed as `file:`; never
+  in the DB, a log, a command line or an API answer, or whoever reads those can act as either side.
+- An isolated boot or test opens no tunnel and only its own `alerts.port`, or it takes the live
+  server's events. Point its callback at a mock receiver, never at ChatGPT.
 
 ## Android app (`android/`) → `docs/android-app.md`
 

@@ -37,6 +37,10 @@ needed.
   So `idle` never reports a session that is still working. The other side of it: a session that
   leaves something running for good (a dev server) stays `shell` when its turn ends, and gives no
   `idle` alert. `shell` is taken as a known status, not a wait.
+- **A short turn is never seen `busy`** (isolated boot, 2026-12-23): "Reply with just: OK" took about
+  1 s, so a look every 2 s saw `idle` before and after. Only `statusUpdatedAt` tells them apart.
+- **A menu the user opened** (`/status`) is `waiting`, `waitingFor: "dialog open"`: not a known wait,
+  so no alert, then or when it closes. It is logged once per server run like any unknown value.
 - **Hooks can't do it.** Claude's `Notification` hook fires for all three, about 6 s late for a
   dialog, and `/api/notify/…/needs-input` drops the reason.
 - **ChatGPT renews subscriptions itself**: it calls `events/subscribe` again before
@@ -56,7 +60,8 @@ needed.
 2. **One alert per wait**, keyed by session and `statusUpdatedAt`. No reminders. Only changes
    seen while running count: at boot, and when a session is opted in, what already waits is
    recorded as seen, or a restart announces every old idle session at once.
-3. **Idle needs a finished turn**: `busy` or `waiting`, then `idle`, for 10 s since the later of
+3. **Idle needs a finished turn**: `busy` or `waiting`, then `idle` (or an `idle` with a later
+   `statusUpdatedAt`: a turn under 2 s was never seen `busy` in the real check), for 10 s since the later of
    `statusUpdatedAt` and the user's last keystroke there (`lastKeystroke()`). A Claude that has
    just started is idle too and says nothing. The 10 s is a setting (5–600 s).
 4. **Opt-in twice**: a master switch in Settings, off by default, and a switch per session, off

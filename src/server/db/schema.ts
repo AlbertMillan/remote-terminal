@@ -981,6 +981,12 @@ function runMigrations(database: Database.Database): void {
     sql: 'ALTER TABLE sessions ADD COLUMN prompt_received_at TEXT;',
   });
 
+  // Opted in to Carmille's alerts (alerts/wire.ts). Off for every row, a fork's included.
+  migrations.push({
+    name: '061_session_alerts',
+    sql: 'ALTER TABLE sessions ADD COLUMN alerts INTEGER NOT NULL DEFAULT 0;',
+  });
+
   const appliedMigrations = database
     .prepare('SELECT name FROM migrations')
     .all()

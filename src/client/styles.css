@@ -5977,3 +5977,58 @@ p.fb-filed { display: inline-block; margin: 8px 0 0; }
   .say-own button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .say-waiting .say-card, .say-drawing { animation: none; } }
+
+/* Alert Carmille: the bell on an opted-in row, the header button, its dialog, Settings → Alerts */
+.session-alerts-bell {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+#session-alerts-btn.alerts-on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.session-alerts-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.session-alerts-note {
+  margin: 12px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.session-alerts-payload {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.session-alerts-payload dt { color: var(--text-secondary); }
+.session-alerts-payload dd { margin: 0; overflow-wrap: anywhere; }
+.session-alerts-example { color: var(--text-secondary); font-style: italic; }
+
+.alerts-state { margin: 0 0 8px; font-size: 13px; color: var(--warning); }
+.alerts-state.ok { color: var(--success); }
+.alerts-host { margin: 0 0 8px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.alerts-host .btn-secondary { padding: 3px 10px; font-size: 12px; }
+
+/* Or the table widens the grid all the panels share, past a phone's screen. */
+#settings-panel-alerts, #settings-panel-alerts .settings-section { min-width: 0; }
+#setting-alerts-test { align-self: flex-start; }
+.alerts-recent { overflow-x: auto; }
+.alerts-recent table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.alerts-recent th { text-align: left; font-weight: 500; color: var(--text-secondary); }
+.alerts-recent th, .alerts-recent td { padding: 4px 10px 4px 0; vertical-align: top; }

@@ -67,6 +67,9 @@ interface Tracked {
   pid: number | null;
   /** It worked since it was last idle, so the next `idle` ends a turn. */
   turn: boolean;
+  /** When it last became idle, as far as seen. A later one means it worked in between: a turn
+   *  shorter than the time between two looks is never seen as `busy`. */
+  idleSince: number | null;
   /** The wait it is in; `done` once alerted, or when it is never to be. */
   current: { key: string; wait: Wait; done: boolean } | null;
 }
@@ -79,7 +82,7 @@ export class WaitDetector {
 
   /** Watch a session from `now`: what already waits there is old news. */
   watch(sessionId: string, now: number): void {
-    this.tracked.set(sessionId, { from: now, pid: null, turn: false, current: null });
+    this.tracked.set(sessionId, { from: now, pid: null, turn: false, idleSince: null, current: null });
   }
 
   /** Forget every session but these (stopped, or no longer opted in). */
@@ -99,10 +102,15 @@ export class WaitDetector {
     if (reading.pid !== t.pid) {
       t.pid = reading.pid;
       t.turn = false;
+      t.idleSince = null;
     }
 
     const type = meaningOf(reading);
-    if (type === 'unknown') this.reportUnknown(reading);
+    if (type === 'unknown') {
+      this.reportUnknown(reading);
+      // It may be a menu the user opened: the idle after it ends no turn by itself.
+      t.idleSince = null;
+    }
     if (type === 'busy') t.turn = true;
     if (type === 'busy' || type === 'background' || type === 'unknown') {
       t.current = null;
@@ -113,13 +121,14 @@ export class WaitDetector {
     if (t.current?.key !== key) {
       const old = reading.since <= t.from;
       // A Claude that has just started is idle too, and has nothing to say.
-      const finished = type !== 'idle' || t.turn;
+      const finished = type !== 'idle' || t.turn || (t.idleSince !== null && reading.since > t.idleSince);
       t.current = {
         key,
         wait: { sessionId, type, since: reading.since, requestId: randomUUID() },
         done: old || !finished,
       };
       t.turn = type !== 'idle';
+      if (type === 'idle') t.idleSince = reading.since;
     }
     const { current } = t;
     // A kind switched on later must not announce what was already waiting.

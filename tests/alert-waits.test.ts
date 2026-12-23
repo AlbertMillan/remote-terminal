@@ -71,6 +71,28 @@ describe('WaitDetector', () => {
     expect(pass(600)).toEqual([]);
   });
 
+  it('alerts for a turn too short to be seen working', () => {
+    now += 1500;
+    becomes('idle');
+    const ended = now;
+    expect(pass(8)).toEqual([]);
+    expect(pass(4)).toMatchObject([{ type: 'idle', since: ended }]);
+    // One that left a command running, and ended for good later.
+    now += 1500;
+    becomes('shell');
+    expect(pass(20)).toEqual([]);
+    now += 1500;
+    becomes('idle');
+    expect(pass(20)).toHaveLength(1);
+  });
+
+  it('does not take leaving a menu it does not know for a finished turn', () => {
+    becomes('waiting', 'a menu');
+    pass(4);
+    becomes('idle');
+    expect(pass(60)).toEqual([]);
+  });
+
   it('counts the 10 s from the last keystroke', () => {
     becomes('busy');
     pass(4);
